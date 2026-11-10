@@ -88,6 +88,22 @@ contract. These are local observations, not hosted timing or guest performance.
 
 ## Self-Check: PASSED
 
-Required products exist, three production commits are recorded, fresh canonical normal
+Required products exist, production commits and the bounded review fix are recorded, fresh canonical normal
 and real sanitizer gates passed, and explicit producer bytes matched. Independent code,
 security and goal reviews follow; this summary does not substitute for their verdicts.
+
+## Review fix evidence
+
+Code review found that an older configured CMake build could not first-enroll the
+new compiled outputs. `prepare` now recognizes the previous target inventory to
+enroll once; a configured compiled target with both outputs deleted still refuses,
+as do partial/stale outputs. Recurring offline controls cover both paths. The tool
+also clears standalone stale copy receipts before generation checks. Only reviewed
+tool/check identities changed; guest source/recipe/oracle/product stayed identical.
+
+Fresh post-fix canonical normal/actual ASan gates passed in13.040s/10.635s (local
+concurrent review load; no benchmark claim). A real baseline configured build then
+upgraded through the canonical command and two-consumer proof, recorded in
+`build/upgrade-proof.json`. The first reproduction preserved old source mtimes with
+copy2 and correctly failed linking against its old library; fresh checkout mtimes
+fixed the reproduction setup. No production workaround for that test setup was added.

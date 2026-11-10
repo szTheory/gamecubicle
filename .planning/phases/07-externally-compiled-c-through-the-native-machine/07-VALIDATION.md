@@ -1,8 +1,8 @@
 ---
 phase: 07
-status: planned
+status: passed
 nyquist_compliant: true
-wave_0_complete: false
+wave_0_complete: true
 ---
 
 # Phase 7 validation contract
@@ -81,5 +81,19 @@ Record timing, exact digest match and unchanged admission, not a new approval.
 | COMPILED-02 | compiled_call_stack + exact linked call/return/frames/post-call inventory, step25 mailbox store and ordinary idle |
 | CPU-01 | compiled_lr_vectors, compiled_stack_vectors, compiled_invalid_forms, compiled_profile_compatibility and all legacy suites |
 
-Validation status remains planned until implementation produces current executed
-evidence. No human UAT is required. Broader Phase 8/9 claims are not passed here.
+## Verification outcome
+
+Verified 2026-11-10. The Phase 7 implementation and its five mapped requirements
+passed goal-backward verification. The final normal and ASan/UBSan canonical
+receipts each contain the exact six-test CTest inventory, eight compiled semantic
+cases and ten compiled offline controls. The normal package proof retains two
+consumer builds and the existing synthetic, DOL and assembly-ELF positives; it
+does not claim compiled installed execution. The actual legacy-build upgrade is
+recorded in `build/upgrade-proof.json`.
+
+The explicit producer rebuild receipt remains `build/compiled-rebuild-proof.json`;
+the later canonical/setup fix changed only output generation/enrollment and did
+not change the rebuild function, recipe, sources, oracle or ELF. Both canonical
+modes invoke no guest producer. See `07-VERIFICATION.md` for per-truth evidence.
+No human UAT is required. Phase 8 state/fault/reset hardening and Phase 9 compiled
+installed adoption remain unclaimed.

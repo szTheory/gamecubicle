@@ -88,3 +88,23 @@ games. New milestones, license and publication remain separate owner choices.
 - Preserve completed-phase history while re-verifying enduring claims after an intentional
   successor extension. Current homebrew capabilities include ELF, while synthetic caps
   remain7; refresh fingerprints only after current behavior is actually rechecked.
+
+## Compiler-built fixtures and incremental builds
+
+- A cross-compiling producer is a distinct admitted development input. Pin the
+  actual archive/compiler, target/flags, original link inputs, output bytes and
+  runtime/symbol inventory. Preserve separate publisher-authentication evidence;
+  a pinned digest alone does not establish who published it.
+- Keep a real small linked ELF for offline native/sanitizer/package regression.
+  Explicit isolated replay compares bytes without admission writes. One C function
+  called only by assembly is insufficient for a compiler-generated call claim;
+  use compiled caller/callee, runtime data, frame/LR use and post-call work.
+- Canonical new-fixture enrollment must handle old configured build directories.
+  Distinguish a pre-feature target inventory from missing evidence in a build that
+  already configured the new target; test both first enrollment and missing-all.
+- A copied old-build upgrade simulation must give replacement sources fresh
+  checkout mtimes. copy2 can preserve timestamps older than the just-built old
+  archive and prevent CMake recompilation; that is test setup, not a core defect.
+- Mutation probes must preserve enough syntax to reach their intended boundary.
+  Append Python comments to Python files when testing source-digest staleness;
+  a syntax error establishes a different failure and needs a different label.
