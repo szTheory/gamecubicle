@@ -1,147 +1,124 @@
 # Project Research Summary
 
 **Project:** GameCubicle  
-**Domain:** Portable Nintendo GameCube emulator core and host integration  
-**Researched:** 2026-11-09  
+**Domain:** Portable Nintendo GameCube emulator core and native integration
+**Researched:** 2026-11-10
 **Confidence:** MEDIUM
 
 ## Executive Summary
 
-GameCubicle is a greenfield emulator for faithful play and an embeddable machine core. Eventual playability depends on distinct CPU/memory, graphics/video, audio, controller, boot/content and persistence paths. Public sources establish broad hardware blocks, not complete Gekko/Flipper timing, implementation correctness, or adopter demand for this API.
+GameCubicle aims to become a faithful, useful GameCube emulator with a deterministic, embeddable native core. The owner selected original DOL/ELF homebrew loading as v0.2 and authorized autonomous local planning, implementation, verification, and closeout. PROJECT.md records the previous synthetic-core/API/package milestone as locally complete. Research recommends extending it with a separate, named homebrew direct-entry profile and explicit loaders while preserving the existing synthetic API and installed-consumer behavior.
 
-Recommend taking a **small original synthetic direct-entry diagnostic with a bounded native machine and a separately built, installed/relocated C consumer** to the owner as the first-milestone candidate. Use an explicit initial state, a deliberately narrow CPU subset, bounded progress, semantic RAM/mailbox checks from an independent oracle, malformed/timeout/wrong-result controls, and refusal postconditions. This yields a useful core/package integration proof without protected content. It must be reported as synthetic entry: it does not prove DOL/ELF loading, IPL or disc boot, GX, cycle accuracy, hardware correctness, or game compatibility. Keep source-built homebrew, a playable rights-cleared A/V/input path, disc and boot routes, and persistent media on the rolling roadmap.
-
-Use portable C17 and a host build/package setup that can prove downstream installation. Keep guest execution and device events deterministic and bounded; keep clocks, physical devices, files, presentation and durable writes in the host. Highest risks are self-confirming test oracles, overclaiming what a synthetic route proves, host shortcuts that bypass guest devices, malformed-input mutation/overflow, and accidental reliance on source-tree headers. Mitigate these with independent expected results, route/profile labels, explicit device boundaries, bounded validation-before-mutation, and a real relocated consumer. No builds, tests, hardware checks, or fixture qualification were performed in this research; LibFuturo's GameCube contract remains unverified.
+Use one 24 MiB cached-window RAM allocation, bounded format-specific readers, and a compact owned reset plan that is committed only after validation and allocation succeed. Limit ELF to static ELF32 big-endian PowerPC ET_EXEC program-header loading, and DOL to its declared text/data/BSS/entry fields. Build original fixtures with a small project-owned Python-standard-library encoder and ELF/DOL writer, backed by independently authored instruction encodings, maps, and semantic results. The main risks are malformed-input mutation, a fixture pipeline validating itself, and claiming ordinary runtime or console boot. Explicit refusal guarantees, negative controls, and narrow claims address these risks. Real devkitPPC interoperability remains unproven but does not block this bounded milestone.
 
 ## Key Findings
 
+### Authority, proposal, and evidence boundaries
+
+- **Owner-selected:** GameCube product direction and the v0.2 original DOL/ELF milestone. This summary proposes phases within that authority; it does not authorize publication or another milestone.
+- **Observed in repository:** v0.1 is recorded as locally verified. The synthetic route has a 4 KiB window at 0x10000, raw-image loading, a fixed profile identifier, and synthetic completion behavior. Research reviewed source and prior records but did not rerun them.
+- **Proposed, not implemented:** Add a named homebrew profile at cached addresses [0x80000000, 0x81800000), with explicit DOL/ELF entrypoints. This is a project-defined flat profile, not a complete hardware map or retail startup state.
+- **Local tool observation:** The inspected Apple Clang has no PowerPC backend, and devkitPPC tools were not found. This is evidence about this machine only. The proposed Python fixture builder avoids adding a toolchain dependency but does not prove third-party producer compatibility.
+
 ### Recommended Stack
 
-Adopt C17 as the proposed explicit core dialect (`C_EXTENSIONS OFF`) and CMake as the proposed host build/install/test system. The proposed CMake 3.24 floor and compiler support matrix are not validated here; current compiler/release examples are research-date observations, not support commitments. CTest can run project-owned semantic checks without a runtime dependency. Keep the diagnostic headless; use sanitizers as focused development/CI diagnostics. Use devkitPPC and optional libogc for guest fixtures, not as host-core dependencies. Renderer choice belongs to later GX work; a software reference path is not a pixel-accuracy guarantee. See [STACK.md](STACK.md).
-
-**Core technologies:**
-- **C17:** portable core/API direction with an explicit dialect rather than compiler defaults.
-- **CMake + CTest:** target-based builds, install/export, named checks, and a separate consumer; minimum version needs validation.
-- **GCC, Clang, MSVC:** proposed host coverage; the exact supported host/CPU matrix remains open.
-- **devkitPPC / libogc:** optional guest-side homebrew toolchain/runtime after fixture scope and provenance are set.
+Keep the host core in strict C17 with CMake, CTest, the existing installed-package consumer, and a distinct real ASan/UBSan build. Add no runtime dependency for parsing or fixture generation. Use a small Python-standard-library mnemonic encoder and ELF/DOL writer only for the original fixture. This replaces STACK.md's provisional devkitPPC/elf2dol fixture route, not its host-core recommendation. Proposed CMake/compiler floors still need build validation. See [STACK.md](STACK.md).
 
 ### Expected Features
 
-The eventual playable product needs scoped boot/profile claims, growing Gekko and memory behavior, GX/VI output, DSP/audio, standard pad input, content/disc support, persistence, and honest compatibility reporting. These are product-direction capabilities, not first-milestone requirements. The first slice differentiates through a deterministic native machine, installed consumer, and original fixture with independent expected results; adopter demand is unvalidated. See [FEATURES.md](FEATURES.md).
+Add explicit DOL and ELF APIs, per-instance route identity, documented memory and entry state, owned deterministic reset, bounded parsing, and installed-consumer coverage. Keep the old synthetic constructor, raw load, profile macro, capability behavior, and completion semantics unchanged.
 
-**Must have for eventual playability:** named target/route; CPU and memory semantics; guest graphics/video, audio and controller behavior; content and save behavior; accurate, scoped compatibility claims.
+Must-have behavior includes checked input/count/total-loadable caps; transactional load refusal preserving RAM, registers, PC, terminal state, route, previous reset plan, and caller outputs; copied fixture ownership; BSS/zero-tail initialization; and a guest result that is checked independently. Concrete numeric caps and exact public status names are project policy to settle in requirements. Defer dynamic ELF, relocations, compiler/libogc startup, firmware/IPL/disc boot, aliases/MMU/cache, devices, and broader compatibility. Adopter demand is inferred, not measured. See [FEATURES.md](FEATURES.md).
 
-**Should have:** portable embeddable C boundary; bounded progress and explicit ownership/refusal behavior; independent installed consumer; reproducible, rights-cleared fixtures and evidence inventory.
+### Architecture and loader policy
 
-**Defer:** firmware/disc boot, broad title compatibility, JIT/host acceleration, multiple renderers, Wii/Triforce/Game Boy Player and special peripherals. Do not include firmware, games, raw saves, or SDK assets without separate rights and provenance evidence.
+Separate format readers from machine-state application. Each bounded reader produces a normalized candidate plan; the machine owns one 24 MiB RAM allocation and compact file-backed payload for reset. The host supplies a bounded byte span; the loader does no filesystem access. On success, clear RAM, copy initialized bytes, zero declared tails, set the validated entry and documented deterministic state, then replace the reset plan. Reset reapplies the plan without allocating.
 
-### Architecture Approach
+- **Memory profile:** Use cached effective addresses 0x80000000 through 0x817fffff (exclusive end 0x81800000). Do not accept uncached/physical aliases or imply BAT/MMU translation, cache behavior, devices, exceptions, firmware, or retail state.
+- **DOL:** Parse the fixed 0x100-byte header, at most 7 text and 11 data slots, BSS range, and entry. Ignore empty slots; validate file and guest ranges with checked arithmetic; reject section overlap and BSS conflicts; require an aligned entry in file-backed nonempty text.
+- **ELF:** Require ELF32, big-endian, current version, EM_PPC, ET_EXEC, supported header sizes, and a bounded program-header table. Load PT_LOAD only; ignore section-table metadata without dereferencing it. Allow only explicitly harmless PT_NULL/PT_NOTE/PT_PHDR; reject other unsupported segment types. Require p_filesz <= p_memsz, valid file/memory ranges and alignment congruence, no overlapping PT_LOAD memory ranges, and aligned entry within file-backed executable bytes.
+- **Address fields:** Use p_vaddr as the placement address. As a narrow project rule, accept p_paddr equal to zero, p_vaddr, or p_vaddr minus 0x80000000 when p_vaddr lies in the selected window; reject other pairs. The fixture can use equal addresses. The actual devkitPPC convention is unqualified; this rule enables the project fixture without claiming interoperability.
+- **Guest completion:** Preserve the synthetic completion PC only for the synthetic route. The homebrew fixture writes a sentinel-checked mailbox and loops; the host checks it after a bounded advance that reports ordinary budget exhaustion.
 
-Build one deterministic machine behind a portable C interface. The machine owns guest state and guest-time ordering; the host supplies immutable identified content and logical input, paces bounded advances, presents raw A/V, maps physical devices, and decides durable writes. Route-specific startup state and device boundaries are explicit. Treat implementation precedents such as Dolphin as design evidence only, not as a hardware oracle.
-
-**Major components:**
-1. **Native API and profile/route layer** — instance lifecycle, capabilities, ownership, bounded operations, results and explicit synthetic/DOL/ELF/IPL/disc setup.
-2. **Machine core** — deterministic scheduler, Gekko/memory/bus behavior and guest-owned device state.
-3. **Guest devices and content boundaries** — GX/EFB/VI, DSP/AI/ARAM, SI, DI, EXI, bounded parsers, stable media identity and snapshot behavior as their phases arrive.
-4. **Host integration** — installed consumer first; later frontend/adapters, clocks, physical mapping, presentation, filesystem access and persistence policy.
-
-Follow [ARCHITECTURE.md](ARCHITECTURE.md) for ownership and data flow. Keep host services outside guest execution; define bounds and refusal behavior before adding loaders or state imports.
+These are proposed subset rules, not format-wide or hardware claims. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### Critical Pitfalls
 
-1. **Self-derived oracle or repeatability mistaken for correctness** — derive semantic expectations independently; include wrong-result and unsupported-opcode controls. An instruction budget is not hardware cycles.
-2. **Synthetic entry overclaimed as boot or compatibility** — label route/profile/state; distinguish direct entry, DOL/ELF, IPL HLE and firmware/disc boot.
-3. **Host output mistaken for guest-device behavior** — test GX/VI, DSP/AI and SI through guest paths; keep presentation and physical mappings downstream.
-4. **Untrusted input overflows or partially mutates state** — check bounds, alignment and entry points before changing machine state or caller buffers.
-5. **Fixture/package evidence is misleading** — track fixture source, toolchain, digest and rights; test an installed/relocated consumer without source/build paths. Fail on empty/skipped test inventories and test controls under `NDEBUG`.
+1. **Changing or overclaiming the old route:** keep synthetic APIs and behavior stable; use explicit new calls and do not advertise boot capability.
+2. **Malformed data escapes bounds or mutates live state:** cap input and work; check arithmetic before pointer formation; validate and own a complete candidate plan before commit.
+3. **Fixture tooling becomes its own oracle:** maintain golden instruction words, expected format maps, and a hand-derived mailbox/register result separately from the encoder, writer, and emulator. Include wrong-word, wrong-header, and wrong-result controls.
+4. **A tiny integer guest is called normal homebrew:** document the direct-entry profile and unmodeled CRT, stack, FPU, exception, cache, device, firmware, and OS state.
+5. **Evidence misses consumer/provenance/cost:** extend the installed and relocated consumer, require exact fixture source/tool/hash/oracle/rights records, fail on missing or skipped checks, and measure actual CI work.
 
-See [PITFALLS.md](PITFALLS.md) for warning signs and per-boundary negative controls.
+See [PITFALLS.md](PITFALLS.md) for details and additional controls.
 
 ## Implications for Roadmap
 
-The direct-entry diagnostic is the strongest first-milestone recommendation, **not a selected milestone**. Keep each phase tied to an observable guest or adopter result, and split later device/content work at planning when its acceptance scope is too broad.
+These are proposed phases inside the selected v0.2 milestone, ordered by dependency.
 
-**Scope clarification:** The four stages below are rolling product horizons,
-not four phases authorized for the initial milestone. The proposed initial
-roadmap decomposes only the bounded diagnostic into guest execution,
-adversarial API/bounds behavior, and independent installed-consumer evidence.
-Homebrew, graphics/input, audio/playability and later media work require their
-own milestone selections. No retail region/revision or video/firmware profile
-is qualified by a synthetic diagnostic; the proposal defers those choices until
-they affect an observable route.
+### Phase 4: Homebrew profile and additive native contract
 
-**Viable alternatives:** A source-built libogc slice offers more homebrew value but brings toolchain, startup, runtime and loader/device assumptions forward; choose it only if the guest and independent result stay bounded. Firmware-first is more familiar but highly coupled and rights-dependent; defer pending lawful user content, exact profile and separate IPL/disc acceptance. Neither is selected here.
+**Rationale:** Loader acceptance depends on settled memory, startup, API, lifecycle, and refusal semantics.
+**Delivers:** the 24 MiB named profile, deterministic exposed state, explicit DOL/ELF APIs and route identity, policy caps, owned reset-plan seam, and unchanged synthetic regression.
+**Addresses:** route selection, address window, startup, and state ownership.
+**Avoids:** widening the 4 KiB route or implying aliases/MMU/retail state.
+**Research:** existing evidence is enough for this project-defined profile; settle exact initial state and numeric caps in requirements/planning. Reopen only if a new hardware-dependent claim is added.
 
-### Phase 1: Bounded machine and native-consumer proof
-**Rationale:** It establishes machine/API ownership and package usability before host UI or device breadth multiplies coupling.  
-**Delivers:** strict-C17 host library, synthetic state, bounded execution, independent semantic checks and installed/relocated consumer.  
-**Avoids:** self-confirming output, cycle claims, source-tree-only success and boot overclaims.  
-**Research:** light; settle acceptance/profile after milestone selection. Verify build-tool floors during implementation.
+### Phase 5: Bounded loaders and independent guest result
 
-### Phase 2: Source-built homebrew route
-**Rationale:** This is the next useful guest-program claim after the direct-entry contract and exercises real startup/loading needs.  
-**Delivers:** one original DOL or ELF fixture, bounded loader, route-specific state and independent guest expectations.  
-**Avoids:** implying synthetic entry proves a loader, or one libogc program proves general support. Record toolchain, source, binary and asset provenance/rights.  
-**Research:** research the selected loader format, profile startup and any libogc services before planning.
+**Rationale:** Build both readers against the fixed profile and transaction contract, with semantic evidence independent of the loaders.
+**Delivers:** the named DOL/ELF subsets, Python-built original fixture pair, BSS/zero-fill and entry checks, reset, and refusal controls.
+**Addresses:** homebrew-format loading, ownership, malformed-input behavior, and source-built fixture evidence.
+**Avoids:** generic ELF scope, header-order-dependent overlap, synthetic completion, and self-confirming oracle.
+**Research:** no broad pass needed. Do targeted research only if a real producer or expanded fixture scope changes the chosen subset.
 
-### Phase 3: Guest-visible graphics and controller path
-**Rationale:** A visible, input-driven guest result is a concrete step toward play, provided device semantics remain observable.  
-**Delivers:** narrow GX-to-EFB/VI output and standard-pad sampling with defined ports/axes/triggers; raw output stays separate from presentation.  
-**Avoids:** calling a host framebuffer GX, or confusing host controls with SI protocol.  
-**Research:** deeper research is needed for GX/VI behavior, SI packing and timing, and independent expected results.
+### Phase 6: Installed route qualification and measured CI
 
-### Phase 4: Audio, playability, and route expansion
-**Rationale:** Complete a small rights-cleared play loop, then extend content and persistence only against chosen user value and route.  
-**Delivers:** DSP/AI/ARAM audio and a small playable original program. Sequence DI/disc reads, boot routes, EXI cards and snapshots as separate outcomes.  
-**Avoids:** conflating host playback, DI, IPL, card durability and snapshots in one omnibus phase.  
-**Research:** high need for device timing, rights-cleared input routes, boot/profile state, persistence and refusal semantics. Firmware-first requires a separate lawful input decision.
+**Rationale:** The route is an adopter-facing capability only when an independent consumer can use the installed package.
+**Delivers:** installed/relocated consumer coverage for both formats, fixture receipts, legacy regression, required normal/sanitizer inventories, and measured workflow results where CI is configured.
+**Addresses:** package integrity, freshness, negative controls, and CI efficiency.
+**Avoids:** source-tree leakage, stale evidence, silent skips, or presenting local timing as hosted CI.
+**Research:** installed-consumer patterns are established; investigate only concrete failures.
 
-### Phase Ordering Rationale
+### Verification and phase ordering
 
-- Prove the API/package and semantic guest result first; add a named homebrew route before claiming visible or playable behavior.
-- Keep synthetic entry, DOL/ELF, IPL HLE and firmware/disc boot distinct; keep adjacent hardware out of baseline claims.
-- Add device output through guest protocols and deterministic timing. Optimize only measured workloads with semantic checks retained.
-
-### Research Flags
-
-**Needs focused research:** Phase 2 loader/startup and fixture provenance; Phase 3 Gekko/cache visibility, GX/VI and SI; Phase 4 DSP/ARAM/audio, DI/disc, EXI/persistence and any selected boot path. Research only chosen scope.
-
-**Standard patterns:** Phase 1 package export, C consumer and basic CMake/CTest structure are documented patterns. Domain-specific Gekko semantics and hardware qualification remain research gaps even in Phase 1.
+- Preserve the existing installed synthetic consumer; compile a copied out-of-tree consumer against installed headers/libraries, then retest after relocation with the old prefix absent.
+- Assert exact loaded bytes/ranges, BSS and ELF zero tails, entry and initial state, independent guest mailbox/register results, input-copy ownership, and reset restoration.
+- Cover malformed identity/tables/ranges, arithmetic overflow, caps, alignment, overlap, BSS conflict, invalid entry (including zero-fill/data), wrong format, unsupported header and p_paddr pairs. Test refusal from partially run, faulted, and prior-homebrew states and compare all machine/output postconditions.
+- Add wrong golden word/map/result, short budget, missing fixture, malformed provenance, stale receipt, and harness-failure controls. Run the bounded fixed-seed malformed-input campaign in a real ASan/UBSan build. This is not exhaustive fuzzing or hardware qualification.
+- Maintain explicit required-test inventory and fail on missing, empty, skipped, or unsupported checks. Record exact fixture source, tool, command, digest, oracle, and rights separately.
+- Measure critical-path time, duplicate builds, setup/fetch work, and failure coverage after CI runs. The previous 3.073 s normal, 1.412 s instrumented, and 1.729 s package timings are historical local v0.1 measurements only; hosted CI was not observed. Do not add matrix cells, caches, or concurrency without measured need.
 
 ## Confidence Assessment
 
 | Area | Confidence | Notes |
 |------|------------|-------|
-| Stack | MEDIUM | Official compiler/build documentation supports the direction; proposed version floors and host matrix were not built or validated here. |
-| Features | MEDIUM | Official emulator/homebrew docs support capability expectations; there is no direct adopter-demand evidence. |
-| Architecture | MEDIUM | Nintendo documents broad component boundaries; detailed ABI and deterministic design are recommendations, and hardware timing remains unknown. |
-| Pitfalls | MEDIUM | C/CMake behavior is source-backed; emulator implementation observations and broad hardware implications are not independent qualification. |
+| Stack | MEDIUM | Official sources support C17/CMake/sanitizer direction; fixture builder is a bounded project recommendation. Local tool availability is machine-specific. |
+| Features | MEDIUM | ABI and ecosystem evidence support loader needs; adopter demand is LOW because it is inferred. |
+| Architecture | MEDIUM | 24 MiB cached-window conventions are documented, but the flat profile and address policy are project choices, not hardware qualification. |
+| Pitfalls | MEDIUM | Parser, ownership, oracle, and harness risks are well grounded; no implementation or hardware run was performed here. |
 
 **Overall confidence:** MEDIUM.
 
 ### Gaps to Address
 
-- **Owner choices remain open:** select the first milestone; select the exact retail GameCube profile/region/revision and accepted boot route; decide repository license, visibility and publication channel; decide whether to adopt LibFuturo only after its current public contract and real installed-consumer fit are verified. This summary makes none of those decisions.
-- **LibFuturo is unqualified:** research did not establish a current versioned public contract that fits GameCube semantics. Preserve the native API and evaluate it early through an actual installed consumer; do not shape the core around an unverified adapter.
-- **Hardware behavior is incomplete:** research Gekko FPU/paired-single, MMU/cache/DMA, GX/VI, DSP/ARAM, DI, SI, EXI and route-specific boot state from primary evidence as selected. Generic 750 material and Dolphin agreement do not establish correctness.
-- **No implementation evidence exists yet:** no builds, tests, fixture builds/qualification, hardware runs or CI timing were performed. Validate proposed CMake/compiler floors, host matrix and test harness in the first implementation work. No protected firmware, games, SDKs or raw saves were obtained.
+- No actual current devkitPPC ELF output was available. Implement the documented p_vaddr placement and narrow p_paddr accepted-pair rule; refuse unsupported pairs rather than blocking the original fixture. Widen only after independently admitting a real producer sample.
+- The Python-built fixture proves only its emitted encoding/container subset. It is not compiler-built, devkitPPC-built, libogc-compatible, or general interoperability evidence.
+- Choose concrete input, header, segment, and loadable-byte caps and exact initial-state/status fields during requirements and phase planning.
+- DOL behavior is based on devkitPro and Dolphin implementation evidence, not a located normative Nintendo DOL specification.
+- No builds, tests, hardware runs, or protected-content acquisition were performed in this synthesis. Nothing establishes retail boot or game compatibility.
+- Gekko/FPU, memory translation/cache, GX/VI, DSP/ARAM/audio, SI, DI, EXI, persistence, and other boot routes remain separate roadmap research.
 
 ## Sources
 
-### Primary and official documentation
-
-- [Nintendo GameCube technical details](https://www.nintendo.com/en-gb/Hardware/Nintendo-History/Nintendo-GameCube/Technical-Details/Technical-Details-627134.html) — broad component overview, not a complete programmer's reference.
-- [GCC C standards](https://gcc.gnu.org/projects/c-status.html), [Clang C status](https://clang.llvm.org/c_status.html), and [Microsoft `/std` option](https://learn.microsoft.com/en-us/cpp/build/reference/std-specify-language-standard-version?view=msvc-170) — host C dialect support.
-- [CMake importing/exporting guide](https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html) and [CTest manual](https://cmake.org/cmake/help/latest/manual/ctest.1.html) — install interfaces and test-runner behavior.
-- [WG14 C11 draft N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) and [GCC optimization options](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html) — integer, assertion and floating-point cautions.
-- [NXP MPC750 manual](https://www.nxp.com/docs/en/reference-manual/MPC750UM.pdf) — base family reference only, not Gekko qualification.
-- [devkitPro GameCube rules](https://github.com/devkitPro/devkitppc-rules/blob/master/gamecube_rules), [libogc](https://github.com/devkitPro/libogc), and [GameCube examples](https://github.com/devkitPro/gamecube-examples) — guest build/homebrew ecosystem.
-- [Dolphin FAQ](https://dolphin-emu.org/docs/faq/) and [compatibility list](https://dolphin-emu.org/compat/) — product and user-facing feature signals, not GameCubicle demand evidence.
-
-### Implementation observations only
-
-- [Dolphin boot emulation](https://github.com/dolphin-emu/dolphin/blob/41799046d68b2e5ea7cfde91f122320a472b7a61/Source/Core/Core/Boot/Boot_BS2Emu.cpp), [paired-single interpreter](https://github.com/dolphin-emu/dolphin/blob/41799046d68b2e5ea7cfde91f122320a472b7a61/Source/Core/Core/PowerPC/Interpreter/Interpreter_Paired.cpp), [VI](https://github.com/dolphin-emu/dolphin/blob/41799046d68b2e5ea7cfde91f122320a472b7a61/Source/Core/Core/HW/VideoInterface.cpp), and [SI controller](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/HW/SI/SI_DeviceGCController.cpp) — useful subsystem/route examples only; they are neither silicon specifications nor independent correctness oracles.
+- [ELF Generic ABI: Program Headers](https://refspecs.linuxfoundation.org/elf/gabi4+/ch5.pheader.html) and [PowerPC ELF ABI supplement](https://refspecs.linuxfoundation.org/elf/elfspec_ppc.pdf) — program loading, zero-fill, and PPC ELF conventions.
+- [Nintendo GameCube specifications](https://www.nintendo.co.jp/ngc/specific/index.html) and [devkitPro libogc system definitions](https://github.com/devkitPro/libogc/blob/master/gc/ogc/system.h) — hardware overview and common MEM1/cached-address conventions.
+- [devkitPro GameCube rules](https://github.com/devkitPro/devkitppc-rules/blob/master/gamecube_rules) and [elf2dol source](https://github.com/devkitPro/gamecube-tools/blob/master/elftool/elf2dol.c) — ecosystem implementation evidence only.
+- [CMake package import/export guide](https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html), [GCC C standards](https://gcc.gnu.org/projects/c-status.html), and [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) — build, language mode, and sanitizer guidance.
+- [NXP MPC750 manual](https://www.nxp.com/docs/en/reference-manual/MPC750UM.pdf) — PPC-family background, not a Gekko qualification source.
+- [Dolphin ELF reader](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/ElfReader.cpp) and [DOL reader](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/DolReader.cpp) — implementation examples only, not normative specifications or hardware oracles.
+- Detailed findings: [STACK.md](STACK.md), [FEATURES.md](FEATURES.md), [ARCHITECTURE.md](ARCHITECTURE.md), [PITFALLS.md](PITFALLS.md).
 
 ---
-*Research completed: 2026-11-09*  
-*Ready for roadmap: yes, after the owner selects the milestone and target profile.*
+*Research completed: 2026-11-10*
+*Ready for requirements and roadmap planning: yes*
