@@ -53,7 +53,9 @@ def clean_environment():
 
 def package_proof(build):
     cache = (build / "CMakeCache.txt").read_text()
+    require("CMAKE_PROJECT_NAME:STATIC=GameCubicle" in cache, "GameCubicle producer build required")
     require("GAMECUBICLE_SANITIZERS:BOOL=OFF" in cache, "normal tested build required; sanitizer artifacts are development-only")
+    (build / "package-proof.json").unlink(missing_ok=True)
     require("CMAKE_BUILD_TYPE:STRING=Release" in cache, "tested Release build required")
     report_file = build / "ctest-results.xml"
     cases = ET.parse(report_file).getroot().findall(".//testcase")

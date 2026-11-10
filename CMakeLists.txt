@@ -2,6 +2,18 @@ cmake_minimum_required(VERSION 3.24)
 project(GameCubicle VERSION 0.0.0 LANGUAGES C)
 option(GAMECUBICLE_SANITIZERS "Instrument development checks with ASan and UBSan" OFF)
 
+# Darwin's install-time ranlib otherwise rewrites the archive index timestamp.
+# Scope deterministic archive metadata to archiver commands and installation.
+if(APPLE)
+  foreach(rule CMAKE_C_ARCHIVE_CREATE CMAKE_C_ARCHIVE_APPEND CMAKE_C_ARCHIVE_FINISH)
+    set(scoped_rules "")
+    foreach(command IN LISTS ${rule})
+      list(APPEND scoped_rules "\"${CMAKE_COMMAND}\" -E env ZERO_AR_DATE=1 ${command}")
+    endforeach()
+    set(${rule} "${scoped_rules}")
+  endforeach()
+endif()
+
 add_library(gamecubicle STATIC src/machine.c)
 add_library(GameCubicle::gamecubicle ALIAS gamecubicle)
 target_include_directories(gamecubicle PUBLIC
@@ -12,6 +24,25 @@ if(MSVC)
   target_compile_options(gamecubicle PRIVATE /W4)
 else()
   target_compile_options(gamecubicle PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+if(GAMECUBICLE_SANITIZERS)
+  install(CODE "message(FATAL_ERROR \"Sanitizer development artifacts are not installable; use a normal build\")")
+else()
+  set(PACKAGE_CONFIG_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/GameCubicle")
+  if(APPLE)
+    install(CODE "set(ENV{ZERO_AR_DATE} \"1\")")
+  endif()
+  configure_package_config_file(cmake/GameCubicleConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/GameCubicleConfig.cmake"
+    INSTALL_DESTINATION "${PACKAGE_CONFIG_DIR}")
+  install(TARGETS gamecubicle EXPORT GameCubicleTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  install(DIRECTORY include/gamecubicle DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  install(EXPORT GameCubicleTargets FILE GameCubicleTargets.cmake
+    NAMESPACE GameCubicle:: DESTINATION "${PACKAGE_CONFIG_DIR}")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GameCubicleConfig.cmake" DESTINATION "${PACKAGE_CONFIG_DIR}")
 endif()
 
 include(CTest)
