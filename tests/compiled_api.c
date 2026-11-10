@@ -251,6 +251,7 @@ static int refused_load_state(void) {
         CHECK(gc_load_homebrew(m,(gc_content_format)99,bad,4)==GC_UNSUPPORTED_CONTENT);CHECK(same(m,&live)==0);
         CHECK(gc_load(m,bad,4)==GC_UNSUPPORTED_CONTENT);CHECK(same(m,&live)==0);
         if(terminal)CHECK(sticky(m,GC_UNSUPPORTED,ENTRY+20,0)==0);
+        else CHECK(gc_advance(m,11,&p)==GC_OK && p.retired==11 && p.stop==GC_BUDGET_EXHAUSTED && p.pc==ENTRY+20 && word(m,0x80004004)==29);
         CHECK(gc_reset(m)==GC_OK && same(m,&initial)==0);
         CHECK(gc_advance(m,25,&p)==GC_OK && word(m,0x80004004)==29);
         free(initial.ram);free(live.ram);gc_destroy(m);
@@ -260,8 +261,9 @@ static int refused_load_state(void) {
 static int invalid_api_outputs(void) {
     for(unsigned terminal=0;terminal<2;++terminal) {
         uint8_t b[sizeof(compiled_fixture)];memcpy(b,compiled_fixture,sizeof(b));if(terminal)put(b+136,0);
-        gc_machine *m=NULL;gc_progress p;struct snapshot s;gc_registers r;gc_control_registers c;gc_profile_info profile;uint32_t caps=123;uint8_t data[4]={1,2,3,4};
-        CHECK(gc_create_homebrew(GC_CONTENT_ELF,b,sizeof(b),&m)==GC_OK);CHECK(gc_advance(m,terminal?26:14,&p)==GC_OK);CHECK(capture(m,&s)==0);
+        gc_machine *m=NULL;gc_progress p;struct snapshot s,initial;gc_registers r;gc_control_registers c;gc_profile_info profile;uint32_t caps=123;uint8_t data[4]={1,2,3,4};
+        CHECK(gc_create_homebrew(GC_CONTENT_ELF,b,sizeof(b),&m)==GC_OK);CHECK(capture(m,&initial)==0);
+        CHECK(gc_advance(m,terminal?26:14,&p)==GC_OK);CHECK(capture(m,&s)==0);
         gc_progress out={GC_COMPLETE,123,456,789},before=out;
         CHECK(gc_advance(m,GC_MAX_BUDGET+1,&out)==GC_INVALID_ARGUMENT && memcmp(&out,&before,sizeof(out))==0);
         CHECK(gc_advance(NULL,1,&out)==GC_INVALID_ARGUMENT && memcmp(&out,&before,sizeof(out))==0);
@@ -282,7 +284,10 @@ static int invalid_api_outputs(void) {
         CHECK(gc_create_homebrew(GC_CONTENT_ELF,NULL,4,&sentinel)==GC_INVALID_ARGUMENT && sentinel==m);
         CHECK(gc_create_homebrew(GC_CONTENT_ELF,b,sizeof(b),NULL)==GC_INVALID_ARGUMENT);
         CHECK(same(m,&s)==0);if(terminal)CHECK(sticky(m,GC_UNSUPPORTED,ENTRY+20,0)==0);
-        free(s.ram);gc_destroy(m);
+        else CHECK(gc_advance(m,11,&p)==GC_OK && p.retired==11 && p.stop==GC_BUDGET_EXHAUSTED && word(m,0x80004004)==29);
+        CHECK(gc_reset(m)==GC_OK && same(m,&initial)==0);
+        CHECK(gc_advance(m,25,&p)==GC_OK && p.retired==25 && word(m,0x80004004)==29);
+        free(initial.ram);free(s.ram);gc_destroy(m);
     }
     return 0;
 }
@@ -297,7 +302,26 @@ static int instance_isolation(void) {
     CHECK(gc_advance(s,1,&p)==GC_OK && p.stop==GC_UNSUPPORTED && p.retired==0);CHECK(same(a,&other)==0);
     CHECK(gc_reset(a)==GC_OK);CHECK(sticky(s,GC_UNSUPPORTED,GC_RAM_BASE,w)==0);
     CHECK(gc_advance(b,25,&p)==GC_OK && word(b,0x80004004)==29);
-    free(other.ram);free(synthetic.ram);gc_destroy(a);gc_destroy(b);gc_destroy(s);return 0;
+    free(other.ram);free(synthetic.ram);gc_destroy(a);gc_destroy(b);gc_destroy(s);
+    const uint32_t legacy[]={0x38600001,0x38630001,0};
+    for(unsigned terminal=0;terminal<2;++terminal) {
+        struct snapshot initial,live;gc_registers r;
+        CHECK(program(legacy,3,1,&s));CHECK(capture(s,&initial)==0);
+        CHECK(gc_advance(s,terminal?3:1,&p)==GC_OK && p.retired==(terminal?2u:1u));
+        CHECK(capture(s,&live)==0);
+        CHECK(gc_load_homebrew(s,GC_CONTENT_ELF,compiled_fixture,sizeof(compiled_fixture))==GC_UNSUPPORTED_CONTENT);
+        CHECK(same(s,&live)==0);
+        if(terminal)CHECK(sticky(s,GC_UNSUPPORTED,GC_RAM_BASE+8,0)==0);
+        else {
+            CHECK(gc_advance(s,1,&p)==GC_OK && p.retired==1 && p.stop==GC_BUDGET_EXHAUSTED && p.pc==GC_RAM_BASE+8);
+            CHECK(gc_read_registers(s,&r)==GC_OK && r.gpr[3]==2);
+        }
+        CHECK(gc_reset(s)==GC_OK && same(s,&initial)==0);
+        CHECK(gc_advance(s,2,&p)==GC_OK && p.retired==2 && p.pc==GC_RAM_BASE+8);
+        CHECK(gc_read_registers(s,&r)==GC_OK && r.gpr[3]==2);
+        free(initial.ram);free(live.ram);gc_destroy(s);
+    }
+    return 0;
 }
 int main(int argc,char **argv) {
     if(argc==2) {
