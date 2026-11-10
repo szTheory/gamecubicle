@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import platform
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -23,6 +24,15 @@ WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
 REQUIRED = {"original_sum", "unsupported_first", "lifecycle_copy_reset", "budget_edges",
             "split_repeatability", "inspection_edges", "arithmetic_branch_edges", "memory_fault_edges"}
 ADMISSION = ROOT / "fixtures/original-sum.json"
+ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
+RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
+          "generator": "Original project-authored Python standard-library generator",
+          "expectations": "Original arithmetic/path derivation independent of the decoder",
+          "bytes": "Generated solely from the original literal words",
+          "assets_and_dependencies": "No external assets, firmware, games, SDK or guest runtime",
+          "distribution": "No project license or redistribution grant selected; admitted for local project validation"}
+COMMANDS = {"generate": "python3 tools/check.py --build-dir build --generate",
+            "check": "python3 tools/check.py --build-dir build --check-provenance"}
 
 
 def digest(data):
@@ -41,15 +51,7 @@ def admission():
                   "cmpwi/CR0/L=0", "b/AA=LK=0", "bc/BO=4,12/AA=LK=0"],
         "expected": {"mailbox": [15, 15], "mailbox_address": 67584,
                      "retired": 28, "r3": 0, "r4": 15, "r6": 15, "r7": 0},
-        "oracle": "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md.",
-        "rights": {"instruction_source": "Original project-authored literal instruction sequence",
-                   "generator": "Original project-authored Python standard-library generator",
-                   "expectations": "Original arithmetic/path derivation independent of the decoder",
-                   "bytes": "Generated solely from the original literal words",
-                   "assets_and_dependencies": "No external assets, firmware, games, SDK or guest runtime",
-                   "distribution": "No project license or redistribution grant selected; admitted for local project validation"},
-        "commands": {"generate": "python3 tools/check.py --build-dir build --generate",
-                     "check": "python3 tools/check.py --build-dir build --check-provenance"},
+        "oracle": ORACLE, "rights": RIGHTS, "commands": COMMANDS,
         "reference_tools": {"python": platform.python_version(),
                             "compiler": run(["clang", "--version"]).splitlines()[0],
                             "cmake": run(["cmake", "--version"]).splitlines()[0],
@@ -64,6 +66,7 @@ def validate_provenance(obj):
                 "source_sha256": digest(Path(__file__).read_bytes()),
                 "binary_sha256": digest(fixture()), "binary_size": 52, "byte_order": "big",
                 "words": ["%08X" % w for w in WORDS],
+                "oracle": ORACLE, "rights": RIGHTS, "commands": COMMANDS,
                 "forms": ["addi", "addis", "ori", "add/OE=Rc=0", "lwz", "stw",
                           "cmpwi/CR0/L=0", "b/AA=LK=0", "bc/BO=4,12/AA=LK=0"],
                 "expected": {"mailbox": [15, 15], "mailbox_address": 67584,
@@ -83,8 +86,13 @@ def validate_provenance(obj):
     for key, names in required_keys.items():
         if set(obj[key]) != names:
             raise ValueError("incomplete fixture admission fields: " + key)
-    if not isinstance(obj.get("oracle"), str) or not obj["oracle"].startswith("Independent arithmetic:"):
-        raise ValueError("missing independent oracle ancestry")
+    patterns = {"python": r"\d+\.\d+\.\d+",
+                "compiler": r"(?:Apple clang|clang) version \d+\.\d+\.\d+(?: \([^\n]+\))?",
+                "cmake": r"cmake version \d+\.\d+\.\d+(?:-[\w.-]+)?",
+                "host": r"(?:Darwin|Linux|Windows) (?:arm64|aarch64|x86_64|AMD64)"}
+    for key, pattern in patterns.items():
+        if not re.fullmatch(pattern, obj["reference_tools"][key]):
+            raise ValueError("invalid reference tool description: " + key)
 
 
 def provenance(build):
@@ -116,12 +124,20 @@ def artifact_controls():
             pass
         else:
             raise ValueError("missing-output control accepted")
-    invalid = json.loads(ADMISSION.read_text()); invalid["binary_sha256"] = "wrong"
-    try:
-        validate_provenance(invalid)
-    except ValueError:
-        return
-    raise ValueError("malformed-provenance control accepted")
+    base = json.loads(ADMISSION.read_text())
+    mutations = [("binary_sha256", None, "wrong"), ("oracle", None, "Independent arithmetic: decoder-derived value"),
+                 ("rights", "instruction_source", "third-party protected SDK"),
+                 ("reference_tools", "compiler", "not a compiler"),
+                 ("commands", "check", "true")]
+    for field, key, value in mutations:
+        invalid = copy.deepcopy(base)
+        if key is None: invalid[field] = value
+        else: invalid[field][key] = value
+        try:
+            validate_provenance(invalid)
+        except ValueError:
+            continue
+        raise ValueError("malformed-provenance control accepted: " + field)
 
 
 def fixture():
@@ -241,7 +257,7 @@ def main():
         ADMISSION.write_text(json.dumps(admission(), indent=2) + "\n")
         print("Recorded original fixture admission; review the diff before committing")
     elif args.check_provenance:
-        provenance(build); print("PASS: read-only provenance")
+        provenance(build); print("PASS: read-only source/binary hashes and original-fixture schema")
     elif args.check_docs:
         docs(); print("PASS: documented boundary inventory (claim accuracy requires review)")
     elif args.generate or args.check_generation:
