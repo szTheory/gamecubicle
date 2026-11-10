@@ -95,6 +95,7 @@ NATIVE_REQUIRED = {
     'surface_baseline', 'surface_initial_zero', 'surface_partial_progress',
     'surface_alternate_input', 'surface_work_bounds', 'surface_isa_forms',
     'surface_invalid_forms', 'surface_profile_compatibility', 'surface_ctr_inspection',
+    'surface_state_integrity',
 }
 CONTROL_REQUIRED = {
     'surface_offline_identity', 'surface_admission_drift', 'surface_generated_missing',
