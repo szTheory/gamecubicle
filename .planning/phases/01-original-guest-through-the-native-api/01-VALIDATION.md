@@ -56,6 +56,18 @@ executable slice, not a separate infrastructure-only plan.
 
 ## Sampling and Sign-Off
 
+### Executable Task Map
+
+| Plan task | Canonical automated command | Required evidence |
+|---|---|---|
+| 01-01 Task 1 | `python3 tools/check.py --build-dir build` | Public-API original sum and unsupported-first cases; exact 15/28/PC/decoy results; optimized always-on checks; wrong-result and empty/missing/skipped/duplicate report controls. |
+| 01-01 Task 2 | `python3 tools/check.py --build-dir build` | Expanded lifecycle/copy/reset, budget, split-repeatability, inspection, arithmetic/branch and memory/fetch-fault inventory. |
+| 01-01 Task 3 | `python3 tools/check.py --build-dir build --check-generation`, then `--check-provenance`, then `--check-docs`, then canonical command | Unchanged reproducible output; tracked independent provenance/digests/rights; required profile/fit/evidence boundaries; complete current named inventory. |
+
+All commands are planned targets created by Task 1 and expanded in order. None
+has run during planning. Each PLAN task includes its explicit failure signals;
+this map does not waive an unresolved edge-probe item or mark validation passed.
+
 After each implementation task run the relevant executable checks; after each
 wave and before phase verification run the full canonical check. All tasks need
 non-watch automated checks and explicit failure signals. No manual-only behavior
