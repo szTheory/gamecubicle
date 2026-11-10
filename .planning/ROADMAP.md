@@ -25,7 +25,7 @@ delivery boundary below.
 
 ## Phases
 
-- [ ] **Phase 4: Original DOL through the native API** - Execute an original mnemonic-source DOL with an independent semantic mailbox result through an additive homebrew route.
+- [x] **Phase 4: Original DOL through the native API** - Execute an original mnemonic-source DOL with an independent semantic mailbox result through an additive homebrew route. (completed 2026-11-10)
 - [ ] **Phase 5: Static ELF and transactional loader hardening** - Execute both admitted containers and establish complete bounded parsing, ownership, refusal and instrumented evidence.
 - [ ] **Phase 6: Installed homebrew route and scoped qualification** - Prove both formats from installed/relocated artifacts with fresh provenance, canonical checks and honest qualification.
 
@@ -79,7 +79,7 @@ the selected subset. No external compiler/toolchain interoperability is implied.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 4. Original DOL through the native API | 0/TBD | Not started | - |
+| 4. Original DOL through the native API | 1/1 | Complete    | 2026-11-10 |
 | 5. Static ELF and transactional loader hardening | 0/TBD | Not started | - |
 | 6. Installed homebrew route and scoped qualification | 0/TBD | Not started | - |
 

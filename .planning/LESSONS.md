@@ -64,3 +64,17 @@
 The synthetic diagnostic is sequencing toward useful GameCube play. No result
 qualifies retail startup, Gekko-specific hardware edges, boot/media/devices or
 games. New milestones, license and publication remain separate owner choices.
+
+## Original container loading
+
+- Treat source-built project assembly as its precise evidence class: separately authored
+  golden words/map and native arithmetic expectations prevent a small builder becoming
+  its own oracle. External compiler/runtime interoperability remains a separate admission.
+- Canonical orchestration and standalone package proof must require the same named native
+  report inventories and bind every new parser/private header/fixture/builder input. Probe
+  actual stale-source rejection in isolated copies without repeating positive consumer builds.
+- A Python tool imported by file through importlib does not get script execution's sibling
+  import path. Make its own helper location explicit and test both direct/imported entry.
+- Generic planning-summary verification can misread a future strategy heading as executed
+  verification. Keep evidence types explicit and investigate the checker before treating
+  its heuristic result as a real build/research failure.

@@ -11,13 +11,13 @@ machine whose behavior and integration claims have reproducible evidence.
 
 ### Profile and native boundary
 
-- [ ] **PROFILE-01**: An embedder can select `homebrew-flat-mem1-1`, inspect its identity, and observe a project-defined zeroed 24 MiB cached address window, zero GPR/CR initial state and validated entry PC, without implying retail startup or aliases.
-- [ ] **PROFILE-02**: Existing callers retain unchanged synthetic constructors, raw load, capability values, memory window and completion semantics; new explicit-format calls and appended values identify supported homebrew operations without advertising boot.
+- [x] **PROFILE-01**: An embedder can select `homebrew-flat-mem1-1`, inspect its identity, and observe a project-defined zeroed 24 MiB cached address window, zero GPR/CR initial state and validated entry PC, without implying retail startup or aliases.
+- [x] **PROFILE-02**: Existing callers retain unchanged synthetic constructors, raw load, capability values, memory window and completion semantics; new explicit-format calls and appended values identify supported homebrew operations without advertising boot.
 
 ### DOL route
 
-- [ ] **DOL-01**: An embedder can load an admitted DOL's text/data bytes at declared addresses, observe zeroed BSS and begin at its declared entry through the public API.
-- [ ] **DOL-02**: An embedder receives refusal for truncated or out-of-bounds DOL headers/sections/BSS, conflicting destinations and entry points outside a complete file-backed text instruction.
+- [x] **DOL-01**: An embedder can load an admitted DOL's text/data bytes at declared addresses, observe zeroed BSS and begin at its declared entry through the public API.
+- [x] **DOL-02**: An embedder receives refusal for truncated or out-of-bounds DOL headers/sections/BSS, conflicting destinations and entry points outside a complete file-backed text instruction.
 
 ### Original fixture and semantic evidence
 
@@ -77,10 +77,10 @@ earlier phase does not complete an ID whose full scope is assigned later.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PROFILE-01 | Phase 4 | Pending |
-| PROFILE-02 | Phase 4 | Pending |
-| DOL-01 | Phase 4 | Pending |
-| DOL-02 | Phase 4 | Pending |
+| PROFILE-01 | Phase 4 | Complete |
+| PROFILE-02 | Phase 4 | Complete |
+| DOL-01 | Phase 4 | Complete |
+| DOL-02 | Phase 4 | Complete |
 | FIX-01 | Phase 5 | Pending |
 | FIX-02 | Phase 5 | Pending |
 | LIFE-01 | Phase 5 | Pending |

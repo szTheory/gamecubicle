@@ -1,7 +1,7 @@
 ---
 phase: 4
-nyquist_compliant: false
-wave_0_complete: false
+nyquist_compliant: true
+wave_0_complete: true
 ---
 # Phase 4 validation strategy
 
@@ -20,3 +20,9 @@ Final goal verification must execute the DOL end-to-end and legacy regression; c
 
 No human UAT needed for selected observable behavior. Hardware/toolchain/hosted gaps are
 qualification limits rather than automatically passed checks. Detailed later hardening remains phase5.
+
+## Execution evidence
+
+Both canonical commands passed after final production edits, including the ten named DOL
+cases and actual sanitizer compile/link/run. SUMMARY records commands, scope and measured
+receipts; goal verification independently checks all four selected requirement mappings.
