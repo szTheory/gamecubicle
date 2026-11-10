@@ -102,11 +102,23 @@ def generated(build): return build/'generated/compiled.elf',build/'generated/com
 def header(b):
     return ('/* Exact admitted external compiler bytes; no guest compilation here. */\nstatic const unsigned char compiled_fixture[] = {'+','.join('0x%02x'%x for x in b)+'};\n').encode()
 def generation(build, create=False):
+    (build/"compiled-proof.json").unlink(missing_ok=True)
     b=validate(); paths=generated(build)
     for p,data in zip(paths,(b,header(b))):
         if create:
             p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
         else: require(read(p)==data,'compiled generated mismatch: '+p.name)
+
+def prepare(build):
+    paths=generated(build)
+    fresh=not (build/'CMakeCache.txt').exists()
+    if not fresh and not any(p.exists() for p in paths):
+        # Enroll only a genuinely pre-compiled-target configured build. Once
+        # the target exists, missing both outputs remains a missing-evidence error.
+        rows=strict(read(build/'compile_commands.json').decode())
+        require(type(rows) is list and all(type(row) is dict and type(row.get('file')) is str for row in rows),'compiled configured inventory')
+        fresh=not any(Path(row['file']).name=='compiled_api.c' for row in rows)
+    generation(build, fresh and not any(p.exists() for p in paths))
 
 def run(argv,cwd,env):
     # Redirect output to a bounded-on-read file, avoiding unbounded captured pipes.

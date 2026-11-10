@@ -541,7 +541,7 @@ def canonical(build, sanitizers=False):
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
-    build_compiled.generation(build, not (build/"CMakeCache.txt").exists() and not any(p.exists() for p in build_compiled.generated(build)))
+    build_compiled.prepare(build)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",

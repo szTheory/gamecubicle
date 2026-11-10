@@ -49,7 +49,17 @@ def main():
         def case(name,checks):CASES.append({'name':name,'checks':checks,'status':'passed'})
         p=invoke('--generate');require(p.returncode==0 and 'COMPILED_PROOF_PASS' in p.stdout,'compiled offline generate')
         require((build/'generated/compiled.elf').read_bytes()==(fixture/'fixture.elf').read_bytes(),'compiled copy identity')
-        require(invoke().returncode==0,'compiled check');case('offline_identity',3)
+        require(invoke().returncode==0,'compiled check')
+        legacy=root/'legacy-build';legacy.mkdir();(legacy/'CMakeCache.txt').touch()
+        (legacy/'compile_commands.json').write_text('[]')
+        def prepare_probe():
+            code='import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import build_compiled as b;b.prepare(Path(sys.argv[2]))'
+            return subprocess.run([sys.executable,'-c',code,str(tool.parent),str(legacy)],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+        require(prepare_probe().returncode==0,'compiled legacy enrollment')
+        for path in (legacy/'generated/compiled.elf',legacy/'generated/compiled_fixture.h'):path.unlink()
+        (legacy/'compile_commands.json').write_text(json.dumps([{'file':'tests/compiled_api.c'}]))
+        require(prepare_probe().returncode!=0,'compiled missing-all silently regenerated')
+        case('offline_identity',5)
         admission=fixture/'admission.json';original=admission.read_bytes();obj=json.loads(original)
         samples=[]
         for path in ((),('toolchain',),('rights',),('product',),('product','inventory'),('recipe',),('oracle',)):
