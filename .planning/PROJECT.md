@@ -48,13 +48,13 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] Define a retail GameCube target and honest boot/profile/subset claims.
-- [ ] Reopen LibFuturo fit only when a current reviewable contract can change the adoption decision.
-- [ ] Keep a rolling journey through input, GX/VI, audio, source-built homebrew,
-  playable software, boot/disc behavior, persistence and broader compatibility.
+- [ ] Original DOL execution through a separately identified flat homebrew native profile.
+- [ ] Static ELF32 big-endian PowerPC execution with independent original-fixture semantics.
+- [ ] Transactional bounded loaders, owned allocation-free reset and instrumented failure evidence.
+- [ ] Installed/relocated use of both routes, fresh receipts and scope-accurate qualification.
 
-These broader candidates remain deferred. The bounded native diagnostic is locally
-complete; v0.2 selects original source-built container loading only.
+The 19 atomic v0.2 requirements and exact traceability are in REQUIREMENTS.md.
+Broader retail profile, libogc, devices, boot and playable-software work remain rolling candidates.
 
 ### Out of Scope
 

@@ -6,7 +6,7 @@ status: planning
 last_updated: "2026-11-10T14:23:43.757Z"
 last_activity: 2026-11-10
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,50 +20,52 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-10)
 
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic machine with reproducible behavior and integration evidence.
-**Current focus:** Awaiting owner selection of the next milestone.
+**Current focus:** Phase 4 — execute an original source-built DOL through the additive native homebrew route.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-11-10 — Milestone v0.2 started
+Phase: 4 of 6 (Original DOL through the native API; first of 3 active milestone phases)
+Plan: Not started (TBD)
+Status: Ready to plan
+Last activity: 2026-11-10 — v0.2 roadmap written; all 19 selected requirements mapped exactly once
 
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
-Three implementation plans completed. Local stage/build-count receipts are recorded; package proof uses two fresh consumer builds and no redundant producer build. Hosted CI and hardware remain unmeasured.
+v0.2: zero completed plans; no new build, test or timing evidence yet. v0.1: three implementation plans completed; local package proof used two fresh consumer builds without a redundant producer build. Historical receipts are archived. Hosted CI and hardware remain unmeasured.
 
 ## Accumulated Context
 
 ### Decisions
 
-- Owner selected the bounded native diagnostic and all three roadmap phases ("follow ur recs"). Continue discussion, planning, implementation, verification and review autonomously within that scope.
-- Use an explicit synthetic state and narrow integer subset; no region/revision, firmware/video, retail boot, cycle accuracy or game compatibility is qualified.
-- C17/CMake implemented and locally verified on macOS arm64; other hosts/tool floors remain unqualified.
-- LibFuturo fit assessment is early scope; no adoption or shared edit is authorized.
+- Owner selected v0.2 original DOL/ELF loading and authorized adoption of scoped recommendations plus autonomous local discussion, planning, implementation, checks, review, fixes and closeout. The agent acts next; no routine owner approval is pending.
+- Phase 4 must execute an original mnemonic-source DOL with an independent semantic mailbox result. Profile/API scaffolding cannot complete the phase; cross-container and comprehensive hardening requirements close only in phase 5.
+- Adopt `homebrew-flat-mem1-1`: project-defined 24 MiB cached window, zero GPR/CR and validated entry. Preserve the synthetic API/profile/behavior; this is not retail startup, aliases/MMU/cache, firmware/disc boot, devices or game qualification.
+- Use original Python-standard-library fixture products with independent instruction/layout/semantic ancestry; static ELF subset and exact caps are fixed in REQUIREMENTS.md. External-toolchain/libogc interoperability remains unqualified.
+- Retain strict C17/CMake and established native/installed seams. LibFuturo adoption and shared edits remain unqualified and unauthorized.
 
 ### Pending Todos
 
-- No unfinished work remains in the selected milestone.
+- Carry phase 4 through discussion/planning and its authorized implementation, automated checks, review and bounded fixes; continue the selected milestone under AUTONOMY.md.
 
 ### Blockers/Concerns
 
-- No active scope blocker. The first-milestone decision has been received.
-- License, visibility, publication and new milestone selection remain separate gates; they do not block selected local work.
-- Native diagnostic, refusal/isolation/instrumentation and installed/relocated integration are verified. Hardware and hosted CI remain unqualified.
+- No active blocker to selected local work; no v0.2 requirement is implemented or verified by this roadmap.
+- License, visibility, publication, remote provisioning, physical hardware and later milestone execution retain separate authority gates; they do not block authorized local v0.2 work.
+- v0.1 diagnostic/refusal/installed evidence is archived and does not establish the new route. Hardware, external producer interoperability and hosted CI remain unqualified.
 
 ## Deferred Items
 
-See ROADMAP.md for unselected homebrew, GX/VI/input, audio/playability, boot/disc, persistence and performance candidates.
+See ROADMAP.md for unselected broader homebrew, GX/VI/input, audio/playability, boot/disc, persistence and performance candidates, and milestones/v0.1-ROADMAP.md for completed scope.
 
 ## Session Continuity
 
 Last session: 2026-11-10
-Stopped at: Bounded native diagnostic complete and archived
+Stopped at: v0.2 roadmap created with phases 4–6 and complete pending requirement traceability
 Resume file: None
-Next actor: Owner, only when ready to select another milestone. No user action is needed for the completed milestone.
+Next actor: Agent — continue autonomous phase 4 discussion and planning, then authorized delivery. No user action is needed.
 
 ## Operator Next Steps
 
-- Start the next milestone with $gsd-new-milestone
+- Continue $gsd-autonomous within selected v0.2; next phase is 4. Preserve the separate publication, hardware and later-milestone boundaries.

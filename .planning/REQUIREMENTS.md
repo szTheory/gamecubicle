@@ -72,12 +72,32 @@ machine whose behavior and integration claims have reproducible evidence.
 
 ## Traceability
 
-Filled by the roadmap. Each selected requirement maps to exactly one phase.
+Each selected requirement maps to exactly one phase. Supporting work in an
+earlier phase does not complete an ID whose full scope is assigned later.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| PROFILE-01 | Phase 4 | Pending |
+| PROFILE-02 | Phase 4 | Pending |
+| DOL-01 | Phase 4 | Pending |
+| DOL-02 | Phase 4 | Pending |
+| FIX-01 | Phase 5 | Pending |
+| FIX-02 | Phase 5 | Pending |
+| LIFE-01 | Phase 5 | Pending |
+| LIFE-02 | Phase 5 | Pending |
+| ELF-01 | Phase 5 | Pending |
+| ELF-02 | Phase 5 | Pending |
+| ELF-03 | Phase 5 | Pending |
+| SAFE-04 | Phase 5 | Pending |
+| SAFE-05 | Phase 5 | Pending |
+| TEST-05 | Phase 5 | Pending |
+| TEST-06 | Phase 5 | Pending |
+| TEST-07 | Phase 6 | Pending |
+| PKG-04 | Phase 6 | Pending |
+| PKG-05 | Phase 6 | Pending |
+| DOC-02 | Phase 6 | Pending |
 
-**Coverage:** 19 selected requirements; mappings pending roadmap.
+**Coverage:** 19/19 selected requirements mapped exactly once; no orphans or duplicate assignments. All statuses are pending implementation and verification.
 
 ---
 *Last updated: 2026-11-10 after upstream research and adversarial scope review.*
