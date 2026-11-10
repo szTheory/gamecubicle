@@ -222,7 +222,7 @@ def main():
     else:
         generation(args.build_dir.resolve(),args.generate)
         if args.check: validate_provenance(json.loads(ADMISSION.read_text()))
-        print("PASS: original project-assembled DOL"+(" generation" if args.generate else " read-only admission"))
+        print("PASS: original project-assembled DOL/ELF"+(" generation" if args.generate else " read-only admission"))
 
 if __name__=="__main__":
     try: main()

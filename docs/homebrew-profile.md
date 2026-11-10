@@ -3,9 +3,9 @@
 ## Scope
 
 `homebrew-flat-mem1-1` is a project-defined flat direct-entry environment for an
-original project-assembled DOL. It proves neither retail startup nor general
-GameCube homebrew compatibility. Phase 4 implements DOL only; ELF selection is
-explicitly refused until its own implementation and evidence exist.
+original project-assembled DOL and static PowerPC ELF. It proves neither retail
+startup nor general GameCube homebrew compatibility. Explicit container selection
+and the narrow subsets below are part of this project profile.
 
 ## Initial state
 
@@ -26,8 +26,8 @@ remains bounded by `GC_MAX_BUDGET`. The caller observes semantic RAM effects.
 
 ## Native API and ownership
 
-Call `gc_create_homebrew(GC_CONTENT_DOL, bytes, size, &machine)` to select the
-route. `gc_query_profile` returns its enum, static immutable name and RAM range;
+Call `gc_create_homebrew(GC_CONTENT_DOL, bytes, size, &machine)` or select
+`GC_CONTENT_ELF` explicitly to load that container. `gc_query_profile` returns its enum, static immutable name and RAM range;
 the name remains valid for program lifetime. `gc_load_homebrew` replaces content
 only in a homebrew instance. Existing `gc_create`/`gc_load` remain synthetic raw
 image operations; cross-profile replacement is refused. Destroy accepts NULL.
@@ -43,12 +43,13 @@ both old and candidate payload. No second fixed full-RAM snapshot is retained.
 All refusals preserve caller outputs, complete live RAM/registers/PC/profile,
 terminal/fault state and future-reset content. Invalid host arguments return
 `GC_INVALID_ARGUMENT`; malformed/truncated/out-of-range DOL returns appended
-`GC_MALFORMED_CONTENT`; unavailable format/profile operations return appended
+`GC_MALFORMED_CONTENT`; unsupported ELF identities/features and unavailable
+format/profile operations return appended
 `GC_UNSUPPORTED_CONTENT`; failed ownership allocation returns `GC_OUT_OF_MEMORY`.
 Existing status values are unchanged. Unknown formats are unsupported.
 
 Synthetic capabilities remain exactly 7. Homebrew capabilities are direct entry,
-bounded advance, inspection and `GC_CAP_DOL_LOAD` (512), totaling 519. Boot and
+bounded advance, inspection and `GC_CAP_DOL_LOAD` (512) and `GC_CAP_ELF_LOAD` (1024), totaling 1543. Boot and
 all device capabilities remain unavailable. Negotiation performs no operation.
 All calls are synchronous and caller-serialized; buffers must be valid,
 accessible and non-overlapping. In-process embedding is not a native-pointer
@@ -74,6 +75,33 @@ mapped/loadable extents and file-backed reset payload. Oversized declared input
 is refused before reading the supplied span; accepted-size spans must be fully
 accessible. Parser work is bounded by fixed header slots and validated payload.
 
+## Static ELF subset
+
+Accept ELF32 big-endian EM_PPC(20) ET_EXEC(2), both version fields1,
+SystemV OSABI/ABIversion0 and e_flags0. Unsupported identities/features yield
+GC_UNSUPPORTED_CONTENT; malformed magic, structure, table/count/extent/entry,
+address-pair and alignment conflicts yield GC_MALFORMED_CONTENT. Header sizes
+are exactly52 and program-record size32; count is1..32, e_phoff is at/after52
+and the whole table must fit supplied bytes before any record pointer is formed.
+
+Only PT_LOAD creates mappings. Placement uses p_vaddr inside the cached window;
+p_paddr is accepted only as0, equal virtual address or corresponding physical
+offset (vaddr-0x80000000). This is a narrow project policy, not current devkitPPC
+producer interoperability evidence. Require filesz<=memsz, complete file/memory
+ranges, known PF_R/W/X bits, and align0/1 or a power of two with matching low
+address/offset bits. Reject overlapping memory spans, including zero tails;
+source file bytes may be reused. Zero-file nonzero-memory spans are checked
+zero-fill mappings. Both sizes0 ignores other fields of that empty PT_LOAD.
+Flags determine executable entry eligibility; RAM has no page protection.
+
+Entry is aligned and inside four complete executable file-backed bytes. Gaps,
+nonexecuting data, incomplete tails and zero-fill-only bytes cannot supply it.
+PT_NULL/PT_NOTE/PT_PHDR metadata fields are ignored without following payloads;
+all other segment mechanisms, including dynamic/interpreter/TLS, are unsupported.
+Section-table metadata is entirely ignored, even nonsensical/out-of-file fields,
+without dereferencing it. No section-based loading or relocation is performed;
+linked ET_EXEC section metadata is not a claim of runtime relocation support.
+
 ## Fixture and independent expectations
 
 [Original mnemonic source](../fixtures/original-dol.s) is encoded by a small
@@ -83,8 +111,12 @@ text/data/BSS directives. It is not GNU/LLVM assembly or C compiler output and
 does not establish devkitPPC, elf2dol, C/EABI or libogc interoperability.
 
 [Separately authored goldens](../fixtures/original-dol-golden.json) pin encoded
-words and field positions. Text is 60 bytes at 0x80003100, entry is 0x80003104,
-data is 12 bytes at 0x80004000 and BSS is 16 bytes at 0x80005000. The skipped
+words and field positions. DOL text is 60 bytes at 0x80003100, entry is 0x80003104,
+data is 12 bytes at 0x80004000 and BSS is 16 bytes at 0x80005000.
+ELF independently pins two PT_LOAD records: text at file0x100 with60 bytes,
+data at file0x180 with12 bytes and0x1010 memory bytes ending0x80005010;
+flags5/6 and alignment4, physical-offset p_paddr pairs. Original source and DOL
+bytes remained identical when the ELF writer was added. The skipped
 leading unsupported word tests the declared entry. Input 6 is loaded from data;
 `6+5+4+3+2+1=21`. Mailboxes 0x80004004/0x80004008 become 21; r3=0,
 r4=r6=21, r5=0x80004000, r7=0 and CR=0x20000000. Four setup instructions,
@@ -110,16 +142,17 @@ python3 tools/check.py --build-dir build
 python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
-Generated DOL/header stay in the build tree. Canonical checks require the original
-synthetic inventory, a separate ten-case homebrew inventory and the existing
+Generated DOL/ELF and byte-array headers stay in the build tree. Canonical checks require the original
+synthetic inventory, a separate eighteen-case homebrew inventory and the existing
 host-harness inventory. Missing/duplicate/skipped/zero-check cases, wrong words,
 layout, semantic expectation, insufficient budget, missing products and
 contradictory provenance fail explicitly. Normal checks retain installed and
 relocated **synthetic** consumption with exact archive/header identity; new-route
-installed evidence is deferred to phase 6. Both native executables and core
+installed evidence is deferred to phase 6. All native executables and core
 sources must actually compile/link/run with ASan/UBSan in the instrumented lane.
 Fresh producer receipts bind new parser/private header/tool/fixture/test inputs;
-an isolated actual changed-parser probe verifies standalone stale rejection.
+isolated actual changed-parser/private-header and missing-ELF-product probes verify
+standalone stale/missing rejection and removal of an old pass receipt.
 
 ## Edge dispositions
 
@@ -135,18 +168,47 @@ dispositions establish the bounded behavior, not a new probe classification.
 | DOL-01 / encoding | literal BE goldens, exact loaded bytes and independent semantic result | Only authored forms, not external-toolchain proof |
 | DOL-01 / ordering | fixed slot parse, discontiguous destinations, pairwise overlap refusal | No load-order override semantics |
 | DOL-02 / adjacency | dol_overlaps and dol_entry test exact endpoints | Complete entry instruction required |
-| DOL-02 / precision | dol_file_bounds and dol_guest_ranges check overflow/size/window endpoints | Bounded campaign/allocation injection follow in phase 5 |
+| DOL-02 / precision | dol_file_bounds and dol_guest_ranges check overflow/size/window endpoints | Bounded campaign executed; allocation injection is the next phase5 plan |
 | DOL-02 / concurrency | profile_isolation interleaves instances | Same-instance calls are serialized by caller |
+
+
+Phase5 raw probe dispositions (classification remains historical):
+
+| Probe | Concrete disposition |
+|---|---|
+| FIX-01 / unclassified | independent words/DOL+ELF maps and read-only admission controls |
+| FIX-02 / idempotency | both semantic cases, copied input/reset and interleaved instances |
+| FIX-02 / concurrency | both semantic cases, copied input/reset and interleaved instances |
+| LIFE-01 / unclassified | full RAM/register/profile/fault/future-reset refusal matrix; allocation proof pending |
+| LIFE-02 / unclassified | cross-format source-free replacement and repeated reset |
+| ELF-01 / concurrency | ELF semantic and cross-format/isolation cases |
+| ELF-02 / unclassified | SHT and known program metadata ignored without dereference |
+| ELF-03 / concurrency | explicit identity/table/segment/alignment/address/entry matrices |
+| SAFE-04 / unclassified | fixed caps and exact range/count boundaries plus bounded campaign |
+| SAFE-05 / adjacency | private deterministic allocation evidence pending next plan |
+| SAFE-05 / empty | private deterministic allocation evidence pending next plan |
+| SAFE-05 / ordering | private deterministic allocation evidence pending next plan |
+| SAFE-05 / concurrency | private deterministic allocation evidence pending next plan |
+| TEST-05 / unclassified | exact normal and actual sanitizer inventories/campaign receipts |
+| TEST-06 / unclassified | wrong words/maps/results/short-budget/missing products/provenance controls |
 
 ## Qualification limits and sources
 
-Phase 4 qualifies only its selected local DOL slice. Full cross-format lifecycle,
-allocation-failure injection and mutation campaign belong to phase 5. No hosted
-CI, hardware/cycles, external producer, ELF, firmware/disc boot, region/revision,
-MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence,
-game compatibility, LibFuturo adoption, publication or software release is implied.
+Current local evidence covers both original containers, the declared static subset,
+full parser-refusal/cross-format ownership and a bounded fixed-seed campaign. Each
+format has64 cases, at most512 supplied bytes and16 retired instructions per
+admitted case. Reported admitted/malformed/unsupported counts sum to64 per format;
+ELF seed is the declared base seed XOR1. Known mutations have explicit expectations;
+unknown mutations are parser outcomes with refusal/reset invariants, never hardware
+truth. The campaign is not exhaustive fuzzing. Deterministic allocation-failure
+injection remains the next phase5 plan; installed new-route execution remains phase6.
+
+No hosted CI, hardware/cycles, external producer, firmware/disc boot, region/revision,
+MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence, game
+compatibility, LibFuturo adoption, publication/license/software release is implied.
 Physical hardware and hosted execution were not observed.
 
+- [ELF generic ABI program headers](https://refspecs.linuxfoundation.org/elf/gabi4+/ch5.pheader.html) and [PowerPC ELF supplement](https://refspecs.linuxfoundation.org/elf/elfspec_ppc.pdf): static layout/zero-fill and architecture conventions. Accepted p_paddr pairs and ignored metadata policies above are project choices.
 - [devkitPro elf2dol implementation](https://github.com/devkitPro/gamecube-tools/blob/master/elftool/elf2dol.c) and [Dolphin DOL reader](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/DolReader.cpp): public implementation conventions, not a normative Nintendo DOL specification or code copied here.
 - [devkitPro system definitions](https://github.com/devkitPro/libogc/blob/master/gc/ogc/system.h) and [Nintendo specifications](https://www.nintendo.co.jp/ngc/specific/index.html): memory conventions/hardware overview, not qualification of this flat profile.
 - [NXP MPC750 manual](https://www.nxp.com/docs/en/reference-manual/MPC750UM.pdf): family instruction/encoding reference, not a full Gekko/hardware oracle.

@@ -3,11 +3,12 @@
   "profile": "homebrew-flat-mem1-1",
   "sources": {
     "fixtures/original-dol.s": "32b960dc1f941698463afe10214d8cf12807b5df65747956754c1b3996f49b0b",
-    "tools/build_dol.py": "160774ac75a2faa41e47a037f2b5beb9e1a4934109c53293f122affe09756603",
-    "fixtures/original-dol-golden.json": "64de0576e46549dbadeb45afa7c5f4476c80b36d7a0255874bf92acaff321a53"
+    "tools/build_dol.py": "44170309090a67386d3bd3c775066455cf146c4c8d54d7d0f633c699c26760be",
+    "fixtures/original-dol-golden.json": "4770ea34641afa7145b7649cc55392346970178023aa09e4e8063077f518fdc8"
   },
   "products": {
-    "original-dol.dol": "720b8fe297d3eeb87e7b88b968a8154db5286349fc10717fe7e411aaefb7b441"
+    "original-dol.dol": "720b8fe297d3eeb87e7b88b968a8154db5286349fc10717fe7e411aaefb7b441",
+    "original-homebrew.elf": "4df2c578e46162806d1b8588c5b7590cbaabe81db93610b1ec008e4f4eb0d618"
   },
   "oracle": "Original independent arithmetic/path: sum(1..6)=21; 32 steps to idle; no hardware oracle.",
   "rights": {
