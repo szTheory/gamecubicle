@@ -7,7 +7,11 @@
       "verification": null,
       "resolution": null,
       "reason": null,
-      "probe": "unclassified \u2014 review manually"
+      "probe": "unclassified \u2014 review manually",
+      "manual_boundary_review": {
+        "evidence": "Standalone installed caller; actual compiled-header/archive prefix and hash identity",
+        "limit": "Historical heuristic classification remains unclassified; concrete evidence is checked separately"
+      }
     },
     {
       "requirement_id": "PKG-02",
@@ -16,7 +20,11 @@
       "verification": null,
       "resolution": null,
       "reason": null,
-      "probe": "unclassified \u2014 review manually"
+      "probe": "unclassified \u2014 review manually",
+      "manual_boundary_review": {
+        "evidence": "Relocated fresh caller, absent old prefix, ambient conflict and specific wrong-prefix rejection",
+        "limit": "Historical heuristic classification remains unclassified; concrete evidence is checked separately"
+      }
     },
     {
       "requirement_id": "TEST-04",
@@ -25,7 +33,11 @@
       "verification": null,
       "resolution": null,
       "reason": null,
-      "probe": "unclassified \u2014 review manually"
+      "probe": "unclassified \u2014 review manually",
+      "manual_boundary_review": {
+        "evidence": "Executed canonical lanes, local timing/build-count receipts, actionlint; hosted unavailable",
+        "limit": "Historical heuristic classification remains unclassified; concrete evidence is checked separately"
+      }
     },
     {
       "requirement_id": "DOC-01",
@@ -34,7 +46,11 @@
       "verification": null,
       "resolution": null,
       "reason": null,
-      "probe": "unclassified \u2014 review manually"
+      "probe": "unclassified \u2014 review manually",
+      "manual_boundary_review": {
+        "evidence": "Public self-contained qualification/profile/fit reports with source review and residual limits",
+        "limit": "Historical heuristic classification remains unclassified; concrete evidence is checked separately"
+      }
     }
   ],
   "coverage": {

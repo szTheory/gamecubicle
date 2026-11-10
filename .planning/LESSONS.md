@@ -1,0 +1,55 @@
+# GameCubicle lessons
+
+## Build and package evidence
+
+- Installed consumption needs a separate source/build context, actual compiled
+  header and imported archive identity, relocation with the old prefix absent,
+  and a deliberately wrong-prefix failure. A successful target export alone is
+  insufficient. Keep package proof on the already tested normal artifact.
+- Darwin install-time ranlib rewrote only the archive index timestamp. Verify
+  the exact changed bytes before weakening identity checks. Scoped deterministic
+  archiver/install metadata preserved exact artifact identity; no machine-wide
+  environment or compiler change was needed.
+- Keep normal and instrumented builds distinct. Refuse installation of
+  development sanitizer artifacts instead of accidentally treating them as the
+  qualified normal package. Actual compile/link/run evidence matters.
+
+## Honest harness and provenance
+
+- Exact case inventories and expected failure markers prevent empty/skip/crash
+  false success. Host doubles establish harness discrimination separately from
+  guest semantics. Timeout cleanup claims must name the direct-child boundary.
+- Digests plus nonempty strings did not sufficiently validate fixture provenance.
+  Pin stable original oracle/rights/command values, validate meaningful tool
+  schema, mutate each field as a negative control, and distinguish schema checks
+  from historical execution/authorship truth. Re-admission is explicit maintenance,
+  never an automatic verification repair.
+- Generic edge-probe classification is not evidence. Preserve unknown raw
+  classifications and attach concrete tested boundary dispositions/residual limits.
+
+## Workflow cost and continuation
+
+- Reuse prior research and verified source at later phases. Do not restart
+  ecosystem or hardware research when a decision has not changed. Save research
+  findings early; if a return stalls, reconcile durable artifacts before repeating
+  work. The first phase recovered saved findings instead of rerunning research.
+- Shared three-task plans executed sequentially inline avoid duplicate worker
+  context and worktree machinery. Independent planning checks, code review and
+  goal verification still provide separate scrutiny; no speedup is claimed without
+  measurement.
+- Record verification commands as runnable shell text. HTML-escaped `&&` leaked
+  into a command handoff and was corrected to literal shell operators. A user-story
+  grammar mismatch was also corrected within existing scope, without asking the
+  owner to approve the same phase again.
+- The measured local package stage required two fresh consumer builds and no
+  additional producer build. Preserve that distinct evidence. There is no hosted
+  CI baseline; do not invent critical-path savings or add caches/matrices by default.
+- An unavailable optional CI helper did not require provisioning a service or
+  stopping local work: current official documentation and installed actionlint
+  supported preparation, while hosted execution stayed explicitly unavailable.
+
+## Scope
+
+The synthetic diagnostic is sequencing toward useful GameCube play. No result
+qualifies retail startup, Gekko-specific hardware edges, boot/media/devices or
+games. New milestones, license and publication remain separate owner choices.

@@ -61,5 +61,6 @@ Read the [exact profile and API contract](docs/synthetic-profile.md),
 [LibFuturo fit assessment](docs/libfuturo-fit.md). The native API now supports
 transactional raw-image replacement and explicit capability negotiation, with
 independent-instance and hostile-input/harness checks. A separate installed,
-relocated consumer remains the selected next integration proof. Source-built homebrew and input-driven audio/video play remain
+relocated consumer now passes prefix, header/archive identity and semantic checks.
+Source-built homebrew and input-driven audio/video play remain
 on the rolling roadmap. No public release or external adoption is claimed.

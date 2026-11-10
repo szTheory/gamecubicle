@@ -71,6 +71,31 @@ critical-path and matrix costs are unavailable. The prepared workflow uses one
 job, preinstalled tools and no matrix, package downloads, caches or uploads.
 Inspect the first authorized hosted run's measured costs before adding them.
 
+Representative successful local run after the orchestration change (seconds;
+not a benchmark or hosted estimate):
+
+| Stage | Normal | ASan+UBSan |
+|-------|--------|------------|
+| Configure | 0.316 | 0.298 |
+| Producer build invocation | 0.474 | 0.432 |
+| Native/harness controls | 0.552 | 0.670 |
+| Package proof / development install refusal | 1.729 | 0.011 |
+| Total including preparation | 3.073 | 1.412 |
+
+The package stage dominates this run because both consumer builds must be fresh
+to establish relocation. It performs zero extra producer builds. Those builds
+add distinct evidence, so no cache, concurrency or matrix was added to remove
+them. Subsequent receipts naturally vary and remain local ignored build outputs.
+
+All four planning-probe items were unclassified by the generic text heuristic.
+Explicit boundary review accounts for them without inventing hardware evidence:
+PKG-01 uses installed caller plus actual compiled-header/archive identities;
+PKG-02 uses relocation, old-prefix absence and specific conflict refusal;
+TEST-04 uses executed commands, measured receipts and local actionlint with hosted
+status unavailable; DOC-01 uses this self-contained report and independent source
+review. The raw heuristic classification stays historical, with these concrete
+dispositions attached rather than silently changing an unknown into a pass.
+
 The first Darwin install probe changed only an archive-index timestamp through
 ranlib. Scoped deterministic archiver/install metadata made the tested archive
 byte-identical across install and relocation. This does not claim cross-host or

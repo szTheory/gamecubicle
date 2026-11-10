@@ -137,6 +137,16 @@ child deadline. Timeout kills and reaps only the attributable direct child;
 descendant process trees and asynchronous interruption recovery are unqualified.
 Host-double controls establish harness discrimination, not guest correctness.
 
+Phase 3 now establishes native installed-package integration through a copied
+standalone consumer outside the producer trees, both before and after prefix
+relocation. It checks actual compiled-header/archive paths and hashes, excludes
+producer paths in exported metadata, and distinguishes ambient conflicting
+discovery from specifically refused wrong-prefix discovery. The tested normal
+archive is byte-identical at both installed locations. Sanitizer development
+artifacts are explicitly refused installation and retain separate native checks.
+See [current qualification and measured local cost](qualification.md). Hosted CI,
+LibFuturo adoption and hardware/game claims remain unqualified.
+
 ## Edge dispositions
 
 The raw planning probe remains historical input. The eight unclassified rows
