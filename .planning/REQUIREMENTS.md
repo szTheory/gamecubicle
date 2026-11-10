@@ -83,13 +83,37 @@ explicit milestone selection and focused research, not automatic phase advance.
 
 ## Traceability
 
-Roadmap creation will map each proposed v1 requirement to exactly one initial
-phase. Future candidates are deliberately not assigned initial phase numbers.
+Each proposed v1 requirement maps to exactly one proposed initial phase.
+**Milestone gate: PENDING OWNER.** These mappings make the recommendation
+reviewable; they do not select or authorize the milestone. No requirement is
+verified. Future candidates have no initial phase numbers or mappings.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| GUEST-01 | Phase 1 | Pending owner selection |
+| GUEST-02 | Phase 1 | Pending owner selection |
+| GUEST-03 | Phase 1 | Pending owner selection |
+| GUEST-04 | Phase 1 | Pending owner selection |
+| CORE-01 | Phase 1 | Pending owner selection |
+| CORE-02 | Phase 1 | Pending owner selection |
+| CORE-03 | Phase 1 | Pending owner selection |
+| CORE-04 | Phase 1 | Pending owner selection |
+| CORE-05 | Phase 2 | Pending owner selection |
+| CORE-06 | Phase 2 | Pending owner selection |
+| SAFE-01 | Phase 2 | Pending owner selection |
+| SAFE-02 | Phase 2 | Pending owner selection |
+| SAFE-03 | Phase 2 | Pending owner selection |
+| PKG-01 | Phase 3 | Pending owner selection |
+| PKG-02 | Phase 3 | Pending owner selection |
+| PKG-03 | Phase 1 | Pending owner selection |
+| FIT-01 | Phase 1 | Pending owner selection |
+| TEST-01 | Phase 1 | Pending owner selection |
+| TEST-02 | Phase 2 | Pending owner selection |
+| TEST-03 | Phase 2 | Pending owner selection |
+| TEST-04 | Phase 3 | Pending owner selection |
+| DOC-01 | Phase 3 | Pending owner selection |
 
-**Coverage:** Pending roadmap creation.
+**Proposed coverage:** 22/22 v1 requirements mapped exactly once; no orphans or duplicates.
 
 ---
 *Last updated: 2026-11-09 after research; proposal pending owner milestone selection.*

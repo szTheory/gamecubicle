@@ -107,4 +107,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-09 after kickoff context extraction; milestone unselected.*
+*Last updated: 2026-11-09 after research and proposed roadmap; milestone unselected.*
