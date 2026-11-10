@@ -4,8 +4,8 @@ verified: 2026-11-10T06:36:33Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
-  - .planning/phases/01-original-guest-through-the-native-api/01-01-PLAN.md
-  - .planning/phases/01-original-guest-through-the-native-api/01-01-SUMMARY.md
+  - .planning/milestones/v0.1-phases/01-original-guest-through-the-native-api/01-01-PLAN.md
+  - .planning/milestones/v0.1-phases/01-original-guest-through-the-native-api/01-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - docs/libfuturo-fit.md
@@ -16,7 +16,7 @@ covered_files:
   - tests/harness_controls.py
   - tests/native_api.c
   - tools/check.py
-covered_digest: "v4:sha256:eefd16b67b78da4ed376eded9f041b3cb388662282da9448c0e14f0e4050a83e"
+covered_digest: "v4:sha256:568ba6b432e0fb3a31dde26b71e9a395f97be853ed4f41047e5d1f0723fb1c41"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -116,3 +116,10 @@ No Phase 1 truth or requirement failed against final source. The phase qualifies
 
 _Verified: 2026-11-10T06:36:33Z_
 _Verifier: the agent (gsd-verifier)_
+
+## Archive relocation check
+
+All covered input bytes were compared by SHA-256 with the saved pre-archive
+identities and are unchanged. Only phase artifact paths moved to the milestone
+archive. The CLI fingerprint above uses those relocated paths; no behavior verdict
+was inferred from a digest refresh. Pre-archive digest: "v4:sha256:eefd16b67b78da4ed376eded9f041b3cb388662282da9448c0e14f0e4050a83e".

@@ -52,6 +52,13 @@
   stopping local work: current official documentation and installed actionlint
   supported preparation, while hosted execution stayed explicitly unavailable.
 
+- Save review/verification reports early and replace atomically. A quoting failure
+  after deleting an old report caused a stalled return; recover existing executed
+  evidence, report write errors immediately and avoid repeating broad checks.
+- Archival moved phase artifact paths without changing covered bytes. Verify exact
+  pre/post byte identities, then record path-only CLI fingerprint relocation.
+  Reconcile generated milestone statistics against actual summary fields.
+
 ## Scope
 
 The synthetic diagnostic is sequencing toward useful GameCube play. No result

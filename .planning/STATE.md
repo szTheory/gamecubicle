@@ -1,21 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.1
-current_phase: 3
-current_phase_name: Installed consumer and scoped qualification
-status: completed
-stopped_at: Phase 3 complete — all phases complete
-last_updated: "2026-11-10T06:43:09.266Z"
+status: Awaiting next milestone
+stopped_at: Bounded native diagnostic complete and archived
+last_updated: "2026-11-10T06:51:44.840Z"
 last_activity: 2026-11-10
-last_activity_desc: Phase 3 complete
-state_head: a608eba0139fa1f17720efecb3744ed341fb1c5a
+last_activity_desc: Milestone v0.1 completed and archived
+state_head: 8b62eefac743e9a142cd9295db56272d723ef7d4
 progress:
   total_phases: 3
   completed_phases: 3
   total_plans: 3
   completed_plans: 3
-  percent: 100
 milestone_name: Bounded native diagnostic
+current_phase: 3
+current_phase_name: Installed consumer and scoped qualification
 ---
 
 # Project State
@@ -25,16 +24,14 @@ milestone_name: Bounded native diagnostic
 See: .planning/PROJECT.md (updated 2026-11-10)
 
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic machine with reproducible behavior and integration evidence.
-**Current focus:** Milestone integration audit and local closeout.
+**Current focus:** Awaiting owner selection of the next milestone.
 
 ## Current Position
 
-Phase: 3 of 3 (Installed consumer and scoped qualification)
-Plan: All three plans complete
-Status: All phases complete
-Last activity: 2026-11-10 — Phase 3 complete
-
-Progress: [██████████] 100%
+Phase: Milestone v0.1 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-11-10 — Milestone v0.1 completed and archived
 
 ## Performance Metrics
 
@@ -51,7 +48,7 @@ Three implementation plans completed. Local stage/build-count receipts are recor
 
 ### Pending Todos
 
-- Agent: Finish integration audit and local milestone archive; no additional feature work selected.
+- No unfinished work remains in the selected milestone.
 
 ### Blockers/Concerns
 
@@ -66,6 +63,10 @@ See ROADMAP.md for unselected homebrew, GX/VI/input, audio/playability, boot/dis
 ## Session Continuity
 
 Last session: 2026-11-10
-Stopped at: Phase 3 complete — all phases complete
+Stopped at: Bounded native diagnostic complete and archived
 Resume file: None
-Next actor: Agent; no user action needed within selected scope.
+Next actor: Owner, only when ready to select another milestone. No user action is needed for the completed milestone.
+
+## Operator Next Steps
+
+- Start the next milestone with $gsd-new-milestone

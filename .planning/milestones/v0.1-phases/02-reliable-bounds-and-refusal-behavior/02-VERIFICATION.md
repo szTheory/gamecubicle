@@ -4,8 +4,8 @@ verified: 2026-11-10T06:36:33Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
-  - .planning/phases/02-reliable-bounds-and-refusal-behavior/02-01-PLAN.md
-  - .planning/phases/02-reliable-bounds-and-refusal-behavior/02-01-SUMMARY.md
+  - .planning/milestones/v0.1-phases/02-reliable-bounds-and-refusal-behavior/02-01-PLAN.md
+  - .planning/milestones/v0.1-phases/02-reliable-bounds-and-refusal-behavior/02-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - docs/synthetic-profile.md
@@ -15,7 +15,7 @@ covered_files:
   - tests/harness_controls.py
   - tests/native_api.c
   - tools/check.py
-covered_digest: "v4:sha256:914ffedf278ffef8a75673b8dbee4497ad849205293498c8a6621752ae185735"
+covered_digest: "v4:sha256:1e1b27cea784f8d5204da4f331974354236a1b5fd425f1a0810a3bc374302338"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -147,3 +147,10 @@ No Phase 2 gap remains. This phase verifies bounded calls, refusal and harness b
 
 _Verified: 2026-11-10T05:43:03Z_
 _Verifier: the agent (gsd-verifier)_
+
+## Archive relocation check
+
+All covered input bytes were compared by SHA-256 with the saved pre-archive
+identities and are unchanged. Only phase artifact paths moved to the milestone
+archive. The CLI fingerprint above uses those relocated paths; no behavior verdict
+was inferred from a digest refresh. Pre-archive digest: "v4:sha256:914ffedf278ffef8a75673b8dbee4497ad849205293498c8a6621752ae185735".

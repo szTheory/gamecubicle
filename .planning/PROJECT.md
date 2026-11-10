@@ -8,6 +8,19 @@ The core should be portable C, with a clear native interface and independently
 verified host integration. Playable rights-cleared software and broader
 compatibility remain the product direction beyond early diagnostic milestones.
 
+## Current State
+
+The bounded native diagnostic milestone is complete locally: a C17 core, original
+synthetic integer guest, strict native/harness controls and independent installed/
+relocated C consumer. All 22 selected requirements passed final verification and
+cross-phase integration. No software release or publication is selected.
+
+## Next Milestone Goals
+
+No next milestone is selected. Recommend a bounded original source-built DOL/ELF
+homebrew-loading route with explicit startup state and independent semantic
+checks, before expanding graphics/audio/input. The owner selects the scope.
+
 ## Core Value
 
 Run rights-cleared GameCube software faithfully through a deterministic machine
@@ -106,4 +119,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after final-source verification of all three phases.*
+*Last updated: 2026-11-10 after local completion of the bounded native diagnostic milestone.*

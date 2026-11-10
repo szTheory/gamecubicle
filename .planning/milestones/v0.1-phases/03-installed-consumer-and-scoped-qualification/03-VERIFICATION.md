@@ -5,8 +5,8 @@ status: passed
 score: 4/4 must-haves verified
 covered_files:
   - .github/workflows/check.yml
-  - .planning/phases/03-installed-consumer-and-scoped-qualification/03-01-PLAN.md
-  - .planning/phases/03-installed-consumer-and-scoped-qualification/03-01-SUMMARY.md
+  - .planning/milestones/v0.1-phases/03-installed-consumer-and-scoped-qualification/03-01-PLAN.md
+  - .planning/milestones/v0.1-phases/03-installed-consumer-and-scoped-qualification/03-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - cmake/GameCubicleConfig.cmake.in
@@ -17,7 +17,7 @@ covered_files:
   - fixtures/original-sum.json
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:f7b62e291730e963d219abeb5393d67ea21ad794a573a6c6ce4bcd1a92ef9402"
+covered_digest: "v4:sha256:7089712b06466a993228a716bd069b2d85a1e512721e656844834b6a2b22464a"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -126,3 +126,10 @@ No Phase 3 truth or requirement failed. Installed/relocated package behavior, lo
 
 _Verified: 2026-11-10T06:36:33Z_
 _Verifier: the agent (gsd-verifier)_
+
+## Archive relocation check
+
+All covered input bytes were compared by SHA-256 with the saved pre-archive
+identities and are unchanged. Only phase artifact paths moved to the milestone
+archive. The CLI fingerprint above uses those relocated paths; no behavior verdict
+was inferred from a digest refresh. Pre-archive digest: "v4:sha256:f7b62e291730e963d219abeb5393d67ea21ad794a573a6c6ce4bcd1a92ef9402".
