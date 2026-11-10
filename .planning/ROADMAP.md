@@ -43,7 +43,7 @@ Sequential numbering follows the current configuration; plan counts remain TBD.
 **Plans:** 1/1 plans complete
 
 ### Phase 2: Reliable bounds and refusal behavior
-**Goal:** A caller can trust the diagnostic API to return within declared limits, preserve promised state on refusal, and expose core or harness failures as failures.
+**Goal:** As a native caller, I want bounded execution and transactional refusals, so that invalid content and broken harnesses cannot silently corrupt state or report success.
 **Mode:** mvp
 **Depends on:** Phase 1
 **Requirements:** CORE-05, CORE-06, SAFE-01, SAFE-02, SAFE-03, TEST-02, TEST-03
