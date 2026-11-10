@@ -2,27 +2,11 @@
   "contract": "1.0.0",
   "flavor": "core",
   "milestone": "v0.2",
-  "phases": [
-    {
-      "number": "4",
-      "name": "Original DOL through the native API",
-      "status": "complete"
-    },
-    {
-      "number": "5",
-      "name": "Static ELF and transactional loader hardening",
-      "status": "complete"
-    },
-    {
-      "number": "6",
-      "name": "Installed homebrew route and scoped qualification",
-      "status": "complete"
-    }
-  ],
+  "phases": [],
   "next": {
     "command": "$gsd-progress",
     "label": "Show progress",
     "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-11-10T17:42:18.806Z"
+  "updated_at": "2026-11-10T17:45:39.206Z"
 }
