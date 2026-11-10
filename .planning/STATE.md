@@ -73,10 +73,12 @@ candidates; milestone archives preserve both completed scopes and qualification 
 
 Last session: 2026-11-10
 Stopped at: v0.2 complete locally; no active milestone
-Resume file: None
-Next actor: Owner selects a future milestone when ready. No user action is needed now.
+Resume file: .planning/continue.md
+Next actor: Owner opens a fresh context for the requested next-milestone kickoff. The recommended candidate is Compiler-built homebrew execution; formal scope is not yet initialized.
 
 ## Operator Next Steps
 
-No active work remains. On a new owner-selected milestone, use $gsd-new-milestone,
-continue numbering at 7 and apply AUTONOMY.md. Do not start a candidate automatically.
+No active implementation remains. The owner requested clearing context, then starting
+the next milestone with upstream fan-out and autonomous delivery under AUTONOMY.md.
+Use .planning/continue.md for the kickoff recommendation, continue numbering at 7,
+and establish the new milestone scope through $gsd-new-milestone before execution.
