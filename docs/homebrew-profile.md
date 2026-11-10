@@ -3,8 +3,10 @@
 ## Scope
 
 `homebrew-flat-mem1-1` is a project-defined flat direct-entry environment for an
-original project-assembled DOL/static PowerPC ELF and one exact admitted
-externally compiled freestanding C ELF. It proves neither retail
+original project-assembled DOL/static PowerPC ELF and two exact admitted
+externally compiled freestanding C ELFs: the caller/callee fixture and the
+software-surface fixture. The former has native and installed/relocated consumer
+evidence; the surface currently has native normal/sanitizer evidence. It proves neither retail
 startup nor general GameCube homebrew compatibility. Explicit container selection
 and the narrow subsets below are part of this project profile.
 
@@ -42,6 +44,32 @@ CTR is exposed through the additive `gc_count_registers` inspector and resets
 to zero. These forms are rejected by the synthetic profile. They establish only
 the measured integer subset needed by this fixture, not general PowerPC or Gekko
 compatibility.
+
+## Compiled software-surface fixture
+
+`fixtures/surface/fixture.elf` is the separately admitted original C loop that
+writes a64×48, stride128, packed `Y0,U,Y1,V` surface in guest RAM from runtime
+palette data. Native checks compare every baseline/alternate byte, zero startup,
+partial progress, mailbox and idle PC at1629 retirements. Existing memory
+inspection copies these bytes; no core frame API or video capability is enabled.
+This is software-produced image data, not GX/EFB/VI or timed scanout.
+
+Offline validation consumes the exact admitted ELF without a guest compiler:
+
+```sh
+python3 tools/build_surface.py --build-dir build --check
+```
+
+Explicit replay requires the separately obtained, pinned admitted archive and
+byte-compares without updating fixture/admission:
+
+```sh
+python3 tools/build_surface.py --build-dir build-surface-replay --rebuild --archive "$GAMECUBICLE_SURFACE_ARCHIVE"
+```
+
+Source, recipe, independent oracle, toolchain, product inventory and separate
+rights records live in `fixtures/surface/`. Installed surface consumption and
+host visualization are subsequent work, not established by the native proof.
 
 ## Native API and ownership
 
