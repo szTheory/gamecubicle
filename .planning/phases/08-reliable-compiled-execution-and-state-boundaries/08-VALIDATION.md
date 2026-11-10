@@ -1,6 +1,6 @@
 ---
 phase: 08
-status: draft
+status: passed
 nyquist_compliant: true
 wave_0_complete: true
 ---
@@ -9,8 +9,8 @@ wave_0_complete: true
 
 Existing targets/harnesses suffice; no Wave0 scaffold, new CTest target, producer
 rebuild, toolchain acquisition or dependency is needed. This is a planned contract,
-not evidence that Phase8 tests have already executed. Discovery level0: existing
-native, hand-word, validator and receipt patterns; settled Phase7 research is reused.
+with execution evidence recorded below. Discovery level0: existing native, hand-word,
+validator and receipt patterns; settled Phase7 research is reused.
 
 Canonical checkout-root command from config.json:
 
@@ -97,7 +97,31 @@ synthetic/DOL/assembly-ELF positives. Compiled installed proof remains Phase9.
 | STATE-02 | 1 | refused_load_state, invalid_api_outputs, instance_isolation and sticky/future-reset checks | T-08-01, T-08-02 |
 | EVIDENCE-01 | 2 | exact inventories, actual negative controls, fresh normal/sanitized receipts | T-08-03 |
 
-Record actual evidence in summary/verification; update this draft status only after
-execution. Review all fixture/admission diffs: only compiled tool-script identity
+Record actual evidence in summary/verification; validation status now reflects the
+executed outcome below. Review all fixture/admission diffs: only compiled tool-script identity
 and, if check.py truly changes, its legacy admission identity may change. No
 producer replay is required by native tests or validator name maintenance alone.
+
+## Execution outcome
+
+**Status: passed — 2026-11-10.** After the final test-only review fixes, the
+configured normal and actual ASan/UBSan canonical gates passed. Both receipts report
+17 compiled cases, 10 offline controls, six CTest entries, and zero guest producer
+invocations. The normal package proof passed with exactly two consumer builds.
+
+The verifier reran `compiled_api` directly through CTest in both configured builds;
+each passed (1/1). The sanitizer compile and link commands for `compiled_api` contain
+`-fsanitize=address,undefined` and `-fno-sanitize-recover=all`.
+
+The current normal producer-evidence receipt matches all 38 recorded source hashes
+and 17 artifact hashes, including both compiled test sources, the compiled executable,
+JUnit report, and exact admitted 796-byte ELF (`0007a716e9a126c116d30835f262d93c4c2f4886f324dfe483d97b4cc40e53a1`).
+The admission diff from the pre-phase baseline changes only `tool_script_sha256`;
+the legacy sum fixture changes only the current `tools/check.py` source hash. No core,
+API, guest source, ELF bytes, recipe, or oracle changed.
+
+The report-drift controls reject each omitted required name, the historical eight-case
+report, malformed/duplicate/unknown/failed cases, and accept reordered exact reports.
+The canonical package freshness controls exercise stale/missing compiled sources,
+executable, and JUnit evidence, checking intended refusal markers and removal of seeded
+passes. No human UAT or phase probe is required for these observable contracts.

@@ -82,3 +82,15 @@ code/security/goal reviews follow. No human UAT is needed for these observable s
 
 Targeted and full canonical normal/sanitizer gates passed, exact input preservation
 was checked, and both production commits are present. Review verdicts remain separate.
+
+## Focused review fixes
+
+Independent review found two evidence gaps: a hidden partial terminal-state change
+could survive snapshot checks but disappear on reset, and synthetic cross-profile
+replacement was checked only at startup. Partial compiled refusals now resume the
+remaining11 instructions to literal29 before reset; invalid-API tests also compare
+retained startup and rerun. A synthetic hand-word program now refuses cross-profile
+loads after partial/terminal execution, proves continuation/sticky state, then proves
+future reset and literal result2. The exact seventeen-case inventory is unchanged.
+Targeted native and complete canonical normal/actualASan gates passed after this
+last test-only fix. No core, guest, tool, recipe, oracle or admission changed.

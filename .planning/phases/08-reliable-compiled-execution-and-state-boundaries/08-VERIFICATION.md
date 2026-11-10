@@ -1,0 +1,112 @@
+---
+phase: 08-reliable-compiled-execution-and-state-boundaries
+verified: 2026-11-10T19:35:11Z
+status: passed
+score: 5/5 must-haves verified
+covered_files:
+  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-PLAN.md
+  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
+  - build-sanitizers/CMakeFiles/compiled_api.dir/link.txt
+  - build-sanitizers/check-report.json
+  - build-sanitizers/compile_commands.json
+  - build-sanitizers/ctest-results.xml
+  - build/check-report.json
+  - build/ctest-results.xml
+  - build/package-proof.json
+  - build/producer-evidence.json
+  - docs/qualification.md
+  - fixtures/compiled/admission.json
+  - fixtures/original-sum.json
+  - tests/compiled_api.c
+  - tests/compiled_controls.py
+  - tools/build_compiled.py
+  - tools/check.py
+covered_digest: "v4:sha256:9186f42329a735bdf1684e1699eeeaa613c935b1a8db6ce1df7a54f17a261a2e"
+behavior_unverified: 0
+overrides_applied: 0
+decision_coverage:
+  honored: 5
+  total: 5
+  not_honored: []
+---
+
+# Phase 8: Reliable Compiled Execution and State Boundaries — Verification
+
+**Phase Goal:** An embedder can rely on the compiled route's new architectural state, whole-instruction fault behavior, reset and refusal guarantees under independently checked execution.
+**Verified:** 2026-11-10T19:35:11Z
+**Status:** passed
+**Re-verification:** No
+
+## Goal Achievement
+
+### Observable Truths
+
+| # | Truth | Status | Evidence |
+|---|---|---|---|
+| 1 | Independent branch/LR/stack results retire whole instructions and preserve faulting destinations and PC. | ✓ VERIFIED | `compiled_branch_edges`, `compiled_lr_fetch_sequence`, `compiled_stwu_boundaries`, and `compiled_fault_atomicity` assert literal PCs, LR, retirement, and complete state. |
+| 2 | Partial and terminal compiled execution reset to identical owned ELF startup after caller bytes are destroyed, then repeat result 29. | ✓ VERIFIED | `compiled_partial_reset` and `compiled_terminal_reset` compare all mapped RAM and exposed registers/LR before and after repeated resets; both destroy caller storage. |
+| 3 | Refused loads, invalid APIs, faults, and unsupported forms preserve live/output/future-reset state; profiles and instances remain isolated. | ✓ VERIFIED | Full-state comparisons, sticky checks, post-refusal continuation, future-reset comparisons, and interleaved compiled/synthetic machines pass. |
+| 4 | Normal and actual ASan/UBSan gates enforce exact inventories and current admitted bytes without a producer replay. | ✓ VERIFIED | Current receipts report 17 compiled cases, 10 controls, six CTest entries, zero guest producer calls; package proof has two consumers. Current source/artifact hashes match. |
+| 5 | Wrong-result, short-budget, missing/stale evidence controls fail specifically and clear seeded success receipts. | ✓ VERIFIED | `tools/check.py` executes exact semantic markers and isolated package stale/missing probes; `compiled_controls` rejects omitted/historical reports. |
+
+**Score:** 5/5 truths verified; all four planned requirements are covered.
+
+### Required Artifacts
+
+| Artifact | Expected | Status | Evidence |
+|---|---|---|---|
+| `tests/compiled_api.c` | Seventeen native architectural and state cases | ✓ VERIFIED | Substantive full-RAM/register snapshot helpers; compiled into and executed by `compiled_api` in both modes. |
+| `tests/compiled_controls.py` | Exact report rejection controls | ✓ VERIFIED | Wired to the `compiled_controls` CTest entry; canonical report records all 10 controls. |
+| `tools/build_compiled.py` | Exact compiled case inventory and report validator | ✓ VERIFIED | `NATIVE_REQUIRED` has 17 unique names; CMake/check paths use its validator; admission binds its current hash. |
+
+### Key Link Verification
+
+| From | To | Via | Status | Details |
+|---|---|---|---|---|
+| `tests/compiled_api.c` | `tools/build_compiled.py` | Native JSON case names and validator | ✓ WIRED | All 17 emitted cases are exact-set validated and require positive checks. |
+| `tools/check.py` | `tools/package_check.py` | Current-source/artifact/JUnit receipts | ✓ WIRED | Canonical normal check builds evidence, runs package proof, and probes stale/missing inputs. |
+
+### Data-Flow Trace (Level 4)
+
+| Artifact | Data variable | Source | Produces real data | Status |
+|---|---|---|---|---|
+| `compiled_api` | `compiled_fixture` | Exact admitted `fixtures/compiled/fixture.elf` copied by `build_compiled.py` | Yes — pinned 796-byte ELF, SHA-256 `0007a716e9a126c116d30835f262d93c4c2f4886f324dfe483d97b4cc40e53a1` | ✓ FLOWING |
+
+### Behavioral Spot-Checks
+
+| Behavior | Command | Result | Status |
+|---|---|---|---|
+| Native compiled boundaries | `ctest --test-dir build -R '^compiled_api$' --output-on-failure --no-tests=error` | 1/1 passed | ✓ PASS |
+| Instrumented compiled boundaries | `ctest --test-dir build-sanitizers -R '^compiled_api$' --output-on-failure --no-tests=error` | 1/1 passed; ASan/UBSan present at compile and link | ✓ PASS |
+
+### Probe Execution
+
+No phase-declared or conventional `scripts/*/tests/probe-*.sh` probe was present; the canonical CTest and package controls provide this phase's runnable evidence.
+
+### Requirements Coverage
+
+| Requirement | Source Plan | Description | Status | Evidence |
+|---|---|---|---|---|
+| CPU-02 | 08-01 | Independent instruction/branch/link/stack results and whole-instruction fault preservation | ✓ SATISFIED | Literal vectors, 17-case report, current normal and sanitizer runs. |
+| STATE-01 | 08-01 | Reset identical owned startup after partial/terminal work and input destruction | ✓ SATISFIED | Full 24 MiB startup comparisons and repeated result 29. |
+| STATE-02 | 08-01 | Refused operations preserve live/output/reset state and isolate instances/profiles | ✓ SATISFIED | Partial/terminal refusal, continuation/sticky checks, full state, synthetic isolation. |
+| EVIDENCE-01 | 08-01 | Exact inventories, actual sanitizers, and specific stale/missing controls | ✓ SATISFIED | Fresh receipts, source/artifact hash audit, 10 controls, six CTest cases, two package consumers. |
+
+No Phase 8 requirement is orphaned from the plan.
+
+### Decision Coverage
+
+The GSD decision-coverage check honored all five trackable decisions in `08-CONTEXT.md` (`honored: 5`, `total: 5`); it is non-blocking.
+
+### Anti-Patterns Found
+
+None. Changed implementation files contain no unresolved debt markers or stub implementations.
+
+### Gaps Summary
+
+No gaps. The normal and actual ASan/UBSan gates pass against the current test sources and exact admitted ELF. Installed compiled-positive adoption remains the explicitly scoped Phase 9 work.
+
+---
+
+_Verified: 2026-11-10T19:35:11Z_  
+_Verifier: gsd-verifier_
