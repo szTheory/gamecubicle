@@ -21,8 +21,6 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] Select a first milestone from source-grounded alternatives, preserving the
-  owner's explicit milestone decision boundary.
 - [ ] Define a retail GameCube target and honest boot/profile/subset claims.
 - [ ] Establish a portable C machine, bounded execution, original guest fixture,
   meaningful semantic checks and an independent installed consumer.
@@ -60,11 +58,10 @@ hardware, firmware, game or fixture qualification has been performed. Research
 must independently check material public claims and distinguish observations,
 proposals, decisions and unknowns.
 
-The candidate first milestone is a small original PowerPC diagnostic under an
+The owner selected the recommended first milestone on 2026-11-09: a small original PowerPC diagnostic under an
 explicit synthetic direct-entry state, semantic RAM/mailbox assertions, bounded
 execution and a public C API consumed from an installed/relocated package.
-Compare it with libogc-first homebrew and firmware-first approaches before
-requesting the owner's milestone choice. Diagnostic success must never be
+The libogc-first and firmware-first alternatives remain deferred. Diagnostic success must never be
 described as console boot, cycle accuracy, GX emulation or game compatibility.
 
 ## Constraints
@@ -94,7 +91,7 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Name and target: GameCubicle, Nintendo GameCube | Explicit owner direction | Accepted |
 | Prefer portable C and a deterministic native machine boundary | Explicit owner direction | Accepted direction; details pending |
 | Preserve existing autonomous configuration | Established project workflow; avoid duplicate onboarding | Accepted |
-| First milestone and exact target profile | Bootstrap expressly reserves selection to owner | Pending research and owner choice |
+| First milestone: original synthetic direct-entry diagnostic, bounded native C API and installed consumer | Owner accepted the recommendation ("follow ur recs") | Selected; retail region/revision/firmware/video remain deferred and unqualified |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -107,4 +104,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-09 after research and proposed roadmap; milestone unselected.*
+*Last updated: 2026-11-09 after owner selected the recommended diagnostic milestone.*

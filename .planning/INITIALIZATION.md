@@ -61,3 +61,11 @@ Public LibFuturo contract availability remains unverified, not evidence of its
 absence. The requirement is an early fit assessment; no adoption or shared edit
 was selected. Research citations identify implementation observations separately
 from hardware qualification.
+
+## Owner selection after kickoff
+
+On 2026-11-09 the owner replied "follow ur recs", selecting the recommended
+bounded native diagnostic milestone and its three phases. The former first-scope
+stop is resolved. Continue routine authorized work autonomously; do not ask again
+for this selection. Retail region/revision, firmware/video qualification, license
+and publication remain deferred as specified in the selected roadmap.

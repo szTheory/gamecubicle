@@ -3,14 +3,15 @@
 **Defined:** 2026-11-09
 **Core Value:** Run rights-cleared GameCube software faithfully through a
 deterministic machine with reproducible behavior and integration evidence.
-**Status:** Proposed first milestone — owner selection pending. These
-requirements make the recommendation reviewable; they do not authorize
-implementation or publication. No requirement is verified yet.
+**Status:** Selected initial diagnostic milestone. The owner accepted the
+recommendation on 2026-11-09 ("follow ur recs"), authorizing local planning,
+implementation and required verification within this scope. Publication remains
+unselected. No requirement is verified yet.
 
 ## v1 Requirements
 
 Here v1 means the initial diagnostic milestone, not a playable product release
-or software-version promise. The proposed route is a named synthetic direct-entry
+or software-version promise. The selected route is a named synthetic direct-entry
 profile targeting a narrow Gekko-compatible integer subset. Region, board/firmware
 revision and video mode remain unqualified and deferred because the route does
 not exercise them. The profile must never imply retail reset/boot equivalence.
@@ -83,37 +84,36 @@ explicit milestone selection and focused research, not automatic phase advance.
 
 ## Traceability
 
-Each proposed v1 requirement maps to exactly one proposed initial phase.
-**Milestone gate: PENDING OWNER.** These mappings make the recommendation
-reviewable; they do not select or authorize the milestone. No requirement is
-verified. Future candidates have no initial phase numbers or mappings.
+Each v1 requirement maps to exactly one selected initial phase. The owner
+selected this milestone; no requirement is verified yet. Future candidates have
+no initial phase numbers or mappings.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| GUEST-01 | Phase 1 | Pending owner selection |
-| GUEST-02 | Phase 1 | Pending owner selection |
-| GUEST-03 | Phase 1 | Pending owner selection |
-| GUEST-04 | Phase 1 | Pending owner selection |
-| CORE-01 | Phase 1 | Pending owner selection |
-| CORE-02 | Phase 1 | Pending owner selection |
-| CORE-03 | Phase 1 | Pending owner selection |
-| CORE-04 | Phase 1 | Pending owner selection |
-| CORE-05 | Phase 2 | Pending owner selection |
-| CORE-06 | Phase 2 | Pending owner selection |
-| SAFE-01 | Phase 2 | Pending owner selection |
-| SAFE-02 | Phase 2 | Pending owner selection |
-| SAFE-03 | Phase 2 | Pending owner selection |
-| PKG-01 | Phase 3 | Pending owner selection |
-| PKG-02 | Phase 3 | Pending owner selection |
-| PKG-03 | Phase 1 | Pending owner selection |
-| FIT-01 | Phase 1 | Pending owner selection |
-| TEST-01 | Phase 1 | Pending owner selection |
-| TEST-02 | Phase 2 | Pending owner selection |
-| TEST-03 | Phase 2 | Pending owner selection |
-| TEST-04 | Phase 3 | Pending owner selection |
-| DOC-01 | Phase 3 | Pending owner selection |
+| GUEST-01 | Phase 1 | Pending |
+| GUEST-02 | Phase 1 | Pending |
+| GUEST-03 | Phase 1 | Pending |
+| GUEST-04 | Phase 1 | Pending |
+| CORE-01 | Phase 1 | Pending |
+| CORE-02 | Phase 1 | Pending |
+| CORE-03 | Phase 1 | Pending |
+| CORE-04 | Phase 1 | Pending |
+| CORE-05 | Phase 2 | Pending |
+| CORE-06 | Phase 2 | Pending |
+| SAFE-01 | Phase 2 | Pending |
+| SAFE-02 | Phase 2 | Pending |
+| SAFE-03 | Phase 2 | Pending |
+| PKG-01 | Phase 3 | Pending |
+| PKG-02 | Phase 3 | Pending |
+| PKG-03 | Phase 1 | Pending |
+| FIT-01 | Phase 1 | Pending |
+| TEST-01 | Phase 1 | Pending |
+| TEST-02 | Phase 2 | Pending |
+| TEST-03 | Phase 2 | Pending |
+| TEST-04 | Phase 3 | Pending |
+| DOC-01 | Phase 3 | Pending |
 
-**Proposed coverage:** 22/22 v1 requirements mapped exactly once; no orphans or duplicates.
+**Coverage:** 22/22 v1 requirements mapped exactly once; no orphans or duplicates.
 
 ---
-*Last updated: 2026-11-09 after research; proposal pending owner milestone selection.*
+*Last updated: 2026-11-09 after owner selected the recommended diagnostic milestone.*

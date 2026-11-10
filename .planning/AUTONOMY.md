@@ -4,9 +4,10 @@ Prepared 2026-11-09 local / 2026-11-10 UTC. The owner requested the established
 emulator-project setup pattern for GameCubicle, a GameCube emulator. This
 carries forward portable C, routine autonomous GSD progress, source-grounded
 milestone research, a rolling roadmap, automated evidence and releases when
-ready and authorized. The first milestone has not been selected. This setup
-prepares kickoff; formal project planning and execution belong to the target's
-own GSD session. Do not inherit a sibling's selected milestone or active chain.
+ready and authorized. The owner selected the recommended bounded native diagnostic milestone on
+2026-11-09 ("follow ur recs"). Its three roadmap phases are authorized for local
+planning, implementation and required verification. Later milestone selection
+and publication remain separate gates. Do not inherit a sibling's selected milestone or active chain.
 
 ## Initialization and milestone work
 
