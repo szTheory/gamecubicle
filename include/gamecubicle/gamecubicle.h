@@ -16,8 +16,21 @@ extern "C" {
 
 typedef struct gc_machine gc_machine;
 typedef enum gc_status {
-    GC_OK, GC_INVALID_ARGUMENT, GC_OUT_OF_MEMORY, GC_UNSUPPORTED_CAPABILITY
+    GC_OK, GC_INVALID_ARGUMENT, GC_OUT_OF_MEMORY, GC_UNSUPPORTED_CAPABILITY,
+    GC_MALFORMED_CONTENT, GC_UNSUPPORTED_CONTENT
 } gc_status;
+#define GC_HOMEBREW_PROFILE "homebrew-flat-mem1-1"
+#define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
+#define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
+#define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
+#define GC_CAP_DOL_LOAD UINT32_C(512)
+typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
+typedef enum gc_profile_id { GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW } gc_profile_id;
+typedef struct gc_profile_info {
+    gc_profile_id id;
+    const char *name; /* Static immutable identifier, valid for program lifetime. */
+    uint32_t ram_base, ram_size;
+} gc_profile_info;
 #define GC_CAP_DIRECT_ENTRY UINT32_C(1)
 #define GC_CAP_BOUNDED_ADVANCE UINT32_C(2)
 #define GC_CAP_INSPECTION UINT32_C(4)
@@ -56,6 +69,19 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out);
 gc_status gc_load(gc_machine *machine, const uint8_t *image, size_t size);
 gc_status gc_reset(gc_machine *machine);
 void gc_destroy(gc_machine *machine);
+
+/* Explicit project-defined flat direct entry; no firmware/console boot is done.
+ * Copies validated content. Zero GPR/CR and RAM, then loaded sections and file PC.
+ * Replacement requires a homebrew instance; gc_load remains synthetic-only.
+ * All failures preserve caller outputs, live state and future reset content.
+ * At most 32 MiB input and 24 MiB mapped payload; DOL has 18 section slots.
+ * Reset uses owned content without allocating. Calls retain the synchronous,
+ * valid-accessible-buffer and caller-serialization obligations above. */
+gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
+                             size_t size, gc_machine **out);
+gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
+                           const uint8_t *content, size_t size);
+gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Query returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION. Empty requirements succeed;

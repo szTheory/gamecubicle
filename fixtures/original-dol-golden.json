@@ -1,0 +1,7 @@
+{
+  "words": ["00000000", "3CA08000", "60A54000", "80650000", "38800000", "7C841A14", "3863FFFF", "2C030000", "4082FFF4", "90850004", "80C50004", "90C50008", "48000008", "38E00063", "48000000"],
+  "layout": {"text_offset": 256, "text_address": 2147496192, "text_size": 60, "data_offset": 384, "data_address": 2147500032, "data_size": 12, "bss_address": 2147504128, "bss_size": 16, "entry": 2147496196, "size": 396},
+  "data_words": [6, 3735928559, 3735928559],
+  "semantic": {"mailbox_address": 2147500036, "mailbox": [21, 21], "r3": 0, "r4": 21, "r6": 21, "r7": 0, "cr": 536870912, "steps_to_idle": 32, "idle_pc": 2147496248},
+  "ancestry": "Literal words and map authored separately from the builder; arithmetic 6+5+4+3+2+1=21, four setup plus six four-instruction iterations plus four stores/branch steps=32. Native assertions are authored independently of generated output."
+}

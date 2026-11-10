@@ -1,9 +1,14 @@
 #include "gamecubicle/gamecubicle.h"
 #include <stdlib.h>
 #include <string.h>
+#include "load_plan.h"
 
 struct gc_machine {
-    uint8_t ram[GC_RAM_SIZE];
+    uint8_t synthetic_ram[GC_RAM_SIZE];
+    uint8_t *ram;
+    uint32_t ram_base, ram_size;
+    gc_profile_id profile;
+    gc_load_plan plan;
     uint8_t image[GC_RAM_SIZE];
     size_t image_size;
     gc_registers registers;
@@ -12,9 +17,9 @@ struct gc_machine {
 };
 
 /* Check offsets before any pointer formation. The mapped window never wraps. */
-static int mapped(uint32_t address, size_t size) {
-    return address >= GC_RAM_BASE && address - GC_RAM_BASE <= GC_RAM_SIZE &&
-           size <= (size_t)(GC_RAM_SIZE - (address - GC_RAM_BASE));
+static int mapped(const gc_machine *m,uint32_t address, size_t size) {
+    return address >= m->ram_base && address - m->ram_base <= m->ram_size &&
+           size <= (size_t)(m->ram_size - (address - m->ram_base));
 }
 static uint32_t read_word(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
@@ -33,9 +38,15 @@ static int valid_image(const uint8_t *image, size_t size) {
 }
 gc_status gc_reset(gc_machine *m) {
     if (!m) return GC_INVALID_ARGUMENT;
-    memset(m->ram, 0, sizeof(m->ram));
-    memcpy(m->ram, m->image, m->image_size);
-    m->registers = (gc_registers){{0}, 0, GC_RAM_BASE};
+    memset(m->ram, 0, m->ram_size);
+    if (m->profile==GC_PROFILE_SYNTHETIC) memcpy(m->ram,m->image,m->image_size);
+    else for (size_t i=0;i<m->plan.count;++i) {
+        const gc_segment *s=&m->plan.segments[i];
+        if (s->file_size) memcpy(m->ram+(s->address-m->ram_base),
+            m->plan.payload+s->payload_offset,s->file_size);
+    }
+    m->registers = (gc_registers){{0}, 0,
+        m->profile==GC_PROFILE_SYNTHETIC ? GC_RAM_BASE : m->plan.entry};
     m->terminal = GC_BUDGET_EXHAUSTED;
     m->fault_instruction = 0;
     return GC_OK;
@@ -45,20 +56,68 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
         return GC_INVALID_ARGUMENT;
     gc_machine *m = calloc(1, sizeof(*m));
     if (!m) return GC_OUT_OF_MEMORY;
+    m->ram=m->synthetic_ram; m->ram_base=GC_RAM_BASE; m->ram_size=GC_RAM_SIZE;
     (void)gc_load(m, image, size);
     *out = m;
     return GC_OK;
 }
-void gc_destroy(gc_machine *m) { free(m); }
+void gc_destroy(gc_machine *m) {
+    if (!m) return;
+    if (m->profile==GC_PROFILE_HOMEBREW) { free(m->ram); free(m->plan.payload); }
+    free(m);
+}
 gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
     if (!m || !valid_image(image, size)) return GC_INVALID_ARGUMENT;
+    if (m->profile!=GC_PROFILE_SYNTHETIC) return GC_UNSUPPORTED_CONTENT;
     memcpy(m->image, image, size);
     m->image_size = size;
     return gc_reset(m);
 }
+static gc_status prepare_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc_load_plan *p) {
+    if (!b) return GC_INVALID_ARGUMENT;
+    if (f!=GC_CONTENT_DOL) return GC_UNSUPPORTED_CONTENT;
+    gc_status status=gc_parse_dol(b,size,p);
+    if (status!=GC_OK) return status;
+    p->payload=malloc(p->payload_size);
+    if (!p->payload) return GC_OUT_OF_MEMORY;
+    for (size_t i=0;i<p->count;++i) {
+        gc_segment *s=&p->segments[i];
+        if (s->file_size) memcpy(p->payload+s->payload_offset,b+s->file_offset,s->file_size);
+    }
+    return GC_OK;
+}
+gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc_machine **out) {
+    if (!out) return GC_INVALID_ARGUMENT;
+    gc_load_plan plan={0};
+    gc_status status=prepare_homebrew(f,b,size,&plan);
+    if (status!=GC_OK) return status;
+    gc_machine *m=calloc(1,sizeof(*m));
+    if (!m) { free(plan.payload); return GC_OUT_OF_MEMORY; }
+    m->ram=malloc(GC_HOMEBREW_RAM_SIZE);
+    if (!m->ram) { free(plan.payload); free(m); return GC_OUT_OF_MEMORY; }
+    m->profile=GC_PROFILE_HOMEBREW; m->ram_base=GC_HOMEBREW_RAM_BASE;
+    m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
+    (void)gc_reset(m); *out=m; return GC_OK;
+}
+gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,size_t size) {
+    if (!m || !b) return GC_INVALID_ARGUMENT;
+    if (m->profile!=GC_PROFILE_HOMEBREW) return GC_UNSUPPORTED_CONTENT;
+    gc_load_plan plan={0};
+    gc_status status=prepare_homebrew(f,b,size,&plan);
+    if (status!=GC_OK) return status;
+    uint8_t *old=m->plan.payload;
+    m->plan=plan; (void)gc_reset(m); free(old); return GC_OK;
+}
+gc_status gc_query_profile(const gc_machine *m,gc_profile_info *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    *out=(gc_profile_info){m->profile,
+        m->profile==GC_PROFILE_SYNTHETIC ? GC_PROFILE : GC_HOMEBREW_PROFILE,m->ram_base,m->ram_size};
+    return GC_OK;
+}
 gc_status gc_query_capabilities(const gc_machine *m, uint32_t *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
     *out = GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION;
+    if (m->profile==GC_PROFILE_HOMEBREW) *out |= GC_CAP_DOL_LOAD;
     return GC_OK;
 }
 gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
@@ -87,8 +146,8 @@ static gc_stop step(gc_machine *m, uint32_t word) {
     case 32:
     case 36: {
         uint32_t address = base + signed_immediate(word);
-        if ((address & 3u) || !mapped(address, 4)) return GC_MEMORY_FAULT;
-        uint8_t *p = m->ram + (address - GC_RAM_BASE);
+        if ((address & 3u) || !mapped(m,address, 4)) return GC_MEMORY_FAULT;
+        uint8_t *p = m->ram + (address - m->ram_base);
         if (op == 32) r->gpr[rt] = read_word(p);
         else write_word(p, r->gpr[rt]);
         break;
@@ -129,16 +188,16 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
     if (!budget) { *out = progress; return GC_OK; }
     while (progress.retired < budget && m->terminal == GC_BUDGET_EXHAUSTED) {
-        if (m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
+        if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
         uint32_t pc = m->registers.pc;
-        if ((pc & 3u) || !mapped(pc, 4)) { m->terminal = GC_FETCH_FAULT; break; }
-        uint32_t word = read_word(m->ram + (pc - GC_RAM_BASE));
+        if ((pc & 3u) || !mapped(m,pc, 4)) { m->terminal = GC_FETCH_FAULT; break; }
+        uint32_t word = read_word(m->ram + (pc - m->ram_base));
         gc_stop result = step(m, word);
         if (result != GC_BUDGET_EXHAUSTED) {
             m->terminal = result; m->fault_instruction = word; break;
         }
         ++progress.retired;
-        if (m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
+        if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
     }
     progress.pc = m->registers.pc;
     progress.stop = m->terminal;
@@ -152,7 +211,7 @@ gc_status gc_read_registers(const gc_machine *m, gc_registers *out) {
     return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {
-    if (!m || (size && !out) || !mapped(address, size)) return GC_INVALID_ARGUMENT;
-    if (size) memcpy(out, m->ram + (address - GC_RAM_BASE), size);
+    if (!m || (size && !out) || !mapped(m,address, size)) return GC_INVALID_ARGUMENT;
+    if (size) memcpy(out, m->ram + (address - m->ram_base), size);
     return GC_OK;
 }

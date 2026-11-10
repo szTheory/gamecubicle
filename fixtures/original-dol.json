@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "profile": "homebrew-flat-mem1-1",
+  "sources": {
+    "fixtures/original-dol.s": "32b960dc1f941698463afe10214d8cf12807b5df65747956754c1b3996f49b0b",
+    "tools/build_dol.py": "8fcab139878c86301c3fa64455aaad45f1cd5e9a504035ec047d03615070067f",
+    "fixtures/original-dol-golden.json": "64de0576e46549dbadeb45afa7c5f4476c80b36d7a0255874bf92acaff321a53"
+  },
+  "products": {
+    "original-dol.dol": "720b8fe297d3eeb87e7b88b968a8154db5286349fc10717fe7e411aaefb7b441"
+  },
+  "oracle": "Original independent arithmetic/path: sum(1..6)=21; 32 steps to idle; no hardware oracle.",
+  "rights": {
+    "source": "Project-authored mnemonic source; no external firmware, games, SDK or runtime.",
+    "tool": "Project-authored standard-library assembler and container writer; no copied tool source.",
+    "expectations": "Separately authored literal instruction words, map and arithmetic/native assertions.",
+    "bytes": "Generated solely from original project source for local validation.",
+    "distribution": "Local validation only; no license, redistribution or publication grant inferred."
+  },
+  "commands": {
+    "generate": "python3 tools/build_dol.py --build-dir build --generate",
+    "check": "python3 tools/build_dol.py --build-dir build --check"
+  },
+  "reference_tools": {
+    "python": "3.14.4",
+    "host": "Darwin arm64"
+  }
+}
