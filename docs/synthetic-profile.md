@@ -90,6 +90,22 @@ accessible output buffer. The host must supply valid accessible, non-overlapping
 pointers and serialize same-machine calls; asynchronous interruption recovery is
 not promised. This in-process library is not a native-code security sandbox.
 
+Live `gc_load` accepts the same checked image shape as creation, copies into
+owned storage and resets the same fixed profile. Invalid requests change no
+RAM, registers, terminal fault/completion or image used by future reset. No load
+allocation occurs after creation. A shorter valid replacement clears the old
+RAM tail. Caller bytes may be changed/released after the synchronous load returns.
+
+`gc_query_capabilities` returns the three supported bits: DIRECT_ENTRY (1),
+BOUNDED_ADVANCE (2) and INSPECTION (4). BOOT (8), INPUT (16), VIDEO (32), AUDIO
+(64), MEDIA (128) and SNAPSHOT (256) are unavailable. `gc_require_capabilities`
+returns `GC_OK` for an empty or wholly supported mask and
+`GC_UNSUPPORTED_CAPABILITY` for any unavailable or unknown bit. Invalid NULL
+arguments return `GC_INVALID_ARGUMENT`; rejected query outputs remain unchanged.
+These are availability checks only. They perform no operation and expose no
+successful boot/device/media/snapshot stubs. Separate machines own separate
+content/state and can be interleaved; a caller still serializes each instance.
+
 ## Qualification
 
 The canonical Release workflow verifies explicit C17, active NDEBUG-safe checks,
@@ -105,6 +121,21 @@ GX/VI, DSP/ARAM/audio, SI, DI, EXI, firmware/disc/homebrew boot, installed consu
 hosted CI, game compatibility, publication or release is established by Phase 1.
 Retired-work bounds do not guarantee a wall-clock deadline. Later selected
 phases add adversarial harness/sanitizer checks and installed integration.
+
+Phase 2 now adds observed normal and ASan+UBSan runs of the complete native suite,
+including transactional load, capability refusal, interleaved instance tests
+and 256 generated-input iterations with fixed seed `0xc0b1c1e3`, at most 32
+retired instructions per generated run. This is a bounded campaign, not exhaustive
+fuzzing or a native-pointer sandbox. Instrumentation is verified in actual
+compile/link commands; unsupported compilers or unavailable command inspection
+fail qualification. The tested link inspection uses CMake's Makefiles generator.
+
+Ten required host-side controls separately check strict JSON (including duplicate
+keys/nonfinite values), exact inventories and types, missing output/process,
+child failure, wrong expected-failure marker/exit and a real 0.1-second sleeping
+child deadline. Timeout kills and reaps only the attributable direct child;
+descendant process trees and asynchronous interruption recovery are unqualified.
+Host-double controls establish harness discrimination, not guest correctness.
 
 ## Edge dispositions
 
@@ -129,6 +160,23 @@ not silently promoted to hardware evidence.
 | TEST-01 / adjacency | Duplicate case names rejected; exact budget/completion tie checked | Equal inventory names are separate errors, never merged |
 | TEST-01 / empty | Empty, missing and skipped case/report controls rejected | Controls test harness discrimination, not hardware |
 | TEST-01 / ordering | Reverse case order still accepted with exact unique name set | Case order has no semantic meaning |
+
+Phase 2 planning probe dispositions:
+
+| Requirement / probe | Concrete disposition and evidence | Residual limit |
+|---------------------|-----------------------------------|----------------|
+| CORE-05 / unclassified | machine_isolation interleaves load/advance/reset/refusal and destroys one instance while the other continues | Same-instance parallel calls unsupported |
+| CORE-06 / unclassified | capability_refusal checks supported/empty/all unavailable/unknown masks and sentinels | Negotiation does not implement device operations |
+| SAFE-01 / adjacency | load_transaction covers 4/4096 accepted and adjacent non-word/out-of-window lengths refused; inspection_edges covers final byte/word | Profile map is fixed, not general GameCube addressing |
+| SAFE-01 / empty | NULL/zero/one-byte images refused, single-word image accepted | Inaccessible native pointers outside contract |
+| SAFE-01 / ordering | Raw bytes retain exact order and BE interpretation; evidence inventory permits reversed unique names | No text normalization or arbitrary packet ordering claim |
+| SAFE-01 / idempotency | Repeated reset/refusal retains initial/reset image and sticky terminal behavior | Successful load intentionally resets execution |
+| SAFE-01 / concurrency | Independent instances interleaved in machine_isolation | Per-instance caller serialization |
+| SAFE-02 / concurrency | Refused live loads checked in partial/complete/fault states including future reset | No atomicity for concurrent same-instance host calls |
+| SAFE-03 / boundary | Real 4096-step guest loop and real 0.1-second host-double timeout/reap | Work and host deadlines are distinct; no real-time guarantee |
+| SAFE-03 / precision | SIZE_MAX/refused size and unsigned EA/work tests; nonfinite/ill-typed evidence rejected | Not a cycle-accurate scheduler |
+| TEST-02 / unclassified | Ten required harness controls plus independent native semantic cases | Host doubles do not prove additional guest hardware behavior |
+| TEST-03 / unclassified | Full native suite and bounded campaign actually pass ASan+UBSan | Other hosts, exhaustive fuzzing and descendant cleanup unqualified |
 
 ## Sources
 

@@ -10,11 +10,17 @@ With a C17 compiler, CMake/CTest and Python 3 (standard library only):
 
 ```sh
 python3 tools/check.py --build-dir build
+python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
 This configures a Release build, runs the required public API evidence inventory,
 and checks optimized assertions, fixture provenance and deliberate failure controls.
 The core has no third-party runtime dependencies. Python is a development tool.
+The second command requires actual ASan/UBSan compile/link evidence and runs the
+complete native suite, including a bounded fixed-seed input campaign. Unsupported
+instrumentation reports failure to qualify; it is never silently skipped. Both
+normal and instrumented runs currently pass on the local host. Sanitizer link
+inspection currently requires the Makefiles generator used by that tested build.
 CMake 3.24 is the provisional feature floor; it has not been tested at that floor.
 The observed local tools are Apple Clang 21.0.0, CMake/CTest 4.4.3 and Python 3.9.6
 on macOS arm64. Other hosts and hosted CI are unqualified at this stage.
@@ -48,7 +54,8 @@ graphics, audio, controllers or game compatibility.
 
 Read the [exact profile and API contract](docs/synthetic-profile.md),
 [public header](include/gamecubicle/gamecubicle.h) and
-[LibFuturo fit assessment](docs/libfuturo-fit.md). The selected milestone next
-expands adversarial refusal/isolation checks and proves a separate installed,
-relocated consumer. Source-built homebrew and input-driven audio/video play remain
+[LibFuturo fit assessment](docs/libfuturo-fit.md). The native API now supports
+transactional raw-image replacement and explicit capability negotiation, with
+independent-instance and hostile-input/harness checks. A separate installed,
+relocated consumer remains the selected next integration proof. Source-built homebrew and input-driven audio/video play remain
 on the rolling roadmap. No public release or external adoption is claimed.
