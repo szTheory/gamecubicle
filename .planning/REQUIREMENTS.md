@@ -8,14 +8,14 @@
 
 ### Producer and meaningful compiled execution
 
-- [ ] **PRODUCER-01**: A developer can explicitly rebuild the original fixture using a pinned, verified external Zig compiler/assembler/linker distribution and byte-compare the exact admitted ELF without rewriting admission.
-- [ ] **PRODUCER-02**: A reviewer can inspect strict source/startup/linker/recipe/tool/archive/product identities, actual linked symbol/runtime inventory, separate rights dispositions and independent oracle ancestry; offline checks reject drift and missing inputs.
-- [ ] **COMPILED-01**: An embedder can load a real externally linked ELF32 BE PowerPC executable through the existing native homebrew route and obtain a literal independently predicted result from volatile runtime input.
-- [ ] **COMPILED-02**: The admitted guest establishes its own aligned nonoverlapping stack and executes a compiler-generated C caller-to-noinline-callee path with stack use, return and post-call work, then a bounded ordinary idle loop.
+- [x] **PRODUCER-01**: A developer can explicitly rebuild the original fixture using a pinned, verified external Zig compiler/assembler/linker distribution and byte-compare the exact admitted ELF without rewriting admission.
+- [x] **PRODUCER-02**: A reviewer can inspect strict source/startup/linker/recipe/tool/archive/product identities, actual linked symbol/runtime inventory, separate rights dispositions and independent oracle ancestry; offline checks reject drift and missing inputs.
+- [x] **COMPILED-01**: An embedder can load a real externally linked ELF32 BE PowerPC executable through the existing native homebrew route and obtain a literal independently predicted result from volatile runtime input.
+- [x] **COMPILED-02**: The admitted guest establishes its own aligned nonoverlapping stack and executes a compiler-generated C caller-to-noinline-callee path with stack use, return and post-call work, then a bounded ordinary idle loop.
 
 ### Measured CPU behavior and state boundaries
 
-- [ ] **CPU-01**: A homebrew caller can execute only the additional measured PPC750 instruction forms needed by the admitted guest, including deterministic LR/call/return behavior, while historical synthetic forms and refusals remain intact.
+- [x] **CPU-01**: A homebrew caller can execute only the additional measured PPC750 instruction forms needed by the admitted guest, including deterministic LR/call/return behavior, while historical synthetic forms and refusals remain intact.
 - [ ] **CPU-02**: An embedder can observe independently specified instruction/branch/link/stack results and exact whole-instruction retirement, including invalid-form and memory-fault destination/PC preservation.
 - [ ] **STATE-01**: An embedder can reset after partial or terminal compiled execution to identical owned ELF startup, including new CPU state, and obtain the same semantic result after caller input destruction.
 - [ ] **STATE-02**: A refused load, unsupported instruction, invalid argument or fault preserves its documented live/output/future-reset state; new CPU state does not leak between instances or profiles.
@@ -45,11 +45,11 @@ small original ELF is local validation input, not a grant of redistribution righ
 
 | Requirement | Phase | Status |
 |---|---|---|
-| PRODUCER-01 | Phase 7 | Pending |
-| PRODUCER-02 | Phase 7 | Pending |
-| COMPILED-01 | Phase 7 | Pending |
-| COMPILED-02 | Phase 7 | Pending |
-| CPU-01 | Phase 7 | Pending |
+| PRODUCER-01 | Phase 7 | Complete |
+| PRODUCER-02 | Phase 7 | Complete |
+| COMPILED-01 | Phase 7 | Complete |
+| COMPILED-02 | Phase 7 | Complete |
+| CPU-01 | Phase 7 | Complete |
 | CPU-02 | Phase 8 | Pending |
 | STATE-01 | Phase 8 | Pending |
 | STATE-02 | Phase 8 | Pending |

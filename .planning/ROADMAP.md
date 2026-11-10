@@ -44,7 +44,7 @@ qualification. See [requirements](REQUIREMENTS.md),
 
 ## Phases
 
-- [ ] **Phase 7: Externally compiled C through the native machine** - Admit the real producer product and run its C-to-C call, stack and runtime-result path with the minimum measured CPU support.
+- [x] **Phase 7: Externally compiled C through the native machine** - Admit the real producer product and run its C-to-C call, stack and runtime-result path with the minimum measured CPU support. (completed 2026-11-10)
 - [ ] **Phase 8: Reliable compiled execution and state boundaries** - Make new LR, branch, stack, fault, reset and refusal behavior independently observable through canonical evidence.
 - [ ] **Phase 9: Installed compiled route and scoped qualification** - Prove the exact caller-owned ELF through installed and relocated packages and document the qualified claim and cost.
 
@@ -64,7 +64,7 @@ qualification. See [requirements](REQUIREMENTS.md),
 **Plans**: TBD
 
 Plans:
-- [ ] 07-01: TBD — Producer admission and native compiled C tracer, including minimum measured CPU behavior and independent vectors.
+- [x] 07-01: TBD — Producer admission and native compiled C tracer, including minimum measured CPU behavior and independent vectors.
 
 ### Phase 8: Reliable compiled execution and state boundaries
 
@@ -104,7 +104,7 @@ phase planning; placeholders are not approved executable plans.
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 7. Externally compiled C through the native machine | v0.3 | 0/TBD | Not started | - |
+| 7. Externally compiled C through the native machine | v0.3 | 1/1 | Complete    | 2026-11-10 |
 | 8. Reliable compiled execution and state boundaries | v0.3 | 0/TBD | Not started | - |
 | 9. Installed compiled route and scoped qualification | v0.3 | 0/TBD | Not started | - |
 

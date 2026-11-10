@@ -50,6 +50,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Validated
 
+- Verified pinned external compiler-built original C-to-C stack/LR ELF execution, strict offline admission/reproduction and native normal/ASan evidence — v0.3 Phase7.
+
 - Verified installed/relocated DOL and ELF consumption, exact current input/artifact
   receipts, specific failure controls, useful canonical CI routing and public
   qualification with no human UAT — v0.2 Phase 6.
