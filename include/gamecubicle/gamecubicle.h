@@ -63,8 +63,8 @@ typedef struct gc_progress {
  * entry PC, and clears terminal state without allocating. destroy(NULL) is safe.
  */
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out);
-/* Load validates before mutation, copies replacement content, then resets the
- * same profile. Refusal preserves registers, RAM, terminal state and reset image.
+/* Synthetic-only load validates before mutation, copies replacement content,
+ * then resets. Refusal preserves registers, RAM, terminal state and reset image.
  * No allocation is required after creation. */
 gc_status gc_load(gc_machine *machine, const uint8_t *image, size_t size);
 gc_status gc_reset(gc_machine *machine);
@@ -75,6 +75,8 @@ void gc_destroy(gc_machine *machine);
  * Replacement requires a homebrew instance; gc_load remains synthetic-only.
  * All failures preserve caller outputs, live state and future reset content.
  * At most 32 MiB input and 24 MiB mapped payload; DOL has 18 section slots.
+ * Oversized declared input is refused before reading content. Otherwise the
+ * complete supplied span must be accessible. ELF is currently unsupported.
  * Reset uses owned content without allocating. Calls retain the synchronous,
  * valid-accessible-buffer and caller-serialization obligations above. */
 gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
@@ -84,7 +86,8 @@ gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
 gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
- * Query returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION. Empty requirements succeed;
+ * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL_LOAD.
+ * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
 gc_status gc_query_capabilities(const gc_machine *machine, uint32_t *out);

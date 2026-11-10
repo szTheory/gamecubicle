@@ -3,7 +3,7 @@
   "profile": "homebrew-flat-mem1-1",
   "sources": {
     "fixtures/original-dol.s": "32b960dc1f941698463afe10214d8cf12807b5df65747956754c1b3996f49b0b",
-    "tools/build_dol.py": "8fcab139878c86301c3fa64455aaad45f1cd5e9a504035ec047d03615070067f",
+    "tools/build_dol.py": "160774ac75a2faa41e47a037f2b5beb9e1a4934109c53293f122affe09756603",
     "fixtures/original-dol-golden.json": "64de0576e46549dbadeb45afa7c5f4476c80b36d7a0255874bf92acaff321a53"
   },
   "products": {

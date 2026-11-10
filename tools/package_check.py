@@ -61,14 +61,18 @@ def package_proof(build):
                                      check.producer_evidence(build))
     report_file = build / "ctest-results.xml"
     cases = ET.parse(report_file).getroot().findall(".//testcase")
-    require({c.get("name") for c in cases} == {"native_api", "harness_controls"} and len(cases) == 2,
+    require({c.get("name") for c in cases} == {"native_api", "homebrew_api", "harness_controls"} and len(cases) == 3,
             "required producer test inventory missing")
     require(not any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped")), "producer tests are not green")
     native = next(c for c in cases if c.get("name") == "native_api")
     check.validate_report(check.strict_json(native.findtext("system-out", "")))
+    homebrew = next(c for c in cases if c.get("name") == "homebrew_api")
+    check.validate_report(check.strict_json(homebrew.findtext("system-out", "")), check.HOMEBREW_REQUIRED)
     archive = build / "libgamecubicle.a"
     require(archive.is_file() and report_file.stat().st_mtime_ns >= archive.stat().st_mtime_ns, "fresh tested archive required")
     check.provenance(build)
+    check.build_dol.generation(build)
+    check.build_dol.validate_provenance(check.strict_json(check.build_dol.ADMISSION.read_text()))
     archive_sha = sha(archive)
     header_sha = sha(ROOT / "include/gamecubicle/gamecubicle.h")
     compiler = next(line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_C_COMPILER:"))

@@ -64,7 +64,7 @@ def assemble(text):
             if name in labels:
                 raise ValueError("duplicate label")
             labels[name] = sections[section][0] + len(sections[section][1])*4
-        elif section and not line.startswith(".") or line.startswith(".word ") and section:
+        elif section and (not line.startswith(".") or line.startswith(".word ")):
             sections[section][1].append(line)
             if len(sections[section][1]) > 64:
                 raise ValueError("fixture word cap exceeded")
@@ -167,12 +167,13 @@ def admission():
             "reference_tools":{"python":platform.python_version(),"host":platform.system()+" "+platform.machine()}}
 
 def validate_provenance(obj):
+    if not isinstance(obj, dict): raise ValueError("malformed homebrew admission")
     current=admission()
     for field in ("schema","profile","sources","products","oracle","rights","commands"):
         if obj.get(field)!=current[field] or type(obj.get("schema")) is not int:
             raise ValueError("homebrew admission mismatch: "+field)
     tools=obj.get("reference_tools",{})
-    if set(tools)!={"python","host"} or not re.fullmatch(r"\d+\.\d+\.\d+",tools["python"]) or not re.fullmatch(r"(?:Darwin|Linux|Windows) (?:arm64|aarch64|x86_64|AMD64)",tools["host"]):
+    if not isinstance(tools,dict) or set(tools)!={"python","host"} or any(not isinstance(v,str) for v in tools.values()) or not re.fullmatch(r"\d+\.\d+\.\d+",tools["python"]) or not re.fullmatch(r"(?:Darwin|Linux|Windows) (?:arm64|aarch64|x86_64|AMD64)",tools["host"]):
         raise ValueError("homebrew reference tool metadata")
 
 def main():

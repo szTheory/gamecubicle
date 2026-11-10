@@ -31,6 +31,14 @@ static int initial(gc_machine *m) {
     for (unsigned i=0;i<16;++i) CHECK(bytes[i]==0);
     CHECK(gc_read_memory(m,TEXT+60,bytes,sizeof(bytes))==GC_OK);
     for (unsigned i=0;i<sizeof(bytes);++i) CHECK(bytes[i]==0);
+    static const uint8_t zero[4096]={0}; uint8_t block[4096];
+    const uint32_t ranges[][2]={{GC_HOMEBREW_RAM_BASE,TEXT},{TEXT+60,DATA},
+        {DATA+12,GC_HOMEBREW_RAM_BASE+GC_HOMEBREW_RAM_SIZE}};
+    for (unsigned i=0;i<3;++i) for (uint32_t address=ranges[i][0];address<ranges[i][1];) {
+        size_t count=ranges[i][1]-address;if(count>sizeof(block)) count=sizeof(block);
+        CHECK(gc_read_memory(m,address,block,count)==GC_OK && memcmp(block,zero,count)==0);
+        address+=(uint32_t)count;
+    }
     return 0;
 }
 static int result(gc_machine *m) {
@@ -141,6 +149,9 @@ static int refusal(gc_machine *m,const uint8_t *bytes,size_t size,gc_status expe
 static int dol_file_bounds(void) {
     gc_machine *m=NULL,*out=NULL; uint8_t b[sizeof(original_dol_bytes)];
     CHECK(gc_create_homebrew(GC_CONTENT_DOL,original_dol_bytes,sizeof(original_dol_bytes),&m)==GC_OK);
+    uint8_t unaligned[sizeof(original_dol_bytes)+1];
+    memcpy(unaligned+1,original_dol_bytes,sizeof(original_dol_bytes));
+    CHECK(gc_load_homebrew(m,GC_CONTENT_DOL,unaligned+1,sizeof(original_dol_bytes))==GC_OK && initial(m)==0);
     const size_t truncated[]={0,1,27,28,71,72,143,144,215,216,219,220,223,224,227,228,255};
     for (unsigned i=0;i<sizeof(truncated)/sizeof(truncated[0]);++i) {
         out=m;
@@ -269,6 +280,7 @@ static int control(int short_budget) {
     CHECK(gc_create_homebrew(GC_CONTENT_DOL,original_dol_bytes,sizeof(original_dol_bytes),&m)==GC_OK);
     CHECK(gc_advance(m,short_budget ? 1 : 64,&p)==GC_OK);
     CHECK(gc_read_registers(m,&r)==GC_OK);
+    if (!short_budget) CHECK(result(m)==0);
     if (short_budget ? r.gpr[4]!=21 : r.gpr[4]!=22) {
         fputs(short_budget ? "EXPECTED_SHORT_BUDGET result_missing\n" : "EXPECTED_HOMEBREW_WRONG_RESULT observed=21 expected=22\n",stderr);
         gc_destroy(m); return 42;

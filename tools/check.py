@@ -17,6 +17,9 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import shutil
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_dol
 
 ROOT = Path(__file__).resolve().parents[1]
 WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
@@ -25,6 +28,9 @@ WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
 REQUIRED = {"original_sum", "unsupported_first", "lifecycle_copy_reset", "budget_edges",
             "split_repeatability", "inspection_edges", "arithmetic_branch_edges", "memory_fault_edges",
             "load_transaction", "capability_refusal", "machine_isolation", "bounded_generated_inputs"}
+HOMEBREW_REQUIRED = {"dol_semantics", "profile_contract", "dol_file_bounds", "dol_guest_ranges",
+                     "dol_overlaps", "dol_entry", "dol_empty_slots", "dol_copy_reset",
+                     "dol_refusal_state", "profile_isolation"}
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -134,6 +140,9 @@ def docs():
                 "docs/libfuturo-fit.md": {"Current decision", "Boundary matrix", "Qualification gate"}}
     required["docs/qualification.md"] = {"Scope and result", "Reproduction", "Evidence inventory",
                                          "Local cost and CI", "Limits and next scope", "Sources"}
+    required["docs/homebrew-profile.md"] = {"Scope", "Initial state", "Native API and ownership",
+        "DOL subset and bounds", "Fixture and independent expectations", "Reproduction and automated evidence",
+        "Edge dispositions", "Qualification limits and sources"}
     for name, headings in required.items():
         text = (ROOT / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
@@ -167,6 +176,38 @@ def artifact_controls():
         except ValueError:
             continue
         raise ValueError("malformed-provenance control accepted: " + field)
+
+
+def homebrew_controls():
+    image = build_dol.product()
+    golden = strict_json(build_dol.GOLD.read_text())
+    for field in ("words", "layout", "semantic"):
+        bad = copy.deepcopy(golden)
+        if field == "words": bad[field][1] = "00000000"
+        elif field == "layout": bad[field]["entry"] += 4
+        else: bad[field]["mailbox"][0] = 22
+        try: build_dol.validate_golden(image, bad)
+        except ValueError: continue
+        raise ValueError("wrong homebrew golden accepted: " + field)
+    for invalid in ("unknown r3, r4", ".include other", "addi r3, r0, 99999", "b missing"):
+        text = build_dol.SOURCE.read_text().replace("addi r4, r0, 0", invalid)
+        try: build_dol.product(text)
+        except ValueError: continue
+        raise ValueError("unsupported fixture grammar accepted")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-homebrew-controls-") as path:
+        temporary = Path(path)
+        for missing in ("original-dol.dol", "original_dol.h"):
+            build_dol.generation(temporary, True)
+            (temporary / "generated" / missing).unlink()
+            try: build_dol.generation(temporary)
+            except ValueError: continue
+            raise ValueError("missing homebrew artifact accepted")
+    manifest = strict_json(build_dol.ADMISSION.read_text())
+    for field in ("schema", "sources", "products", "oracle", "rights", "commands", "reference_tools"):
+        bad = copy.deepcopy(manifest); bad[field] = {} if isinstance(bad[field], dict) else "wrong"
+        try: build_dol.validate_provenance(bad)
+        except ValueError: continue
+        raise ValueError("contradictory homebrew admission accepted: " + field)
 
 
 def fixture():
@@ -228,7 +269,8 @@ def run(args, timeout=60):
     return result.stdout
 
 
-def validate_report(report):
+def validate_report(report, required=None):
+    if required is None: required = REQUIRED
     if not isinstance(report, dict) or set(report) != {"ndebug", "cases"} or report.get("ndebug") is not True:
         raise ValueError("optimized always-on checks not established")
     cases = report.get("cases")
@@ -244,11 +286,11 @@ def validate_report(report):
         if not isinstance(case.get("name"), str):
             raise ValueError("invalid evidence case name")
         names.append(case["name"])
-    if len(names) != len(set(names)) or set(names) != REQUIRED:
+    if len(names) != len(set(names)) or set(names) != required:
         raise ValueError("missing/duplicate/unexpected evidence case")
 
 
-def report_controls(report):
+def report_controls(report, required=None):
     bad = []
     empty = copy.deepcopy(report); empty["cases"] = []; bad.append(empty)
     missing = copy.deepcopy(report); missing["cases"].pop(); bad.append(missing)
@@ -256,10 +298,10 @@ def report_controls(report):
     duplicate = copy.deepcopy(report); duplicate["cases"].append(duplicate["cases"][0]); bad.append(duplicate)
     disabled = copy.deepcopy(report); disabled["ndebug"] = False; bad.append(disabled)
     # Report order carries no semantics; names are exact, unique identities.
-    reordered = copy.deepcopy(report); reordered["cases"].reverse(); validate_report(reordered)
+    reordered = copy.deepcopy(report); reordered["cases"].reverse(); validate_report(reordered, required)
     for sample in bad:
         try:
-            validate_report(sample)
+            validate_report(sample, required)
         except ValueError:
             continue
         raise ValueError("report negative control was accepted")
@@ -276,9 +318,12 @@ def producer_evidence(build):
     sources = ("CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c",
                "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
                "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
-               "fixtures/original-sum.json")
+               "fixtures/original-sum.json", "src/dol.c", "src/load_plan.h", "tests/homebrew_api.c",
+               "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
+               "fixtures/original-dol.json", "docs/homebrew-profile.md")
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
-                 "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin")
+                 "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
+                 "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol")
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -291,6 +336,8 @@ def validate_producer_evidence(actual, expected):
 def producer_evidence_controls(expected):
     validate_producer_evidence(copy.deepcopy(expected), expected)
     for category, name in (("sources", "src/machine.c"), ("sources", "include/gamecubicle/gamecubicle.h"),
+                           ("sources", "src/dol.c"), ("sources", "src/load_plan.h"), ("sources", "tools/build_dol.py"),
+                           ("artifacts", "generated/original-dol.dol"), ("artifacts", "homebrew_api"),
                            ("artifacts", "libgamecubicle.a"), ("artifacts", "ctest-results.xml"),
                            ("artifacts", "native_api")):
         changed = copy.deepcopy(expected)
@@ -302,6 +349,25 @@ def producer_evidence_controls(expected):
         try: validate_producer_evidence(missing, expected)
         except ValueError: continue
         raise ValueError("missing/malformed producer evidence control accepted")
+
+
+def package_stale_control(build, expected):
+    # Exercise actual standalone rejection using isolated source/artifact copies.
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-stale-homebrew-") as directory:
+        work = Path(directory); source = work / "source"; copied = work / "build"
+        for name in expected["sources"]:
+            target = source / name; target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, target)
+        for name in list(expected["artifacts"]) + ["producer-evidence.json"]:
+            target = copied / name; target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(build / name, target)
+        parser_source = source / "src/dol.c"
+        parser_source.write_bytes(parser_source.read_bytes() + b"\n/* stale source probe */\n")
+        receipt = copied / "package-proof.json"
+        receipt.write_text('{"status":"passed"}')
+        result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied])
+        if result.returncode != 1 or "producer evidence missing or stale" not in result.stdout or receipt.exists():
+            raise ValueError("actual changed-parser package control failed")
 
 
 def canonical(build, sanitizers=False):
@@ -316,6 +382,9 @@ def canonical(build, sanitizers=False):
     else:
         generation(build, True)
     provenance(build); docs()
+    homebrew_outputs = build_dol.outputs(build)
+    build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
+    build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
@@ -326,16 +395,17 @@ def canonical(build, sanitizers=False):
     timings["build_seconds"] = time.perf_counter() - stamp
     stamp = time.perf_counter()
     generation(build)
+    build_dol.generation(build)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
-        link_file = build / "CMakeFiles/native_api.dir/link.txt"
+        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in ("native_api", "homebrew_api")]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
-            or not link_file.is_file() or "-fsanitize=address,undefined" not in link_file.read_text()):
+            or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
     inventory = strict_json(run(["ctest", "--test-dir", build, "--show-only=json-v1"]))
-    if sorted(t["name"] for t in inventory["tests"]) != ["harness_controls", "native_api"]:
+    if sorted(t["name"] for t in inventory["tests"]) != ["harness_controls", "homebrew_api", "native_api"]:
         raise ValueError("CTest required inventory mismatch")
     report_path = build / "ctest-results.xml"
     report_path.unlink(missing_ok=True)
@@ -343,7 +413,7 @@ def canonical(build, sanitizers=False):
                   "--output-junit", report_path])
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
-    if (len(cases) != 2 or {c.get("name") for c in cases} != {"native_api", "harness_controls"}
+    if (len(cases) != 3 or {c.get("name") for c in cases} != {"native_api", "homebrew_api", "harness_controls"}
         or any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped"))):
         raise ValueError("missing/failed/skipped CTest evidence")
     native = next(c for c in cases if c.get("name") == "native_api")
@@ -352,10 +422,19 @@ def canonical(build, sanitizers=False):
         raise ValueError("missing executed harness-control inventory")
     report = strict_json(native.findtext("system-out", ""))
     validate_report(report); report_controls(report)
+    homebrew = strict_json(next(c for c in cases if c.get("name") == "homebrew_api").findtext("system-out", ""))
+    validate_report(homebrew, HOMEBREW_REQUIRED); report_controls(homebrew, HOMEBREW_REQUIRED)
+    homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
     control = run_process([exe, "--wrong-result"], timeout=10, separate_stderr=True)
     validate_wrong_result(control)
+    homebrew_exe = build / ("homebrew_api.exe" if sys.platform == "win32" else "homebrew_api")
+    for flag, marker in (("--wrong-result", "EXPECTED_HOMEBREW_WRONG_RESULT observed=21 expected=22"),
+                         ("--short-budget", "EXPECTED_SHORT_BUDGET result_missing")):
+        control = run_process([homebrew_exe, flag], timeout=10, separate_stderr=True)
+        if control.returncode != 42 or control.stderr.strip() != marker or control.stdout:
+            raise ValueError("homebrew negative control failed for unintended reason: " + flag)
     timings["native_controls_seconds"] = time.perf_counter() - stamp
     stamp = time.perf_counter()
     if sanitizers:
@@ -369,6 +448,7 @@ def canonical(build, sanitizers=False):
         producer = producer_evidence(build)
         producer_evidence_controls(producer)
         (build / "producer-evidence.json").write_text(json.dumps(producer, indent=2)+"\n")
+        package_stale_control(build, producer)
         run([sys.executable, ROOT / "tools/package_check.py", "--build-dir", build])
         package = strict_json(proof_path.read_text())
         expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
@@ -385,10 +465,12 @@ def canonical(build, sanitizers=False):
     timings["total_seconds"] = time.perf_counter() - started
     receipt = {"status": "passed", "sanitizers": sanitizers, "timings": timings,
                "producer_build_invocations": 1, "native_cases": len(report["cases"]),
+               "homebrew_cases": len(homebrew["cases"]),
                "host_controls": 10, "package": package, "hosted_ci": "unavailable"}
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
+    print("PASS: required homebrew inventory, independent source/golden/layout/results and insufficient-budget rejection")
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")
