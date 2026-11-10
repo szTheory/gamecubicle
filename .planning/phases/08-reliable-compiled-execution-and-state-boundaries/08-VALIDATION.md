@@ -1,6 +1,6 @@
 ---
 phase: 08
-status: passed
+status: validated
 nyquist_compliant: true
 wave_0_complete: true
 ---
@@ -125,3 +125,6 @@ report, malformed/duplicate/unknown/failed cases, and accept reordered exact rep
 The canonical package freshness controls exercise stale/missing compiled sources,
 executable, and JUnit evidence, checking intended refusal markers and removal of seeded
 passes. No human UAT or phase probe is required for these observable contracts.
+
+Validation outcome label normalized to the installed milestone-audit enum `validated`;
+all executed evidence, compliant status and successful outcome remain unchanged.

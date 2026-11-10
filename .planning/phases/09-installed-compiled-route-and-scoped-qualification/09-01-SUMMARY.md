@@ -85,3 +85,12 @@ remain separate boundaries. No new milestone is selected here.
 
 Both production commits, exact package/canonical receipts and passing workflow syntax
 checks exist. Independent review and final integration/closeout are still required.
+
+## Focused review correction
+
+Code review found two old profile summary sentences that omitted the compiler-built
+ELF. They now enumerate all four native routes/three homebrew fixtures and the
+separate compiled/native control inventories. No executable source changed. The final
+canonical normal/actualASan commands and actionlint passed after the correction;
+current source/package receipts bind the corrected public document. Independent
+review resolves the documentation warning before phase completion.

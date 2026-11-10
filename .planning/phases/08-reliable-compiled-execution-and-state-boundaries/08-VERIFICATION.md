@@ -4,24 +4,40 @@ verified: 2026-11-10T19:35:11Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
+  - .github/workflows/check.yml
   - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-PLAN.md
   - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
+  - CMakeLists.txt
+  - README.md
   - build-sanitizers/CMakeFiles/compiled_api.dir/link.txt
   - build-sanitizers/check-report.json
   - build-sanitizers/compile_commands.json
   - build-sanitizers/ctest-results.xml
   - build/check-report.json
+  - build/compiled-rebuild-proof.json
   - build/ctest-results.xml
   - build/package-proof.json
   - build/producer-evidence.json
+  - consumer/main.c
+  - docs/homebrew-profile.md
   - docs/qualification.md
   - fixtures/compiled/admission.json
+  - fixtures/compiled/callee.c
+  - fixtures/compiled/caller.c
+  - fixtures/compiled/fixture.elf
+  - fixtures/compiled/link.ld
+  - fixtures/compiled/oracle.json
+  - fixtures/compiled/recipe.json
+  - fixtures/compiled/start.s
   - fixtures/original-sum.json
+  - include/gamecubicle/gamecubicle.h
+  - src/machine.c
   - tests/compiled_api.c
   - tests/compiled_controls.py
   - tools/build_compiled.py
   - tools/check.py
-covered_digest: "v4:sha256:9186f42329a735bdf1684e1699eeeaa613c935b1a8db6ce1df7a54f17a261a2e"
+  - tools/package_check.py
+covered_digest: "v4:sha256:28392b8773e13a2096d502b05fe6ab26d6899f80f08d1dc2136e1df4fd2a45cd"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -110,3 +126,10 @@ No gaps. The normal and actual ASan/UBSan gates pass against the current test so
 
 _Verified: 2026-11-10T19:35:11Z_  
 _Verifier: gsd-verifier_
+
+## Phase 9 Final Regression Refresh — 2026-11-10
+
+- Rechecked the original five Phase 8 truths against current source and receipts. Normal and actual ASan/UBSan inventories pass all six CTest entries, including all 17 compiled native cases and 10 offline controls; both reports record zero guest-producer calls.
+- Current normal producer evidence matches all 38 source and 17 artifact hashes. The current package receipt validates 26 evidence names, three fixture products and exactly two consumer builds. Sanitizer compile and link commands contain ASan/UBSan instrumentation.
+- No Phase 9 changes touched the core, public header, compiled guest source/startup/linker, recipe, oracle or 796-byte product. The legacy admission change is limited to the current `tools/check.py` identity; its admitted bytes and expected result remain unchanged. The historical producer replay receipt still matches the admitted archive/product identities; it was not repeated.
+- Phase 9 adds installed-consumer and package-level evidence without changing the Phase 8 state/fault/reset claims or expanding hardware/compatibility claims.

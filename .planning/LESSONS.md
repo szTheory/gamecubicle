@@ -108,3 +108,17 @@ games. New milestones, license and publication remain separate owner choices.
 - Mutation probes must preserve enough syntax to reach their intended boundary.
   Append Python comments to Python files when testing source-digest staleness;
   a syntax error establishes a different failure and needs a different label.
+
+## Cross-phase evidence maintenance
+
+- Later phases can legitimately edit files covered by earlier verification digests.
+  Revalidate the original truths against current source, fresh passing superset
+  regression and independent review evidence before refreshing fingerprints with
+  the CLI. Preserve historical results and describe the refresh. Do not waive
+  staleness, re-run implementation or repeat broad builds when unchanged evidence
+  already establishes the earlier boundary.
+- Phase goal reports use `passed`; Nyquist validation reports use `validated` with
+  `nyquist_compliant: true`. Normalize these distinct outcome fields only after
+  executed coverage is green, so milestone audit does not misclassify sound evidence.
+- Keep roadmap plan counts/descriptions current after planning. The phase-completion
+  handler updates checkboxes but may leave original TBD labels in narrative sections.

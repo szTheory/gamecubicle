@@ -1,6 +1,6 @@
 ---
 phase: 07
-status: passed
+status: validated
 nyquist_compliant: true
 wave_0_complete: true
 ---
@@ -97,3 +97,6 @@ not change the rebuild function, recipe, sources, oracle or ELF. Both canonical
 modes invoke no guest producer. See `07-VERIFICATION.md` for per-truth evidence.
 No human UAT is required. Phase 8 state/fault/reset hardening and Phase 9 compiled
 installed adoption remain unclaimed.
+
+Validation outcome label normalized to the installed milestone-audit enum `validated`;
+all executed evidence, compliant status and successful outcome remain unchanged.
