@@ -50,6 +50,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Validated
 
+- Verified complete compiled RAM/GPR/CR/PC/LR fault/refusal/reset/continuation and profile/instance boundaries under normal and real sanitizers — v0.3 Phase8.
+
 - Verified pinned external compiler-built original C-to-C stack/LR ELF execution, strict offline admission/reproduction and native normal/ASan evidence — v0.3 Phase7.
 
 - Verified installed/relocated DOL and ELF consumption, exact current input/artifact

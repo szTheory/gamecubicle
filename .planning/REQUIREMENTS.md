@@ -16,10 +16,10 @@
 ### Measured CPU behavior and state boundaries
 
 - [x] **CPU-01**: A homebrew caller can execute only the additional measured PPC750 instruction forms needed by the admitted guest, including deterministic LR/call/return behavior, while historical synthetic forms and refusals remain intact.
-- [ ] **CPU-02**: An embedder can observe independently specified instruction/branch/link/stack results and exact whole-instruction retirement, including invalid-form and memory-fault destination/PC preservation.
-- [ ] **STATE-01**: An embedder can reset after partial or terminal compiled execution to identical owned ELF startup, including new CPU state, and obtain the same semantic result after caller input destruction.
-- [ ] **STATE-02**: A refused load, unsupported instruction, invalid argument or fault preserves its documented live/output/future-reset state; new CPU state does not leak between instances or profiles.
-- [ ] **EVIDENCE-01**: The canonical normal and actual ASan/UBSan gates require exact compiled/architecture case inventories and specific wrong-result, short-budget, missing/stale product/provenance/report failure controls without toolchain downloads or automatic re-admission.
+- [x] **CPU-02**: An embedder can observe independently specified instruction/branch/link/stack results and exact whole-instruction retirement, including invalid-form and memory-fault destination/PC preservation.
+- [x] **STATE-01**: An embedder can reset after partial or terminal compiled execution to identical owned ELF startup, including new CPU state, and obtain the same semantic result after caller input destruction.
+- [x] **STATE-02**: A refused load, unsupported instruction, invalid argument or fault preserves its documented live/output/future-reset state; new CPU state does not leak between instances or profiles.
+- [x] **EVIDENCE-01**: The canonical normal and actual ASan/UBSan gates require exact compiled/architecture case inventories and specific wrong-result, short-budget, missing/stale product/provenance/report failure controls without toolchain downloads or automatic re-admission.
 
 ### Installed adoption and honest qualification
 
@@ -50,10 +50,10 @@ small original ELF is local validation input, not a grant of redistribution righ
 | COMPILED-01 | Phase 7 | Complete |
 | COMPILED-02 | Phase 7 | Complete |
 | CPU-01 | Phase 7 | Complete |
-| CPU-02 | Phase 8 | Pending |
-| STATE-01 | Phase 8 | Pending |
-| STATE-02 | Phase 8 | Pending |
-| EVIDENCE-01 | Phase 8 | Pending |
+| CPU-02 | Phase 8 | Complete |
+| STATE-01 | Phase 8 | Complete |
+| STATE-02 | Phase 8 | Complete |
+| EVIDENCE-01 | Phase 8 | Complete |
 | ADOPTER-01 | Phase 9 | Pending |
 | ADOPTER-02 | Phase 9 | Pending |
 | QUALIFY-01 | Phase 9 | Pending |

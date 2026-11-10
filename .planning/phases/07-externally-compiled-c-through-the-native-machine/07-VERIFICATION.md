@@ -1,13 +1,26 @@
 ---
 phase: 07-externally-compiled-c-through-the-native-machine
-verified: 2026-11-10T19:08:06Z
+verified: 2026-11-10T19:40:46Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
   - .planning/phases/07-externally-compiled-c-through-the-native-machine/07-01-PLAN.md
   - .planning/phases/07-externally-compiled-c-through-the-native-machine/07-01-SUMMARY.md
+  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
+  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-REVIEW.md
+  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-SECURITY.md
   - CMakeLists.txt
+  - build-sanitizers/CMakeFiles/compiled_api.dir/link.txt
+  - build-sanitizers/check-report.json
+  - build-sanitizers/compile_commands.json
+  - build-sanitizers/ctest-results.xml
+  - build/check-report.json
+  - build/compiled-rebuild-proof.json
+  - build/ctest-results.xml
+  - build/package-proof.json
+  - build/producer-evidence.json
   - docs/homebrew-profile.md
+  - docs/qualification.md
   - fixtures/compiled/admission.json
   - fixtures/compiled/callee.c
   - fixtures/compiled/caller.c
@@ -24,7 +37,7 @@ covered_files:
   - tools/build_compiled.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:b3cea82a07242f6e6dca649ea328b98b84fa0acdf7ee78905aee2c6c30ab3132"
+covered_digest: "v4:sha256:24386b64bcb0ee16468a756f7cce3a9605173f3d1a5f4402bd4ad9e75498fe76"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -129,3 +142,14 @@ None. Phase 7’s five success criteria and five assigned requirements are verif
 
 _Verified: 2026-11-10T19:08:06Z_
 _Verifier: gsd-verifier_
+
+## Phase 8 Regression Refresh — 2026-11-10
+
+- Rechecked the original five Phase 7 truths against current sources, receipts, and unchanged inputs; all remain verified.
+- The Phase 7 core, public header, guest sources, linker script, recipe, oracle, and 796-byte ELF are unchanged from Phase 8 entry. The compiled admission changes only `tool_script_sha256`; the legacy sum manifest changes only `tools/check.py`'s identity.
+- The historical producer-rebuild receipt remains passed; its archive and product hashes match current admission. The builder diff only expands required native names; no producer replay was repeated.
+- Current normal producer evidence matches all 38 source and 17 artifact digests. Normal and ASan/UBSan receipts pass with 17 compiled cases, 10 controls, six JUnit tests, and zero guest producer calls; normal package proof retains two consumers.
+- The original eight compiled test bodies are unchanged and pass with positive checks in both reports; the 17-case inventory is their passing superset. Caller-input results remain 6→29 and 17→40.
+- Phase 8 code review is clean, its security verdict is secured, and its verification passed. This refresh adds no installed compiled-consumer or hardware claim; installed compiled adoption remains Phase 9.
+
+_Regression refreshed: 2026-11-10T19:40:46Z_

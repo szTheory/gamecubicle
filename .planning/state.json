@@ -11,7 +11,7 @@
     {
       "number": "8",
       "name": "Reliable compiled execution and state boundaries",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "9",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 2 of 3 · 33% · executing"
+    "label": "Advance to the next step (plan phase 09)",
+    "reason": "Phase 3 of 3 — needs a plan"
   },
-  "updated_at": "2026-11-10T19:19:35.309Z"
+  "updated_at": "2026-11-10T19:36:28.129Z"
 }
