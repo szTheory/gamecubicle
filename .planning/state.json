@@ -16,13 +16,13 @@
     {
       "number": "9",
       "name": "Installed compiled route and scoped qualification",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 3 of 3 · 67% · executing"
+    "command": "$gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-11-10T19:51:44.615Z"
+  "updated_at": "2026-11-10T20:14:23.754Z"
 }

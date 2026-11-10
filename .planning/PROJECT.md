@@ -10,36 +10,34 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-Two milestones are complete locally. The C17 deterministic native core preserves
-its original synthetic integer route and now loads original DOL and static ELF32
-big-endian PowerPC fixtures through the bounded `homebrew-flat-mem1-1` profile.
-Checked transactional parsing, owned reset images, complete refusal preservation,
-private allocation-failure tests, actual ASan/UBSan and independently copied
-installed/relocated C consumers have current evidence. All 22 v0.1 and all 19 v0.2
-selected requirements passed independent verification and integration.
+Three milestones are complete locally. The portable C17 deterministic core runs its
+original synthetic integer route, original DOL/static ELF assembly fixtures and one
+admitted externally compiled freestanding C ELF through `homebrew-flat-mem1-1`.
+The exact Zig0.17.1 Clang/LLD product executes C-to-C calls, two frames, LR save/restore
+and source-derived literal29 from volatile input6. Only five measured homebrew forms
+were added; existing public register layout, synthetic behavior and capabilities remain.
 
-v0.3 Compiler-built homebrew execution is selected. The completed original standard-library-built assembly
-fixtures do not qualify external compilers, C/EABI/libogc, retail startup/boot,
-hardware timing, devices, games, other hosts or hosted CI. No license, visibility,
-software release or publication is selected.
+Full RAM/GPR/CR/PC/LR fault/refusal/reset/continuation/isolation checks, strict offline
+producer/oracle/rights admission and explicit byte-identical producer replay have local
+evidence. Current normal/actual ASan/UBSan reports and independent installed/relocated
+consumers prove exact archive/header and three caller-fixture identities across four
+routes. All22 v0.1,19 v0.2 and12 v0.3 selected requirements passed their milestone
+verification; current v0.3 code/security/goal/integration review has no open issue.
 
-## Current Milestone: v0.3 Compiler-built homebrew execution
+No active milestone is selected after this closeout. The evidence qualifies this exact
+compiler fixture, not general C/EABI/CRT/libogc/devkitPPC/GCC, arbitrary compiler output,
+retail boot, hardware/cycles, devices, games, other hosts or hosted CI. No license,
+visibility, software release or publication is selected. The explicit producer replay
+host remains the admitted aarch64-macOS tool distribution; offline tests require no
+producer download or installation.
 
-**Goal:** An adopter can run one admitted externally compiled original freestanding C
-program through the deterministic native API and installed/relocated package.
+## Next Milestone Goals
 
-**Target features:**
-- Pinned Zig producer with original C caller/callee, explicit startup and stack,
-  real static ELF output, strict provenance and byte-for-byte rebuild evidence.
-- Only the measured PowerPC call/return/integer/stack forms required by that guest,
-  with independent architectural vectors and preserved synthetic behavior.
-- Offline canonical semantic/sanitizer checks, complete reset/refusal evidence and
-  exact installed/relocated caller-owned ELF consumption.
-
-Scope follows the upstream producer/architecture/verification research and adversarial
-review in `research/v0.3-*.md`, under the owner's instruction to adopt the synthesized
-recommendations. General EABI/CRT/libogc, devkitPPC/GCC, retail boot, hardware timing,
-devices, publication and license selection remain outside this milestone.
+The owner selects the next product slice through fresh focused/adversarial upstream
+scoping under AUTONOMY.md. Broader compiler-produced integer/memory workloads and a
+first guest-derived GX/VI output slice are useful rolling candidates toward original
+playable software, alongside later SI/audio/boot/media work. None is initialized or
+authorized by this closeout. Continue phase numbering at10.
 
 ## Core Value
 
@@ -71,12 +69,9 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] An admitted external producer builds a real original freestanding C ELF with
-  runtime input and compiled C-to-C call/return/stack behavior.
-- [ ] The bounded native machine implements the required measured CPU subset,
-  preserving startup, ownership, reset, refusal and synthetic contracts.
-- [ ] Independent semantic/architecture/negative evidence and installed/relocated
-  exact-artifact consumption qualify that one fixture with explicit limits.
+None. All selected v0.3 requirements are validated; their exact outcomes and traceability
+are archived in [v0.3 requirements](milestones/v0.3-REQUIREMENTS.md). Later product
+milestones, license/publication and physical testing retain their separate authority.
 
 ### Out of Scope
 
@@ -139,9 +134,12 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Preserve existing autonomous configuration | Established project workflow; avoid duplicate onboarding | Accepted |
 | First milestone: original synthetic direct-entry diagnostic, bounded native C API and installed consumer | Owner accepted the recommendation ("follow ur recs") | Locally verified; retail region/revision/firmware/video remain deferred and unqualified |
 | v0.2 explicit bounded DOL/static ELF through a project-defined flat profile | Original assembly first establishes observable loading; distinct from retail boot or C runtime | Good — independent native and installed/relocated evidence |
-| Original standard-library fixture builder and separate goldens/oracle | No installed PPC producer exists; avoid downloads, dependencies or unsupported interoperability claims | Good — reproducible admitted DOL/ELF, external producer remains unqualified |
+| Original standard-library fixture builder and separate goldens/oracle | No installed PPC producer existed at v0.2; avoid downloads, dependencies or unsupported interoperability claims | Good — reproducible admitted DOL/ELF, external producer remains unqualified |
 | Owned normalized plans and private actual-source failure injection | Preserve complete live/future-reset state and keep test controls outside installed API | Good — normal and actual sanitizer proof |
 | Exact inventories, source/artifact freshness and meaningful CMake regression routing | Missing or stale evidence and the language-sniff no-op must fail closed | Good — specific negative controls and local CI syntax/checks |
+| Pinned Zig0.17.1 external producer and exact original C ELF | Small isolated development producer with authenticated archive, no linked runtime, strict source/product/oracle rights inventory and actual byte replay | Good — exact native and installed/relocated fixture verified |
+| Five measured homebrew-only call/LR/update forms and separate LR inspector | Real compiled calls/frames without changing synthetic acceptance/refusals or existing gc_registers layout | Good — independent vectors, full-state refusal/reset/continuation and real sanitizers |
+| Offline admitted bytes plus explicit non-admitting replay | Avoid downloads/guest rebuilding in canonical/sanitizer/package work while retaining actual external producer proof | Good — zero guest producer calls per regression, same two consumer builds now prove four routes |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -154,4 +152,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 for selected v0.3 compiler-built homebrew milestone.*
+*Last updated: 2026-11-10 after verified local v0.3 completion.*

@@ -23,9 +23,9 @@
 
 ### Installed adoption and honest qualification
 
-- [ ] **ADOPTER-01**: An independent C consumer opens an exact admitted caller-owned compiled ELF outside source/build/install trees and verifies runtime result and reset through the actual installed archive/header before and after relocation.
-- [ ] **ADOPTER-02**: Package proof binds all new current sources, admitted bytes and executed reports; stale/missing fixtures and wrong package selection fail specifically and remove prior pass receipts while retaining the existing two-consumer-build structure.
-- [ ] **QUALIFY-01**: A developer can follow self-contained public reproduction/qualification documentation distinguishing exact-fixture compiler evidence, offline regression and explicit producer rebuilding from general EABI/libogc, hardware and hosted CI claims; measured local cost and residual limits are recorded.
+- [x] **ADOPTER-01**: An independent C consumer opens an exact admitted caller-owned compiled ELF outside source/build/install trees and verifies runtime result and reset through the actual installed archive/header before and after relocation.
+- [x] **ADOPTER-02**: Package proof binds all new current sources, admitted bytes and executed reports; stale/missing fixtures and wrong package selection fail specifically and remove prior pass receipts while retaining the existing two-consumer-build structure.
+- [x] **QUALIFY-01**: A developer can follow self-contained public reproduction/qualification documentation distinguishing exact-fixture compiler evidence, offline regression and explicit producer rebuilding from general EABI/libogc, hardware and hosted CI claims; measured local cost and residual limits are recorded.
 
 ## Future Requirements
 
@@ -54,9 +54,9 @@ small original ELF is local validation input, not a grant of redistribution righ
 | STATE-01 | Phase 8 | Complete |
 | STATE-02 | Phase 8 | Complete |
 | EVIDENCE-01 | Phase 8 | Complete |
-| ADOPTER-01 | Phase 9 | Pending |
-| ADOPTER-02 | Phase 9 | Pending |
-| QUALIFY-01 | Phase 9 | Pending |
+| ADOPTER-01 | Phase 9 | Complete |
+| ADOPTER-02 | Phase 9 | Complete |
+| QUALIFY-01 | Phase 9 | Complete |
 
 All 12 selected requirements map to exactly one phase. Source: owner-selected milestone,
 focused upstream research and adversarial dispositions in `research/v0.3-*.md`.
