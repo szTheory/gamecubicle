@@ -31,6 +31,12 @@ static int unsupported_first(void) {
     gc_machine *m = NULL;
     gc_progress p;
     static const uint8_t invalid[4] = {0,0,0,0};
+    gc_machine *unchanged = NULL;
+    CHECK(gc_create(NULL, 4, &unchanged) == GC_INVALID_ARGUMENT && unchanged == NULL);
+    CHECK(gc_create(invalid, 0, &unchanged) == GC_INVALID_ARGUMENT && unchanged == NULL);
+    CHECK(gc_create(invalid, 3, &unchanged) == GC_INVALID_ARGUMENT && unchanged == NULL);
+    CHECK(gc_create(invalid, GC_RAM_SIZE + 4u, &unchanged) == GC_INVALID_ARGUMENT && unchanged == NULL);
+    CHECK(gc_create(invalid, 4, NULL) == GC_INVALID_ARGUMENT);
     CHECK(gc_create(invalid, sizeof(invalid), &m) == GC_OK);
     CHECK(gc_advance(m, 1, &p) == GC_OK);
     CHECK(p.stop == GC_UNSUPPORTED && p.pc == GC_RAM_BASE && p.retired == 0);
