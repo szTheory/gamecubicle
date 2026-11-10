@@ -16,7 +16,11 @@ import check
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
-            "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded"}
+            "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
+            "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity"}
+SYNTHETIC_LINE = "CONSUMER_PASS profile=synthetic-integer-1 retired=28 mailbox=15,15"
+DOL_LINE = "CONSUMER_PASS format=DOL profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
+ELF_LINE = "CONSUMER_PASS format=ELF profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
 
 
 def sha(path):
@@ -80,6 +84,7 @@ def package_proof(build):
     header_sha = sha(ROOT / "include/gamecubicle/gamecubicle.h")
     compiler = next(line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_C_COMPILER:"))
     evidence = set()
+    consumer_builds = 0
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
         work = Path(temporary).resolve()
@@ -87,6 +92,18 @@ def package_proof(build):
         source = work / "consumer-source"; source.mkdir()
         for name in ("CMakeLists.txt", "main.c"): shutil.copy2(ROOT / "consumer" / name, source / name)
         prefix = work / "installed"
+        caller = work / "caller-fixtures"; caller.mkdir()
+        fixture_names = ("original-dol.dol","original-homebrew.elf")
+        expected_fixtures = check.strict_json(check.build_dol.ADMISSION.read_text())["products"]
+        require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
+        for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
+        forbidden = [ROOT,build,source,prefix,work/"relocated",work/"conflicting",work/"consumer-initial",work/"consumer-relocated",work/"consumer-wrong"]
+        require(not any(inside(caller,path) for path in forbidden),"caller fixtures must be independent of producer/consumer/install trees")
+        def fixture_identities():
+            actual = {name:sha(caller/name) for name in fixture_names}
+            require(actual==expected_fixtures,"copied fixture identity mismatch")
+            evidence.update(("dol_fixture_identity","elf_fixture_identity"))
+            return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
         require(len(configs) == 1, "installed package inventory missing or ambiguous")
@@ -107,10 +124,12 @@ def package_proof(build):
                 "-DEXPECTED_PREFIX="+str(chosen), "-DGameCubicle_DIR="+str((selected or chosen) / config_relative),
                 "-DCMAKE_PREFIX_PATH="+str(conflict), "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
                 "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF"], env)
-        def consumer(chosen, consumer_build):
+        def consumer(chosen, consumer_build, stage):
+            nonlocal consumer_builds
             result = configure(chosen, consumer_build)
             require(result.returncode == 0, "consumer configure failed:\n"+result.stdout)
             run(["cmake", "--build", consumer_build], env)
+            consumer_builds += 1
             selected = (consumer_build / "selected-package.txt").read_text().splitlines()
             require(len(selected) == 2 and all(inside(Path(x), chosen) for x in selected), "selected package/archive escaped prefix")
             require(sha(Path(selected[1])) == archive_sha, "installed archive identity mismatch")
@@ -121,23 +140,29 @@ def package_proof(build):
             require(len(headers) == 1 and inside(headers[0], chosen) and sha(headers[0]) == header_sha,
                     "actual compiled header identity mismatch")
             evidence.add("compiled_header_identity")
-            output = run([consumer_build / "gamecubicle_consumer"], env).strip()
-            require(output == "CONSUMER_PASS profile=synthetic-integer-1 retired=28 mailbox=15,15", "consumer semantic output missing or changed")
+            fixture_identities()
+            executable = consumer_build / "gamecubicle_consumer"
+            require(run([executable],env)==SYNTHETIC_LINE+"\n","legacy zero-argument consumer output changed")
+            output = run([executable,caller/fixture_names[0],caller/fixture_names[1]], env)
+            require(output == "\n".join((SYNTHETIC_LINE,DOL_LINE,ELF_LINE))+"\n", "consumer semantic output missing or changed")
+            evidence.update((stage+"_dol",stage+"_elf"))
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
-        consumer(prefix, work / "consumer-initial"); evidence.add("initial_consumer")
+        consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
         relocated = work / "relocated"
         prefix.rename(relocated)
         require(not prefix.exists(), "old install prefix still exists")
         metadata(relocated, [ROOT, build, prefix])
-        consumer(relocated, work / "consumer-relocated"); evidence.add("relocated_consumer")
+        consumer(relocated, work / "consumer-relocated", "relocated"); evidence.add("relocated_consumer")
         rejected = configure(relocated, work / "consumer-wrong", conflict)
         require(rejected.returncode != 0 and "GC_PACKAGE_PREFIX_MISMATCH" in rejected.stdout,
                 "wrong-prefix control did not reject specifically for identity")
         evidence.add("wrong_prefix_refused")
         require(evidence == REQUIRED, "package evidence inventory incomplete")
+        require(consumer_builds==2,"consumer build inventory changed")
     receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
-               "header_sha256": header_sha, "producer_builds": 0, "consumer_builds": 2}
+               "header_sha256": header_sha, "fixture_sha256":expected_fixtures,
+               "producer_builds": 0, "consumer_builds": consumer_builds}
     (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
     print("PACKAGE_PROOF_PASS " + json.dumps(receipt, sort_keys=True))
 

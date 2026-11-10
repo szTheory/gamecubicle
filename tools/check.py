@@ -533,12 +533,15 @@ def canonical(build, sanitizers=False):
         run([sys.executable, ROOT / "tools/package_check.py", "--build-dir", build])
         package = strict_json(proof_path.read_text())
         expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
-                    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded"}
+                    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
+                    "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity"}
         if (package.get("status") != "passed" or not isinstance(package.get("evidence"), list) or
-            len(package["evidence"]) != 8 or set(package["evidence"]) != expected or
+            len(package["evidence"]) != len(expected) or set(package["evidence"]) != expected or
             type(package.get("producer_builds")) is not int or package["producer_builds"] != 0 or
             type(package.get("consumer_builds")) is not int or package["consumer_builds"] != 2):
             raise ValueError("required package proof or build inventory missing")
+        if not same_value(package.get("fixture_sha256"),strict_json(build_dol.ADMISSION.read_text())["products"]):
+            raise ValueError("package fixture identity map missing or changed")
         for field in ("archive_sha256", "header_sha256"):
             if not isinstance(package.get(field), str) or not re.fullmatch("[a-f0-9]{64}", package[field]):
                 raise ValueError("package identity receipt missing")
