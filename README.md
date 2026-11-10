@@ -21,6 +21,10 @@ complete native suite, including a bounded fixed-seed input campaign. Unsupporte
 instrumentation reports failure to qualify; it is never silently skipped. Both
 normal and instrumented runs currently pass on the local host. Sanitizer link
 inspection currently requires the Makefiles generator used by that tested build.
+The normal command also proves a separate installed/relocated consumer, including
+exact imported archive and compiled-header identity and wrong-prefix refusal.
+Both commands record local stage timings in their build directory's
+`check-report.json`. See the [qualification report](docs/qualification.md).
 CMake 3.24 is the provisional feature floor; it has not been tested at that floor.
 The observed local tools are Apple Clang 21.0.0, CMake/CTest 4.4.3 and Python 3.9.6
 on macOS arm64. Other hosts and hosted CI are unqualified at this stage.

@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,6 +132,8 @@ def docs():
                 "docs/synthetic-profile.md": {"Initial state", "Instruction subset", "Oracle and provenance",
                                               "API contract", "Qualification", "Edge dispositions", "Sources"},
                 "docs/libfuturo-fit.md": {"Current decision", "Boundary matrix", "Qualification gate"}}
+    required["docs/qualification.md"] = {"Scope and result", "Reproduction", "Evidence inventory",
+                                         "Local cost and CI", "Limits and next scope", "Sources"}
     for name, headings in required.items():
         text = (ROOT / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
@@ -269,14 +272,24 @@ def validate_wrong_result(result):
 
 
 def canonical(build, sanitizers=False):
+    started = time.perf_counter()
+    timings = {}
+    receipt_path = build / "check-report.json"
+    receipt_path.unlink(missing_ok=True)
     if (build / "CMakeCache.txt").exists() or any(p.exists() for p in outputs(build)):
         generation(build)
     else:
         generation(build, True)
     provenance(build); docs()
+    timings["prepare_seconds"] = time.perf_counter() - started
+    stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
          "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DGAMECUBICLE_SANITIZERS=" + ("ON" if sanitizers else "OFF")])
+    timings["configure_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()
     run(["cmake", "--build", build])
+    timings["build_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()
     generation(build)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
@@ -308,10 +321,41 @@ def canonical(build, sanitizers=False):
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
     control = run_process([exe, "--wrong-result"], timeout=10, separate_stderr=True)
     validate_wrong_result(control)
+    timings["native_controls_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()
+    if sanitizers:
+        with tempfile.TemporaryDirectory(prefix="gamecubicle-no-install-") as directory:
+            refusal = run_process(["cmake", "--install", build, "--prefix", directory])
+            if refusal.returncode == 0 or "Sanitizer development artifacts are not installable" not in refusal.stdout or any(Path(directory).iterdir()):
+                raise ValueError("sanitizer installation was not specifically refused unchanged")
+        package = {"status": "not_applicable_development", "consumer_builds": 0, "producer_builds": 0}
+    else:
+        proof_path = build / "package-proof.json"
+        proof_path.unlink(missing_ok=True)
+        run([sys.executable, ROOT / "tools/package_check.py", "--build-dir", build])
+        package = strict_json(proof_path.read_text())
+        expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
+                    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths"}
+        if (package.get("status") != "passed" or not isinstance(package.get("evidence"), list) or
+            len(package["evidence"]) != 7 or set(package["evidence"]) != expected or
+            type(package.get("producer_builds")) is not int or package["producer_builds"] != 0 or
+            type(package.get("consumer_builds")) is not int or package["consumer_builds"] != 2):
+            raise ValueError("required package proof or build inventory missing")
+        for field in ("archive_sha256", "header_sha256"):
+            if not isinstance(package.get(field), str) or not re.fullmatch("[a-f0-9]{64}", package[field]):
+                raise ValueError("package identity receipt missing")
+    timings["package_seconds"] = time.perf_counter() - stamp
+    timings["total_seconds"] = time.perf_counter() - started
+    receipt = {"status": "passed", "sanitizers": sanitizers, "timings": timings,
+               "producer_build_invocations": 1, "native_cases": len(report["cases"]),
+               "host_controls": 10, "package": package, "hosted_ci": "unavailable"}
+    receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
+    else: print("PASS: independent installed/relocated consumer and package identity controls")
+    print("PASS: measured local stage and build-count receipt recorded")
 
 
 def main():
