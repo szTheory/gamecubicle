@@ -64,6 +64,19 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_dol.py"
       --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate
     DEPENDS tools/build_dol.py fixtures/original-dol.s fixtures/original-dol-golden.json VERBATIM)
+  add_custom_command(OUTPUT "${GUEST_DIR}/compiled.elf" "${GUEST_DIR}/compiled_fixture.h"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_compiled.py"
+      --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate
+    DEPENDS tools/build_compiled.py fixtures/compiled/fixture.elf fixtures/compiled/admission.json
+      fixtures/compiled/start.s fixtures/compiled/caller.c fixtures/compiled/callee.c
+      fixtures/compiled/link.ld fixtures/compiled/recipe.json fixtures/compiled/oracle.json VERBATIM)
+  add_executable(compiled_api tests/compiled_api.c "${GUEST_DIR}/compiled_fixture.h")
+  target_include_directories(compiled_api PRIVATE "${GUEST_DIR}")
+  target_link_libraries(compiled_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(compiled_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(compiled_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME compiled_api COMMAND compiled_api)
+  set_tests_properties(compiled_api PROPERTIES TIMEOUT 10)
   add_executable(homebrew_api tests/homebrew_api.c "${GUEST_DIR}/original_dol.h" "${GUEST_DIR}/original_elf.h")
   target_include_directories(homebrew_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(homebrew_api PRIVATE GameCubicle::gamecubicle)
@@ -94,11 +107,12 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api compiled_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(homebrew_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(compiled_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(allocation_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
   endif()
 endif()

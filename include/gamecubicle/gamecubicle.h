@@ -49,6 +49,10 @@ typedef struct gc_registers {
     uint32_t cr;
     uint32_t pc;
 } gc_registers;
+/* Additive inspector: gc_registers retains its original size and layout.
+ * LR is zero at creation/reset in both profiles. Only measured homebrew
+ * call/return/SPR8 forms modify it; no general SPR or ABI support is implied. */
+typedef struct gc_control_registers { uint32_t lr; } gc_control_registers;
 typedef struct gc_progress {
     gc_stop stop;
     uint32_t retired;
@@ -110,6 +114,7 @@ gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
  * Machine lifetime ends at destroy; pointers to internal storage are never exposed.
  */
 gc_status gc_read_registers(const gc_machine *machine, gc_registers *out);
+gc_status gc_read_control_registers(const gc_machine *machine, gc_control_registers *out);
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 
 #ifdef __cplusplus

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "ancestry": "Original source-level unsigned arithmetic, independent of producer and emulator: (x+5)+7+11 modulo 2^32. Literal inputs/results reviewed before execution.",
+  "cases": [
+    {
+      "input": 6,
+      "result": 29
+    },
+    {
+      "input": 17,
+      "result": 40
+    }
+  ],
+  "entry": 2147496192,
+  "idle": 2147496212,
+  "mailbox": 2147500036,
+  "retired": 25,
+  "initial_sp": 2147549184,
+  "stack_reservation": [
+    2147545088,
+    2147549200
+  ],
+  "final_lr": 2147496204
+}

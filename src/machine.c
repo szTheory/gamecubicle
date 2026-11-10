@@ -43,6 +43,7 @@ struct gc_machine {
     uint8_t image[GC_RAM_SIZE];
     size_t image_size;
     gc_registers registers;
+    uint32_t lr;
     gc_stop terminal;
     uint32_t fault_instruction;
 };
@@ -79,6 +80,7 @@ gc_status gc_reset(gc_machine *m) {
     m->registers = (gc_registers){{0}, 0,
         m->profile==GC_PROFILE_SYNTHETIC ? GC_RAM_BASE : m->plan.entry};
     m->terminal = GC_BUDGET_EXHAUSTED;
+    m->lr = 0;
     m->fault_instruction = 0;
     return GC_OK;
 }
@@ -174,15 +176,33 @@ static gc_stop step(gc_machine *m, uint32_t word) {
     case 15: r->gpr[rt] = base + ((word & UINT32_C(0xffff)) << 16); break;
     case 24: r->gpr[ra] = r->gpr[rt] | (word & UINT32_C(0xffff)); break;
     case 31:
-        if ((word & UINT32_C(0x7ff)) != (266u << 1)) return GC_UNSUPPORTED;
-        r->gpr[rt] = r->gpr[ra] + r->gpr[rb]; break;
+        if ((word & UINT32_C(0x7ff)) == (266u << 1)) {
+            r->gpr[rt] = r->gpr[ra] + r->gpr[rb]; break;
+        }
+        /* Exact SPR8 moves; reserved/Rc bits are part of the mask. */
+        if (m->profile==GC_PROFILE_HOMEBREW &&
+            (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0802a6)) {
+            r->gpr[rt]=m->lr; break;
+        }
+        if (m->profile==GC_PROFILE_HOMEBREW &&
+            (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0803a6)) {
+            m->lr=r->gpr[rt]; break;
+        }
+        return GC_UNSUPPORTED;
+    case 19:
+        if (m->profile!=GC_PROFILE_HOMEBREW || word!=UINT32_C(0x4e800020))
+            return GC_UNSUPPORTED;
+        next=m->lr & ~UINT32_C(3); break;
     case 32:
-    case 36: {
+    case 36:
+    case 37: {
+        if (op==37 && (m->profile!=GC_PROFILE_HOMEBREW || !ra)) return GC_UNSUPPORTED;
         uint32_t address = base + signed_immediate(word);
         if ((address & 3u) || !mapped(m,address, 4)) return GC_MEMORY_FAULT;
         uint8_t *p = m->ram + (address - m->ram_base);
         if (op == 32) r->gpr[rt] = read_word(p);
         else write_word(p, r->gpr[rt]);
+        if (op==37) r->gpr[ra]=address;
         break;
     }
     case 11: {
@@ -195,10 +215,11 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         break;
     }
     case 18: {
-        if (word & 3u) return GC_UNSUPPORTED; /* AA and LK. */
+        if ((word & 2u) || ((word & 1u) && m->profile!=GC_PROFILE_HOMEBREW)) return GC_UNSUPPORTED;
         uint32_t displacement = word & UINT32_C(0x03fffffc);
         if (displacement & UINT32_C(0x02000000)) displacement |= UINT32_C(0xfc000000);
         next = r->pc + displacement;
+        if (word & 1u) m->lr=r->pc+4u;
         break;
     }
     case 16: {
@@ -242,6 +263,10 @@ gc_status gc_read_registers(const gc_machine *m, gc_registers *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
     *out = m->registers;
     return GC_OK;
+}
+gc_status gc_read_control_registers(const gc_machine *m, gc_control_registers *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    *out=(gc_control_registers){m->lr}; return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {
     if (!m || (size && !out) || !mapped(m,address, size)) return GC_INVALID_ARGUMENT;

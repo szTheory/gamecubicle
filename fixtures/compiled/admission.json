@@ -1,0 +1,311 @@
+{
+  "schema": 1,
+  "profile": "homebrew-flat-mem1-1",
+  "sources": {
+    "start.s": "65ec9d8925324620c8334f26215876b3bff4e38ee98b6f647f3bb5eead1e0bf1",
+    "caller.c": "17c8b162aee3d5c4e3bdb4cc9df8953b1c78ffdd19ac9a90f272f6237da9b009",
+    "callee.c": "d7bab0688fa1838c01c45ad3fbd821a3757a725e289e78f9f1d8f05a8f367b1e",
+    "link.ld": "356ba13d7eecadfe31b9136cfb4f294a1488155588db51b61583cb95a75d6041",
+    "recipe.json": "845ea63d565725bb35dec2d7b4686d2f1da2b3b6d98882478d6633791f7f98ab",
+    "oracle.json": "25c7040550988e1c49eb52107986e2ba3a3671486ad92b3c7c2983c0d9d94d86"
+  },
+  "tool_script_sha256": "6c6f931f86d7c57c67da02c933a22570ccfc43901055ddf2a34997c152960caf",
+  "toolchain": {
+    "release": "0.17.1",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "archive_size": 54001240,
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "authentication": "Official Zig published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3, tampered digest rejected. Reference minisign CLI unavailable. Historical acquisition evidence, not re-executed by offline checks.",
+    "key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+  },
+  "recipe": {
+    "schema": 1,
+    "argv": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "fixture.elf",
+      "start.s",
+      "caller.c",
+      "callee.c"
+    ],
+    "environment": {
+      "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+      "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+    },
+    "libraries": []
+  },
+  "oracle": {
+    "schema": 1,
+    "ancestry": "Original source-level unsigned arithmetic, independent of producer and emulator: (x+5)+7+11 modulo 2^32. Literal inputs/results reviewed before execution.",
+    "cases": [
+      {
+        "input": 6,
+        "result": 29
+      },
+      {
+        "input": 17,
+        "result": 40
+      }
+    ],
+    "entry": 2147496192,
+    "idle": 2147496212,
+    "mailbox": 2147500036,
+    "retired": 25,
+    "initial_sp": 2147549184,
+    "stack_reservation": [
+      2147545088,
+      2147549200
+    ],
+    "final_lr": 2147496204
+  },
+  "rights": {
+    "c_sources": "Original project-authored caller and callee; no external source or assets.",
+    "startup_linker": "Original project-authored startup and linker script; no SDK/CRT/libogc.",
+    "oracle": "Original independently reviewed source arithmetic and literal architectural expectations.",
+    "producer": "Official Zig 0.17.1 development tool only; Zig MIT, bundled LLVM/Clang/LLD Apache-2.0 WITH LLVM-exception; archive retains component notices. Tool is not redistributed or installed by tests.",
+    "linked_inputs": "Only start.s, caller.c and callee.c. No CRT, libc, compiler runtime, libraries or external assets; exact symbols and ELF records checked.",
+    "output": "Generated from original inputs with no linked third-party runtime. Admitted solely for local validation; no project license, redistribution grant or publication selected."
+  },
+  "product": {
+    "name": "fixture.elf",
+    "size": 796,
+    "sha256": "0007a716e9a126c116d30835f262d93c4c2f4886f324dfe483d97b4cc40e53a1",
+    "inventory": {
+      "segments": [
+        [
+          1,
+          116,
+          2147496192,
+          2147496192,
+          104,
+          104,
+          5,
+          4
+        ],
+        [
+          1,
+          220,
+          2147500032,
+          2147500032,
+          4,
+          8,
+          6,
+          4
+        ]
+      ],
+      "sections": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          1,
+          6,
+          2147496192,
+          116,
+          104,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          7,
+          1,
+          3,
+          2147500032,
+          220,
+          4,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          13,
+          8,
+          3,
+          2147500036,
+          224,
+          4,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          18,
+          2,
+          0,
+          0,
+          224,
+          144,
+          6,
+          3,
+          4,
+          16
+        ],
+        [
+          26,
+          3,
+          0,
+          0,
+          368,
+          44,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          36,
+          3,
+          0,
+          0,
+          412,
+          104,
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "symbols": [
+        [
+          "",
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          "caller.c",
+          0,
+          0,
+          4,
+          0,
+          65521
+        ],
+        [
+          "callee.c",
+          0,
+          0,
+          4,
+          0,
+          65521
+        ],
+        [
+          "_start",
+          2147496192,
+          24,
+          18,
+          0,
+          1
+        ],
+        [
+          "compiled_caller",
+          2147496216,
+          52,
+          18,
+          0,
+          1
+        ],
+        [
+          "compiled_mailbox",
+          2147500036,
+          4,
+          17,
+          0,
+          3
+        ],
+        [
+          "compiled_idle",
+          2147496212,
+          0,
+          16,
+          0,
+          1
+        ],
+        [
+          "compiled_input",
+          2147500032,
+          4,
+          17,
+          0,
+          2
+        ],
+        [
+          "compiled_callee",
+          2147496268,
+          28,
+          18,
+          0,
+          1
+        ]
+      ],
+      "text_words": [
+        "3c208001",
+        "60210000",
+        "48000011",
+        "3c808000",
+        "90644004",
+        "48000000",
+        "7c0802a6",
+        "9421fff0",
+        "90010014",
+        "3c608000",
+        "80634000",
+        "9061000c",
+        "8061000c",
+        "48000019",
+        "3863000b",
+        "80010014",
+        "38210010",
+        "7c0803a6",
+        "4e800020",
+        "9421fff0",
+        "38630005",
+        "9061000c",
+        "8061000c",
+        "38630007",
+        "38210010",
+        "4e800020"
+      ],
+      "libraries": []
+    }
+  }
+}
