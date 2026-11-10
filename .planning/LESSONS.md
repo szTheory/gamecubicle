@@ -13,6 +13,10 @@
 - Keep normal and instrumented builds distinct. Refuse installation of
   development sanitizer artifacts instead of accidentally treating them as the
   qualified normal package. Actual compile/link/run evidence matters.
+- A test-report timestamp newer than an archive does not establish source or
+  artifact freshness. Bind standalone package checks to canonical source/build/
+  output digests, reject mismatches and remove prior pass receipts before any
+  validation. Keep real changed-source and early-failure reproductions available.
 
 ## Honest harness and provenance
 

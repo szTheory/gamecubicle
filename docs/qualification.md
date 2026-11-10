@@ -11,6 +11,10 @@ A separate two-file C project consumes the installed public target/header from
 copied sources outside producer trees. It executes the exact semantics before
 and after prefix relocation. The actual compiled header and imported archive
 are inside the chosen prefix and match the tested producer artifact hashes.
+The standalone package helper also requires a receipt binding the current source,
+header, build configuration, archive, test executable and test report digests.
+Changed inputs require a new canonical check; old pass receipts are removed before
+validation. This is local stale-evidence detection, not authenticated attestation.
 Ambient conflicting discovery cannot replace explicit selection; deliberately
 selecting the wrong package fails specifically for prefix identity. Installed
 metadata contains no producer paths.

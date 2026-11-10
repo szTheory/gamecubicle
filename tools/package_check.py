@@ -52,11 +52,13 @@ def clean_environment():
 
 
 def package_proof(build):
+    (build / "package-proof.json").unlink(missing_ok=True)
     cache = (build / "CMakeCache.txt").read_text()
     require("CMAKE_PROJECT_NAME:STATIC=GameCubicle" in cache, "GameCubicle producer build required")
     require("GAMECUBICLE_SANITIZERS:BOOL=OFF" in cache, "normal tested build required; sanitizer artifacts are development-only")
-    (build / "package-proof.json").unlink(missing_ok=True)
     require("CMAKE_BUILD_TYPE:STRING=Release" in cache, "tested Release build required")
+    check.validate_producer_evidence(check.strict_json((build / "producer-evidence.json").read_text()),
+                                     check.producer_evidence(build))
     report_file = build / "ctest-results.xml"
     cases = ET.parse(report_file).getroot().findall(".//testcase")
     require({c.get("name") for c in cases} == {"native_api", "harness_controls"} and len(cases) == 2,

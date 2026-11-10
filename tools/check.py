@@ -271,11 +271,46 @@ def validate_wrong_result(result):
         raise ValueError("wrong-result control failed for unexpected reason")
 
 
+def producer_evidence(build):
+    # Bind local test evidence to the actual inputs and outputs, not timestamps.
+    sources = ("CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c",
+               "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
+               "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
+               "fixtures/original-sum.json")
+    artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
+                 "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin")
+    return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
+            "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
+
+
+def validate_producer_evidence(actual, expected):
+    if not same_value(actual, expected):
+        raise ValueError("producer evidence missing or stale; rerun tools/check.py")
+
+
+def producer_evidence_controls(expected):
+    validate_producer_evidence(copy.deepcopy(expected), expected)
+    for category, name in (("sources", "src/machine.c"), ("sources", "include/gamecubicle/gamecubicle.h"),
+                           ("artifacts", "libgamecubicle.a"), ("artifacts", "ctest-results.xml"),
+                           ("artifacts", "native_api")):
+        changed = copy.deepcopy(expected)
+        changed[category][name] = "0" * 64
+        try: validate_producer_evidence(changed, expected)
+        except ValueError: continue
+        raise ValueError("stale producer evidence control accepted: " + name)
+    for missing in (None, {}, {"schema": True, "sources": {}, "artifacts": {}}):
+        try: validate_producer_evidence(missing, expected)
+        except ValueError: continue
+        raise ValueError("missing/malformed producer evidence control accepted")
+
+
 def canonical(build, sanitizers=False):
     started = time.perf_counter()
     timings = {}
     receipt_path = build / "check-report.json"
     receipt_path.unlink(missing_ok=True)
+    (build / "producer-evidence.json").unlink(missing_ok=True)
+    (build / "package-proof.json").unlink(missing_ok=True)
     if (build / "CMakeCache.txt").exists() or any(p.exists() for p in outputs(build)):
         generation(build)
     else:
@@ -331,7 +366,9 @@ def canonical(build, sanitizers=False):
         package = {"status": "not_applicable_development", "consumer_builds": 0, "producer_builds": 0}
     else:
         proof_path = build / "package-proof.json"
-        proof_path.unlink(missing_ok=True)
+        producer = producer_evidence(build)
+        producer_evidence_controls(producer)
+        (build / "producer-evidence.json").write_text(json.dumps(producer, indent=2)+"\n")
         run([sys.executable, ROOT / "tools/package_check.py", "--build-dir", build])
         package = strict_json(proof_path.read_text())
         expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",

@@ -99,6 +99,15 @@ changed, runtime implementation changed or machine restart proposed.
 
 ## Self-Check: PASSED
 
+Independent review found a direct-helper stale-evidence gap despite the canonical
+path rebuilding/testing correctly. Root bound package proof to exact current
+source/header/configuration/archive/executable/report digests, removed old pass
+receipts before validation and added recurring receipt mutation controls. An
+isolated real source-edit/no-rebuild reproduction and early-cache-failure probe
+now reject and remove prior package receipts. Both canonical lanes and actionlint
+passed after remediation. This receipt detects ordinary staleness; it is not a
+cryptographically authenticated execution statement.
+
 All planned artifacts exist; production/task commits are on this branch; both
 canonical lanes, package proof, docs inventory and actionlint passed after final
 changes. Independent source review and final goal verification remain before
