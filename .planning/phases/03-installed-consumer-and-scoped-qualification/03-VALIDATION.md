@@ -1,8 +1,8 @@
 ---
 phase: "03"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-11-10"
 ---
 
@@ -34,3 +34,10 @@ instrumented commands after each relevant task; no human perception/content or
 remote execution is needed for this scoped acceptance. Final verification must
 reverify prior phase reports against final changed sources rather than copying
 new fingerprints blindly. No phase is marked complete from this strategy alone.
+
+## Validation Audit
+
+- Gaps found: 0
+- Resolved: 0
+- Escalated: 0
+- All four scoped requirements have observed installed/relocated/identity/control/receipt/lint evidence. Both canonical lanes retain all prior native/harness cases. No owner-only verification is needed; hosted execution remains explicitly unavailable. See 03-01-SUMMARY.md.
