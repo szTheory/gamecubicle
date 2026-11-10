@@ -27,3 +27,16 @@ Wave 0: add the public load/capability tests and host-double controls in the fir
 relevant slice. Run canonical checks after each task and both normal/instrumented
 checks before verification. All scoped evidence is automated; no manual-only
 or owner-held content is required. Do not mark this strategy validated before runs.
+
+## Task verification map
+
+| Plan task | Requirements | Automated command | Failure signal |
+|-----------|--------------|-------------------|----------------|
+| 02-01 task 1 | CORE-05, CORE-06, SAFE-01, SAFE-02 | `python3 tools/check.py --build-dir build` | New load_transaction/capability_refusal/machine_isolation cases or any prior case fail; state/output/reset image changes on refusal |
+| 02-01 task 2 | SAFE-01, SAFE-03, TEST-02, TEST-03 | `python3 tools/check.py --build-dir build` and `python3 tools/check.py --build-dir build-sanitizers --sanitizers` | Required host controls/campaign fail or disappear, child cleanup fails, instrumentation unavailable/missing or sanitizer findings occur |
+| 02-01 task 3 | All seven Phase 2 requirements | Both canonical lanes above and `git diff --check` | Evidence/doc inventory fails; claims exceed actual qualification or edge dispositions remain missing |
+
+Wave 0 tests are created within tasks 1 and 2 before their behavior changes.
+Explicit reviewed `--admit` maintenance belongs in implementation actions only;
+none of these verification commands may repair digests. Status remains draft
+until the planned normal and instrumented guest checks actually execute.
