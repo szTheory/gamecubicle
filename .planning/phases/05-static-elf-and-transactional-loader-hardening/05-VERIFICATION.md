@@ -1,10 +1,24 @@
 ---
 phase: 05-static-elf-and-transactional-loader-hardening
-verified: 2026-11-10T16:30:18Z
+verified: 2026-11-10T17:30:53Z
 status: passed
 score: 6/6 must-haves verified
 covered_files:
+  - .github/workflows/check.yml
+  - .planning/config.json
+  - .planning/phases/04-original-dol-through-the-native-api/04-01-PLAN.md
   - .planning/phases/04-original-dol-through-the-native-api/04-01-SUMMARY.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-CONTEXT.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-DISCUSSION-LOG.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-EDGE-PROBE.json
+  - .planning/phases/04-original-dol-through-the-native-api/04-PATTERNS.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-PLAN-CHECK.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-RESEARCH.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-REVIEW-DISPOSITION.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-REVIEW.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-SECURITY.md
+  - .planning/phases/04-original-dol-through-the-native-api/04-VALIDATION.md
+  - .planning/phases/04-original-dol-through-the-native-api/COVERAGE.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-01-PLAN.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-01-SUMMARY.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-02-PLAN.md
@@ -13,17 +27,33 @@ covered_files:
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-DISCUSSION-LOG.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-EDGE-PROBE.json
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-PATTERNS.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-PLAN-CHECK.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-RESEARCH.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW-DISPOSITION.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-SECURITY.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-VALIDATION.md
   - .planning/phases/05-static-elf-and-transactional-loader-hardening/COVERAGE.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-01-PLAN.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-01-SUMMARY.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-CONTEXT.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-DISCUSSION-LOG.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-EDGE-PROBE.json
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-PATTERNS.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-PLAN-CHECK.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-RESEARCH.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-REVIEW-DISPOSITION.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-REVIEW.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-SECURITY.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-VALIDATION.md
+  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/COVERAGE.md
   - CMakeLists.txt
+  - README.md
   - cmake/GameCubicleConfig.cmake.in
   - consumer/CMakeLists.txt
   - consumer/main.c
   - docs/homebrew-profile.md
+  - docs/qualification.md
   - fixtures/original-dol-golden.json
   - fixtures/original-dol.json
   - fixtures/original-dol.s
@@ -42,23 +72,42 @@ covered_files:
   - tools/build_dol.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:6f87a5e80d480c7570d01db9e73245d4edd79a52dfefac9abef502d0736190d7"
+covered_digest: "v4:sha256:392f3f03275f067a89439c2cba6b424bf77b307fa11e2690e092a56528661a6d"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
   honored: 8
   total: 10
   not_honored: [D-03, D-04]
+re_verification:
+  previous_status: passed
+  previous_score: 6/6
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 ---
 
 # Phase 5: Static ELF and transactional loader hardening — Verification Report
 
 **Phase Goal:** An embedder can execute the admitted DOL and static ELF with independent results, reliable owned reset state and bounded refusals that preserve the previous machine.
-**Verified:** 2026-11-10T16:30:18Z
+**Verified:** 2026-11-10T17:30:53Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — refreshed after authorized Phase 6 integration; previous report passed with no gaps.
 
-## Goal Achievement
+## Final-Code Refresh (2026-11-10)
+
+The six Phase 5 truths were rechecked against the final Phase 6 code and freshly executed canonical lanes. The earlier detailed Phase 5 evidence below remains valid for its native loader and ownership scope. Its installed package evidence was synthetic-only at that stage; the new Phase 6 proof supersedes that portion with actual DOL and ELF installed/relocated execution.
+
+| Current truth | Status | Fresh evidence |
+|---|---|---|
+| Both project-built containers reproduce with independent words/maps, provenance and negative controls. | VERIFIED | Fresh normal and ASan/UBSan lanes passed builder admission, wrong-word/map/result, insufficient-budget, missing-output and provenance controls. |
+| The bounded static ELF subset is wired through the public API, ignores section metadata and refuses unsupported/invalid load mechanisms. | VERIFIED | Current elf.c is selected by explicit ELF route; elf_identity_tables, elf_segments, elf_metadata and elf_entry passed. |
+| DOL and ELF produce independent guest results, zero tails, skipped decoy and ordinary bounded idle execution. | VERIFIED | dol_semantics and elf_semantics passed; campaigns retained the fixed seed and 64 inputs per format. |
+| Rejected parses and every allocation failure preserve outputs/live/future-reset state; owned reset and instances remain independent. | VERIFIED | homebrew_fault_refusal and all four allocation_api cases passed in both normal and instrumented runs. |
+| Input/header/section/mapped-memory caps are enforced before unsafe operations and parsers do no filesystem I/O. | VERIFIED | Source and boundary tests enforce 32 MiB input, 32 ELF headers, 18 DOL sections and 24 MiB mapped memory; both fixed-seed campaigns passed. |
+| Canonical normal and actual ASan/UBSan lanes require exact DOL/ELF/allocation/legacy inventories; private hooks remain excluded from installed artifacts. | VERIFIED | Both lanes passed 4/4 CTest targets with 12/18/4/10 inventories and 64-case-per-format campaigns. Compile/link inspection and actual install proof confirmed private-control exclusion. |
+
+## Earlier Phase 5 Verification Evidence (before Phase 6 integration)
 
 ### Observable Truths
 

@@ -44,13 +44,13 @@ machine whose behavior and integration claims have reproducible evidence.
 
 - [x] **TEST-05**: A developer's canonical normal and actual ASan/UBSan checks require explicit positive/negative loader inventories and a bounded fixed-seed malformed-input campaign, retaining legacy native/harness regression and honest unsupported outcomes.
 - [x] **TEST-06**: Verification rejects wrong instruction goldens, wrong container layout, wrong semantic expectations, insufficient execution, missing fixture/output and contradictory provenance; expected results do not come from the encoder, loader or emulator.
-- [ ] **TEST-07**: The prepared CI uses canonical local commands with distinct useful normal/sanitizer coverage and fresh stage/build counts; measured critical-path cost is reviewed without inventing hosted results or adding unmeasured caches/matrices/dependencies.
+- [x] **TEST-07**: The prepared CI uses canonical local commands with distinct useful normal/sanitizer coverage and fresh stage/build counts; measured critical-path cost is reviewed without inventing hosted results or adding unmeasured caches/matrices/dependencies.
 
 ### Installed consumption and qualification
 
-- [ ] **PKG-04**: An independent copied C consumer executes both admitted containers through installed public headers/archive before and after prefix relocation, retaining actual artifact identity and wrong-prefix refusal.
-- [ ] **PKG-05**: Package evidence binds every new core/header/fixture/tool input and refuses stale or missing provenance/artifacts before creating a pass receipt.
-- [ ] **DOC-02**: A reader can reproduce the new route and distinguish project-built assembly evidence from external-toolchain/libogc interoperability, retail startup/boot, hardware/cycle correctness, device support and unexecuted hosted CI.
+- [x] **PKG-04**: An independent copied C consumer executes both admitted containers through installed public headers/archive before and after prefix relocation, retaining actual artifact identity and wrong-prefix refusal.
+- [x] **PKG-05**: Package evidence binds every new core/header/fixture/tool input and refuses stale or missing provenance/artifacts before creating a pass receipt.
+- [x] **DOC-02**: A reader can reproduce the new route and distinguish project-built assembly evidence from external-toolchain/libogc interoperability, retail startup/boot, hardware/cycle correctness, device support and unexecuted hosted CI.
 
 ## Future Requirements
 
@@ -92,12 +92,12 @@ earlier phase does not complete an ID whose full scope is assigned later.
 | SAFE-05 | Phase 5 | Complete |
 | TEST-05 | Phase 5 | Complete |
 | TEST-06 | Phase 5 | Complete |
-| TEST-07 | Phase 6 | Pending |
-| PKG-04 | Phase 6 | Pending |
-| PKG-05 | Phase 6 | Pending |
-| DOC-02 | Phase 6 | Pending |
+| TEST-07 | Phase 6 | Complete |
+| PKG-04 | Phase 6 | Complete |
+| PKG-05 | Phase 6 | Complete |
+| DOC-02 | Phase 6 | Complete |
 
-**Coverage:** 19/19 selected requirements mapped exactly once; no orphans or duplicate assignments. All statuses are pending implementation and verification.
+**Coverage:** 19/19 selected requirements mapped exactly once; no orphans or duplicate assignments. All selected requirements are complete after independent phase verification and cross-phase integration.
 
 ---
 *Last updated: 2026-11-10 after upstream research and adversarial scope review.*

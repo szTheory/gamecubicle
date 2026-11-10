@@ -3,7 +3,7 @@
 ## Milestones
 
 - [x] [v0.1 — Bounded native diagnostic](milestones/v0.1-ROADMAP.md) — phases 1–3 complete locally, 2026-11-10. All 22 requirements verified; no software release/publication.
-- [ ] **v0.2 — Original DOL/ELF homebrew loading** — phases 4–6 selected for autonomous local delivery; 19 requirements pending.
+- [x] **v0.2 — Original DOL/ELF homebrew loading** — phases 4–6 complete and independently verified locally; all 19 requirements satisfied.
 
 ## Overview
 
@@ -27,7 +27,7 @@ delivery boundary below.
 
 - [x] **Phase 4: Original DOL through the native API** - Execute an original mnemonic-source DOL with an independent semantic mailbox result through an additive homebrew route. (completed 2026-11-10)
 - [x] **Phase 5: Static ELF and transactional loader hardening** - Execute both admitted containers and establish complete bounded parsing, ownership, refusal and instrumented evidence. (completed 2026-11-10)
-- [ ] **Phase 6: Installed homebrew route and scoped qualification** - Prove both formats from installed/relocated artifacts with fresh provenance, canonical checks and honest qualification.
+- [x] **Phase 6: Installed homebrew route and scoped qualification** - Prove both formats from installed/relocated artifacts with fresh provenance, canonical checks and honest qualification. (completed 2026-11-10)
 
 ## Phase Details
 
@@ -40,7 +40,7 @@ delivery boundary below.
   2. A developer builds an original mnemonic-source DOL with the existing Python standard library; a caller loads its declared text/data and zeroed BSS, advances it under a fixed instruction budget, and observes an independently authored mailbox/register result with the decoy skipped and ordinary budget exhaustion in its idle loop.
   3. A caller receives refusal for truncated/out-of-bounds DOL input, conflicting text/data/BSS destinations and an entry outside a complete file-backed text instruction, without a replacement being admitted.
   4. Existing synthetic consumers retain their constructors, raw-load behavior, capability values, 4 KiB window and synthetic completion; additive homebrew calls and appended values describe only operations actually supported at this phase.
-**Plans**: TBD
+**Plans**: 1/1 complete; see archived phase plans and summaries at milestone closeout.
 
 This phase includes the fixture, owned-state and verification work necessary for
 the executing DOL slice. Profile/API stubs alone cannot complete it. The full
@@ -58,7 +58,7 @@ a completion claim for those IDs. Do not advertise ELF support before phase 5.
   3. A caller observes independently predicted mailbox/register results, the skipped decoy and correct BSS/zero tails from both formats after bounded execution and an ordinary budget-exhausting idle loop; wrong semantic expectations, insufficient execution and missing output cannot produce a pass.
   4. A caller can free/change accepted source bytes, replace content and reset repeatedly without allocation across independent instances. Every rejected replacement, including each deterministically injected allocation failure, preserves complete RAM, registers, PC, terminal/fault state, profile and future-reset content; constructor outputs also stay untouched, and failure controls are absent from the installed API.
   5. Canonical normal and actual ASan/UBSan checks require explicit positive/negative loader inventories, a bounded fixed-seed malformed-input campaign and legacy native/harness regression. Callers encounter enforced caps of 32 MiB input, 32 ELF program headers, 18 DOL sections and 24 MiB mapped/loadable memory before unsafe arithmetic, pointer formation, copying or allocation; loaders perform no filesystem I/O and unsupported checks remain visible.
-**Plans**: TBD
+**Plans**: 2/2 complete; see archived phase plans and summaries at milestone closeout.
 
 Use the established research and phase 4 execution evidence. Reopen research
 only for a concrete contradiction or newly admitted producer that could change
@@ -73,7 +73,7 @@ the selected subset. No external compiler/toolchain interoperability is implied.
   2. A developer receives a package pass receipt only after every new core/header/fixture/tool input and required provenance/artifact is bound to fresh evidence; stale or missing inputs are refused before a receipt is created.
   3. A developer can run the same canonical commands used by prepared CI with distinct useful normal/sanitizer coverage and fresh stage/build counts. Measured critical-path cost is reviewed for duplicate work; unavailable hosted execution is recorded honestly, without adding unmeasured caches, matrices or dependencies.
   4. A reader can reproduce the route and distinguish project-built assembly/container evidence from unproven external-toolchain/libogc interoperability, retail startup/boot, hardware/cycle correctness, device support and unexecuted hosted CI.
-**Plans**: TBD
+**Plans**: 1/1 complete; see archived phase plans and summaries at milestone closeout.
 
 ## Progress
 
@@ -81,10 +81,10 @@ the selected subset. No external compiler/toolchain interoperability is implied.
 |-------|----------------|--------|-----------|
 | 4. Original DOL through the native API | 1/1 | Complete    | 2026-11-10 |
 | 5. Static ELF and transactional loader hardening | 2/2 | Complete    | 2026-11-10 |
-| 6. Installed homebrew route and scoped qualification | 0/TBD | Not started | - |
+| 6. Installed homebrew route and scoped qualification | 1/1 | Complete    | 2026-11-10 |
 
 All 19 selected v0.2 requirements map exactly once: 4 to phase 4, 11 to phase 5,
-and 4 to phase 6. No implementation or verification completion is claimed here.
+and 4 to phase 6. Implementation, independent verification and integration are complete for all selected requirements.
 
 ## Unselected Rolling Candidates
 

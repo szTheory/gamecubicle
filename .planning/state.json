@@ -16,13 +16,13 @@
     {
       "number": "6",
       "name": "Installed homebrew route and scoped qualification",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step (plan phase 6)",
-    "reason": "Phase 3 of 3 — needs a plan"
+    "command": "$gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-11-10T16:37:38.573Z"
+  "updated_at": "2026-11-10T17:35:15.229Z"
 }

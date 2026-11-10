@@ -10,28 +10,26 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-The bounded native diagnostic milestone is complete locally: a C17 core, original
-synthetic integer guest, strict native/harness controls and independent installed/
-relocated C consumer. All 22 v0.1 requirements passed final verification and cross-phase integration.
-Phase 4 now also verifies original DOL loading, its explicit flat homebrew profile,
-independent semantic guest results and unchanged legacy behavior. Static ELF, bounded cross-format refusal/campaign and deterministic allocation-failure
-evidence are now verified through Phase 5. Final new-route installed qualification
-remains active. No release/publication is selected.
+Two milestones are complete locally. The C17 deterministic native core preserves
+its original synthetic integer route and now loads original DOL and static ELF32
+big-endian PowerPC fixtures through the bounded `homebrew-flat-mem1-1` profile.
+Checked transactional parsing, owned reset images, complete refusal preservation,
+private allocation-failure tests, actual ASan/UBSan and independently copied
+installed/relocated C consumers have current evidence. All 22 v0.1 and all 19 v0.2
+selected requirements passed independent verification and integration.
 
-## Current Milestone: v0.2 Original DOL/ELF homebrew loading
+No active milestone is selected. These original standard-library-built assembly
+fixtures do not qualify external compilers, C/EABI/libogc, retail startup/boot,
+hardware timing, devices, games, other hosts or hosted CI. No license, visibility,
+software release or publication is selected.
 
-**Goal:** Execute original source-built DOL and static PowerPC ELF fixtures through
-an explicit bounded native loading route, with independent semantic and refusal evidence.
+## Next Milestone Goals
 
-**Target features:**
-- Route-specific memory, entry and register startup; preserve the existing synthetic route.
-- Checked transactional container loading and owned reset state.
-- Original fixture provenance, semantic execution and installed/relocated consumer proof.
-
-The owner requested upstream focused research, adoption of the coherent recommendations,
-and autonomous discussion, planning, implementation, verification and closeout.
-Exact supported subsets and phase boundaries follow that research; firmware/disc boot,
-general libogc compatibility, devices and publication remain outside this milestone.
+The owner selects the next product slice. Recommend an admitted external-toolchain
+fixture and the minimum additional Gekko behavior it needs, with explicit producer,
+rights and startup qualification. Broader CPU, GX/VI/input, audio and playable
+original software remain rolling candidates in ROADMAP.md; none is authorized by
+this closeout. Continue phase numbering at 7 after selection.
 
 ## Core Value
 
@@ -41,6 +39,10 @@ whose behavior and integration claims are supported by reproducible evidence.
 ## Requirements
 
 ### Validated
+
+- Verified installed/relocated DOL and ELF consumption, exact current input/artifact
+  receipts, specific failure controls, useful canonical CI routing and public
+  qualification with no human UAT — v0.2 Phase 6.
 
 - Verified static ELF32 BE PowerPC and unchanged DOL fixture, independent semantics, complete cross-format refusal/reset, bounded campaigns and private actual-source allocation-failure/instrumentation/exclusion proof — Phase 5.
 
@@ -55,10 +57,10 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] Installed/relocated use of both routes, fresh receipts and scope-accurate qualification.
-
-The 19 atomic v0.2 requirements and exact traceability are in REQUIREMENTS.md.
-Broader retail profile, libogc, devices, boot and playable-software work remain rolling candidates.
+None. The completed atomic v0.2 requirements and traceability are archived in
+[milestones/v0.2-REQUIREMENTS.md](milestones/v0.2-REQUIREMENTS.md).
+Broader homebrew/runtime, retail profiles, devices, boot and playable-software
+work remain unselected rolling candidates.
 
 ### Out of Scope
 
@@ -117,9 +119,13 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
 | Name and target: GameCubicle, Nintendo GameCube | Explicit owner direction | Accepted |
-| Prefer portable C and a deterministic native machine boundary | Explicit owner direction | Implemented C17 native boundary; only declared synthetic capabilities qualified |
+| Prefer portable C and a deterministic native machine boundary | Explicit owner direction | Implemented C17 native boundary with declared synthetic and flat original-homebrew capabilities |
 | Preserve existing autonomous configuration | Established project workflow; avoid duplicate onboarding | Accepted |
 | First milestone: original synthetic direct-entry diagnostic, bounded native C API and installed consumer | Owner accepted the recommendation ("follow ur recs") | Locally verified; retail region/revision/firmware/video remain deferred and unqualified |
+| v0.2 explicit bounded DOL/static ELF through a project-defined flat profile | Original assembly first establishes observable loading; distinct from retail boot or C runtime | Good — independent native and installed/relocated evidence |
+| Original standard-library fixture builder and separate goldens/oracle | No installed PPC producer exists; avoid downloads, dependencies or unsupported interoperability claims | Good — reproducible admitted DOL/ELF, external producer remains unqualified |
+| Owned normalized plans and private actual-source failure injection | Preserve complete live/future-reset state and keep test controls outside installed API | Good — normal and actual sanitizer proof |
+| Exact inventories, source/artifact freshness and meaningful CMake regression routing | Missing or stale evidence and the language-sniff no-op must fail closed | Good — specific negative controls and local CI syntax/checks |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -132,4 +138,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after owner selection of v0.2 and autonomous execution authority.*
+*Last updated: 2026-11-10 after verified local v0.2 milestone completion.*
