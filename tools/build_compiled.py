@@ -73,7 +73,7 @@ def elf_inventory(b):
     words=list(struct.unpack_from('>26I',b,116))
     return {'segments':segments,'sections':sections,'symbols':symbols,'text_words':['%08x'%w for w in words],'libraries':[]}
 
-NATIVE_REQUIRED = {'compiled_semantics','compiled_call_stack','compiled_runtime_input','compiled_lr_vectors','compiled_stack_vectors','compiled_invalid_forms','compiled_profile_compatibility','compiled_initial_reset'}
+NATIVE_REQUIRED = {'compiled_semantics','compiled_call_stack','compiled_runtime_input','compiled_lr_vectors','compiled_stack_vectors','compiled_invalid_forms','compiled_profile_compatibility','compiled_initial_reset','compiled_branch_edges','compiled_lr_fetch_sequence','compiled_stwu_boundaries','compiled_fault_atomicity','compiled_partial_reset','compiled_terminal_reset','compiled_refused_load_state','compiled_invalid_api_outputs','compiled_instance_isolation'}
 CONTROL_REQUIRED = {'offline_identity','schema_types','duplicate_keys','source_recipe_drift','product_missing','product_drift','inventory_drift','rights_oracle_drift','unverified_rebuild','report_drift'}
 def validate_report(obj, controls=False):
     required=CONTROL_REQUIRED if controls else NATIVE_REQUIRED
