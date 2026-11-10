@@ -1,0 +1,139 @@
+# GameCubicle autonomous workflow
+
+Prepared 2026-11-09 local / 2026-11-10 UTC. The owner requested the established
+emulator-project setup pattern for GameCubicle, a GameCube emulator. This
+carries forward portable C, routine autonomous GSD progress, source-grounded
+milestone research, a rolling roadmap, automated evidence and releases when
+ready and authorized. The first milestone has not been selected. This setup
+prepares kickoff; formal project planning and execution belong to the target's
+own GSD session. Do not inherit a sibling's selected milestone or active chain.
+
+## Initialization and milestone work
+
+Use `$gsd-new-project --auto @.planning/bootstrap/PROJECT-SEED.md` for an
+uninitialized project. After GSD creates and validates its roadmap, use
+`$gsd-autonomous` for the selected milestone. Later milestones use the installed
+new-milestone flow, then autonomous execution within the selected scope.
+
+At each milestone discussion, read current decisions, state, roadmap,
+requirements, lessons, source, tests, CI and qualification gaps. Recheck only
+sibling/LibFuturo evidence that can change the decision. Research independent
+questions across hardware, API/host/media, verification/rights, performance,
+security and user value. The owner explicitly authorizes focused subagent fan-out
+for discussion and research, including adversarial review, across future sessions
+in this project. Delegate independent decisions with clear file ownership; use
+additional rounds only while they can change the decision or verification. For lightweight
+Codex delegation, prefer GPT-6 Luna with xhigh reasoning; reserve stronger
+synthesis/review for consequential tradeoffs. Include an adversarial pass and
+stop adding research when it no longer changes the recommendation or test.
+
+### Discussion and recommendation protocol
+
+1. Load current project/phase decisions, actual source and prior evidence first.
+   Enumerate unresolved decisions and group independent questions for fan-out.
+2. Apply relevant lenses: hardware/timing, native API/ownership, adopter/product,
+   security/untrusted input, testing/oracles/rights, portability/build/package,
+   audio/raster and performance/CI. Add UI/UX or other specialties only when the
+   current scope needs them; unrelated role lists are not a research requirement.
+3. For each decision compare viable choices, practical examples, pros/cons,
+   dependencies, patterns, anti-patterns, footguns and reusable lessons. Prefer
+   reputable primary sources, current official contracts and actual source.
+   Label inference, uncertain edge behavior and historical/implementation evidence.
+4. Synthesize one coherent recommendation set, resolve interactions between
+   recommendations, and challenge it with an adversarial pass. Investigate further
+   only where a material uncertainty could change the result; there is no promise
+   of a perfect one-shot design or exhaustive knowledge.
+5. Automatically adopt the synthesized recommendations for routine reversible
+   decisions within selected scope. Record the decision, rationale, alternatives,
+   evidence/limits and conditions for reopening in phase CONTEXT.md and the
+   discussion log. The owner does not need to paste the boilerplate or accept
+   each question again. Ask only for a materially new scope/authority/risk/cost
+   consequence or an applicable milestone boundary.
+6. At later phases read existing decisions rather than restarting resolved
+   discussions. Reopen only on new contradictory evidence or changed requirements.
+
+### Dependencies
+
+Prefer a small, flat dependency tree. A small amount of clear project-owned code
+or a rights-reviewed copied mechanism can be preferable to a new dependency when
+it meets the need without duplicating complex maintenance or security work.
+For a proposed dependency record its concrete value, alternatives, transitive
+tree, license/provenance, update burden and runtime versus development role.
+Use a dependency when that tradeoff wins; avoid speculative abstractions and
+automatic downloads. Copying code still requires applicable rights and attribution.
+Keep the machine's runtime dependency set minimal.
+
+Distinguish accepted direction, reversible defaults, proposals and open material
+choices. Recommend a concrete path with evidence and practical consequences.
+Ask only where the answer changes scope, authority, risk, cost, an irreversible
+action or a required milestone boundary. Once authorized, carry the selected
+phase through implementation, appropriate local builds/tests, CI, review, fixes
+and bounded retests. Runtime length alone is not an approval gate. Preserve
+specific resource caps, no-retry rules and unresolved safety stops.
+
+Keep a rolling roadmap toward playable rights-cleared GameCube software and
+broader accuracy/performance. Narrow diagnostic milestones are sequencing,
+not a permanent product ceiling. Consider native API quality and LibFuturo fit
+from initial architecture; require actual consumer evidence for adoption.
+
+## Verification and efficiency
+
+The target is zero human verification/UAT where meaningful automated evidence
+can establish the result. At every verification step, first identify what useful
+feedback can be produced automatically, implement it as early as the behavior
+exists, and run it before handing anything to the owner. This applies to review,
+phase verification, milestone audit, installed consumers and release artifacts.
+Use component/integration/end-to-end/smoke/seam checks according to the boundary.
+Temporary probes and throwaway tools are welcome when they answer a concrete
+question; retain a test in CI only when it has recurring value and practical cost.
+Avoid brittle tests, redundant lanes and tests that only mirror implementation.
+
+If an essential claim requires human perception, owner-held content, physical
+hardware, inaccessible CI or another external capability, state exactly what
+automated evidence exists, the remaining limitation and the smallest useful
+human action. Never mark an unobserved result passed or silently waive an item.
+Do not substitute repeated confirmation for unresolved evidence. Record the
+outcome and reusable lesson in phase verification/summary and project lessons,
+so later sessions use it without repeating the investigation.
+
+- Establish one canonical local check aligned with required fast CI. Add tests
+  at useful seams: component, deterministic headless guest, public API,
+  installed/relocated package and host integration as those boundaries exist.
+- Use fresh isolated state, named profiles, fixed logical input at guest-time
+  boundaries, bounded execution, semantic guest progress and separate machine
+  time, video, audio and host-presentation observations.
+- Add meaningful negative controls: wrong expected result, missing output,
+  malformed input, timeout, guest failure and harness failure. Report missing,
+  skipped and unsupported evidence honestly. Hash agreement proves repeatability,
+  and differential emulation proves agreement, not original hardware accuracy.
+- Admit each fixture with exact source/revision, build recipe/toolchain,
+  content digest, boot/profile prerequisites, expected-result source and rights
+  for code, assets, generated binaries and redistribution. Do not infer all
+  those rights from a repository's top-level license.
+- Measure emulator throughput, latency, memory and CI critical path separately.
+  Hold correct results constant. After each CI run inspect duplicate builds,
+  setup/fetches, unnecessary matrix cells and slow jobs; optimize measured cost
+  without losing distinct failure coverage. Avoid speculative caches/dependencies.
+- At closeout keep main green, triage PRs, record remaining limits, update roadmap
+  and lessons, and target a release of the exact tested artifact when rights,
+  license, visibility, qualification and publication authority permit. Software
+  versions and GSD milestone labels are distinct.
+
+Before proposing CI/CD and after every run, inspect actual critical-path timing,
+duplicate builds/checks, fetch/setup work, matrix coverage and artifact reuse.
+Apply low-risk measured savings without losing distinct failure coverage. Keep
+the canonical local command aligned with required CI, and test the exact artifact
+intended for release. Add caches, concurrency or dependencies only when measured
+benefit justifies complexity. When no remote/provider is configured, prepare
+locally verifiable workflows and report remote execution as unavailable rather
+than provisioning or publishing without authority.
+
+## Material boundaries
+
+License, repository visibility, first publication and release channel remain
+open owner decisions. No protected firmware, games, saves or SDK material may
+be committed or redistributed without documented permission. Physical hardware,
+owner-held files, paid services/budgets, destructive actions and materially new
+risk need their own applicable authority. Initial setup does not authorize any
+of them, sibling modifications or a new milestone's execution. Continue useful
+local work within scope while a separate publication/qualification gate is open.
