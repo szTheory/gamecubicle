@@ -1,28 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.1",
-  "phases": [
-    {
-      "number": "1",
-      "name": "Original guest through the native API",
-      "status": "complete"
-    },
-    {
-      "number": "2",
-      "name": "Reliable bounds and refusal behavior",
-      "status": "complete"
-    },
-    {
-      "number": "3",
-      "name": "Installed consumer and scoped qualification",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v0.2",
+  "phases": [],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "$gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-11-10T06:51:44.918Z"
+  "updated_at": "2026-11-10T14:23:43.760Z"
 }

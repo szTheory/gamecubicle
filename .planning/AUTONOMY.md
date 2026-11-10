@@ -16,6 +16,12 @@ uninitialized project. After GSD creates and validates its roadmap, use
 `$gsd-autonomous` for the selected milestone. Later milestones use the installed
 new-milestone flow, then autonomous execution within the selected scope.
 
+On 2026-11-10 the owner selected original DOL/ELF homebrew loading for the next
+milestone and explicitly requested upstream research fan-out, adoption of the
+synthesized recommendations, and `$gsd-autonomous` through that milestone.
+This authorizes its bounded local discussion, planning, implementation, checks,
+review, fixes and closeout. It does not authorize publication or a later milestone.
+
 At each milestone discussion, read current decisions, state, roadmap,
 requirements, lessons, source, tests, CI and qualification gaps. Recheck only
 sibling/LibFuturo evidence that can change the decision. Research independent
@@ -52,6 +58,13 @@ stop adding research when it no longer changes the recommendation or test.
    consequence or an applicable milestone boundary.
 6. At later phases read existing decisions rather than restarting resolved
    discussions. Reopen only on new contradictory evidence or changed requirements.
+
+The owner reaffirmed this protocol on 2026-11-10: apply it upstream when scoping
+milestones as well as at phase discussion. Give each independent question enough
+breadth and depth to change a decision, synthesize compatible recommendations,
+and use targeted follow-up fan-out only for unresolved consequential questions.
+Treat the requested one-shot recommendation as a coherent decision set with
+explicit evidence limits; perfection is not a completion criterion.
 
 ### Dependencies
 

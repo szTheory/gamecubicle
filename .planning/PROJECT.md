@@ -15,11 +15,20 @@ synthetic integer guest, strict native/harness controls and independent installe
 relocated C consumer. All 22 selected requirements passed final verification and
 cross-phase integration. No software release or publication is selected.
 
-## Next Milestone Goals
+## Current Milestone: v0.2 Original DOL/ELF homebrew loading
 
-No next milestone is selected. Recommend a bounded original source-built DOL/ELF
-homebrew-loading route with explicit startup state and independent semantic
-checks, before expanding graphics/audio/input. The owner selects the scope.
+**Goal:** Execute original source-built DOL and static PowerPC ELF fixtures through
+an explicit bounded native loading route, with independent semantic and refusal evidence.
+
+**Target features:**
+- Route-specific memory, entry and register startup; preserve the existing synthetic route.
+- Checked transactional container loading and owned reset state.
+- Original fixture provenance, semantic execution and installed/relocated consumer proof.
+
+The owner requested upstream focused research, adoption of the coherent recommendations,
+and autonomous discussion, planning, implementation, verification and closeout.
+Exact supported subsets and phase boundaries follow that research; firmware/disc boot,
+general libogc compatibility, devices and publication remain outside this milestone.
 
 ## Core Value
 
@@ -44,8 +53,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 - [ ] Keep a rolling journey through input, GX/VI, audio, source-built homebrew,
   playable software, boot/disc behavior, persistence and broader compatibility.
 
-These are unselected future candidates. The bounded native diagnostic is locally
-complete; no next milestone is selected.
+These broader candidates remain deferred. The bounded native diagnostic is locally
+complete; v0.2 selects original source-built container loading only.
 
 ### Out of Scope
 
@@ -119,4 +128,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after local completion of the bounded native diagnostic milestone.*
+*Last updated: 2026-11-10 after owner selection of v0.2 and autonomous execution authority.*
