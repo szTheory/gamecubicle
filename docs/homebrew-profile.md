@@ -3,7 +3,8 @@
 ## Scope
 
 `homebrew-flat-mem1-1` is a project-defined flat direct-entry environment for an
-original project-assembled DOL and static PowerPC ELF. It proves neither retail
+original project-assembled DOL/static PowerPC ELF and one exact admitted
+externally compiled freestanding C ELF. It proves neither retail
 startup nor general GameCube homebrew compatibility. Explicit container selection
 and the narrow subsets below are part of this project profile.
 
@@ -11,15 +12,16 @@ and the narrow subsets below are part of this project profile.
 
 Each homebrew instance owns 24 MiB at `[0x80000000, 0x81800000)`. RAM starts zero;
 declared file-backed text/data are copied to their destinations and BSS stays
-zero. PC is the checked file entry; all 32 exposed GPRs and CR are zero.
-No stack, CRT, small-data pointers, LR/CTR/XER/FPU, firmware low memory, devices,
+zero. PC is the checked file entry; all 32 exposed GPRs, CR and separate LR are zero.
+No stack, CRT, small-data pointers, CTR/XER/FPU, firmware low memory, devices,
 exceptions or console startup state is supplied or qualified. This profile has
 one cached-address window, without physical/uncached aliases or MMU/BAT/cache
 simulation. All RAM is writable/executable with immediate unified visibility.
 The selected size/address convention does not qualify hardware behavior.
 
 The existing restricted integer instructions and exact retirement/fault rules
-remain those in [the synthetic instruction subset](synthetic-profile.md).
+retain [the synthetic instruction subset](synthetic-profile.md); the homebrew-only
+call/LR/update-store additions are specified in the compiled-fixture section below.
 Retired instructions are work units, never hardware cycles. Homebrew has no
 synthetic completion address: a guest can loop indefinitely while each call
 remains bounded by `GC_MAX_BUDGET`. The caller observes semantic RAM effects.
@@ -188,7 +190,10 @@ The standalone consumer includes only the installed public header and C standard
 library. Its no-argument mode preserves synthetic 15/15 after 28 instructions; explicit
 DOL/ELF file paths additionally require both 21/21 results, zero startup/BSS/tails,
 sentinel input data, caps 1543, decoy and 64-step idle exhaustion, with reset replay after
-input erasure. Its small file reader caps input at 512 bytes; core cap remains 32 MiB.
+input erasure. The legacy reader caps input at 512 bytes; core cap remains32 MiB.
+Explicit `--compiled path` uses a separate1024-byte bound for the exact796-byte ELF,
+checks zero startup/stack/LR, literal 29 at 25 retirements, restored SP/LR and owned
+repeated reset. It runs through each of the same two installed consumer builds.
 
 Package qualification copies source and admitted fixture files outside producer trees,
 checks actual caller hashes before each positive prefix run and compiles twice: initial
@@ -196,7 +201,9 @@ and relocated, old prefix absent. Each build runs legacy and full modes with exa
 outputs. Missing paths and wrong-container arguments must return their specific input
 marker/exit and exact partial output; arbitrary assertion, core allocation failure,
 crash or partial successful output cannot qualify. Reader 0/512/513-byte boundaries also
-run on the already-built initial executable, adding no builds.
+run on the already-built initial executable, adding no builds. Compiled-mode controls
+cover missing argument/file, DOL-as-ELF,0/1024/1025-byte boundaries and a valid modified
+ELF computing30, which must produce the specific semantic-failure marker.
 
 Current receipts require every prefix/route, fixture/archive/header identity and original
 conflict/wrong-prefix/path/private exclusions. Incomplete/duplicate/incorrect maps and
@@ -248,7 +255,7 @@ Final integration raw probe dispositions (classification remains historical):
 | Probe | Concrete disposition |
 |---|---|
 | TEST-07 / unclassified | canonical normal/instrumented commands, actionlint and measured local stage/build receipts; hosted unavailable |
-| PKG-04 / unclassified | actual installed/relo public consumer, all three route outputs and header/archive/caller identity |
+| PKG-04 / unclassified | actual installed/relo public consumer, all four route outputs and header/archive/caller identity |
 | PKG-05 / adjacency | exact current source/artifact/config receipts, missing/stale/refusal and matching-digest routing drift controls |
 | PKG-05 / empty | exact current source/artifact/config receipts, missing/stale/refusal and matching-digest routing drift controls |
 | PKG-05 / ordering | exact current source/artifact/config receipts, missing/stale/refusal and matching-digest routing drift controls |
@@ -266,7 +273,7 @@ truth. The campaign is not exhaustive fuzzing. Deterministic allocation-failure
 evidence is described below. Both homebrew routes also execute through the
 independent installed/relocated consumer with literal semantic/reset assertions.
 
-No hosted CI, hardware/cycles, external producer, firmware/disc boot, region/revision,
+No hosted CI, hardware/cycles, other producer/runtime compatibility, firmware/disc boot, region/revision,
 MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence, game
 compatibility, LibFuturo adoption, publication/license/software release is implied.
 Physical hardware and hosted execution were not observed.
@@ -293,7 +300,7 @@ reservation includes the caller linkage slot above the initial stack pointer.
 Compiled C reads volatile input 6, calls a separately compiled noinline callee,
 uses two 16-byte stack frames and resumes post-call work. Independent unsigned
 arithmetic `(6+5)+7+11` gives mailbox 29 at `0x80004004`; an explicitly distinct
-caller-input17 variant gives40. Mailbox publication retires instruction25;
+caller-input 17 variant gives40. Mailbox publication retires instruction25;
 budget24 stops before it. Retirement is guest work, not hardware cycles.
 
 Five additional forms execute only in the homebrew profile: relative `bl`
@@ -331,10 +338,10 @@ and provenance, while explicit replay establishes producer reproduction separate
 Native tests and original hand-word instruction vectors have independent expected
 results; compiler assembly output is supplemental evidence rather than an oracle.
 
-This qualifies the exact fixture's native route only at this stage. It does not
+This qualifies the exact fixture through native and independent installed/relocated routes. It does not
 establish arbitrary C, EABI/CRT/libogc, devkitPPC/GCC, retail startup, hardware
-accuracy, DOL conversion, devices, games or hosted CI. Installed compiled-route
-qualification is a separate evidence gate.
+accuracy, DOL conversion, devices, games or hosted CI. Installed proof checks the exact caller-owned ELF digest before each prefix run and
+uses the same two consumer builds; the fixture is excluded from installation.
 
 Primary sources: [Zig signed downloads](https://ziglang.org/download/),
 [Clang cross-compilation](https://clang.llvm.org/docs/CrossCompilation.html),
