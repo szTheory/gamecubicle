@@ -1,23 +1,35 @@
-# Diagnostic milestone qualification
+# Native loading qualification
 
 ## Scope and result
 
-The qualified route is `synthetic-integer-1`: an original bounded integer guest
-through a portable native C API. Independent path arithmetic predicts mailbox
-15/15, 28 retired instructions, PC 0x10034 and the skipped decoy. This is no
-retail boot or game claim.
+The current local evidence establishes three native routes:
 
-A separate two-file C project consumes the installed public target/header from
-copied sources outside producer trees. It executes the exact semantics before
-and after prefix relocation. The actual compiled header and imported archive
-are inside the chosen prefix and match the tested producer artifact hashes.
-The standalone package helper also requires a receipt binding the current source,
-header, build configuration, archive, test executable and test report digests.
-Changed inputs require a new canonical check; old pass receipts are removed before
-validation. This is local stale-evidence detection, not authenticated attestation.
-Ambient conflicting discovery cannot replace explicit selection; deliberately
-selecting the wrong package fails specifically for prefix identity. Installed
-metadata contains no producer paths.
+- `synthetic-integer-1`: original literal integer guest, mailbox 15/15, 28 retired
+  instructions and its synthetic completion PC.
+- `homebrew-flat-mem1-1` with explicit DOL: original project assembly, declared
+  text/data/BSS and entry, mailbox 21/21 and a skipped decoy.
+- The same flat profile with static ELF32 big-endian PowerPC ET_EXEC PT_LOAD:
+  original identical guest payload, independently pinned program map, zero tails and
+  the same semantic result. Section-table metadata is never followed.
+
+Homebrew reaches an ordinary idle loop after 32 steps; a 64-instruction caller budget
+retires 64 and reports exhaustion, not console/OS exit. Flat 24 MiB startup, zero
+GPR/CR, entry, subset, bounds and refusal/reset behavior are project contracts in
+[the profile](homebrew-profile.md), not retail startup or hardware qualification.
+
+A copied two-file standalone C consumer uses only installed public declarations and
+the imported normal archive. It executes all three routes before and after relocation,
+with old prefix absent, literal independent results, copied-input ownership and repeated
+reset. Actual compiled-header and imported-archive paths are inside the selected prefix
+and their hashes match the tested producer artifacts. Ambient conflict cannot replace
+explicit discovery; deliberate wrong-prefix selection fails specifically for identity.
+Exported metadata contains no producer or former-prefix paths.
+
+Caller-owned DOL/ELF copies live outside producer, consumer and install trees. Actual
+copied hashes match admitted generated products before each positive prefix run. They
+are not installed package assets. The demonstration reader accepts at most 512 bytes;
+that is distinct from the core's 32 MiB input cap. The original no-argument synthetic
+consumer mode also remains checked.
 
 ## Reproduction
 
@@ -26,105 +38,110 @@ python3 tools/check.py --build-dir build
 python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
-Normal orchestration builds the producer once, runs native/harness checks, then
-installs that tested artifact and builds two fresh independent consumers. The
-instrumented command retains all native/host checks and confirms sanitizer-only
-installation is refused. Package proof belongs to the normal lane.
+The normal command builds producer targets once, runs native/harness controls, then
+installs that tested normal artifact and builds two fresh independent consumers. Both
+prefixes run synthetic/DOL/ELF. Missing-path, wrong-format and exact reader-boundary
+controls reuse the initial executable; they add no build. The instrumented command
+executes actual normal/private ASan/UBSan evidence and verifies installation refusal.
+No manual UAT is needed for these selected machine-observable outcomes.
 
-Manual embedding example from the normal build:
+Fixture reproduction is explicit and verification is read-only:
 
 ```sh
-cmake --install build --prefix /tmp/gamecubicle-prefix
-cmake -S consumer -B build-consumer -DCMAKE_BUILD_TYPE=Release -DEXPECTED_PREFIX=/tmp/gamecubicle-prefix -DGameCubicle_DIR=/tmp/gamecubicle-prefix/lib/cmake/GameCubicle
-cmake --build build-consumer
-build-consumer/gamecubicle_consumer
+python3 tools/build_dol.py --build-dir build --generate
+python3 tools/build_dol.py --build-dir build --check
 ```
 
-The example prefix is caller-chosen. Verification itself creates and cleans only
-owned temporary storage. It installs no system files and implies no publication
-or license grant.
+See the [README installed example](../README.md#use-the-installed-c-package).
+The package helper itself installs only into owned temporary storage and creates no
+system files, remote, publication or release.
 
 ## Evidence inventory
 
-| Boundary | Observed evidence |
-|----------|-------------------|
-| Guest/native | Twelve named always-on cases: exact results, bounded work, reset/inspect, refusal, isolation and 256 fixed-seed inputs |
-| Host harness | Ten required controls plus wrong-result/artifact/provenance controls; strict inventories, child failure and direct-child deadline/reap |
-| Memory/UB | Actual ASan+UBSan compile/link and full native execution; no findings in these runs |
-| Package | Initial/relocated consumers, archive/compiled-header identities, ambient conflict, specific wrong-prefix refusal and producer-path exclusion |
-| Fixture | Read-only source/byte digest and original-fixture schema; independent arithmetic ancestry and explicit local-validation rights scope |
-| CI | Same commands in one prepared job; local actionlint. No hosted run or timing |
+| Boundary | Observed automated evidence |
+|---|---|
+| Synthetic machine | Exact original semantic, unsupported-form, lifecycle, bounds, isolation and generated-input inventory; legacy capability value 7 retained |
+| DOL/static ELF | Required semantic/header/range/overlap/entry/metadata and cross-format ownership/refusal/reset cases; homebrew capability value 1543 |
+| Untrusted containers | Fixed caps and explicit accept/refuse matrices plus 64 fixed-seed cases per format, at most 512 bytes and 16 retired instructions per admitted campaign case |
+| Allocation lifecycle | Every constructor ownership site and replacement allocation failed deterministically for both formats; full RAM/register/profile/caps/terminal/future-reset preservation, cleanup and zero-allocation reset/inspection |
+| Memory/UB | Actual ASan/UBSan compile/link/run of both normal and private actual-source variants and all native executables |
+| Harness and oracles | Exact active reports; wrong words/maps/results, insufficient work, missing output, contradictory admission, missing/skipped/duplicate/zero-check and malformed evidence refuse |
+| Installed adoption | Initial and relocated three-route consumers, actual archive/compiled-header identities, admitted caller-file hashes, conflict/wrong-prefix/path checks and specific missing/wrong-input controls |
+| Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
+| Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; actual isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
+| CI preparation | Existing single-job canonical commands, local actionlint; hosted execution/timing unavailable |
 
-No third-party runtime dependency was added. Actual local tools: Apple Clang
-21.0.0, CMake/CTest 4.4.3, Python 3.9.6 and actionlint 1.7.12 on macOS arm64.
-CMake 3.24 is a provisional feature floor, not a tested minimum. Other hosts and
-compiler floors remain unqualified. Package proof currently uses the tested
-Makefiles generator and normal Unix static-archive layout.
+The separate report inventories remain mandatory. Empty reports and successful CTest
+exit alone cannot qualify a result. Passed-output capture is bounded to 1 MiB to retain
+complete strict JSON. Host timeout cleanup covers the attributable direct child;
+descendant trees and asynchronous native recovery remain unqualified.
+
+## Provenance and claims
+
+[Original mnemonic source](../fixtures/original-dol.s), [independent goldens](../fixtures/original-dol-golden.json)
+and [admission](../fixtures/original-dol.json) separate source, builder, instruction/map
+expectations, arithmetic oracle and generated bytes. The project-owned Python builder
+uses no external toolchain/runtime or copied converter code. Original DOL bytes and
+mnemonic source remained unchanged when ELF was added. The arithmetic oracle is
+6+5+4+3+2+1=21 with independently authored native and consumer assertions.
+
+Digests/schema establish local identity and consistency, not authenticated authorship,
+hardware correctness or permission. Admissions are explicit reviewed maintenance and
+never automatically refreshed during checking. No third-party assets, protected firmware,
+games, saves or SDK materials were acquired. No license, redistribution, visibility,
+publication or software-release channel is selected by this evidence.
 
 ## Local cost and CI
 
-Successful canonical invocations write `check-report.json` in their build
-directory: monotonic configure/build/native-controls/package/total durations,
-one producer-build invocation and package helper counts. Normal package proof
-requires two consumer builds and zero extra producer builds. Instrumentation is
-distinct coverage and does not duplicate package proof.
+Each successful canonical run emits `check-report.json` with monotonic preparation,
+configure/build, native/control, package and total durations plus build counts. Normal
+package receipts identify the exact tested archive/header and both fixture products.
+Per-run numerical observations are retained there and in execution summaries; changing
+a prose timing table does not trigger a self-invalidating source/hash/retest cycle.
 
-Receipts measure local workflow cost, not guest throughput or hardware cycles.
-Representative stages are recorded after final runs. Hosted setup/fetch,
-critical-path and matrix costs are unavailable. The prepared workflow uses one
-job, preinstalled tools and no matrix, package downloads, caches or uploads.
-Inspect the first authorized hosted run's measured costs before adding them.
+The observed normal package stage is the largest local stage because two consumer builds
+must be fresh to prove independent discovery and relocation. It performs zero producer
+rebuilds. The private core source compilation supplies distinct failure-injection evidence;
+normal production tests still execute the normal library. The sanitizer lane performs no
+duplicate package proof. Negative freshness probes refuse before consumer builds, and input
+controls reuse an already-built consumer. No measured redundant producer build remains.
 
-Representative successful local run after the orchestration change (seconds;
-not a benchmark or hosted estimate):
+The prepared workflow has one job with canonical normal and instrumented commands, no
+matrix, downloads, caches or uploads. No remote/provider is configured. Hosted setup,
+fetch, critical path and cost remain unavailable; local durations are not hosted estimates
+or emulator throughput. Inspect actual first authorized hosted timings before adding a
+cache, matrix, dependency or concurrency. Versioned regression routing is validated and
+freshness-bound so a generic CMake detection no-op cannot qualify.
 
-| Stage | Normal | ASan+UBSan |
-|-------|--------|------------|
-| Configure | 0.316 | 0.298 |
-| Producer build invocation | 0.474 | 0.432 |
-| Native/harness controls | 0.552 | 0.670 |
-| Package proof / development install refusal | 1.729 | 0.011 |
-| Total including preparation | 3.073 | 1.412 |
-
-The package stage dominates this run because both consumer builds must be fresh
-to establish relocation. It performs zero extra producer builds. Those builds
-add distinct evidence, so no cache, concurrency or matrix was added to remove
-them. Subsequent receipts naturally vary and remain local ignored build outputs.
-
-All four planning-probe items were unclassified by the generic text heuristic.
-Explicit boundary review accounts for them without inventing hardware evidence:
-PKG-01 uses installed caller plus actual compiled-header/archive identities;
-PKG-02 uses relocation, old-prefix absence and specific conflict refusal;
-TEST-04 uses executed commands, measured receipts and local actionlint with hosted
-status unavailable; DOC-01 uses this self-contained report and independent source
-review. The raw heuristic classification stays historical, with these concrete
-dispositions attached rather than silently changing an unknown into a pass.
-
-The first Darwin install probe changed only an archive-index timestamp through
-ranlib. Scoped deterministic archiver/install metadata made the tested archive
-byte-identical across install and relocation. This does not claim cross-host or
-cross-toolchain binary reproducibility.
+Actual local tools: Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4, configured native
+archive/symbol tools and actionlint 1.7.12 on macOS arm64. CMake 3.24 is a provisional
+feature floor, not tested minimum support. Package identity currently uses the tested
+Unix static-archive and Makefiles layout; Windows, other hosts and tool floors remain
+unqualified. Scoped deterministic Darwin archive/install metadata preserves tested bytes
+across install/relocation; no cross-host binary-reproducibility claim follows.
 
 ## Limits and next scope
 
-No retail region/revision, firmware identity/video mode, hardware cycles, Gekko
-FPU/paired-single/MMU/cache, DOL/ELF/libogc startup, firmware/disc boot, GX/VI,
-DSP/ARAM/audio, SI, DI, EXI/cards, snapshots or game compatibility is qualified.
-Capabilities negotiate availability, not device operations. Native embedding
-is not a sandbox; accessible pointers and serialized instances remain caller
-obligations. Descendant process trees, async recovery and exhaustive fuzzing are
-unqualified. LibFuturo adoption remains unqualified.
+The qualified guest is project-assembled original integer code. No actual GCC/Clang,
+devkitPPC, elf2dol, C/EABI/CRT or libogc interoperability is established. Static format
+acceptance and repeatable results do not establish ordinary homebrew or game compatibility.
+The ELF address-pair policy and DOL overlap policy are explicit project choices.
 
-There is no remote, hosted execution, selected license, visibility, publication
-or release channel. Workflow milestone labels are distinct from software versions;
-the CMake development placeholder is not a released version. Next candidates are
-source-built rights-cleared homebrew, guest-derived graphics/input and audio,
-then an original play loop and separate boot/disc/persistence work. Those need
-their own milestone selection.
+No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
+Gekko FPU/paired-single/MMU/cache, GX/VI, DSP/ARAM/audio, SI, DI, EXI/cards, snapshots,
+durable persistence, physical controllers or game qualification is claimed. Native
+embedding is not a security sandbox: accessible buffers and per-instance serialized
+calls are caller obligations. Exhaustive fuzzing and descendant-process cleanup are
+not established. LibFuturo adoption remains unqualified.
+
+There is no software release or publication. Broader admitted producer fixtures, CPU,
+guest-derived graphics/input/audio, an original playable loop and separate boot/media/
+persistence routes remain future work requiring their own selected scope and evidence.
 
 ## Sources
 
-- [Native profile and CPU references](synthetic-profile.md), [fixture admission](../fixtures/original-sum.json), [LibFuturo assessment](libfuturo-fit.md).
+- [Native homebrew contract and primary format/ISA references](homebrew-profile.md), [synthetic profile](synthetic-profile.md) and [fixture admission](../fixtures/original-dol.json).
+- [ELF generic ABI program headers](https://refspecs.linuxfoundation.org/elf/gabi4+/ch5.pheader.html) and [PowerPC ELF supplement](https://refspecs.linuxfoundation.org/elf/elfspec_ppc.pdf) — format conventions, not console startup.
 - [CMake import/export guide](https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html) — relocatable package mechanics.
-- [GitHub syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax.md), [pinned official checkout release](https://github.com/actions/checkout/releases/tag/v7.0.1), [Ubuntu 24.04 inventory](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) — preparation sources, not hosted execution.
-- [Apple archive tools](https://github.com/apple-oss-distributions/cctools/blob/main/man/libtool.1) — index updates; deterministic environment behavior was checked directly in the local install probe.
+- [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) — instrumentation guidance; actual execution evidence is local.
+- [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) and [prepared workflow](../.github/workflows/check.yml) — preparation, not an observed hosted run.

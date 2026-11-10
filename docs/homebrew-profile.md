@@ -147,9 +147,9 @@ synthetic inventory, a separate eighteen-case homebrew inventory, four private a
 the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
 so the complete strict JSON reports survive CTest output limits. Missing/duplicate/skipped/zero-check cases, wrong words,
 layout, semantic expectation, insufficient budget, missing products and
-contradictory provenance fail explicitly. Normal checks retain installed and
-relocated **synthetic** consumption with exact archive/header identity; new-route
-installed evidence is deferred to phase 6. All native executables and core
+contradictory provenance fail explicitly. Normal checks execute synthetic, DOL and ELF through independent installed and
+relocated consumers, retaining exact compiled-header/archive and caller-fixture
+identities. Fixture files stay caller-owned outside producer/consumer/install trees. All native executables and core
 sources must actually compile/link/run with ASan/UBSan in the instrumented lane.
 Fresh producer receipts bind new parser/private header/tool/fixture/test inputs;
 isolated actual changed-parser/private-header and missing-ELF-product probes verify
@@ -181,6 +181,28 @@ Normal install/export contains only the production library/public header; privat
 header/variant files are refused by the package inventory. Exact archive/header identity
 carries that exclusion through installation/relocation. The library's ordinary interface
 contains no allocator hooks or global failure policy.
+
+## Installed caller proof
+
+The standalone consumer includes only the installed public header and C standard
+library. Its no-argument mode preserves synthetic 15/15 after 28 instructions; explicit
+DOL/ELF file paths additionally require both 21/21 results, zero startup/BSS/tails,
+sentinel input data, caps 1543, decoy and 64-step idle exhaustion, with reset replay after
+input erasure. Its small file reader caps input at 512 bytes; core cap remains 32 MiB.
+
+Package qualification copies source and admitted fixture files outside producer trees,
+checks actual caller hashes before each positive prefix run and compiles twice: initial
+and relocated, old prefix absent. Each build runs legacy and full modes with exact
+outputs. Missing paths and wrong-container arguments must return their specific input
+marker/exit and exact partial output; arbitrary assertion, core allocation failure,
+crash or partial successful output cannot qualify. Reader 0/512/513-byte boundaries also
+run on the already-built initial executable, adding no builds.
+
+Current receipts require every prefix/route, fixture/archive/header identity and original
+conflict/wrong-prefix/path/private exclusions. Incomplete/duplicate/incorrect maps and
+actual stale/missing source/artifacts remove prior pass receipts before refusal. Workflow
+configuration is bound too; a matching digest still cannot conceal a no-op command.
+See [qualification](qualification.md) for reproduction and measured-cost policy.
 
 ## Edge dispositions
 
@@ -220,6 +242,18 @@ Phase5 raw probe dispositions (classification remains historical):
 | TEST-05 / unclassified | exact normal and actual sanitizer inventories/campaign receipts |
 | TEST-06 / unclassified | wrong words/maps/results/short-budget/missing products/provenance controls |
 
+
+Final integration raw probe dispositions (classification remains historical):
+
+| Probe | Concrete disposition |
+|---|---|
+| TEST-07 / unclassified | canonical normal/instrumented commands, actionlint and measured local stage/build receipts; hosted unavailable |
+| PKG-04 / unclassified | actual installed/relo public consumer, all three route outputs and header/archive/caller identity |
+| PKG-05 / adjacency | exact current source/artifact/config receipts, missing/stale/refusal and matching-digest routing drift controls |
+| PKG-05 / empty | exact current source/artifact/config receipts, missing/stale/refusal and matching-digest routing drift controls |
+| PKG-05 / ordering | exact current source/artifact/config receipts, missing/stale/refusal and matching-digest routing drift controls |
+| DOC-02 / unclassified | public reproduction, explicit original toolchain/hardware/boot/host limits and independent claim review |
+
 ## Qualification limits and sources
 
 Current local evidence covers both original containers, the declared static subset,
@@ -229,7 +263,8 @@ admitted case. Reported admitted/malformed/unsupported counts sum to 64 per form
 ELF seed is the declared base seed XOR 1. Known mutations have explicit expectations;
 unknown mutations are parser outcomes with refusal/reset invariants, never hardware
 truth. The campaign is not exhaustive fuzzing. Deterministic allocation-failure
-evidence is described below. Installed new-route execution remains phase 6.
+evidence is described below. Both homebrew routes also execute through the
+independent installed/relocated consumer with literal semantic/reset assertions.
 
 No hosted CI, hardware/cycles, external producer, firmware/disc boot, region/revision,
 MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence, game
