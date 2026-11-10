@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "profile": "synthetic-integer-1",
+  "source": "tools/check.py",
+  "source_sha256": "0e7acf81238525940a5b8ecff10b3a2fae4225df7406cc9c2bd1a7abecefc31d",
+  "binary_sha256": "684f5d22c3a77b9722e875061bd11897b85fb5219230e70ac1f2e5090e362a2f",
+  "binary_size": 52,
+  "byte_order": "big",
+  "words": [
+    "3CA00001",
+    "60A50800",
+    "38600005",
+    "38800000",
+    "7C841A14",
+    "3863FFFF",
+    "2C030000",
+    "4082FFF4",
+    "90850000",
+    "80C50000",
+    "90C50004",
+    "48000008",
+    "38E00063"
+  ],
+  "initial": {
+    "ram_base": 65536,
+    "ram_size": 4096,
+    "entry_pc": 65536,
+    "completion_pc": 65588,
+    "gpr": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "cr": 0,
+    "ram_fill": 0
+  },
+  "forms": [
+    "addi",
+    "addis",
+    "ori",
+    "add/OE=Rc=0",
+    "lwz",
+    "stw",
+    "cmpwi/CR0/L=0",
+    "b/AA=LK=0",
+    "bc/BO=4,12/AA=LK=0"
+  ],
+  "expected": {
+    "mailbox": [
+      15,
+      15
+    ],
+    "mailbox_address": 67584,
+    "retired": 28,
+    "r3": 0,
+    "r4": 15,
+    "r6": 15,
+    "r7": 0
+  },
+  "oracle": "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md.",
+  "rights": {
+    "instruction_source": "Original project-authored literal instruction sequence",
+    "generator": "Original project-authored Python standard-library generator",
+    "expectations": "Original arithmetic/path derivation independent of the decoder",
+    "bytes": "Generated solely from the original literal words",
+    "assets_and_dependencies": "No external assets, firmware, games, SDK or guest runtime",
+    "distribution": "No project license or redistribution grant selected; admitted for local project validation"
+  },
+  "commands": {
+    "generate": "python3 tools/check.py --build-dir build --generate",
+    "check": "python3 tools/check.py --build-dir build --check-provenance"
+  },
+  "reference_tools": {
+    "python": "3.9.6",
+    "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "cmake": "cmake version 4.4.3",
+    "host": "Darwin arm64"
+  }
+}

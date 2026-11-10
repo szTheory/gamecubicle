@@ -6,11 +6,14 @@ No decoder or interpreter code is imported to derive the expected guest result.
 """
 import argparse
 import copy
+import hashlib
 import json
+import platform
 from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +22,106 @@ WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
          0x90C50004, 0x48000008, 0x38E00063)
 REQUIRED = {"original_sum", "unsupported_first", "lifecycle_copy_reset", "budget_edges",
             "split_repeatability", "inspection_edges", "arithmetic_branch_edges", "memory_fault_edges"}
+ADMISSION = ROOT / "fixtures/original-sum.json"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def admission():
+    return {
+        "schema": 1, "profile": "synthetic-integer-1", "source": "tools/check.py",
+        "source_sha256": digest(Path(__file__).read_bytes()),
+        "binary_sha256": digest(fixture()), "binary_size": 52, "byte_order": "big",
+        "words": ["%08X" % w for w in WORDS],
+        "initial": {"ram_base": 65536, "ram_size": 4096, "entry_pc": 65536,
+                    "completion_pc": 65588, "gpr": [0]*32, "cr": 0, "ram_fill": 0},
+        "forms": ["addi", "addis", "ori", "add/OE=Rc=0", "lwz", "stw",
+                  "cmpwi/CR0/L=0", "b/AA=LK=0", "bc/BO=4,12/AA=LK=0"],
+        "expected": {"mailbox": [15, 15], "mailbox_address": 67584,
+                     "retired": 28, "r3": 0, "r4": 15, "r6": 15, "r7": 0},
+        "oracle": "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md.",
+        "rights": {"instruction_source": "Original project-authored literal instruction sequence",
+                   "generator": "Original project-authored Python standard-library generator",
+                   "expectations": "Original arithmetic/path derivation independent of the decoder",
+                   "bytes": "Generated solely from the original literal words",
+                   "assets_and_dependencies": "No external assets, firmware, games, SDK or guest runtime",
+                   "distribution": "No project license or redistribution grant selected; admitted for local project validation"},
+        "commands": {"generate": "python3 tools/check.py --build-dir build --generate",
+                     "check": "python3 tools/check.py --build-dir build --check-provenance"},
+        "reference_tools": {"python": platform.python_version(),
+                            "compiler": run(["clang", "--version"]).splitlines()[0],
+                            "cmake": run(["cmake", "--version"]).splitlines()[0],
+                            "host": platform.system() + " " + platform.machine()},
+    }
+
+
+def validate_provenance(obj):
+    if not isinstance(obj, dict):
+        raise ValueError("malformed fixture admission")
+    expected = {"schema": 1, "profile": "synthetic-integer-1", "source": "tools/check.py",
+                "source_sha256": digest(Path(__file__).read_bytes()),
+                "binary_sha256": digest(fixture()), "binary_size": 52, "byte_order": "big",
+                "words": ["%08X" % w for w in WORDS],
+                "forms": ["addi", "addis", "ori", "add/OE=Rc=0", "lwz", "stw",
+                          "cmpwi/CR0/L=0", "b/AA=LK=0", "bc/BO=4,12/AA=LK=0"],
+                "expected": {"mailbox": [15, 15], "mailbox_address": 67584,
+                             "retired": 28, "r3": 0, "r4": 15, "r6": 15, "r7": 0},
+                "initial": {"ram_base": 65536, "ram_size": 4096, "entry_pc": 65536,
+                            "completion_pc": 65588, "gpr": [0]*32, "cr": 0, "ram_fill": 0}}
+    for key, value in expected.items():
+        if obj.get(key) != value:
+            raise ValueError("fixture admission mismatch: " + key)
+    for key in ("rights", "commands", "reference_tools"):
+        if not isinstance(obj.get(key), dict) or not obj[key] or any(not isinstance(v, str) or not v.strip() for v in obj[key].values()):
+            raise ValueError("missing fixture admission field: " + key)
+    required_keys = {"rights": {"instruction_source", "generator", "expectations", "bytes",
+                                 "assets_and_dependencies", "distribution"},
+                     "commands": {"generate", "check"},
+                     "reference_tools": {"python", "compiler", "cmake", "host"}}
+    for key, names in required_keys.items():
+        if set(obj[key]) != names:
+            raise ValueError("incomplete fixture admission fields: " + key)
+    if not isinstance(obj.get("oracle"), str) or not obj["oracle"].startswith("Independent arithmetic:"):
+        raise ValueError("missing independent oracle ancestry")
+
+
+def provenance(build):
+    generation(build)
+    validate_provenance(json.loads(ADMISSION.read_text()))
+
+
+def docs():
+    required = {"README.md": {"Build and check", "Evidence limits", "Reproduce the fixture"},
+                "docs/synthetic-profile.md": {"Initial state", "Instruction subset", "Oracle and provenance",
+                                              "API contract", "Qualification", "Edge dispositions", "Sources"},
+                "docs/libfuturo-fit.md": {"Current decision", "Boundary matrix", "Qualification gate"}}
+    for name, headings in required.items():
+        text = (ROOT / name).read_text()
+        actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
+        if not headings <= actual:
+            raise ValueError("missing documented boundary in " + name)
+    # Section checks prove document inventory only. Internal review checks claim accuracy.
+
+
+def artifact_controls():
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-control-") as path:
+        temporary = Path(path)
+        generation(temporary, True)
+        next(iter(outputs(temporary))).unlink()
+        try:
+            generation(temporary)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("missing-output control accepted")
+    invalid = json.loads(ADMISSION.read_text()); invalid["binary_sha256"] = "wrong"
+    try:
+        validate_provenance(invalid)
+    except ValueError:
+        return
+    raise ValueError("malformed-provenance control accepted")
 
 
 def fixture():
@@ -76,6 +179,8 @@ def report_controls(report):
     skipped = copy.deepcopy(report); skipped["cases"][0]["status"] = "skipped"; bad.append(skipped)
     duplicate = copy.deepcopy(report); duplicate["cases"].append(duplicate["cases"][0]); bad.append(duplicate)
     disabled = copy.deepcopy(report); disabled["ndebug"] = False; bad.append(disabled)
+    # Report order carries no semantics; names are exact, unique identities.
+    reordered = copy.deepcopy(report); reordered["cases"].reverse(); validate_report(reordered)
     for sample in bad:
         try:
             validate_report(sample)
@@ -89,6 +194,7 @@ def canonical(build):
         generation(build)
     else:
         generation(build, True)
+    provenance(build); docs()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
          "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"])
     run(["cmake", "--build", build])
@@ -109,12 +215,14 @@ def canonical(build):
         raise ValueError("missing/failed/skipped CTest evidence")
     report = json.loads(cases[0].findtext("system-out", ""))
     validate_report(report); report_controls(report)
+    artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
     control = subprocess.run([str(exe), "--wrong-result"], capture_output=True, text=True, timeout=10)
     if control.returncode != 42 or control.stderr.strip() != "EXPECTED_WRONG_RESULT observed=15 expected=16":
         raise ValueError("wrong-result control failed for unexpected reason")
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
+    print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
 
 
 def main():
@@ -123,9 +231,20 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--generate", action="store_true")
     group.add_argument("--check-generation", action="store_true")
+    group.add_argument("--check-provenance", action="store_true")
+    group.add_argument("--check-docs", action="store_true")
+    group.add_argument("--admit", action="store_true", help="explicitly record current original fixture admission; never part of verification")
     args = parser.parse_args()
     build = args.build_dir.resolve()
-    if args.generate or args.check_generation:
+    if args.admit:
+        ADMISSION.parent.mkdir(parents=True, exist_ok=True)
+        ADMISSION.write_text(json.dumps(admission(), indent=2) + "\n")
+        print("Recorded original fixture admission; review the diff before committing")
+    elif args.check_provenance:
+        provenance(build); print("PASS: read-only provenance")
+    elif args.check_docs:
+        docs(); print("PASS: documented boundary inventory (claim accuracy requires review)")
+    elif args.generate or args.check_generation:
         generation(build, args.generate)
         print("PASS: generation" if args.generate else "PASS: check-only generation")
     else:
