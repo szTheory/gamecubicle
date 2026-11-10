@@ -73,6 +73,21 @@ def elf_inventory(b):
     words=list(struct.unpack_from('>26I',b,116))
     return {'segments':segments,'sections':sections,'symbols':symbols,'text_words':['%08x'%w for w in words],'libraries':[]}
 
+NATIVE_REQUIRED = {'compiled_semantics','compiled_call_stack','compiled_runtime_input','compiled_lr_vectors','compiled_stack_vectors','compiled_invalid_forms','compiled_profile_compatibility','compiled_initial_reset'}
+CONTROL_REQUIRED = {'offline_identity','schema_types','duplicate_keys','source_recipe_drift','product_missing','product_drift','inventory_drift','rights_oracle_drift','unverified_rebuild','report_drift'}
+def validate_report(obj, controls=False):
+    required=CONTROL_REQUIRED if controls else NATIVE_REQUIRED
+    require(type(obj) is dict and set(obj)==({'schema','cases'} if controls else {'ndebug','cases'}),'compiled report shape')
+    require(type(obj['schema']) is int and obj['schema']==1 if controls else obj['ndebug'] is True,'compiled report mode')
+    rows=obj['cases'];require(type(rows) is list and len(rows)==len(required),'compiled report inventory')
+    names=[]
+    for row in rows:
+        require(type(row) is dict and set(row)=={'name','checks','status'},'compiled report case shape')
+        require(type(row['name']) is str and row['name'] in required and row['name'] not in names,'compiled report case name')
+        require(type(row['checks']) is int and row['checks']>0 and row['status']=='passed','compiled report case failed')
+        names.append(row['name'])
+    require(set(names)==required,'compiled report missing case')
+
 def expected():
     b=read(FIXTURE/'fixture.elf')
     require(sha(b)==PRODUCT_SHA,'compiled product digest')
