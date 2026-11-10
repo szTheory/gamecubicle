@@ -2,97 +2,85 @@
 gsd_state_version: "1.0"
 milestone: v0.3
 milestone_name: Compiler-built homebrew execution
-current_phase: 9
-status: completed
-stopped_at: Phase 9 complete — all phases complete
-last_updated: "2026-11-10T20:14:23.741Z"
+status: Awaiting next milestone
+stopped_at: v0.3 complete locally; no active milestone
+last_updated: "2026-11-10T20:28:08.968937+00:00"
 last_activity: 2026-11-10
-last_activity_desc: Phase 9 complete
-state_head: 7855e7068490da774d841640bd3570db2f604b0f
+last_activity_desc: Milestone v0.3 completed and archived
+state_head: 107d921b2708b07f58220e7180f2c36860cf345d
 progress:
   total_phases: 3
   completed_phases: 3
   total_plans: 3
   completed_plans: 3
   percent: 100
+current_phase: 9
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-10)
-
-**Core value:** Run rights-cleared GameCube software faithfully through a deterministic machine with reproducible behavior and integration evidence.
-**Current focus:** v0.3 — Compiler-built homebrew execution; Phase 7 ready to plan.
+See .planning/PROJECT.md and milestones/v0.3-MILESTONE-AUDIT.md.
+**Core value:** Run rights-cleared GameCube software faithfully through a deterministic
+machine with reproducible behavior and integration evidence.
+**Current focus:** No active milestone; v0.3 complete and archived locally.
 
 ## Current Position
 
-Phase: 9
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-11-10 — Phase 9 complete
-
-Progress: [██████████] 100%
+Phase: Milestone v0.3 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-11-10 — Verified all12 selected requirements, independent reviews,
+integration and local archive; no human UAT or override remains.
 
 ## Performance Metrics
 
-v0.3: no executable plans completed; producer/native/package cost not yet qualified.
-Historical v0.2 baseline: three phases, four plans and eleven tasks. Normal and actual ASan/UBSan
-checks passed with exact inventories and installed/relocated DOL/ELF/synthetic proof.
-Final-production local totals were 4.852s normal and 3.872s sanitized; independent fresh
-verification totals were 12.513s and 8.712s. Normal package proof uses two consumer builds
-and zero helper producer rebuilds. These are local wall times; hosted CI, hardware,
-model billing and guest performance are unmeasured. Exact evidence is archived.
+Three phases, three plans, seven tasks. Exact796-byte external compiler ELF,
+seventeen compiled native cases, ten offline controls and all legacy inventories
+pass in canonical normal/actual ASan/UBSan gates. Two installed consumer builds
+prove four routes with three caller-fixture identities and zero helper producer
+builds. Per-run receipts and archived summaries retain variable local timings;
+hosted cost, model billing and guest/hardware performance remain unmeasured.
 
 ## Accumulated Context
 
 ### Decisions
 
-- v0.3 is selected and authorized through local implementation, automated checks,
-  review, fixes and closeout; adopt supported synthesized recommendations without
-  repeated confirmation. See AUTONOMY.md and research/v0.3-*.md.
-- Admit one original pinned-Zig-produced freestanding C ELF with compiled C-to-C
-  call/return/stack work and volatile runtime input. Add only actual measured CPU
-  forms; preserve public register layout, synthetic behavior and capability value.
-- Canonical checks consume exact admitted bytes offline; explicit producer rebuild
-  byte-compares without rewriting admission. Require independent literal oracles,
-  strict provenance/rights/runtime inventory and existing two-build package proof.
-- AUTONOMY.md retains upstream focused/adversarial fan-out, coherent automatic adoption,
-  small flat dependencies, useful early automated verification and measured CI/CD cost
-  review. Future sessions should apply these without repeating the owner boilerplate.
-- Preserve the distinction between project-defined original homebrew direct entry,
-  external-toolchain/runtime compatibility and retail firmware/disc/hardware boot.
+- See PROJECT.md and archived v0.3 context/summary/verification for rationale,
+  evidence and reopening conditions. The guest/recipe/oracle stay exact; only
+  five measured homebrew forms and additive LR inspection were selected.
+- Offline regression consumes admitted bytes; explicit producer replay is separate
+  and non-admitting. Producer authentication/replay is historical executed evidence,
+  not repeated by offline or package checks. No runtime dependency was added.
+- AUTONOMY.md retains focused/adversarial upstream fan-out, automatic reversible
+  adoption, early useful checks, small dependencies and measured cost inspection.
 
 ### Pending Todos
 
-Plan and execute Phases 7–9 in order, reusing focused research and prior contracts.
-No human verification or owner waiver is pending.
+None within the completed milestone. No human verification or waiver is pending.
 
 ### Blockers/Concerns
 
-No live safety stop or blocker to planning. Final producer admission, meaningful
-compiled C-to-C execution and added CPU/state behavior require current evidence;
-feasibility probes do not qualify them. General EABI/CRT/libogc, hardware/cycles,
-devices, other hosts and hosted execution remain unqualified. License, visibility,
-remote provisioning, publication/release, physical testing and subsequent milestone
-selection retain their separate authority gates.
+No blocker to completed local scope. General C/EABI/CRT/libogc/devkitPPC/GCC,
+retail/hardware/cycles/devices/games, other hosts and hosted execution remain
+unqualified. License, visibility, remote provisioning, publication/release,
+physical testing and the next milestone keep their separate authority gates.
 
 ## Deferred Items
 
-No acknowledged verification override. ROADMAP.md preserves unselected rolling
-playability/compatibility horizons; milestone archives retain v0.1/v0.2 evidence.
+No acknowledged verification override or selected requirement was deferred.
+ROADMAP.md retains unselected rolling product candidates toward useful play.
 
 ## Session Continuity
 
 Last session: 2026-11-10
-Stopped at: Phase 9 complete — all phases complete
-Resume file: None for active v0.3; .planning/continue.md is the prior kickoff handoff
-Next actor: Agent continues Phase 7 planning and authorized autonomous delivery.
+Stopped at: v0.3 complete locally; no active milestone
+Resume file: .planning/continue.md
+Next actor: Owner selects a future milestone; phase numbering continues at10.
 
 ## Operator Next Steps
 
-Continue with Phase 7 planning using current requirements and focused v0.3 research,
-then implementation and meaningful automated verification/review within selected
-scope. Do not restart milestone selection or resolved research. No user action is
-needed; the agent acts next. Stop only for a material new decision or milestone boundary.
+No user action is needed for completed work. At a later selected milestone, use
+new-milestone with focused upstream/adversarial scoping, adopt supported reversible
+recommendations and execute the authorized scope. No later phase has been started.

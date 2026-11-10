@@ -5,9 +5,9 @@ status: passed
 score: 5/5 must-haves verified
 covered_files:
   - .github/workflows/check.yml
-  - .planning/phases/07-externally-compiled-c-through-the-native-machine/07-01-PLAN.md
-  - .planning/phases/07-externally-compiled-c-through-the-native-machine/07-01-SUMMARY.md
-  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
+  - .planning/milestones/v0.3-phases/07-externally-compiled-c-through-the-native-machine/07-01-PLAN.md
+  - .planning/milestones/v0.3-phases/07-externally-compiled-c-through-the-native-machine/07-01-SUMMARY.md
+  - .planning/milestones/v0.3-phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - build-sanitizers/CMakeFiles/compiled_api.dir/link.txt
@@ -38,7 +38,7 @@ covered_files:
   - tools/build_compiled.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:f2bfbf8d44327c0d1c0584a31b3e41c2701168273a27f1156bdc4854c4af9cb9"
+covered_digest: "v4:sha256:2ae33a16e47e4c7eacff5dd482b930a4ece020a7be09b47872ffe302dfac17cf"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -161,3 +161,10 @@ _Regression refreshed: 2026-11-10T19:40:46Z_
 - The current normal producer-evidence receipt matches all 38 source and 17 artifact hashes. The 796-byte admitted ELF remains SHA-256 `0007a716e9a126c116d30835f262d93c4c2f4886f324dfe483d97b4cc40e53a1`; the historical producer receipt's archive digest matches current admission and its product digest matches this ELF. No producer replay was repeated.
 - No Phase 9 changes touched `src/machine.c`, the public header, compiled guest source/startup/linker, producer recipe, oracle or compiled ELF. `fixtures/original-sum.json` changed only its `tools/check.py` source digest; bytes, binary digest and oracle remain unchanged.
 - The Phase 9 installed consumer/package changes and scoped documentation preserve the earlier native claims. This refresh adds no general ABI, hardware, hosted-CI or publication claim.
+
+## Archival path relocation
+
+All35 phase artifact byte identities were checked immediately before/after SDK archival.
+Only covered path prefixes and the CLI-derived digest were relocated after that exact
+comparison; covered source/build/plan/summary bytes did not change. No behavior verdict
+was waived or repeated by this path-only maintenance. See v0.3-ARCHIVE-VERIFICATION.json.

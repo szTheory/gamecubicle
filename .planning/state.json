@@ -1,28 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.3 — Compiler-built homebrew execution",
-  "phases": [
-    {
-      "number": "7",
-      "name": "Externally compiled C through the native machine",
-      "status": "complete"
-    },
-    {
-      "number": "8",
-      "name": "Reliable compiled execution and state boundaries",
-      "status": "complete"
-    },
-    {
-      "number": "9",
-      "name": "Installed compiled route and scoped qualification",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v0.3",
+  "phases": [],
   "next": {
-    "command": "$gsd-new-milestone",
-    "label": "Start a new milestone",
-    "reason": "All phases complete — start a new milestone"
+    "command": "$gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-11-10T20:14:23.754Z"
+  "updated_at": "2026-11-10T20:28:09.045Z"
 }

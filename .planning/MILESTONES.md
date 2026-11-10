@@ -1,5 +1,37 @@
 # GameCubicle milestones
 
+## v0.3 — Compiler-built homebrew execution (complete locally: 2026-11-10)
+
+Delivered one admitted real Zig0.17.1 Clang/LLD original freestanding C ELF through
+the deterministic native API and independently installed/relocated C package.
+
+- Original compiled caller/callee uses runtime input, two stack frames, LR save/restore,
+  return and post-call work; independent literal result29 appears at25 retirements.
+- Exactly five measured homebrew-only forms and an additive LR inspector preserve
+  the existing public register layout, synthetic behavior and old native routes.
+- Complete RAM/GPR/CR/PC/LR fault/refusal/continuation/reset/isolation and strict report/
+  source/product freshness checks pass under normal and actual ASan/UBSan execution.
+- Authenticated pinned development producer, explicit byte-identical replay, separate
+  rights/oracle ancestry and exact admitted bytes keep regressions offline.
+- Existing two independent consumer builds now verify four routes, with three caller
+  fixture identities, actual installed header/archive and relocation/wrong-result proof.
+
+**Scope:**3 phases,3 plans,7 tasks; all12 selected requirements verified. SDK archive
+statistics reported zero tasks/no accomplishments; actual summary metrics3+2+2 and
+executed evidence supply the corrected values. No runtime dependency was added.
+**Closeout:**verified, zero overrides/open findings/threats/human UAT.
+**Timeline:**2026-11-10 local. Local stage timings are in phase summaries/build receipts;
+hosted execution/cost, model billing and guest performance are unmeasured.
+**Evidence:**[audit](milestones/v0.3-MILESTONE-AUDIT.md),
+[integration](v0.3-INTEGRATION.md), [roadmap](milestones/v0.3-ROADMAP.md),
+[requirements](milestones/v0.3-REQUIREMENTS.md), [qualification](../docs/qualification.md).
+**Local checkpoint:**`gsd/v0.3`, planning only; no remote push, release or publication.
+**Next:**owner-selected upstream-scoped milestone; continue numbering at10. Broader
+integer/memory workloads and guest-derived GX/VI are rolling candidates toward playable
+original software, not an initialized scope.
+
+---
+
 ## v0.2 — Original DOL/ELF homebrew loading (complete locally: 2026-11-10)
 
 Delivered original DOL and static ELF loading through the explicit bounded flat

@@ -5,8 +5,8 @@ status: passed
 score: 5/5 must-haves verified
 covered_files:
   - .github/workflows/check.yml
-  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-PLAN.md
-  - .planning/phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
+  - .planning/milestones/v0.3-phases/08-reliable-compiled-execution-and-state-boundaries/08-01-PLAN.md
+  - .planning/milestones/v0.3-phases/08-reliable-compiled-execution-and-state-boundaries/08-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - build-sanitizers/CMakeFiles/compiled_api.dir/link.txt
@@ -37,7 +37,7 @@ covered_files:
   - tools/build_compiled.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:28392b8773e13a2096d502b05fe6ab26d6899f80f08d1dc2136e1df4fd2a45cd"
+covered_digest: "v4:sha256:1b83de42259a8324226587861f51dc4d5fdcaf5d87e636d596c1e750ee93c3c0"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -133,3 +133,10 @@ _Verifier: gsd-verifier_
 - Current normal producer evidence matches all 38 source and 17 artifact hashes. The current package receipt validates 26 evidence names, three fixture products and exactly two consumer builds. Sanitizer compile and link commands contain ASan/UBSan instrumentation.
 - No Phase 9 changes touched the core, public header, compiled guest source/startup/linker, recipe, oracle or 796-byte product. The legacy admission change is limited to the current `tools/check.py` identity; its admitted bytes and expected result remain unchanged. The historical producer replay receipt still matches the admitted archive/product identities; it was not repeated.
 - Phase 9 adds installed-consumer and package-level evidence without changing the Phase 8 state/fault/reset claims or expanding hardware/compatibility claims.
+
+## Archival path relocation
+
+All35 phase artifact byte identities were checked immediately before/after SDK archival.
+Only covered path prefixes and the CLI-derived digest were relocated after that exact
+comparison; covered source/build/plan/summary bytes did not change. No behavior verdict
+was waived or repeated by this path-only maintenance. See v0.3-ARCHIVE-VERIFICATION.json.

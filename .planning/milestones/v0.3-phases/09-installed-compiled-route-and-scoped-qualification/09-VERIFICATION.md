@@ -5,8 +5,8 @@ status: passed
 score: 4/4 roadmap success criteria verified
 covered_files:
   - .github/workflows/check.yml
-  - .planning/phases/09-installed-compiled-route-and-scoped-qualification/09-01-PLAN.md
-  - .planning/phases/09-installed-compiled-route-and-scoped-qualification/09-01-SUMMARY.md
+  - .planning/milestones/v0.3-phases/09-installed-compiled-route-and-scoped-qualification/09-01-PLAN.md
+  - .planning/milestones/v0.3-phases/09-installed-compiled-route-and-scoped-qualification/09-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - build-sanitizers/CMakeFiles/compiled_api.dir/link.txt
@@ -37,7 +37,7 @@ covered_files:
   - tools/build_compiled.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:f0bac7100d55ffb68541eae31bc1d74fa5e0fa822c189992b204f45ddb6eb011"
+covered_digest: "v4:sha256:ec3db33f31fe00079132b573f0b5d3f8bc3fe2f667f2f26df02f272c41339763"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -133,3 +133,10 @@ No gaps. All four roadmap success criteria and the three assigned requirements a
 
 _Verified: 2026-11-10T20:07:59Z_  
 _Verifier: gsd-verifier_
+
+## Archival path relocation
+
+All35 phase artifact byte identities were checked immediately before/after SDK archival.
+Only covered path prefixes and the CLI-derived digest were relocated after that exact
+comparison; covered source/build/plan/summary bytes did not change. No behavior verdict
+was waived or repeated by this path-only maintenance. See v0.3-ARCHIVE-VERIFICATION.json.

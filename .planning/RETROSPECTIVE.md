@@ -98,11 +98,67 @@ package proof. No speculative caches, matrix, concurrency or dependency was adde
 Configured lightweight research/review used Luna/xhigh; consequential planning/security
 used resolver-selected stronger roles. Precise billing/session totals were unavailable.
 
+## v0.3 — Compiler-built homebrew execution
+
+Completed locally2026-11-10: three phases, three plans, seven tasks; all12 selected
+requirements and independent integration/code/security/goal checks passed. No human
+UAT, override, release or publication.
+
+### What was built
+
+One real pinned-Zig compiler ELF crosses original C-to-C stack/LR work, deterministic
+native execution, complete state/fault/reset/refusal checks and actual independent
+installed/relocated public C consumers. Five measured homebrew forms preserve the old
+ABI/profile behavior. Strict source/producer/oracle/rights/product identity and explicit
+byte replay keep regression offline with no runtime dependency.
+
+### What worked
+
+Focused producer/architecture/verification fan-out and adversarial synthesis changed
+the workload from a C-only entry toy to actual compiled caller/callee/frame/return.
+A real compiler probe froze only five necessary forms. Independent review caught a
+configured-build enrollment bug, missing continuation/cross-profile evidence and stale
+doc summaries; each was fixed with bounded meaningful retests. The same two consumer
+builds now prove four routes. No owner confirmation was needed inside selected scope.
+
+### What was inefficient
+
+Some delegated reports took longer to finish than their completed checks. Save concise
+results early, expose real blockers immediately and return terminally after required
+read-back; do not expand prose or repeat a broad gate after a clear result. Model
+billing/session totals are unavailable, so no cost saving is invented.
+
+Later phases legitimately changed shared covered files, invalidating prior fingerprints.
+Revalidated original truths with current passing superset source/receipt/review evidence
+and refreshed through the CLI; no implementation or broad producer replay was repeated.
+Generated task counts/accomplishments and stale state/roadmap body text again required
+reconciliation against actual summaries. Three task totals are3+2+2, not SDK zero.
+
+### Patterns and lessons
+
+Keep exact checked-in original compiler bytes for offline tests and explicit isolated
+producer reproduction separately. A genuine compiled call needs compiled C on both
+sides, runtime input and post-call work. Full snapshots alone cannot detect a corrupted
+hidden terminal state after partial refusal; execute continuation before reset too.
+Distinct target-inventory enrollment keeps legacy builds working without repairing
+missing evidence in an already configured compiled build. Use validated for Nyquist
+outcomes and passed for phase goal reports. Preserve exact bytes before archive
+path-only fingerprint relocation.
+
+### Cost observations
+
+Final canonical local totals were normal 7.573s and actual sanitizer 6.567s;
+normal package stage 3.297s. These are load-dependent wall times, not hosted/guest
+benchmarks. Guest producer calls remain zero per canonical/package lane; the explicit
+producer replay is separate historical evidence. Required role routing used Luna/xhigh
+for lightweight review/research and resolver-selected stronger planning/security roles.
+No cache, extra matrix, build or runtime dependency was added without measured need.
+
 ## Cross-milestone trends
 
-Both milestones benefited from early executable tracers, independent semantic oracles,
-actual installed consumption, exact negative controls and local cost receipts. Both
+All three milestones benefited from early executable tracers, independent semantic oracles,
+actual installed consumption, exact negative controls and local cost receipts. They
 exposed archive-summary parsing and path-fingerprint bookkeeping limits: verify and
 reconcile rather than trusting generated counts. No broad quality/speed trend or hosted
-savings is established from two local milestones. Hardware correctness remains distinct
+savings is established from three local milestones. Hardware correctness remains distinct
 from deterministic execution and agreement between implementations.
