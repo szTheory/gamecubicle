@@ -78,3 +78,13 @@ games. New milestones, license and publication remain separate owner choices.
 - Generic planning-summary verification can misread a future strategy heading as executed
   verification. Keep evidence types explicit and investigate the checker before treating
   its heuristic result as a real build/research failure.
+
+- Passed CTest output defaults to1KiB on the observed tool and truncated an expanded
+  strict JSON report. Explicitly bound passed-output capture to the report parser's1MiB
+  limit; an incomplete report must fail, never be accepted as a partial inventory.
+- Installed GSD's generic regression sniffer did not recognize CMake and would execute
+  `true`. Pin workflow.test_command to the real canonical normal/sanitizer checks; verify
+  meaningful execution rather than treating the fallback's successful exit as evidence.
+- Preserve completed-phase history while re-verifying enduring claims after an intentional
+  successor extension. Current homebrew capabilities include ELF, while synthetic caps
+  remain7; refresh fingerprints only after current behavior is actually rechecked.

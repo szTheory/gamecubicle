@@ -14,8 +14,9 @@ The bounded native diagnostic milestone is complete locally: a C17 core, origina
 synthetic integer guest, strict native/harness controls and independent installed/
 relocated C consumer. All 22 v0.1 requirements passed final verification and cross-phase integration.
 Phase 4 now also verifies original DOL loading, its explicit flat homebrew profile,
-independent semantic guest results and unchanged legacy behavior. ELF and final
-new-route installed qualification remain active. No release/publication is selected.
+independent semantic guest results and unchanged legacy behavior. Static ELF, bounded cross-format refusal/campaign and deterministic allocation-failure
+evidence are now verified through Phase 5. Final new-route installed qualification
+remains active. No release/publication is selected.
 
 ## Current Milestone: v0.2 Original DOL/ELF homebrew loading
 
@@ -41,6 +42,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Validated
 
+- Verified static ELF32 BE PowerPC and unchanged DOL fixture, independent semantics, complete cross-format refusal/reset, bounded campaigns and private actual-source allocation-failure/instrumentation/exclusion proof — Phase 5.
+
 - Verified original project-assembled DOL through the explicit 24 MiB flat homebrew native route, exact startup/map, bounded independent mailbox result, DOL refusals, reset/ownership and legacy regression — Phase 4.
 
 - Verified original synthetic guest through a deterministic native C API with independently expected results, copied-content lifecycle, bounded progress and inspection — Phase 1.
@@ -52,8 +55,6 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] Static ELF32 big-endian PowerPC execution with independent original-fixture semantics.
-- [ ] Transactional bounded loaders, owned allocation-free reset and instrumented failure evidence.
 - [ ] Installed/relocated use of both routes, fresh receipts and scope-accurate qualification.
 
 The 19 atomic v0.2 requirements and exact traceability are in REQUIREMENTS.md.

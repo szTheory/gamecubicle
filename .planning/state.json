@@ -11,7 +11,7 @@
     {
       "number": "5",
       "name": "Static ELF and transactional loader hardening",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "6",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step (plan phase 5)",
-    "reason": "Phase 2 of 3 — needs a plan"
+    "label": "Advance to the next step (plan phase 6)",
+    "reason": "Phase 3 of 3 — needs a plan"
   },
-  "updated_at": "2026-11-10T15:39:51.056Z"
+  "updated_at": "2026-11-10T16:37:38.573Z"
 }

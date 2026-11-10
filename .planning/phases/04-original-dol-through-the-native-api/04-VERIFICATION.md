@@ -1,8 +1,8 @@
 ---
 phase: 04-original-dol-through-the-native-api
-verified: 2026-11-10T15:37:02Z
+verified: 2026-11-10T16:33:38Z
 status: passed
-score: 5/5 must-haves verified
+score: 5/5 current must-haves verified
 covered_files:
   - .planning/phases/04-original-dol-through-the-native-api/04-01-PLAN.md
   - .planning/phases/04-original-dol-through-the-native-api/04-01-SUMMARY.md
@@ -16,7 +16,18 @@ covered_files:
   - .planning/phases/04-original-dol-through-the-native-api/04-SECURITY.md
   - .planning/phases/04-original-dol-through-the-native-api/04-VALIDATION.md
   - .planning/phases/04-original-dol-through-the-native-api/COVERAGE.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-01-PLAN.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-01-SUMMARY.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-02-PLAN.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-02-SUMMARY.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-CONTEXT.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW-DISPOSITION.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW.md
+  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-SECURITY.md
   - CMakeLists.txt
+  - cmake/GameCubicleConfig.cmake.in
+  - consumer/CMakeLists.txt
+  - consumer/main.c
   - docs/homebrew-profile.md
   - fixtures/original-dol-golden.json
   - fixtures/original-dol.json
@@ -24,36 +35,68 @@ covered_files:
   - fixtures/original-sum.json
   - include/gamecubicle/gamecubicle.h
   - src/dol.c
+  - src/elf.c
   - src/load_plan.h
   - src/machine.c
+  - src/test_alloc.h
+  - tests/allocation_api.c
+  - tests/harness_controls.py
   - tests/homebrew_api.c
+  - tests/homebrew_support.h
+  - tests/native_api.c
   - tools/build_dol.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:8889f09ec19000c1ac5937d598a070b15bc1f0f85f6d641f0ca7c7149b592389"
+covered_digest: "v4:sha256:321184cc24f0e4439963d2326b050c79ff05e99f197cb56bb040b363fe02c71f"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
   honored: 8
   total: 8
   not_honored: []
+re_verification:
+  previous_status: passed
+  previous_score: 5/5
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 must_haves:
   truths:
     - "An embedder explicitly selects and inspects `homebrew-flat-mem1-1`, observes its project-defined 24 MiB address window, zero GPR/CR state and validated entry, and cannot mistake its identity or capabilities for retail boot."
     - "A developer builds an original mnemonic-source DOL with the existing Python standard library; a caller loads its declared text/data and zeroed BSS, advances it under a fixed instruction budget, and observes an independently authored mailbox/register result with the decoy skipped and ordinary budget exhaustion in its idle loop."
     - "A caller receives refusal for truncated/out-of-bounds DOL input, conflicting text/data/BSS destinations and an entry outside a complete file-backed text instruction, without a replacement being admitted."
-    - "Existing synthetic consumers retain their constructors, raw-load behavior, capability values, 4 KiB window and synthetic completion; additive homebrew calls and appended values describe only operations actually supported at this phase."
+    - "Existing synthetic consumers retain their constructors, raw-load behavior, capability value 7, 4 KiB window and synthetic completion; current homebrew capabilities describe implemented DOL and ELF operations without advertising boot."
     - "Both canonical lanes require visible executed DOL evidence while preserving legacy native, harness and installed synthetic checks."
 ---
 
-# Phase 4: Original DOL through the native API — Verification Report
+# Phase 4: Original DOL through the native API — Refreshed Verification Report
 
 **Phase Goal:** An embedder can execute an original source-built DOL through the public homebrew route and inspect an independently predicted guest result while existing synthetic callers retain their behavior.
-**Verified:** 2026-11-10T15:37:02Z
+**Verified:** 2026-11-10T16:33:38Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — refreshed after the authorized Phase 5 capability change; previous report passed with no gaps.
 
-## Goal Achievement
+## Current-Code Refresh
+
+The checks below were rerun against the current code. The original report followed this section and is retained as historical Phase 4 evidence from 2026-11-10T15:37:02Z. That stage observed homebrew capability mask 519 and DOL-only support. Phase 5 later added `GC_CAP_ELF_LOAD` (1024), making the current mask 1543; the historical ELF-unavailable observation is superseded, not a current claim. DOL and synthetic compatibility remain satisfied.
+
+| Current truth | Status | Fresh evidence |
+|---|---|---|
+| Flat profile name/window/zero startup/validated entry are correct; current capabilities advertise supported DOL+ELF and no boot. | VERIFIED | `profile_contract` and `alloc_reset_inspection` assert mask 1543, synthetic mask 7 and boot refusal. |
+| The original DOL still reaches its independent mailbox/register result and idle exhaustion. | VERIFIED | Current `dol_semantics` checks text/data/BSS, 21/21, 32 instructions to idle and 4096 further bounded retirements. |
+| DOL truncation/range/overlap/entry refusals preserve live/future-reset state. | VERIFIED | Current DOL boundary and refusal cases compare full RAM/register/profile/fault state and re-execute after reset. |
+| Synthetic API/capability/window/completion and installed consumer remain unchanged. | VERIFIED | Native 12-case inventory and two installed/relocated synthetic consumers passed; synthetic mask remains 7. |
+| Canonical lanes require DOL evidence and preserve legacy/harness checks. | VERIFIED | Both fresh lanes passed four CTest targets with native12/homebrew18/allocation4/host10; normal package proof passed. |
+
+Fresh commands: `python3 tools/check.py --build-dir build` and `python3 tools/check.py --build-dir build-sanitizers --sanitizers` both exited 0. Normal package proof used two consumer builds and zero helper producer builds. Current local totals were 3.911s normal and 3.675s sanitizer; hosted execution is unavailable. Phase 4 artifact query passed 8/8, decision coverage passed 8/8, and direct source/CMake tracing confirms all five plan links despite the path matcher recognizing only 2/5.
+
+Current requirements coverage: PROFILE-01, PROFILE-02, DOL-01 and DOL-02 remain SATISFIED. No current gap or human UAT remains. Hardware, external toolchain, hosted CI and installed-homebrew qualification remain unclaimed. The existing Unix package-layout warning is unchanged and explicitly scoped.
+
+## Original Verification Evidence (Historical; 2026-11-10T15:37:02Z)
+
+This detailed initial report records the Phase 4 stage before Phase 5 added ELF support. Its mask 519 and DOL-only statements are historical and superseded as noted above; the earlier DOL and legacy results are retained for audit history.
+
+### Goal Achievement
 
 ### Observable Truths
 
