@@ -44,7 +44,14 @@ Host PGM maps stored Y codes directly; it is not calibrated YUV conversion.
 | FB-09 | Phase 12 | Pending |
 | FB-10 | Phase 12 | Pending |
 
-Coverage: 10 selected; 10 mapped; 0 unmapped.
+Coverage: 10 selected; 10 mapped exactly once across phases 10–12; 0 unmapped or duplicated.
+
+Each phase's observable acceptance criteria are in [ROADMAP.md](ROADMAP.md).
+Phase 10 begins with an actual bounded pinned-producer compile before its final
+instruction inventory and implementation plan are fixed. Geometry/input/output
+remain fixture/host knowledge, existing memory inspection and profile/capability
+ABI are unchanged, and qualification retains exactly two consumer builds with
+zero runtime dependencies. All statuses are pending implementation and evidence.
 
 Selection/adoption authority: owner kickoff and AUTONOMY.md; synthesis and
 adversarial alternatives: research/v0.4-SYNTHESIS.md and v0.4-ADVERSARIAL.md.

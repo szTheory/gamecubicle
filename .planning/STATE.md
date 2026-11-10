@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v0.4
 milestone_name: Compiler-built software framebuffer
 status: planning
-last_updated: "2026-11-10T21:23:40.845Z"
+last_updated: "2026-11-10T21:25:41Z"
 last_activity: 2026-11-10
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -17,66 +17,67 @@ progress:
 
 ## Project Reference
 
-See .planning/PROJECT.md and milestones/v0.3-MILESTONE-AUDIT.md.
+See .planning/PROJECT.md, REQUIREMENTS.md and research/SUMMARY.md (2026-11-10).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** No active milestone; v0.3 complete and archived locally.
+**Current focus:** v0.4 Phase 10 — Compiled surface tracer; bounded producer feasibility before final implementation planning.
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-11-10 — Milestone v0.4 started
-
+Phase: 10 of 12 (Compiled surface tracer; first of three v0.4 phases)
+Plan: 0 of TBD in current phase
+Status: Ready to plan
+Last activity: 2026-11-10 — v0.4 roadmap created; 10 requirements mapped across phases 10–12
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
-Three phases, three plans, seven tasks. Exact796-byte external compiler ELF,
-seventeen compiled native cases, ten offline controls and all legacy inventories
-pass in canonical normal/actual ASan/UBSan gates. Two installed consumer builds
-prove four routes with three caller-fixture identities and zero helper producer
-builds. Per-run receipts and archived summaries retain variable local timings;
-hosted cost, model billing and guest/hardware performance remain unmeasured.
+v0.4: no completed plans; plan counts and measured stage costs await execution.
+v0.3 historical evidence: three phases, three plans, seven tasks; exact compiled
+ELF, full-state native checks, offline controls and two installed consumer builds.
+Archived summaries and receipts retain those results and variable local timings.
+Hosted cost, model billing and guest/hardware performance remain unmeasured.
 
 ## Accumulated Context
 
 ### Decisions
 
-- See PROJECT.md and archived v0.3 context/summary/verification for rationale,
-  evidence and reopening conditions. The guest/recipe/oracle stay exact; only
-  five measured homebrew forms and additive LR inspection were selected.
-- Offline regression consumes admitted bytes; explicit producer replay is separate
-  and non-admitting. Producer authentication/replay is historical executed evidence,
-  not repeated by offline or package checks. No runtime dependency was added.
-- AUTONOMY.md retains focused/adversarial upstream fan-out, automatic reversible
-  adoption, early useful checks, small dependencies and measured cost inspection.
+- Owner authorized adoption and autonomous local phases 10–12; no repeated scope
+  acceptance is needed. AUTONOMY.md preserves material gates and later milestone boundaries.
+- Select original compiled 64×48 packed software pixels from runtime data, independent
+  baseline/alternate bytes and zero/partial-progress proof; no hand-patched C output.
+- Reuse gc_read_memory and the unchanged profile/capability ABI; no core image API,
+  GX/VI, MMIO, guest time or hardware video claims. Host PGM maps stored Y codes.
+- Offline checks consume admitted bytes; explicit replay only byte-compares. Keep
+  exactly two installed consumer builds, all legacy routes and zero runtime dependencies.
 
 ### Pending Todos
 
-None within the completed milestone. No human verification or waiver is pending.
+No separate pending todo or human UAT. The roadmap carries all selected work.
 
 ### Blockers/Concerns
 
-No blocker to completed local scope. General C/EABI/CRT/libogc/devkitPPC/GCC,
-retail/hardware/cycles/devices/games, other hosts and hosted execution remain
-unqualified. License, visibility, remote provisioning, publication/release,
-physical testing and the next milestone keep their separate authority gates.
+The new guest's actual emitted forms, loop retention and cumulative-work bound
+remain unobserved; resolve them with a bounded pinned-producer compile before
+freezing Phase 10's plan. This is authorized local work, not an owner-held blocker.
+A broad new CPU/system need reopens scope. General ABI/runtime, retail/devices,
+other hosts and hosted execution remain unqualified; publication/physical testing
+and later milestones keep separate gates. No active safety stop is recorded here.
 
 ## Deferred Items
 
-No acknowledged verification override or selected requirement was deferred.
-ROADMAP.md retains unselected rolling product candidates toward useful play.
+No selected v0.4 requirement is deferred. Completed milestone evidence remains
+archived; ROADMAP.md retains unselected product horizons toward useful play.
 
 ## Session Continuity
 
 Last session: 2026-11-10
-Stopped at: v0.3 complete locally; no active milestone
-Resume file: .planning/continue.md
-Next actor: Owner selects a future milestone; phase numbering continues at10.
+Stopped at: v0.4 roadmap ready; Phase 10 producer feasibility and planning next
+Resume file: None; ROADMAP.md and research/SUMMARY.md are current
+Next actor: Agent continues bounded Phase 10 work under existing authorization.
 
 ## Operator Next Steps
 
-No user action is needed for completed work. At a later selected milestone, use
-new-milestone with focused upstream/adversarial scoping, adopt supported reversible
-recommendations and execute the authorized scope. No later phase has been started.
+Continue Phase 10 with the bounded actual producer probe, finalize the measured
+implementation plan, then execute and verify selected phases in order. No user
+action is needed; stop only for a material new boundary or milestone completion.
