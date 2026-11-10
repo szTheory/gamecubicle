@@ -1,12 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.4",
-  "phases": [],
+  "milestone": "v0.4 — Compiler-built software framebuffer",
+  "phases": [
+    {
+      "number": "10",
+      "name": "Compiled surface tracer",
+      "status": "pending"
+    },
+    {
+      "number": "11",
+      "name": "State and failure integrity",
+      "status": "pending"
+    },
+    {
+      "number": "12",
+      "name": "Installed host output and qualification",
+      "status": "pending"
+    }
+  ],
   "next": {
-    "command": "$gsd-discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 3 · 0% · executing"
   },
-  "updated_at": "2026-11-10T21:23:40.850Z"
+  "updated_at": "2026-11-10T22:03:47.567Z"
 }
