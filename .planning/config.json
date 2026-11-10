@@ -51,7 +51,9 @@
     "security_block_on": "high",
     "tdd_mode": false,
     "ui_review": true,
-    "_auto_chain_active": true
+    "_auto_chain_active": true,
+    "use_worktrees": false,
+    "inline_plan_threshold": 3
   },
   "ship": {
     "pr_body_sections": []
