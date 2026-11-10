@@ -65,6 +65,7 @@ def package_proof(build):
     check.validate_regression_routing()
     report_file = build / "ctest-results.xml"
     cases = ET.parse(report_file).getroot().findall(".//testcase")
+    evidence = set()
     require({c.get("name") for c in cases} == check.CTEST_REQUIRED and len(cases) == len(check.CTEST_REQUIRED),
             "required producer test inventory missing")
     require(not any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped")), "producer tests are not green")
@@ -77,6 +78,22 @@ def package_proof(build):
     for name, controls in (("compiled_api",False),("compiled_controls",True)):
         row=next(c for c in cases if c.get("name")==name)
         check.build_compiled.validate_report(check.strict_json(row.findtext("system-out","")),controls)
+    surface_native = check.strict_json(next(c for c in cases if c.get("name") == "surface_api").findtext("system-out", ""))
+    surface_controls = check.strict_json(next(c for c in cases if c.get("name") == "surface_controls").findtext("system-out", ""))
+    check.build_surface.validate_report(surface_native)
+    check.build_surface.validate_report(surface_controls, True)
+    native_report = check.strict_json((build / "surface-api-report.json").read_text())
+    controls_report = check.strict_json((build / "surface-controls-report.json").read_text())
+    require(check.same_value(native_report, surface_native) and
+            check.same_value(controls_report, surface_controls),
+            "surface current report copies do not match JUnit evidence")
+    offline = check.strict_json((build / "surface-proof.json").read_text())
+    require(check.same_value(offline, {
+        "status": "passed", "mode": "offline", "product_sha256": check.build_surface.PRODUCT_SHA,
+        "guest_producer_invocations": 0, "generated_outputs_checked": True, "surface_enrolled": True,
+    }), "surface offline generation evidence missing or stale")
+    check.build_surface.generation(build)
+    evidence.update(("surface_native_inventory", "surface_control_inventory", "surface_offline_generation"))
     check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
@@ -87,7 +104,6 @@ def package_proof(build):
     archive_sha = sha(archive)
     header_sha = sha(ROOT / "include/gamecubicle/gamecubicle.h")
     compiler = next(line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_C_COMPILER:"))
-    evidence = set()
     consumer_builds = 0
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
@@ -98,6 +114,7 @@ def package_proof(build):
         prefix = work / "installed"
         caller = work / "caller-fixtures"; caller.mkdir()
         fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf")
+        guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h"}
         expected_fixtures = check.package_fixture_products()
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
         for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
@@ -115,7 +132,7 @@ def package_proof(build):
         conflict = work / "conflicting"; shutil.copytree(prefix, conflict)
         def metadata(chosen, forbidden):
             require(not any("alloc_test" in p.name or p.name == "test_alloc.h" for p in chosen.rglob("*")), "private allocation files leaked into installation")
-            require(not any(p.name in set(fixture_names)|{"fixture.elf"} for p in chosen.rglob("*")),"guest fixture leaked into installation")
+            require(not any(p.name in guest_outputs for p in chosen.rglob("*")),"guest fixture leaked into installation")
             evidence.add("private_controls_excluded")
             files = list(chosen.rglob("*.cmake"))
             require(files, "installed metadata missing")

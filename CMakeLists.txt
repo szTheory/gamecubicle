@@ -90,6 +90,10 @@ if(BUILD_TESTING)
   target_compile_options(surface_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME surface_api COMMAND surface_api)
   set_tests_properties(surface_api PROPERTIES TIMEOUT 45)
+  add_test(NAME surface_controls COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/surface_controls.py"
+      --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(surface_controls PROPERTIES TIMEOUT 45)
   add_executable(homebrew_api tests/homebrew_api.c "${GUEST_DIR}/original_dol.h" "${GUEST_DIR}/original_elf.h")
   target_include_directories(homebrew_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(homebrew_api PRIVATE GameCubicle::gamecubicle)

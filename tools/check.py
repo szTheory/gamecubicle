@@ -22,14 +22,17 @@ import shlex
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_dol
 import build_compiled
+import build_surface
 
-CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api", "compiled_controls"}
+CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
+                  "compiled_controls", "surface_api", "surface_controls"}
 PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
     "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
     "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
     "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused",
     "initial_compiled", "relocated_compiled", "compiled_fixture_identity", "missing_compiled_argument_refused",
-    "missing_compiled_refused", "wrong_compiled_refused", "compiled_reader_bounds", "compiled_wrong_result_refused"}
+    "missing_compiled_refused", "wrong_compiled_refused", "compiled_reader_bounds", "compiled_wrong_result_refused",
+    "surface_native_inventory", "surface_control_inventory", "surface_offline_generation"}
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -424,13 +427,19 @@ def producer_evidence(build):
                "tools/build_compiled.py", "tests/compiled_api.c", "tests/compiled_controls.py",
                "fixtures/compiled/start.s", "fixtures/compiled/caller.c", "fixtures/compiled/callee.c",
                "fixtures/compiled/link.ld", "fixtures/compiled/recipe.json", "fixtures/compiled/admission.json",
-               "fixtures/compiled/oracle.json", "fixtures/compiled/fixture.elf")
+               "fixtures/compiled/oracle.json", "fixtures/compiled/fixture.elf",
+               "tools/build_surface.py", "tests/surface_api.c", "tests/surface_controls.py",
+               "fixtures/surface/surface.c", "fixtures/surface/start.s", "fixtures/surface/link.ld",
+               "fixtures/surface/recipe.json", "fixtures/surface/admission.json",
+               "fixtures/surface/oracle.json", "fixtures/surface/fixture.elf")
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
                  "generated/original_elf.h", "generated/original-homebrew.elf",
                  "libgamecubicle_alloc_test.a", "allocation_api", "compiled_api",
-                 "generated/compiled.elf", "generated/compiled_fixture.h")
+                 "generated/compiled.elf", "generated/compiled_fixture.h", "surface_api",
+                 "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
+                 "surface-api-report.json", "surface-controls-report.json")
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -452,7 +461,10 @@ def producer_evidence_controls(expected):
                            ("artifacts", "libgamecubicle_alloc_test.a"), ("artifacts", "allocation_api"),
                            ("artifacts", "generated/original-dol.dol"), ("artifacts", "homebrew_api"),
                            ("artifacts", "libgamecubicle.a"), ("artifacts", "ctest-results.xml"),
-                           ("artifacts", "native_api")):
+                           ("artifacts", "native_api"), ("sources", "tools/build_surface.py"),
+                           ("sources", "tests/surface_api.c"), ("sources", "tests/surface_controls.py"),
+                           ("sources", "fixtures/surface/admission.json"),
+                           ("artifacts", "generated/surface.elf"), ("artifacts", "surface-controls-report.json")):
         changed = copy.deepcopy(expected)
         changed[category][name] = "0" * 64
         try: validate_producer_evidence(changed, expected)
@@ -478,9 +490,13 @@ def package_stale_control(build, expected):
         probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json",
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
             "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
-            "tests/compiled_api.c","tests/compiled_controls.py")]
+            "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
+            "tests/surface_api.c", "tests/surface_controls.py", "fixtures/surface/surface.c",
+            "fixtures/surface/admission.json")]
         probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
             "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
+            "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
+            "surface-api-report.json", "surface-controls-report.json", "surface_api",
             )]
         probes += [(source/"fixtures/compiled/fixture.elf","missing")]
         probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml")]
@@ -558,6 +574,7 @@ def canonical(build, sanitizers=False):
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
     build_compiled.prepare(build)
+    build_surface.prepare(build)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
@@ -570,11 +587,13 @@ def canonical(build, sanitizers=False):
     generation(build)
     build_dol.generation(build)
     build_compiled.generation(build)
+    build_surface.generation(build)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
-        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in ("native_api", "homebrew_api", "allocation_api", "compiled_api")]
+        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
+                      ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api")]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
@@ -606,6 +625,15 @@ def canonical(build, sanitizers=False):
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
     build_compiled.validate_report(compiled_controls, True)
+    surface_native_case = next(c for c in cases if c.get("name") == "surface_api")
+    surface_control_case = next(c for c in cases if c.get("name") == "surface_controls")
+    surface_native = strict_json(surface_native_case.findtext("system-out", ""))
+    surface_controls = strict_json(surface_control_case.findtext("system-out", ""))
+    build_surface.validate_report(surface_native)
+    build_surface.validate_report(surface_controls, True)
+    (build / "surface-api-report.json").write_text(json.dumps(surface_native, indent=2) + "\n")
+    (build / "surface-controls-report.json").write_text(json.dumps(surface_controls, indent=2) + "\n")
+    run([sys.executable, ROOT / "tools/build_surface.py", "--build-dir", build, "--check"])
     compiled_exe = build / "compiled_api"
     for flag, marker in (("--wrong-result", "EXPECTED_COMPILED_WRONG_RESULT observed=29 expected=30"),
                          ("--short-budget", "EXPECTED_COMPILED_SHORT_BUDGET result_missing")):
@@ -648,6 +676,9 @@ def canonical(build, sanitizers=False):
                "homebrew_cases": len(homebrew["cases"]),
                "allocation_cases": len(allocation["cases"]),
                "compiled_cases": len(compiled["cases"]), "compiled_control_cases": len(compiled_controls["cases"]),
+               "surface_cases": len(surface_native["cases"]),
+               "surface_control_cases": len(surface_controls["cases"]),
+               "surface_product_sha256": build_surface.PRODUCT_SHA,
                "guest_producer_invocations": 0, "compiled_product_sha256": build_compiled.PRODUCT_SHA,
                "campaign": homebrew["campaign"],
                "host_controls": 10, "package": package, "hosted_ci": "unavailable"}

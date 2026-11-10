@@ -96,6 +96,10 @@ NATIVE_REQUIRED = {
     'surface_alternate_input', 'surface_work_bounds', 'surface_isa_forms',
     'surface_invalid_forms', 'surface_profile_compatibility', 'surface_ctr_inspection',
 }
+CONTROL_REQUIRED = {
+    'surface_offline_identity', 'surface_admission_drift', 'surface_generated_missing',
+    'surface_report_drift', 'surface_build_enrollment', 'surface_semantic_negatives',
+}
 
 
 def sha(data):
@@ -278,24 +282,34 @@ def validate():
     return read(FIXTURE / 'fixture.elf', 1080)
 
 
-def validate_report(report):
-    require(type(report) is dict and set(report) == {'ndebug', 'cases'},
-            'surface native report shape')
-    require(report['ndebug'] is True, 'surface native report requires NDEBUG')
+def validate_report(report, control=False):
+    is_control = control or (type(report) is dict and 'schema' in report)
+    if is_control:
+        require(type(report) is dict and set(report) == {'schema', 'cases'},
+                'surface control report shape')
+        require(type(report['schema']) is int and report['schema'] == 1,
+                'surface control report schema')
+        required = CONTROL_REQUIRED
+    else:
+        require(type(report) is dict and set(report) == {'ndebug', 'cases'},
+                'surface native report shape')
+        require(report['ndebug'] is True, 'surface native report requires NDEBUG')
+        required = NATIVE_REQUIRED
     rows = report['cases']
-    require(type(rows) is list and len(rows) == len(NATIVE_REQUIRED),
-            'surface native report inventory')
+    require(type(rows) is list and len(rows) == len(required),
+            'surface report inventory')
     names = []
     for row in rows:
         require(type(row) is dict and set(row) == {'name', 'checks', 'status'},
-                'surface native case shape')
-        require(type(row['name']) is str and row['name'] in NATIVE_REQUIRED and
-                row['name'] not in names, 'surface native case name')
+                'surface case shape')
+        require(type(row['name']) is str and row['name'] in required and
+                row['name'] not in names, 'surface case name')
         require(type(row['checks']) is int and row['checks'] > 0,
-                'surface native check count')
-        require(row['status'] == 'passed', 'surface native case status')
+                'surface check count')
+        require(type(row['status']) is str and row['status'] == 'passed',
+                'surface case status')
         names.append(row['name'])
-    require(set(names) == NATIVE_REQUIRED, 'surface native missing case')
+    require(set(names) == required, 'surface missing case')
 
 
 def generated(build):
@@ -321,15 +335,30 @@ def generation(build, create=False):
 
 
 def enrolled(build):
-    if not (build / 'CMakeCache.txt').exists():
-        return False
+    cache = build / 'CMakeCache.txt'
     commands = build / 'compile_commands.json'
-    if not commands.exists():
+    if not cache.exists():
+        require(not commands.exists(), 'surface compile command inventory without CMake cache')
         return False
+    require(commands.is_file(), 'surface compile command inventory missing')
     rows = strict(read(commands, 16 * 1024 * 1024).decode())
     require(type(rows) is list and all(type(row) is dict and type(row.get('file')) is str
                                        for row in rows), 'surface compile command inventory')
     return any(Path(row['file']).name == 'surface_api.c' for row in rows)
+
+
+def prepare(build):
+    """Validate an enrolled surface build or enroll a genuinely new/legacy build once."""
+    paths = generated(build)
+    present = [path.exists() for path in paths]
+    is_enrolled = enrolled(build)
+    if is_enrolled:
+        require(all(present), 'surface generated outputs missing in enrolled build')
+        generation(build)
+    elif any(present):
+        raise ValueError('surface unconfigured generated outputs')
+    else:
+        generation(build, create=True)
 
 
 def run(argv, cwd, env):
@@ -407,20 +436,26 @@ def main():
         print('SURFACE_REBUILD_PROOF_PASS ' + json.dumps(result, sort_keys=True))
         return
     paths = generated(build)
+    is_enrolled = enrolled(build) if args.check else None
     if args.generate:
         generation(build, create=True)
-    elif any(path.exists() for path in paths):
-        require(all(path.exists() for path in paths), 'surface partial generated outputs')
-        generation(build)
-    elif enrolled(build):
-        raise ValueError('surface generated outputs missing in enrolled build')
-    report = build / 'surface-api-report.json'
-    if args.check and report.exists():
-        validate_report(strict(read(report).decode()))
+    elif args.check:
+        present = [path.exists() for path in paths]
+        if any(present):
+            require(all(present), 'surface partial generated outputs')
+            generation(build)
+        elif is_enrolled:
+            raise ValueError('surface generated outputs missing in enrolled build')
+        for report_name, control in (('surface-api-report.json', False),
+                                     ('surface-controls-report.json', True)):
+            report = build / report_name
+            if report.exists():
+                validate_report(strict(read(report).decode()), control)
     build.mkdir(parents=True, exist_ok=True)
     result = {'status': 'passed', 'mode': 'offline', 'product_sha256': PRODUCT_SHA,
               'guest_producer_invocations': 0, 'generated_outputs_checked':
-              bool(args.generate or all(path.exists() for path in paths))}
+              bool(args.generate or all(path.exists() for path in paths)),
+              'surface_enrolled': is_enrolled}
     offline_receipt.write_text(json.dumps(result, indent=2) + '\n')
     print('SURFACE_PROOF_PASS ' + json.dumps(result, sort_keys=True))
 
