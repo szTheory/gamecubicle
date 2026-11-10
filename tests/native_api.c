@@ -212,6 +212,90 @@ static int memory_fault_edges(void) {
     CHECK(gc_advance(m, 2, &p) == GC_OK && p.stop == GC_FETCH_FAULT && p.retired == 1 && p.pc == 0x12000);
     gc_destroy(m); return 0;
 }
+static int load_transaction(void) {
+    gc_machine *m = NULL; gc_progress p; struct snapshot before, after;
+    uint8_t replacement[GC_RAM_SIZE];
+    memset(replacement, 0xA5, sizeof(replacement));
+    memcpy(replacement, original_sum_bytes, sizeof(original_sum_bytes));
+    CHECK(gc_create(original_sum_bytes, sizeof(original_sum_bytes), &m) == GC_OK);
+    CHECK(gc_load(m, replacement, sizeof(replacement)) == GC_OK);
+    memset(replacement, 0, sizeof(replacement));
+    CHECK(gc_advance(m, 28, &p) == GC_OK && p.stop == GC_COMPLETE);
+    CHECK(snapshot(m, &after) && after.ram[GC_RAM_SIZE-1] == 0xA5 && after.r.gpr[4] == 15);
+    const uint32_t loop[] = {0x48000000};
+    gc_machine *loop_machine = NULL;
+    CHECK(from_words(loop, 1, &loop_machine) == GC_OK);
+    uint8_t short_image[4] = {0x48,0,0,0};
+    CHECK(gc_load(m, short_image, 4) == GC_OK && snapshot(m, &before));
+    CHECK(before.ram[GC_RAM_SIZE-1] == 0 && before.r.gpr[4] == 0);
+    gc_destroy(loop_machine);
+    const size_t sizes[] = {0,1,3,4095,4097,SIZE_MAX};
+    for (unsigned state = 0; state < 3; ++state) {
+        uint8_t fault[4] = {0xFC,0,0,0};
+        const uint8_t *source = state == 2 ? fault : original_sum_bytes;
+        size_t length = state == 2 ? 4 : sizeof(original_sum_bytes);
+        for (size_t i = 0; i <= sizeof(sizes)/sizeof(sizes[0]); ++i) {
+            CHECK(gc_load(m, source, length) == GC_OK);
+            CHECK(gc_advance(m, state == 0 ? 4 : 28, &p) == GC_OK);
+            gc_stop stop = p.stop;
+            CHECK(snapshot(m, &before));
+            CHECK(gc_load(m, i == 6 ? NULL : replacement, i == 6 ? 4 : sizes[i]) == GC_INVALID_ARGUMENT);
+            CHECK(snapshot(m, &after) && equal_state(&before, &after));
+            if (state) {
+                CHECK(gc_advance(m, 1, &p) == GC_OK && p.stop == stop && p.retired == 0);
+                CHECK(p.instruction == (state == 2 ? UINT32_C(0xfc000000) : 0));
+            } else {
+                CHECK(gc_advance(m, 24, &p) == GC_OK && p.stop == GC_COMPLETE && p.retired == 24);
+            }
+            CHECK(gc_reset(m) == GC_OK && snapshot(m, &after));
+            CHECK(after.r.pc == GC_RAM_BASE && memcmp(after.ram, source, length) == 0);
+            CHECK(gc_advance(m, 28, &p) == GC_OK && p.stop == (state == 2 ? GC_UNSUPPORTED : GC_COMPLETE));
+        }
+    }
+    CHECK(gc_load(NULL, short_image, 4) == GC_INVALID_ARGUMENT);
+    gc_destroy(m); return 0;
+}
+static int capability_refusal(void) {
+    gc_machine *m = NULL; uint32_t caps = 123;
+    struct snapshot before, after;
+    CHECK(gc_create(original_sum_bytes, sizeof(original_sum_bytes), &m) == GC_OK && snapshot(m, &before));
+    CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == 7);
+    CHECK(gc_require_capabilities(m, 0) == GC_OK && gc_require_capabilities(m, caps) == GC_OK);
+    const uint32_t unavailable[] = {GC_CAP_BOOT, GC_CAP_INPUT, GC_CAP_VIDEO, GC_CAP_AUDIO,
+        GC_CAP_MEDIA, GC_CAP_SNAPSHOT, UINT32_C(0x80000000), UINT32_MAX};
+    for (size_t i = 0; i < sizeof(unavailable)/sizeof(unavailable[0]); ++i) {
+        CHECK(gc_require_capabilities(m, unavailable[i] | caps) == GC_UNSUPPORTED_CAPABILITY);
+        CHECK(snapshot(m, &after) && equal_state(&before, &after));
+    }
+    caps = 123;
+    CHECK(gc_query_capabilities(NULL, &caps) == GC_INVALID_ARGUMENT && caps == 123);
+    CHECK(gc_query_capabilities(m, NULL) == GC_INVALID_ARGUMENT);
+    CHECK(gc_require_capabilities(NULL, 0) == GC_INVALID_ARGUMENT);
+    CHECK(snapshot(m, &after) && equal_state(&before, &after));
+    gc_destroy(m); return 0;
+}
+static int machine_isolation(void) {
+    gc_machine *a = NULL, *b = NULL; gc_progress p;
+    struct snapshot a_before, b_before, after;
+    const uint32_t loop[] = {0x48000000};
+    CHECK(gc_create(original_sum_bytes, sizeof(original_sum_bytes), &a) == GC_OK);
+    CHECK(from_words(loop, 1, &b) == GC_OK && snapshot(b, &b_before));
+    CHECK(gc_advance(a, 10, &p) == GC_OK && snapshot(a, &a_before));
+    CHECK(snapshot(b, &after) && equal_state(&b_before, &after));
+    CHECK(gc_advance(b, 4096, &p) == GC_OK && p.retired == 4096);
+    CHECK(snapshot(a, &after) && equal_state(&a_before, &after));
+    CHECK(gc_load(b, original_sum_bytes, sizeof(original_sum_bytes)) == GC_OK);
+    CHECK(gc_reset(b) == GC_OK && gc_require_capabilities(b, GC_CAP_BOOT) == GC_UNSUPPORTED_CAPABILITY);
+    CHECK(snapshot(a, &after) && equal_state(&a_before, &after));
+    CHECK(gc_advance(a, 18, &p) == GC_OK && p.stop == GC_COMPLETE && snapshot(a, &a_before));
+    CHECK(gc_advance(b, 28, &p) == GC_OK && p.stop == GC_COMPLETE && snapshot(b, &after));
+    CHECK(equal_state(&a_before, &after));
+    CHECK(gc_reset(a) == GC_OK);
+    CHECK(snapshot(b, &b_before) && equal_state(&after, &b_before));
+    gc_destroy(a);
+    CHECK(gc_reset(b) == GC_OK && gc_advance(b, 28, &p) == GC_OK && p.stop == GC_COMPLETE);
+    gc_destroy(b); return 0;
+}
 static int wrong_result(void) {
     gc_machine *m = NULL; gc_progress p; gc_registers r;
     active = "wrong_result";
@@ -230,7 +314,9 @@ int main(int argc, char **argv) {
         {"original_sum", original_sum}, {"unsupported_first", unsupported_first},
         {"lifecycle_copy_reset", lifecycle_copy_reset}, {"budget_edges", budget_edges},
         {"split_repeatability", split_repeatability}, {"inspection_edges", inspection_edges},
-        {"arithmetic_branch_edges", arithmetic_branch_edges}, {"memory_fault_edges", memory_fault_edges}
+        {"arithmetic_branch_edges", arithmetic_branch_edges}, {"memory_fault_edges", memory_fault_edges},
+        {"load_transaction", load_transaction}, {"capability_refusal", capability_refusal},
+        {"machine_isolation", machine_isolation}
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;

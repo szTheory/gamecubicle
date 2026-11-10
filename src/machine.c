@@ -49,6 +49,17 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
     return GC_OK;
 }
 void gc_destroy(gc_machine *m) { free(m); }
+gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
+    (void)m; (void)image; (void)size; return GC_INVALID_ARGUMENT;
+}
+gc_status gc_query_capabilities(const gc_machine *m, uint32_t *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    *out = 0; return GC_OK;
+}
+gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
+    (void)required;
+    return m ? GC_UNSUPPORTED_CAPABILITY : GC_INVALID_ARGUMENT;
+}
 
 /* Validate a restricted instruction fully before changing its destination.
  * All guest arithmetic uses uint32_t modular operations, including EA and PC.

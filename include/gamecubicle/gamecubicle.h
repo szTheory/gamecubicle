@@ -15,7 +15,18 @@ extern "C" {
 #define GC_MAX_BUDGET UINT32_C(4096)
 
 typedef struct gc_machine gc_machine;
-typedef enum gc_status { GC_OK, GC_INVALID_ARGUMENT, GC_OUT_OF_MEMORY } gc_status;
+typedef enum gc_status {
+    GC_OK, GC_INVALID_ARGUMENT, GC_OUT_OF_MEMORY, GC_UNSUPPORTED_CAPABILITY
+} gc_status;
+#define GC_CAP_DIRECT_ENTRY UINT32_C(1)
+#define GC_CAP_BOUNDED_ADVANCE UINT32_C(2)
+#define GC_CAP_INSPECTION UINT32_C(4)
+#define GC_CAP_BOOT UINT32_C(8)
+#define GC_CAP_INPUT UINT32_C(16)
+#define GC_CAP_VIDEO UINT32_C(32)
+#define GC_CAP_AUDIO UINT32_C(64)
+#define GC_CAP_MEDIA UINT32_C(128)
+#define GC_CAP_SNAPSHOT UINT32_C(256)
 typedef enum gc_stop {
     GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT
 } gc_stop;
@@ -39,8 +50,19 @@ typedef struct gc_progress {
  * entry PC, and clears terminal state without allocating. destroy(NULL) is safe.
  */
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out);
+/* Load validates before mutation, copies replacement content, then resets the
+ * same profile. Refusal preserves registers, RAM, terminal state and reset image.
+ * No allocation is required after creation. */
+gc_status gc_load(gc_machine *machine, const uint8_t *image, size_t size);
 gc_status gc_reset(gc_machine *machine);
 void gc_destroy(gc_machine *machine);
+
+/* Availability negotiation only: no boot/device/media operation is performed.
+ * Query returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION. Empty requirements succeed;
+ * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
+ * NULL machine/output is invalid and preserves caller output. */
+gc_status gc_query_capabilities(const gc_machine *machine, uint32_t *out);
+gc_status gc_require_capabilities(const gc_machine *machine, uint32_t required);
 
 /* Work units are retired instructions, never cycles. budget > GC_MAX_BUDGET
  * is refused unchanged. Zero always reports exhaustion/zero work, no mutation.

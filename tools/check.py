@@ -22,7 +22,8 @@ WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
          0x3863FFFF, 0x2C030000, 0x4082FFF4, 0x90850000, 0x80C50000,
          0x90C50004, 0x48000008, 0x38E00063)
 REQUIRED = {"original_sum", "unsupported_first", "lifecycle_copy_reset", "budget_edges",
-            "split_repeatability", "inspection_edges", "arithmetic_branch_edges", "memory_fault_edges"}
+            "split_repeatability", "inspection_edges", "arithmetic_branch_edges", "memory_fault_edges",
+            "load_transaction", "capability_refusal", "machine_isolation"}
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
