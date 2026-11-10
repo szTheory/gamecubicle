@@ -12,8 +12,8 @@ and the narrow subsets below are part of this project profile.
 
 Each homebrew instance owns 24 MiB at `[0x80000000, 0x81800000)`. RAM starts zero;
 declared file-backed text/data are copied to their destinations and BSS stays
-zero. PC is the checked file entry; all 32 exposed GPRs, CR and separate LR are zero.
-No stack, CRT, small-data pointers, CTR/XER/FPU, firmware low memory, devices,
+zero. PC is the checked file entry; all 32 exposed GPRs, CR and separate LR/CTR are zero.
+No stack, CRT, small-data pointers, XER/FPU, firmware low memory, devices,
 exceptions or console startup state is supplied or qualified. This profile has
 one cached-address window, without physical/uncached aliases or MMU/BAT/cache
 simulation. All RAM is writable/executable with immediate unified visibility.
@@ -25,6 +25,23 @@ call/LR/update-store additions are specified in the compiled-fixture section bel
 Retired instructions are work units, never hardware cycles. Homebrew has no
 synthetic completion address: a guest can loop indefinitely while each call
 remains bounded by `GC_MAX_BUDGET`. The caller observes semantic RAM effects.
+
+## Measured homebrew integer forms
+
+Homebrew additionally accepts five general instruction forms observed in the
+admitted compiler-built surface program: `rlwinm` with Rc=0 and any SH/MB/ME
+rotation/mask fields; `lwzx` with Rc=0, RA=0 as a zero base, modular RA+RB
+addressing, and an aligned mapped four-byte read; exact `mtctr` SPR 9 with Rc=0;
+`bc` with BO=16, AA=0 and LK=0, which decrements CTR modulo 2^32, ignores BI,
+and branches only when the new CTR is nonzero; and `cmpli` restricted to CR0,
+L=0 and reserved=0, which compares the GPR unsigned with the zero-extended
+16-bit immediate and preserves other CR fields. Rotation, mask, indexed address
+and comparison operands are sampled before destination changes. Unsupported
+encodings and invalid indexed addresses leave instruction state unchanged.
+CTR is exposed through the additive `gc_count_registers` inspector and resets
+to zero. These forms are rejected by the synthetic profile. They establish only
+the measured integer subset needed by this fixture, not general PowerPC or Gekko
+compatibility.
 
 ## Native API and ownership
 
