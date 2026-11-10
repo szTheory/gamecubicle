@@ -145,3 +145,32 @@ persistence routes remain future work requiring their own selected scope and evi
 - [CMake import/export guide](https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html) — relocatable package mechanics.
 - [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) — instrumentation guidance; actual execution evidence is local.
 - [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) and [prepared workflow](../.github/workflows/check.yml) — preparation, not an observed hosted run.
+
+## Compiled architectural state evidence
+
+The exact admitted compiler ELF now has native tests for complete mapped RAM,
+all GPR/CR/PC and separate LR preservation around refused calls and faulting
+instructions. Independent hand-word vectors cover signed branch displacement
+limits, link capture, masked LR targets and successful branch retirement before
+an invalid-target fetch fault. Stack update tests cover old-source aliasing,
+first/last mapped words, alignment/range and modular-EA refusals. The mapped
+instruction window cannot reach true32-bit PC wraparound; no such execution is
+claimed.
+
+Reset tests destroy caller source storage, execute partial call/stack paths and
+labelled terminal variants, then compare every startup RAM byte and exposed CPU
+field after repeated reset. The terminal variants only replace the idle word in
+caller-owned memory; they are not additional admitted producer products. Positive
+compiled evidence still uses the unchanged796-byte ELF, independent input6→29
+oracle and ordinary bounded idle. Interleaved machines and both profiles test
+isolation, sticky terminal reporting, output sentinels and retained future reset
+content.
+
+The canonical normal and actual ASan/UBSan gates require all17 compiled native
+cases and the existing10 offline controls alongside unchanged legacy suites.
+Each missing native case and the historical smaller report are rejected. Actual
+package checks reject stale test sources/executable/JUnit and missing JUnit while
+clearing seeded old pass receipts. Regression uses no guest-producer invocation;
+existing installed proof still uses exactly two consumer builds. Compiled installed
+positive qualification is the next gate, and these native checks alone do not
+establish it or broader C/EABI/libogc/hardware compatibility.

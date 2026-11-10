@@ -463,14 +463,16 @@ def package_stale_control(build, expected):
         receipt = copied / "package-proof.json"
         probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json",
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
-            "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py")]
+            "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
+            "tests/compiled_api.c","tests/compiled_controls.py")]
         probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
             "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
             )]
         probes += [(source/"fixtures/compiled/fixture.elf","missing")]
+        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml")]
         for target,kind in probes:
             original=target.read_bytes()
-            if kind=="stale": target.write_bytes(original+(b"\n# stale source probe\n" if target.suffix==".py" else b"\n/* stale source probe */\n"))
+            if kind=="stale": target.write_bytes(original+(b"\n# stale source probe\n" if target.suffix==".py" else b"\n" if target.suffix==".xml" else b"\n/* stale source probe */\n"))
             else: target.unlink()
             receipt.write_text('{"status":"passed"}')
             result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied])

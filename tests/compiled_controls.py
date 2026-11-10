@@ -18,7 +18,13 @@ def report_controls():
     for control,names in ((False,b.NATIVE_REQUIRED),(True,b.CONTROL_REQUIRED)):
         good={'schema':1} if control else {'ndebug':True}
         good['cases']=[{'name':n,'checks':1,'status':'passed'} for n in sorted(names)]
-        b.validate_report(good,control);bad=[]
+        b.validate_report(good,control)
+        reordered=copy.deepcopy(good);reordered['cases'].reverse();b.validate_report(reordered,control)
+        bad=[None,{},{'cases':[]}]
+        for index in range(len(good['cases'])):
+            x=copy.deepcopy(good);x['cases'].pop(index);bad.append(x)
+        if not control:
+            x=copy.deepcopy(good);x['cases']=[row for row in x['cases'] if row['name'] in {'compiled_semantics','compiled_call_stack','compiled_runtime_input','compiled_lr_vectors','compiled_stack_vectors','compiled_invalid_forms','compiled_profile_compatibility','compiled_initial_reset'}];bad.append(x)
         for field,value in (('checks',0),('checks',True),('checks',1.0),('status','skipped'),('status','failed'),('name','unknown')):
             x=copy.deepcopy(good);x['cases'][0][field]=value;bad.append(x)
         x=copy.deepcopy(good);x['cases'].pop();bad.append(x)
