@@ -56,7 +56,7 @@ Sequential numbering follows the current configuration; plan counts remain TBD.
 **Plans:** TBD
 
 ### Phase 3: Installed consumer and scoped qualification
-**Goal:** An embedding developer can run the diagnostic from an independently consumed installed package and assess its reproducible evidence without unsupported compatibility claims.
+**Goal:** As a C developer, I want to discover, link and run the installed diagnostic after relocation, so that I can trust its package boundary and scoped evidence.
 **Mode:** mvp
 **Depends on:** Phase 2
 **Requirements:** PKG-01, PKG-02, TEST-04, DOC-01
