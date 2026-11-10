@@ -17,7 +17,9 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Validated
 
-(None yet — there is no emulator implementation or qualification evidence.)
+- Verified original synthetic guest through a deterministic native C API with independently expected results, copied-content lifecycle, bounded progress and inspection — Phase 1.
+- Verified local strict-C17 Release workflow with named evidence/failure controls and original-fixture provenance — Phase 1.
+- Completed early LibFuturo fit assessment; adoption remains unqualified — Phase 1.
 
 ### Active
 
@@ -54,7 +56,8 @@ agreement with another emulator alone does not establish hardware accuracy.
 
 The repository initially contained instructions, an autonomy policy and planning
 configuration, with no source, tests, remote or formal project records. No
-hardware, firmware, game or fixture qualification has been performed. Research
+hardware, firmware or game qualification has been performed. The original
+synthetic fixture now has local semantic evidence; this does not qualify retail hardware. Research
 must independently check material public claims and distinguish observations,
 proposals, decisions and unknowns.
 
@@ -104,4 +107,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-09 after owner selected the recommended diagnostic milestone.*
+*Last updated: 2026-11-09 after Phase 1 verification; continuing selected milestone.*

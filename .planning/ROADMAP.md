@@ -23,7 +23,7 @@ authorized local implementation and verification.
 The three phases below belong only to the selected initial diagnostic milestone.
 Sequential numbering follows the current configuration; plan counts remain TBD.
 
-- [ ] **Phase 1: Original guest through the native API** - Reproduce and execute an original guest with independent semantic results and bounded progress.
+- [x] **Phase 1: Original guest through the native API** - Reproduce and execute an original guest with independent semantic results and bounded progress. (completed 2026-11-10)
 - [ ] **Phase 2: Reliable bounds and refusal behavior** - Preserve state across invalid requests and expose bounded failures through an adversarial harness.
 - [ ] **Phase 3: Installed consumer and scoped qualification** - Prove installed/relocated integration and report exactly what the evidence establishes.
 
@@ -40,7 +40,7 @@ Sequential numbering follows the current configuration; plan counts remain TBD.
   3. A developer can build the core in explicit C17, create/reset/destroy a machine under documented ownership/content/error rules, and run a canonical local check with a named required inventory that rejects missing, empty or all-skipped evidence and keeps checks active in optimized builds. The workflow records tested tools/hosts separately from proposed coverage; guest execution needs no host files, clocks, presentation or devices.
   4. A caller can distinguish completion, budget exhaustion and faults with exact retired-instruction progress, observe documented bounded zero/excessive-budget behavior, and obtain identical final semantic state from repeated or split advances under identical inputs without calling instruction counts hardware cycles.
   5. An adopter can read an early LibFuturo fit assessment covering ownership, bounded time, analog controls/ports/rumble, raw A/V, firmware, disc sources and media/state identity. It records that no qualifying current public contract has been established and makes no adoption or shared-project-change claim.
-**Plans:** 1 plan
+**Plans:** 1/1 plans complete
 
 ### Phase 2: Reliable bounds and refusal behavior
 **Goal:** A caller can trust the diagnostic API to return within declared limits, preserve promised state on refusal, and expose core or harness failures as failures.
@@ -74,7 +74,7 @@ Phase 1 is ready for planning; no requirement is verified.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Original guest through the native API | 0/TBD | Not started | - |
+| 1. Original guest through the native API | 1/1 | Complete    | 2026-11-10 |
 | 2. Reliable bounds and refusal behavior | 0/TBD | Not started | - |
 | 3. Installed consumer and scoped qualification | 0/TBD | Not started | - |
 

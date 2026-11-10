@@ -1,0 +1,28 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v0.1",
+  "phases": [
+    {
+      "number": "1",
+      "name": "Original guest through the native API",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "Reliable bounds and refusal behavior",
+      "status": "pending"
+    },
+    {
+      "number": "3",
+      "name": "Installed consumer and scoped qualification",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step (plan phase 2)",
+    "reason": "Phase 2 of 3 — needs a plan"
+  },
+  "updated_at": "2026-11-10T05:15:42.824Z"
+}

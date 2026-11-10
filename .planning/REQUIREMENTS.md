@@ -18,17 +18,17 @@ not exercise them. The profile must never imply retail reset/boot equivalence.
 
 ### Original guest execution
 
-- [ ] **GUEST-01**: An embedding developer can identify the synthetic route's exact initial registers, memory layout, entry state, supported instruction subset and unsupported facilities from a versioned profile description.
-- [ ] **GUEST-02**: A developer can reproduce an original guest's bytes from project-owned source or a documented literal instruction generator, with source/binary digests, build-tool versions, rights and an independently derived expected-result explanation.
-- [ ] **GUEST-03**: A native caller can execute the diagnostic's documented integer, branch and aligned big-endian memory operations and observe the expected guest-written RAM/mailbox values.
-- [ ] **GUEST-04**: A caller receives an explicit unsupported-operation result identifying the guest location when execution reaches behavior outside the declared subset.
+- [x] **GUEST-01**: An embedding developer can identify the synthetic route's exact initial registers, memory layout, entry state, supported instruction subset and unsupported facilities from a versioned profile description.
+- [x] **GUEST-02**: A developer can reproduce an original guest's bytes from project-owned source or a documented literal instruction generator, with source/binary digests, build-tool versions, rights and an independently derived expected-result explanation.
+- [x] **GUEST-03**: A native caller can execute the diagnostic's documented integer, branch and aligned big-endian memory operations and observe the expected guest-written RAM/mailbox values.
+- [x] **GUEST-04**: A caller receives an explicit unsupported-operation result identifying the guest location when execution reaches behavior outside the declared subset.
 
 ### Native machine and bounded progress
 
-- [ ] **CORE-01**: A C caller can create, reset and destroy a machine under documented ownership, content-lifetime and error rules without host filesystem, clock, presentation or physical-device dependencies inside guest execution.
-- [ ] **CORE-02**: A caller can advance with a finite retired-instruction work budget and distinguish completion, budget exhaustion and faults with exact reported progress; zero and excessive budgets have documented bounded behavior.
-- [ ] **CORE-03**: A caller can inspect declared registers and RAM without triggering guest I/O side effects or changing machine state.
-- [ ] **CORE-04**: A caller can repeat or split a diagnostic run into bounded advances and obtain the same final semantic state under the same declared inputs; reports label work counts as instructions rather than hardware cycles.
+- [x] **CORE-01**: A C caller can create, reset and destroy a machine under documented ownership, content-lifetime and error rules without host filesystem, clock, presentation or physical-device dependencies inside guest execution.
+- [x] **CORE-02**: A caller can advance with a finite retired-instruction work budget and distinguish completion, budget exhaustion and faults with exact reported progress; zero and excessive budgets have documented bounded behavior.
+- [x] **CORE-03**: A caller can inspect declared registers and RAM without triggering guest I/O side effects or changing machine state.
+- [x] **CORE-04**: A caller can repeat or split a diagnostic run into bounded advances and obtain the same final semantic state under the same declared inputs; reports label work counts as instructions rather than hardware cycles.
 - [ ] **CORE-05**: A caller can operate two machines independently and reset one without changing the other or leaving stale prior-run state.
 - [ ] **CORE-06**: A caller can query the synthetic route's supported capabilities and receive documented refusal for unavailable boot, input, A/V, media and snapshot operations without placeholder success.
 
@@ -42,12 +42,12 @@ not exercise them. The profile must never imply retail reset/boot equivalence.
 
 - [ ] **PKG-01**: An independent C consumer can discover an installed GameCubicle package, link its public target and execute the diagnostic using only installed public artifacts.
 - [ ] **PKG-02**: The same consumer works after the install prefix is relocated, with source/build-tree lookup excluded and package/header/library identity checked against the chosen prefix.
-- [ ] **PKG-03**: A developer can build the core in explicit C17 using the canonical local workflow, with documented tool versions, tested host coverage and unavailable proposed coverage clearly separated.
-- [ ] **FIT-01**: An adopter can review an early LibFuturo fit assessment covering ownership, bounded time, analog controls/ports/rumble, raw A/V, firmware, disc sources and media/state identity; adoption remains unqualified unless a current reviewable contract and installed consumer establish the actual route.
+- [x] **PKG-03**: A developer can build the core in explicit C17 using the canonical local workflow, with documented tool versions, tested host coverage and unavailable proposed coverage clearly separated.
+- [x] **FIT-01**: An adopter can review an early LibFuturo fit assessment covering ownership, bounded time, analog controls/ports/rumble, raw A/V, firmware, disc sources and media/state identity; adoption remains unqualified unless a current reviewable contract and installed consumer establish the actual route.
 
 ### Meaningful qualification
 
-- [ ] **TEST-01**: A developer can run one canonical local check that requires a named evidence inventory and fails on missing, empty or all-skipped required checks, including optimized builds with always-on assertions.
+- [x] **TEST-01**: A developer can run one canonical local check that requires a named evidence inventory and fails on missing, empty or all-skipped required checks, including optimized builds with always-on assertions.
 - [ ] **TEST-02**: The qualification harness demonstrates rejection of deliberately wrong guest results, missing output, malformed input/report, guest failure, timeout/no progress and harness failure, rather than reporting false success.
 - [ ] **TEST-03**: A developer can run targeted memory/undefined-behavior checks at implemented native/load/execute seams, with failures and unavailable tools reported explicitly.
 - [ ] **TEST-04**: Maintainers have locally verified CI commands aligned with the canonical check, and any hosted execution/timing evidence is reported only when a configured authorized provider actually runs it; measured duplicate work is addressed before speculative matrix/caching growth.
@@ -90,14 +90,14 @@ no initial phase numbers or mappings.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| GUEST-01 | Phase 1 | Pending |
-| GUEST-02 | Phase 1 | Pending |
-| GUEST-03 | Phase 1 | Pending |
-| GUEST-04 | Phase 1 | Pending |
-| CORE-01 | Phase 1 | Pending |
-| CORE-02 | Phase 1 | Pending |
-| CORE-03 | Phase 1 | Pending |
-| CORE-04 | Phase 1 | Pending |
+| GUEST-01 | Phase 1 | Complete |
+| GUEST-02 | Phase 1 | Complete |
+| GUEST-03 | Phase 1 | Complete |
+| GUEST-04 | Phase 1 | Complete |
+| CORE-01 | Phase 1 | Complete |
+| CORE-02 | Phase 1 | Complete |
+| CORE-03 | Phase 1 | Complete |
+| CORE-04 | Phase 1 | Complete |
 | CORE-05 | Phase 2 | Pending |
 | CORE-06 | Phase 2 | Pending |
 | SAFE-01 | Phase 2 | Pending |
@@ -105,9 +105,9 @@ no initial phase numbers or mappings.
 | SAFE-03 | Phase 2 | Pending |
 | PKG-01 | Phase 3 | Pending |
 | PKG-02 | Phase 3 | Pending |
-| PKG-03 | Phase 1 | Pending |
-| FIT-01 | Phase 1 | Pending |
-| TEST-01 | Phase 1 | Pending |
+| PKG-03 | Phase 1 | Complete |
+| FIT-01 | Phase 1 | Complete |
+| TEST-01 | Phase 1 | Complete |
 | TEST-02 | Phase 2 | Pending |
 | TEST-03 | Phase 2 | Pending |
 | TEST-04 | Phase 3 | Pending |
