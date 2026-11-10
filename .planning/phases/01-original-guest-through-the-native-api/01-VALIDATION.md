@@ -1,0 +1,62 @@
+---
+phase: "01"
+slug: original-guest-through-the-native-api
+status: draft
+nyquist_compliant: false
+wave_0_complete: false
+created: "2026-11-09"
+---
+
+# Phase 1 Validation Strategy
+
+**Scope:** Nyquist plan for the bounded synthetic integer guest and native C API. This is a plan, not execution evidence. No build/tests have run.
+
+## Canonical Check
+
+Use one CMake/CTest Release configuration with strict C17 (`C_STANDARD_REQUIRED`, extensions off), project-owned checks that remain active under `NDEBUG`, and a named required-case inventory. The runner must fail on an empty inventory, a missing required case, any skip, or any failed check. Use CTest's zero-tests error option as an outer guard. A separate negative-control mode deliberately compares the observed mailbox with the wrong value and must produce the expected failure marker and nonzero status; the parent harness passes only when it observes that rejection.
+
+Proposed command, adjust to the selected project target names:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build
+ctest --test-dir build --output-on-failure --no-tests=error
+```
+
+## Requirement-to-Evidence Map
+
+| ID | Automated check |
+|---|---|
+| GUEST-01/02 | Profile manifest asserts initial registers, RAM/entry/completion, supported subset; deterministic literal generator output and recorded source/binary digests; rights and independent oracle metadata are present. |
+| GUEST-03 | Execute 13-word fixture; check `r3=0`, `r4=r6=15`, `r7=0`, mailbox words `15`, and exactly 28 retired instructions. |
+| GUEST-04 | Replace one instruction with an unsupported encoding; require unsupported status, offending PC, and exact preceding retirement count. |
+| CORE-01 | Create/reset/destroy; release source bytes immediately after create; reset must reconstruct zeroed mailbox and initial state from owned copy. |
+| CORE-02/04 | Zero, max, and over-limit budgets; one-shot vs split advances; compare final registers/RAM and summed retired work. |
+| CORE-03 | Snapshot declared registers/RAM before and after inspectors; verify unchanged state. |
+| PKG-03 | Release build emits explicit C17; record actual compiler/CMake/host, with unrun platforms labeled unavailable. |
+| FIT-01 | Documentation checklist covers ownership, bounded work, controls/ports/rumble, A/V, firmware, disc and media/state identity; no adoption claim. |
+| TEST-01 | Canonical runner proves inventory completeness, optimized checks, empty/missing/all-skipped rejection, and wrong-result control. |
+
+SAFE-02/03, TEST-02/03 and installed/relocated consumer requirements belong to later phases; do not claim them from this phase.
+
+## Additional Cases
+
+- Verify BE word byte order and natural alignment; reject misaligned/out-of-window `lwz`/`stw` before the faulting instruction mutates state. Check EA wrap at 32 bits followed by mapped-window validation.
+- Exercise supported immediate/sign handling and BC taken/not-taken loop edges. The proposed BO interpretation requires a primary-reference check before implementation; unsupported BO values must fault.
+- Ensure completion is detected at `0x10034` without executing/retiring a synthetic opcode. Verify branch skips the decoy `r7=99` write.
+- Missing generator output, malformed fixture metadata, guest fault, no progress, and harness failure must each be reported as failure, never pass/skip.
+
+## Wave 0 Requirements
+
+- [ ] CMake configuration, always-on C runner and canonical inventory harness.
+- [ ] Original fixture generator, profile manifest and semantic expectations.
+
+These are missing because implementation is greenfield. Put them in the first
+executable slice, not a separate infrastructure-only plan.
+
+## Sampling and Sign-Off
+
+After each implementation task run the relevant executable checks; after each
+wave and before phase verification run the full canonical check. All tasks need
+non-watch automated checks and explicit failure signals. No manual-only behavior
+is required in this phase. Compliance stays false until actual evidence exists.
