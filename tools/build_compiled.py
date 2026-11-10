@@ -143,7 +143,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--build-dir',type=Path,default=ROOT/'build')
     g=p.add_mutually_exclusive_group(required=True)
     for mode in ('check','generate','rebuild'):g.add_argument('--'+mode,action='store_true')
-    p.add_argument('--archive',type=Path);a=p.parse_args();build=a.build_dir.resolve();receipt=build/'compiled-proof.json'
+    p.add_argument('--archive',type=Path);a=p.parse_args();build=a.build_dir.resolve();receipt=build/('compiled-rebuild-proof.json' if a.rebuild else 'compiled-proof.json')
+    (build/'compiled-proof.json').unlink(missing_ok=True)
     receipt.unlink(missing_ok=True)
     result={'status':'passed','mode':'offline','product_sha256':PRODUCT_SHA,'guest_producer_invocations':0}
     validate()

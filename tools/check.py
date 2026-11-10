@@ -21,6 +21,9 @@ import shutil
 import shlex
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_dol
+import build_compiled
+
+CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api", "compiled_controls"}
 
 ROOT = Path(__file__).resolve().parents[1]
 WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
@@ -403,12 +406,17 @@ def producer_evidence(build):
                "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
                "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h",
                "src/test_alloc.h", "tests/allocation_api.c", "README.md", "docs/qualification.md",
-               ".github/workflows/check.yml", ".planning/config.json")
+               ".github/workflows/check.yml", ".planning/config.json",
+               "tools/build_compiled.py", "tests/compiled_api.c", "tests/compiled_controls.py",
+               "fixtures/compiled/start.s", "fixtures/compiled/caller.c", "fixtures/compiled/callee.c",
+               "fixtures/compiled/link.ld", "fixtures/compiled/recipe.json", "fixtures/compiled/admission.json",
+               "fixtures/compiled/oracle.json", "fixtures/compiled/fixture.elf")
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
                  "generated/original_elf.h", "generated/original-homebrew.elf",
-                 "libgamecubicle_alloc_test.a", "allocation_api")
+                 "libgamecubicle_alloc_test.a", "allocation_api", "compiled_api",
+                 "generated/compiled.elf", "generated/compiled_fixture.h")
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -453,11 +461,16 @@ def package_stale_control(build, expected):
             target = copied / name; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(build / name, target)
         receipt = copied / "package-proof.json"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json")]
-        probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api")]
+        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json",
+            "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
+            "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py")]
+        probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
+            "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
+            )]
+        probes += [(source/"fixtures/compiled/fixture.elf","missing")]
         for target,kind in probes:
             original=target.read_bytes()
-            if kind=="stale": target.write_bytes(original+b"\n/* stale source probe */\n")
+            if kind=="stale": target.write_bytes(original+(b"\n# stale source probe\n" if target.suffix==".py" else b"\n/* stale source probe */\n"))
             else: target.unlink()
             receipt.write_text('{"status":"passed"}')
             result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied])
@@ -528,6 +541,7 @@ def canonical(build, sanitizers=False):
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
+    build_compiled.generation(build, not (build/"CMakeCache.txt").exists() and not any(p.exists() for p in build_compiled.generated(build)))
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
@@ -539,17 +553,18 @@ def canonical(build, sanitizers=False):
     stamp = time.perf_counter()
     generation(build)
     build_dol.generation(build)
+    build_compiled.generation(build)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
-        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in ("native_api", "homebrew_api", "allocation_api")]
+        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in ("native_api", "homebrew_api", "allocation_api", "compiled_api")]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
     inventory = strict_json(run(["ctest", "--test-dir", build, "--show-only=json-v1"]))
     validate_private_build(build)
-    if sorted(t["name"] for t in inventory["tests"]) != ["allocation_api", "harness_controls", "homebrew_api", "native_api"]:
+    if sorted(t["name"] for t in inventory["tests"]) != sorted(CTEST_REQUIRED):
         raise ValueError("CTest required inventory mismatch")
     report_path = build / "ctest-results.xml"
     report_path.unlink(missing_ok=True)
@@ -558,7 +573,7 @@ def canonical(build, sanitizers=False):
                   "--output-junit", report_path])
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
-    if (len(cases) != 4 or {c.get("name") for c in cases} != {"native_api", "homebrew_api", "allocation_api", "harness_controls"}
+    if (len(cases) != len(CTEST_REQUIRED) or {c.get("name") for c in cases} != CTEST_REQUIRED
         or any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped"))):
         raise ValueError("missing/failed/skipped CTest evidence")
     native = next(c for c in cases if c.get("name") == "native_api")
@@ -571,6 +586,16 @@ def canonical(build, sanitizers=False):
     validate_report(homebrew, HOMEBREW_REQUIRED); report_controls(homebrew, HOMEBREW_REQUIRED)
     allocation = strict_json(next(c for c in cases if c.get("name") == "allocation_api").findtext("system-out", ""))
     validate_report(allocation, ALLOCATION_REQUIRED); report_controls(allocation, ALLOCATION_REQUIRED)
+    compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
+    compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
+    build_compiled.validate_report(compiled)
+    build_compiled.validate_report(compiled_controls, True)
+    compiled_exe = build / "compiled_api"
+    for flag, marker in (("--wrong-result", "EXPECTED_COMPILED_WRONG_RESULT observed=29 expected=30"),
+                         ("--short-budget", "EXPECTED_COMPILED_SHORT_BUDGET result_missing")):
+        negative = run_process([compiled_exe,flag],timeout=10,separate_stderr=True)
+        if negative.returncode!=42 or negative.stdout or negative.stderr.strip()!=marker:
+            raise ValueError("compiled semantic negative failed for unintended reason: "+flag)
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -606,6 +631,8 @@ def canonical(build, sanitizers=False):
                "producer_build_invocations": 1, "native_cases": len(report["cases"]),
                "homebrew_cases": len(homebrew["cases"]),
                "allocation_cases": len(allocation["cases"]),
+               "compiled_cases": len(compiled["cases"]), "compiled_control_cases": len(compiled_controls["cases"]),
+               "guest_producer_invocations": 0, "compiled_product_sha256": build_compiled.PRODUCT_SHA,
                "campaign": homebrew["campaign"],
                "host_controls": 10, "package": package, "hosted_ci": "unavailable"}
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
@@ -616,6 +643,7 @@ def canonical(build, sanitizers=False):
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")
+    print("PASS: exact admitted compiler ELF, independent C/CPU semantics and offline provenance/report controls")
     print("PASS: measured local stage and build-count receipt recorded")
 
 

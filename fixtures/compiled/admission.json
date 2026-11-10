@@ -9,7 +9,7 @@
     "recipe.json": "845ea63d565725bb35dec2d7b4686d2f1da2b3b6d98882478d6633791f7f98ab",
     "oracle.json": "25c7040550988e1c49eb52107986e2ba3a3671486ad92b3c7c2983c0d9d94d86"
   },
-  "tool_script_sha256": "8851978f77b48497d28be62da8d5bb2cec25d274d54dfe3d879a483428ba596c",
+  "tool_script_sha256": "dcecba67d253b3944239fe5df317cba09335a54e25b65a3e5ce2eebadb16455b",
   "toolchain": {
     "release": "0.17.1",
     "frontend": "clang version 22.1.8",

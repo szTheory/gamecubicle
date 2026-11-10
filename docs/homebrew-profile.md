@@ -276,3 +276,67 @@ Physical hardware and hosted execution were not observed.
 - [devkitPro system definitions](https://github.com/devkitPro/libogc/blob/master/gc/ogc/system.h) and [Nintendo specifications](https://www.nintendo.co.jp/ngc/specific/index.html): memory conventions/hardware overview, not qualification of this flat profile.
 - [NXP MPC750 manual](https://www.nxp.com/docs/en/reference-manual/MPC750UM.pdf): family instruction/encoding reference, not a full Gekko/hardware oracle.
 - [Current diagnostic qualification](qualification.md): previous synthetic/package evidence and known host/tool limits.
+
+## Admitted compiler-built C fixture
+
+`fixtures/compiled/fixture.elf` is a real Zig 0.17.1 Clang/LLD-produced static
+PowerPC ELF. Original `start.s`, `caller.c`, `callee.c` and `link.ld` are the only
+linked inputs. It uses no CRT, libc, libogc, compiler runtime or external assets.
+The checked-in source, recipe, oracle and product have separate exact identities
+and rights dispositions in `fixtures/compiled/admission.json`. They are admitted
+for local validation; no project license or publication grant has been selected.
+
+Startup remains zero GPR/CR/LR and flat RAM at the ELF entry. The original entry
+shim sets r1 to `0x80010000`, reserving `[0x8000f000,0x80010010)` for stack and
+linkage, calls compiled C, writes its result, then idles at `0x80003114`. The
+reservation includes the caller linkage slot above the initial stack pointer.
+Compiled C reads volatile input 6, calls a separately compiled noinline callee,
+uses two 16-byte stack frames and resumes post-call work. Independent unsigned
+arithmetic `(6+5)+7+11` gives mailbox 29 at `0x80004004`; an explicitly distinct
+caller-input17 variant gives40. Mailbox publication retires instruction25;
+budget24 stops before it. Retirement is guest work, not hardware cycles.
+
+Five additional forms execute only in the homebrew profile: relative `bl`
+(AA=0), canonical `blr` (`0x4e800020`), `mflr` and `mtlr` (SPR8, Rc0), and `stwu`
+(RA nonzero). Branch link captures old PC+4; return masks LR low bits; update-store
+captures old operands and validates the whole aligned mapped word before storing
+or changing RA. Other return/SPR forms remain unsupported. The synthetic profile
+retains its prior accepted/refused forms and capability value7. `gc_registers`
+retains its layout. Additive `gc_read_control_registers` copies the separate LR
+state, initially/reset zero; invalid arguments preserve caller output. Reset is
+allocation-free and restores all owned input and CPU state.
+
+Offline validation and byte-copy generation require no external compiler:
+
+```sh
+python3 tools/build_compiled.py --build-dir build --check
+python3 tools/check.py --build-dir build
+python3 tools/check.py --build-dir build-sanitizers --sanitizers
+```
+
+Explicit producer replay requires the verified official **aarch64 macOS** Zig
+0.17.1 archive supplied by the caller (the producer host is intentionally pinned):
+
+```sh
+python3 tools/build_compiled.py --build-dir build --rebuild --archive /path/to/zig-aarch64-macos-0.17.1.tar.xz
+```
+
+It verifies archive size/digest and the extracted compiler identity, uses isolated
+caches, compiles/links only original inputs and byte-compares the admitted ELF.
+It never downloads tools, re-admits drift or replaces fixture inputs. Historical
+archive authentication checked both Minisign-format Ed25519 signatures with
+OpenSSL against the published Zig key and rejected a tampered digest; the reference
+Minisign CLI was unavailable. Offline regression verifies the exact admitted bytes
+and provenance, while explicit replay establishes producer reproduction separately.
+Native tests and original hand-word instruction vectors have independent expected
+results; compiler assembly output is supplemental evidence rather than an oracle.
+
+This qualifies the exact fixture's native route only at this stage. It does not
+establish arbitrary C, EABI/CRT/libogc, devkitPPC/GCC, retail startup, hardware
+accuracy, DOL conversion, devices, games or hosted CI. Installed compiled-route
+qualification is a separate evidence gate.
+
+Primary sources: [Zig signed downloads](https://ziglang.org/download/),
+[Clang cross-compilation](https://clang.llvm.org/docs/CrossCompilation.html),
+[MPC750 user manual](https://www.nxp.com/docs/en/reference-manual/MPC750UM.pdf),
+[PowerPC ABI supplement](https://refspecs.linuxfoundation.org/elf/elfspec_ppc.pdf).

@@ -67,7 +67,7 @@ def package_proof(build):
     check.validate_regression_routing()
     report_file = build / "ctest-results.xml"
     cases = ET.parse(report_file).getroot().findall(".//testcase")
-    require({c.get("name") for c in cases} == {"native_api", "homebrew_api", "allocation_api", "harness_controls"} and len(cases) == 4,
+    require({c.get("name") for c in cases} == check.CTEST_REQUIRED and len(cases) == len(check.CTEST_REQUIRED),
             "required producer test inventory missing")
     require(not any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped")), "producer tests are not green")
     native = next(c for c in cases if c.get("name") == "native_api")
@@ -76,6 +76,10 @@ def package_proof(build):
     check.validate_report(check.strict_json(homebrew.findtext("system-out", "")), check.HOMEBREW_REQUIRED)
     allocation = next(c for c in cases if c.get("name") == "allocation_api")
     check.validate_report(check.strict_json(allocation.findtext("system-out", "")), check.ALLOCATION_REQUIRED)
+    for name, controls in (("compiled_api",False),("compiled_controls",True)):
+        row=next(c for c in cases if c.get("name")==name)
+        check.build_compiled.validate_report(check.strict_json(row.findtext("system-out","")),controls)
+    check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
     require(archive.is_file() and report_file.stat().st_mtime_ns >= archive.stat().st_mtime_ns, "fresh tested archive required")
