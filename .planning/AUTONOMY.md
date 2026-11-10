@@ -139,6 +139,15 @@ from initial architecture; require actual consumer evidence for adoption.
 
 ## Verification and efficiency
 
+### Local commits with branch-none workflow
+
+When the owner has selected `git.branching_strategy: none` and authorized the
+current repository's local task commits on its current main branch, keep
+`git.allow_default_branch_commits: true` enabled through GSD config. This resolves
+the protected-branch commit guard for local workflow bookkeeping and task commits
+only; it does not authorize a push, pull request, publication or release. If that
+owner authorization is absent or withdrawn, retain the protected-branch stop.
+
 The target is zero human verification/UAT where meaningful automated evidence
 can establish the result. At every verification step, first identify what useful
 feedback can be produced automatically, implement it as early as the behavior

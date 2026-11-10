@@ -6,7 +6,7 @@
     {
       "number": "10",
       "name": "Compiled surface tracer",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "11",
@@ -24,5 +24,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 1 of 3 · 0% · executing"
   },
-  "updated_at": "2026-11-10T22:03:47.567Z"
+  "updated_at": "2026-11-10T22:31:58.036Z"
 }

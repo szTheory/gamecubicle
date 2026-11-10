@@ -5,9 +5,9 @@
 
 ## Selected Requirements
 
-- [ ] **FB-01**: A developer can reproduce one separately admitted original C/startup/linker ELF with the pinned producer, exact source/product/map/symbol/form inventory, no linked runtime/assets, and separate rights/oracle records.
-- [ ] **FB-02**: A native caller can execute the exact compiled loop within a total-work bound and inspect every baseline raw surface byte and semantic completion marker against independent expectations.
-- [ ] **FB-03**: A native caller observes zero initial surface, incomplete partial progress, and a distinct fully checked alternate image from changed runtime data with identical compiled text.
+- [x] **FB-01**: A developer can reproduce one separately admitted original C/startup/linker ELF with the pinned producer, exact source/product/map/symbol/form inventory, no linked runtime/assets, and separate rights/oracle records.
+- [x] **FB-02**: A native caller can execute the exact compiled loop within a total-work bound and inspect every baseline raw surface byte and semantic completion marker against independent expectations.
+- [x] **FB-03**: A native caller observes zero initial surface, incomplete partial progress, and a distinct fully checked alternate image from changed runtime data with identical compiled text.
 - [ ] **FB-04**: Each added instruction form behaves across independent operand/alias/boundary vectors and refuses unsupported variants without changing faulting-instruction state.
 - [ ] **FB-05**: A caller can split execution, repeatedly reset, replace copied content and interleave instances with full state and future-reset integrity, while all legacy routes remain unchanged.
 - [ ] **FB-06**: Automated controls reject wrong pixels, insufficient work, guest failure, missing/changed fixture, changed oracle/recipe/source and missing/stale reports for the intended reasons.
@@ -33,9 +33,9 @@ Host PGM maps stored Y codes directly; it is not calibrated YUV conversion.
 
 | Requirement | Phase | Status |
 |---|---|---|
-| FB-01 | Phase 10 | Pending |
-| FB-02 | Phase 10 | Pending |
-| FB-03 | Phase 10 | Pending |
+| FB-01 | Phase 10 | Complete |
+| FB-02 | Phase 10 | Complete |
+| FB-03 | Phase 10 | Complete |
 | FB-04 | Phase 11 | Pending |
 | FB-05 | Phase 11 | Pending |
 | FB-06 | Phase 11 | Pending |
