@@ -10,26 +10,20 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-Three milestones are complete locally. The portable C17 deterministic core runs its
-original synthetic integer route, original DOL/static ELF assembly fixtures and one
-admitted externally compiled freestanding C ELF through `homebrew-flat-mem1-1`.
-The exact Zig0.17.1 Clang/LLD product executes C-to-C calls, two frames, LR save/restore
-and source-derived literal29 from volatile input6. Only five measured homebrew forms
-were added; existing public register layout, synthetic behavior and capabilities remain.
+Three milestones are complete locally; v0.4 Phase10 is independently verified.
+The portable C17 deterministic core runs synthetic integer, original DOL/static
+ELF assembly, original compiled caller/callee, and a separately admitted1080-byte
+compiled software-surface guest through the explicit flat homebrew route.
+The new real C loop writes6144 input-driven bytes in1629 retirements; baseline,
+alternate, zero/partial progress, measured integer forms and separateCTR inspection
+have normal/actualASan/UBSan evidence. Exact producer replay matched. This is
+software pixels in RAM inspected through the native API, not GX/VI or scanout.
 
-Full RAM/GPR/CR/PC/LR fault/refusal/reset/continuation/isolation checks, strict offline
-producer/oracle/rights admission and explicit byte-identical producer replay have local
-evidence. Current normal/actual ASan/UBSan reports and independent installed/relocated
-consumers prove exact archive/header and three caller-fixture identities across four
-routes. All22 v0.1,19 v0.2 and12 v0.3 selected requirements passed their milestone
-verification; current v0.3 code/security/goal/integration review has no open issue.
-
-Milestone v0.4 is now selected for local implementation after this closeout. The evidence qualifies this exact
-compiler fixture, not general C/EABI/CRT/libogc/devkitPPC/GCC, arbitrary compiler output,
-retail boot, hardware/cycles, devices, games, other hosts or hosted CI. No license,
-visibility, software release or publication is selected. The explicit producer replay
-host remains the admitted aarch64-macOS tool distribution; offline tests require no
-producer download or installation.
+Phase11 adds independent instruction/state/failure campaigns; Phase12 adds actual
+installed/relocated surface consumption and host PGM output. Existing installed
+consumer evidence still qualifies prior routes only, using2consumer builds.
+No license/visibility/publication is selected. Retail/devices/cycles/generalABI,
+other hosts and hostedCI remain unqualified. v0.3 evidence stays archived.
 
 ## Current Milestone: v0.4 Compiler-built software framebuffer
 
@@ -58,6 +52,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Validated
 
+- Verified exact independently admitted/replayed original compiled surface, full baseline/alternate pixels, zero/partial progress and measured homebrew forms — v0.4 Phase10.
+
 - Verified complete compiled RAM/GPR/CR/PC/LR fault/refusal/reset/continuation and profile/instance boundaries under normal and real sanitizers — v0.3 Phase8.
 
 - Verified pinned external compiler-built original C-to-C stack/LR ELF execution, strict offline admission/reproduction and native normal/ASan evidence — v0.3 Phase7.
@@ -79,7 +75,7 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] Original compiler-built input-driven software surface through the native machine.
+- Verified original compiler-built input-driven software surface through the native machine — v0.4 Phase10.
 - [ ] Independent instruction, image, state and failure evidence with real sanitizers.
 - [ ] Exact installed/relocated consumption and deterministic host luma-code export.
 

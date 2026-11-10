@@ -39,7 +39,7 @@ establish calibrated YUV conversion or device scanout.
 
 ## Phases
 
-- [ ] **Phase 10: Compiled surface tracer** - Execute the real compiled loop and compare baseline and alternate-input surfaces against independent bytes.
+- [x] **Phase 10: Compiled surface tracer** - Execute the real compiled loop and compare baseline and alternate-input surfaces against independent bytes. (completed 2026-11-10)
 - [ ] **Phase 11: State and failure integrity** - Preserve complete execution/reset state and reject incorrect results and evidence for the intended reasons.
 - [ ] **Phase 12: Installed host output and qualification** - Prove exact installed/relocated consumption, host PGM output and offline qualification.
 
@@ -55,7 +55,7 @@ establish calibrated YUV conversion or device scanout.
   2. A native caller can load the exact ELF through `gc_create_homebrew`, run its actual loop with an explicit cumulative-work ceiling and calls within the existing 4,096-retirement cap, and copy all 6,144 baseline bytes plus the completion marker; every byte matches an oracle derived independently from the literal surface specification.
   3. Before execution the surface is zero; a bounded partial run changes guest output while remaining visibly incomplete and cannot be accepted as a completed result.
   4. Changing only admitted runtime input data while preserving compiled text produces a distinct complete surface whose every byte matches a separately specified independent alternate oracle.
-**Plans**: 2/2 plans executed
+**Plans**: 2/2 plans complete
 - [x] 10-01-PLAN.md
 - [x] 10-02-PLAN.md
 
@@ -114,7 +114,7 @@ inspection is optional feedback, not an unobserved acceptance requirement.
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 10. Compiled surface tracer | v0.4 | 2/2 | In Progress | - |
+| 10. Compiled surface tracer | v0.4 | 2/2 | Complete    | 2026-11-10 |
 | 11. State and failure integrity | v0.4 | 0/TBD | Not started | - |
 | 12. Installed host output and qualification | v0.4 | 0/TBD | Not started | - |
 
