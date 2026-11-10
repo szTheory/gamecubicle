@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Prove the normal installed C package from independent copied consumer sources."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+import check
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
+            "ambient_conflict", "wrong_prefix_refused", "no_producer_paths"}
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def require(condition, message):
+    if not condition: raise ValueError(message)
+
+
+def command(args, env):
+    return subprocess.run([str(x) for x in args], text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, env=env, timeout=60)
+
+
+def run(args, env):
+    result = command(args, env)
+    if result.returncode: raise ValueError("package command failed:\n" + result.stdout)
+    return result.stdout
+
+
+def inside(path, prefix):
+    try: path.resolve().relative_to(prefix.resolve()); return True
+    except ValueError: return False
+
+
+def clean_environment():
+    env = dict(os.environ)
+    for name in ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "CMAKE_PREFIX_PATH",
+                 "GameCubicle_DIR", "GameCubicle_ROOT", "CMAKE_TOOLCHAIN_FILE", "CMAKE_GENERATOR"):
+        env.pop(name, None)
+    return env
+
+
+def package_proof(build):
+    cache = (build / "CMakeCache.txt").read_text()
+    require("GAMECUBICLE_SANITIZERS:BOOL=OFF" in cache, "normal tested build required; sanitizer artifacts are development-only")
+    require("CMAKE_BUILD_TYPE:STRING=Release" in cache, "tested Release build required")
+    report_file = build / "ctest-results.xml"
+    cases = ET.parse(report_file).getroot().findall(".//testcase")
+    require({c.get("name") for c in cases} == {"native_api", "harness_controls"} and len(cases) == 2,
+            "required producer test inventory missing")
+    require(not any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped")), "producer tests are not green")
+    native = next(c for c in cases if c.get("name") == "native_api")
+    check.validate_report(check.strict_json(native.findtext("system-out", "")))
+    archive = build / "libgamecubicle.a"
+    require(archive.is_file() and report_file.stat().st_mtime_ns >= archive.stat().st_mtime_ns, "fresh tested archive required")
+    check.provenance(build)
+    archive_sha = sha(archive)
+    header_sha = sha(ROOT / "include/gamecubicle/gamecubicle.h")
+    compiler = next(line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_C_COMPILER:"))
+    evidence = set()
+    env = clean_environment()
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
+        work = Path(temporary).resolve()
+        require(not inside(work, ROOT), "consumer workspace must be outside producer tree")
+        source = work / "consumer-source"; source.mkdir()
+        for name in ("CMakeLists.txt", "main.c"): shutil.copy2(ROOT / "consumer" / name, source / name)
+        prefix = work / "installed"
+        run(["cmake", "--install", build, "--prefix", prefix], env)
+        configs = list(prefix.rglob("GameCubicleConfig.cmake"))
+        require(len(configs) == 1, "installed package inventory missing or ambiguous")
+        config_relative = configs[0].parent.relative_to(prefix)
+        conflict = work / "conflicting"; shutil.copytree(prefix, conflict)
+        def metadata(chosen, forbidden):
+            files = list(chosen.rglob("*.cmake"))
+            require(files, "installed metadata missing")
+            for file in files:
+                text = file.read_text()
+                require(not any(str(path) in text for path in forbidden), "producer/old-prefix path leaked into installed metadata")
+            evidence.add("no_producer_paths")
+        def configure(chosen, consumer_build, selected=None):
+            return command(["cmake", "-S", source, "-B", consumer_build, "-G", "Unix Makefiles",
+                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_C_COMPILER="+compiler,
+                "-DEXPECTED_PREFIX="+str(chosen), "-DGameCubicle_DIR="+str((selected or chosen) / config_relative),
+                "-DCMAKE_PREFIX_PATH="+str(conflict), "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
+                "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF"], env)
+        def consumer(chosen, consumer_build):
+            result = configure(chosen, consumer_build)
+            require(result.returncode == 0, "consumer configure failed:\n"+result.stdout)
+            run(["cmake", "--build", consumer_build], env)
+            selected = (consumer_build / "selected-package.txt").read_text().splitlines()
+            require(len(selected) == 2 and all(inside(Path(x), chosen) for x in selected), "selected package/archive escaped prefix")
+            require(sha(Path(selected[1])) == archive_sha, "installed archive identity mismatch")
+            evidence.add("archive_identity")
+            deps = list(consumer_build.rglob("main.c.o.d")); require(len(deps) == 1, "compiled header dependencies missing")
+            tokens = shlex.split(deps[0].read_text().replace("\\\n", " "))
+            headers = [Path(x) for x in tokens if x.endswith("/gamecubicle/gamecubicle.h")]
+            require(len(headers) == 1 and inside(headers[0], chosen) and sha(headers[0]) == header_sha,
+                    "actual compiled header identity mismatch")
+            evidence.add("compiled_header_identity")
+            output = run([consumer_build / "gamecubicle_consumer"], env).strip()
+            require(output == "CONSUMER_PASS profile=synthetic-integer-1 retired=28 mailbox=15,15", "consumer semantic output missing or changed")
+            evidence.add("ambient_conflict")
+        metadata(prefix, [ROOT, build])
+        consumer(prefix, work / "consumer-initial"); evidence.add("initial_consumer")
+        relocated = work / "relocated"
+        prefix.rename(relocated)
+        require(not prefix.exists(), "old install prefix still exists")
+        metadata(relocated, [ROOT, build, prefix])
+        consumer(relocated, work / "consumer-relocated"); evidence.add("relocated_consumer")
+        rejected = configure(relocated, work / "consumer-wrong", conflict)
+        require(rejected.returncode != 0 and "GC_PACKAGE_PREFIX_MISMATCH" in rejected.stdout,
+                "wrong-prefix control did not reject specifically for identity")
+        evidence.add("wrong_prefix_refused")
+        require(evidence == REQUIRED, "package evidence inventory incomplete")
+    receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
+               "header_sha256": header_sha, "producer_builds": 0, "consumer_builds": 2}
+    (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    print("PACKAGE_PROOF_PASS " + json.dumps(receipt, sort_keys=True))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, default=ROOT / "build")
+    args = parser.parse_args()
+    try: package_proof(args.build_dir.resolve())
+    except (ValueError, OSError, subprocess.TimeoutExpired, ET.ParseError, StopIteration) as exc:
+        print("PACKAGE_PROOF_FAIL: " + str(exc), file=sys.stderr); raise SystemExit(1)
