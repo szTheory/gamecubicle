@@ -30,19 +30,40 @@ static uint8_t expected_byte(size_t offset, int alternate) {
     if (byte==1u || byte==3u) return 128;
     return alternate ? changed[row/12u] : baseline[row/12u];
 }
-static int check_surface(gc_machine *machine, int alternate) {
+struct surface_mismatch {
+    const char *component;
+    size_t offset;
+    uint8_t observed;
+    uint8_t expected;
+};
+
+static int compare_surface(gc_machine *machine, int alternate, struct surface_mismatch *mismatch) {
     uint8_t actual[6144];
-    CHECK(gc_read_memory(machine,SURFACE,actual,sizeof(actual))==GC_OK);
+    if (gc_read_memory(machine,SURFACE,actual,sizeof(actual))!=GC_OK) return -1;
     for (size_t i=0;i<sizeof(actual);++i) {
         uint8_t expected=expected_byte(i,alternate);
         if (actual[i]!=expected) {
-            fprintf(stderr,"surface byte mismatch at %zu: observed=%u expected=%u\n",
-                    i,(unsigned)actual[i],(unsigned)expected);
-            ++checks;
+            if (mismatch) {
+                mismatch->component=(i%2u)==0u?"luma":"chroma";
+                mismatch->offset=i;
+                mismatch->observed=actual[i];
+                mismatch->expected=expected;
+            }
             return 1;
         }
         ++checks;
     }
+    return 0;
+}
+
+static int check_surface(gc_machine *machine, int alternate) {
+    struct surface_mismatch mismatch;
+    int result=compare_surface(machine,alternate,&mismatch);
+    if (result==1) {
+        fprintf(stderr,"surface byte mismatch at %zu: observed=%u expected=%u\n",
+                mismatch.offset,(unsigned)mismatch.observed,(unsigned)mismatch.expected);
+    }
+    CHECK(result==0);
     return 0;
 }
 static int program(const uint32_t *words,size_t count,int synthetic,gc_machine **out) {
@@ -53,6 +74,20 @@ static int program(const uint32_t *words,size_t count,int synthetic,gc_machine *
     put(bytes,256); put(bytes+0x48,ENTRY); put(bytes+0x90,(uint32_t)count*4);
     put(bytes+0xe0,ENTRY);
     return gc_create_homebrew(GC_CONTENT_DOL,bytes,256+count*4,out)==GC_OK;
+}
+static int program_with_data(const uint32_t *words,size_t count,uint32_t address,
+                             uint32_t value,gc_machine **out) {
+    uint8_t bytes[388]={0};
+    if (count==0 || count>32) return 0;
+    put(bytes+0,256); put(bytes+0x48,ENTRY); put(bytes+0x90,(uint32_t)count*4);
+    put(bytes+0x1c,384); put(bytes+0x64,address); put(bytes+0xac,4);
+    put(bytes+0xe0,ENTRY);
+    for (size_t i=0;i<count;++i) put(bytes+256+4*i,words[i]);
+    put(bytes+384,value);
+    return gc_create_homebrew(GC_CONTENT_DOL,bytes,sizeof(bytes),out)==GC_OK;
+}
+static int surface_complete(gc_machine *machine, const gc_progress *progress) {
+    return progress->pc==IDLE && read_guest_word(machine,MAILBOX)==1u;
 }
 static int run_exact(gc_machine *machine, unsigned limit, unsigned *total,
                      gc_progress *last, int *complete) {
@@ -65,7 +100,7 @@ static int run_exact(gc_machine *machine, unsigned limit, unsigned *total,
         if (gc_advance(machine,1,last)!=GC_OK || last->retired!=1u ||
             last->stop!=GC_BUDGET_EXHAUSTED) return 0;
         ++*total;
-        if (read_guest_word(machine,MAILBOX)==1u && last->pc==IDLE) {
+        if (surface_complete(machine,last)) {
             *complete=1;
             break;
         }
@@ -234,6 +269,192 @@ struct full_state {
     uint32_t capabilities;
     uint8_t *ram;
 };
+static int capture_full(gc_machine *machine, struct full_state *state);
+static int same_full(gc_machine *machine, const struct full_state *state);
+static void release_full(struct full_state *state);
+
+static int surface_rlwinm_edges(void) {
+    const uint32_t words[]={0x3c608000,0x38630003,0x5463ff82,
+                            0x3c601234,0x60635678,0x5465021e};
+    gc_machine *machine=NULL; gc_progress progress; gc_registers registers;
+    CHECK(program(words,sizeof(words)/sizeof(words[0]),0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 && progress.pc==ENTRY+12);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK);
+    CHECK(registers.gpr[3]==UINT32_C(0xc0000001));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 && progress.pc==ENTRY+24);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[3]==UINT32_C(0x12345678) &&
+          registers.gpr[5]==UINT32_C(0x00340000));
+    gc_destroy(machine);
+    return 0;
+}
+
+static int surface_lwzx_edges(void) {
+    gc_machine *machine=NULL; gc_progress progress; gc_registers registers;
+    const uint32_t ra_zero[]={0x3c608000,0x7c80182e};
+    CHECK(program_with_data(ra_zero,2,GC_HOMEBREW_RAM_BASE,UINT32_C(0x13579bdf),&machine));
+    CHECK(gc_advance(machine,2,&progress)==GC_OK && progress.retired==2);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[4]==UINT32_C(0x13579bdf));
+    gc_destroy(machine);
+
+    const uint32_t ra_equals_rb[]={0x3c604000,0x60631880,0x7c83182e};
+    CHECK(program(ra_equals_rb,3,0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[3]==UINT32_C(0x40001880) &&
+          registers.gpr[4]==ra_equals_rb[0]);
+    gc_destroy(machine);
+
+    const uint32_t rt_equals_ra[]={0x3c608000,0x60633ff0,0x38800010,0x7c63202e};
+    CHECK(program_with_data(rt_equals_ra,4,UINT32_C(0x80004000),UINT32_C(0xfeedface),&machine));
+    CHECK(gc_advance(machine,4,&progress)==GC_OK && progress.retired==4);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[3]==UINT32_C(0xfeedface) &&
+          registers.gpr[4]==16);
+    gc_destroy(machine);
+
+    const uint32_t rt_equals_rb[]={0x3c608000,0x60633ff0,0x38800010,0x7c83202e};
+    CHECK(program_with_data(rt_equals_rb,4,UINT32_C(0x80004000),UINT32_C(0xfeedface),&machine));
+    CHECK(gc_advance(machine,4,&progress)==GC_OK && progress.retired==4);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[3]==UINT32_C(0x80003ff0) &&
+          registers.gpr[4]==UINT32_C(0xfeedface));
+    gc_destroy(machine);
+
+    const uint32_t first_word[]={0x3c608000,0x7c80182e};
+    CHECK(program_with_data(first_word,2,GC_HOMEBREW_RAM_BASE,UINT32_C(0x2468ace0),&machine));
+    CHECK(gc_advance(machine,2,&progress)==GC_OK && progress.retired==2);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[4]==UINT32_C(0x2468ace0));
+    gc_destroy(machine);
+
+    const uint32_t last_word[]={0x3c60817f,0x6063fffc,0x7c80182e};
+    CHECK(program_with_data(last_word,3,GC_HOMEBREW_RAM_BASE+GC_HOMEBREW_RAM_SIZE-4u,
+                            UINT32_C(0x89abcdef),&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[4]==UINT32_C(0x89abcdef));
+    gc_destroy(machine);
+    return 0;
+}
+
+static int refuse_unsupported_atomic(uint32_t bad) {
+    const uint32_t words[]={0x3c608000,0x60634000,0x38c00007,0x90c30000,
+                            0x28060008,0x38e00002,0x7ce903a6,0x48000005,bad};
+    gc_machine *machine=NULL; gc_progress progress; gc_registers registers;
+    gc_count_registers count; gc_control_registers control; struct full_state before={0};
+    CHECK(program_with_data(words,sizeof(words)/sizeof(words[0]),UINT32_C(0x80004000),0,&machine));
+    CHECK(gc_advance(machine,8,&progress)==GC_OK && progress.retired==8 && progress.pc==ENTRY+32);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[3]==UINT32_C(0x80004000) &&
+          registers.gpr[6]==7 && registers.cr==UINT32_C(0x80000000));
+    CHECK(gc_read_control_registers(machine,&control)==GC_OK && control.lr==ENTRY+32);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==2);
+    CHECK(read_guest_word(machine,UINT32_C(0x80004000))==7);
+    CHECK(capture_full(machine,&before)==0);
+    CHECK(gc_advance(machine,1,&progress)==GC_OK && progress.retired==0 &&
+          progress.stop==GC_UNSUPPORTED && progress.pc==ENTRY+32 && progress.instruction==bad);
+    CHECK(same_full(machine,&before)==0);
+    CHECK(gc_advance(machine,5,&progress)==GC_OK && progress.retired==0 &&
+          progress.stop==GC_UNSUPPORTED && progress.pc==ENTRY+32 && progress.instruction==bad);
+    CHECK(same_full(machine,&before)==0);
+    release_full(&before); gc_destroy(machine);
+    return 0;
+}
+
+static int refuse_lwzx_address(uint32_t lis_word, uint32_t ori_word) {
+    const uint32_t words[]={lis_word,ori_word,0x3c808000,0x60844000,0x38c00007,0x90c40000,
+                            0x28060008,0x38e00002,0x7ce903a6,0x38a00001,0x48000005,0x7c83282e};
+    gc_machine *machine=NULL; gc_progress progress; struct full_state before={0};
+    CHECK(program_with_data(words,sizeof(words)/sizeof(words[0]),UINT32_C(0x80004000),0,&machine));
+    CHECK(gc_advance(machine,11,&progress)==GC_OK && progress.retired==11 && progress.pc==ENTRY+44);
+    CHECK(capture_full(machine,&before)==0);
+    CHECK(gc_advance(machine,1,&progress)==GC_OK && progress.retired==0 &&
+          progress.stop==GC_MEMORY_FAULT && progress.pc==ENTRY+44 && progress.instruction==0x7c83282e);
+    CHECK(same_full(machine,&before)==0);
+    CHECK(gc_advance(machine,5,&progress)==GC_OK && progress.retired==0 &&
+          progress.stop==GC_MEMORY_FAULT && progress.pc==ENTRY+44 && progress.instruction==0x7c83282e);
+    CHECK(same_full(machine,&before)==0);
+    release_full(&before); gc_destroy(machine);
+    return 0;
+}
+
+static int surface_mtctr_edges(void) {
+    const uint32_t words[]={0x3ce0ffff,0x60e7ffff,0x7ce903a6,0x7c0903a6};
+    gc_machine *machine=NULL; gc_progress progress; gc_count_registers count;
+    CHECK(program(words,sizeof(words)/sizeof(words[0]),0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==UINT32_MAX);
+    CHECK(gc_advance(machine,1,&progress)==GC_OK && progress.retired==1);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==0);
+    gc_destroy(machine);
+    return 0;
+}
+
+static int surface_bdnz_edges(void) {
+    gc_machine *machine=NULL; gc_progress progress; gc_count_registers count; gc_registers registers;
+    const uint32_t positive[]={0x38a00003,0x7ca903a6,0x42000008,0x38e00001,0x39000002};
+    CHECK(program(positive,5,0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 && progress.pc==ENTRY+16);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==2);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[7]==0);
+    gc_destroy(machine);
+
+    const uint32_t negative[]={0x38a00003,0x7ca903a6,0x421ffff8};
+    CHECK(program(negative,3,0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 && progress.pc==ENTRY);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==2);
+    gc_destroy(machine);
+
+    const uint32_t fallthrough[]={0x38a00001,0x7ca903a6,0x42000008,0x38e00009};
+    CHECK(program(fallthrough,4,0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 && progress.pc==ENTRY+12);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==0);
+    CHECK(gc_advance(machine,1,&progress)==GC_OK && progress.retired==1);
+    CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.gpr[7]==9);
+    gc_destroy(machine);
+
+    const uint32_t ctr_two[]={0x38a00002,0x7ca903a6,0x421f0008};
+    CHECK(program(ctr_two,3,0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 && progress.pc==ENTRY+16);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==1);
+    gc_destroy(machine);
+
+    const uint32_t underflow[]={0x38a00000,0x7ca903a6,0x421fcef8};
+    CHECK(program(underflow,3,0,&machine));
+    CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3 &&
+          progress.pc==GC_HOMEBREW_RAM_BASE);
+    CHECK(gc_read_count_registers(machine,&count)==GC_OK && count.ctr==UINT32_MAX);
+    gc_destroy(machine);
+    return 0;
+}
+
+static int surface_cmpli_edges(void) {
+    const struct { uint32_t high,low,compare,expected; } vectors[]={
+        {0,0xfffe,0x2803ffff,UINT32_C(0x80000000)},
+        {0,0xffff,0x2803ffff,UINT32_C(0x20000000)},
+        {1,0,0x2803ffff,UINT32_C(0x40000000)},
+        {0,0x8000,0x28038000,UINT32_C(0x20000000)},
+    };
+    for (size_t i=0;i<sizeof(vectors)/sizeof(vectors[0]);++i) {
+        const uint32_t words[]={0x3c600000|vectors[i].high,0x60630000|vectors[i].low,vectors[i].compare};
+        gc_machine *machine=NULL; gc_progress progress; gc_registers registers;
+        CHECK(program(words,3,0,&machine));
+        CHECK(gc_advance(machine,3,&progress)==GC_OK && progress.retired==3);
+        CHECK(gc_read_registers(machine,&registers)==GC_OK && registers.cr==vectors[i].expected);
+        gc_destroy(machine);
+    }
+    return 0;
+}
+
+static int surface_instruction_edges(void) {
+    CHECK(surface_rlwinm_edges()==0);
+    CHECK(surface_lwzx_edges()==0);
+    CHECK(surface_mtctr_edges()==0);
+    CHECK(surface_bdnz_edges()==0);
+    CHECK(surface_cmpli_edges()==0);
+    const uint32_t unsupported[]={0x5463ff83,0x7c83202f,0x7ce903a7,0x7c0a03a6,
+                                  0x421f0002,0x421f0001,0x401f0000,
+                                  0x2883ffff,0x2823ffff,0x2843ffff};
+    for (size_t i=0;i<sizeof(unsupported)/sizeof(unsupported[0]);++i)
+        CHECK(refuse_unsupported_atomic(unsupported[i])==0);
+    CHECK(refuse_lwzx_address(0x3c608000,0x60634000)==0);
+    CHECK(refuse_lwzx_address(0x3c60817f,0x6063ffff)==0);
+    return 0;
+}
 
 static void release_full(struct full_state *state) {
     free(state->ram);
@@ -490,27 +711,46 @@ int main(int argc, char **argv) {
     if (argc==2) {
         gc_machine *machine=NULL; gc_progress progress;
         active="surface_negative_control";
-        if (gc_create_homebrew(GC_CONTENT_ELF,surface_fixture,sizeof(surface_fixture),&machine)!=GC_OK) return 2;
         if (strcmp(argv[1],"--short-budget")==0) {
-            CHECK(gc_advance(machine,100,&progress)==GC_OK && progress.retired==100);
-            CHECK(read_guest_word(machine,MAILBOX)==0 && progress.pc!=IDLE);
-            uint8_t actual[6144]; CHECK(gc_read_memory(machine,SURFACE,actual,sizeof(actual))==GC_OK);
-            int changed=0,zero=0; for (size_t i=0;i<sizeof(actual);++i) { if (actual[i]) changed=1; else zero=1; }
-            CHECK(changed && zero);
+            unsigned total; int complete;
+            if (gc_create_homebrew(GC_CONTENT_ELF,surface_fixture,sizeof(surface_fixture),&machine)!=GC_OK) return 2;
+            CHECK(run_exact(machine,1628,&total,&progress,&complete) && total==1628u && !complete &&
+                  !surface_complete(machine,&progress));
             gc_destroy(machine); fputs("EXPECTED_SURFACE_SHORT_BUDGET result_missing\n",stderr); return 42;
         }
-        if (strcmp(argv[1],"--wrong-pixels")==0) {
+        if (strcmp(argv[1],"--wrong-pixels")==0 || strcmp(argv[1],"--wrong-chroma")==0) {
+            uint8_t changed[sizeof(surface_fixture)];
+            memcpy(changed,surface_fixture,sizeof(changed));
+            int chroma=strcmp(argv[1],"--wrong-chroma")==0;
+            changed[chroma?401u:400u]=(uint8_t)(chroma?129u:17u);
+            if (gc_create_homebrew(GC_CONTENT_ELF,changed,sizeof(changed),&machine)!=GC_OK) return 2;
+            memset(changed,0,sizeof(changed));
             unsigned total; int complete;
-            CHECK(run_exact(machine,4096,&total,&progress,&complete) && complete && total==1629);
-            CHECK(check_surface(machine,0)==0);
-            uint8_t first; CHECK(gc_read_memory(machine,SURFACE,&first,1)==GC_OK);
+            CHECK(run_exact(machine,1629,&total,&progress,&complete) && total==1629u && complete);
+            struct surface_mismatch mismatch;
+            int result=compare_surface(machine,0,&mismatch);
+            CHECK(result==1 && strcmp(mismatch.component,chroma?"chroma":"luma")==0 &&
+                  mismatch.offset==(chroma?1u:0u) && mismatch.observed==(chroma?129u:17u) &&
+                  mismatch.expected==(chroma?128u:16u));
             gc_destroy(machine);
-            const uint8_t intentionally_wrong=17;
-            if (first==intentionally_wrong) { fputs("wrong-pixels control unexpectedly matched\n",stderr); return 2; }
-            fprintf(stderr,"EXPECTED_SURFACE_WRONG_PIXELS offset=0 observed=%u expected=%u\n",
-                    (unsigned)first,(unsigned)intentionally_wrong); return 42;
+            fprintf(stderr,"EXPECTED_SURFACE_MISMATCH component=%s offset=%zu observed=%u expected=%u\n",
+                    mismatch.component,mismatch.offset,(unsigned)mismatch.observed,(unsigned)mismatch.expected);
+            return 42;
         }
-        gc_destroy(machine); return 2;
+        if (strcmp(argv[1],"--guest-fault")==0) {
+            uint8_t changed[sizeof(surface_fixture)];
+            memcpy(changed,surface_fixture,sizeof(changed)); memset(changed+192,0,4);
+            if (gc_create_homebrew(GC_CONTENT_ELF,changed,sizeof(changed),&machine)!=GC_OK) return 2;
+            memset(changed,0,sizeof(changed));
+            unsigned total; int complete;
+            CHECK(run_exact(machine,1629,&total,&progress,&complete) && total==1629u && complete);
+            CHECK(gc_advance(machine,1,&progress)==GC_OK && progress.retired==0 &&
+                  progress.stop==GC_UNSUPPORTED && progress.pc==IDLE && progress.instruction==0);
+            gc_destroy(machine);
+            fputs("EXPECTED_SURFACE_GUEST_FAULT stop=GC_UNSUPPORTED pc=0x8000310c instruction=0x00000000\n",stderr);
+            return 42;
+        }
+        return 2;
     }
     if (argc!=1) return 2;
     struct test { const char *name; int (*run)(void); } tests[]={
@@ -518,7 +758,8 @@ int main(int argc, char **argv) {
         {"surface_partial_progress",partial_progress},{"surface_alternate_input",alternate_input},
         {"surface_work_bounds",work_bounds},{"surface_isa_forms",isa_forms},
         {"surface_invalid_forms",invalid_forms},{"surface_profile_compatibility",profile_compatibility},
-        {"surface_ctr_inspection",ctr_inspection},{"surface_state_integrity",surface_state_integrity}
+        {"surface_ctr_inspection",ctr_inspection},{"surface_state_integrity",surface_state_integrity},
+        {"surface_instruction_edges",surface_instruction_edges}
     };
 #ifdef NDEBUG
     const char *ndebug="true";

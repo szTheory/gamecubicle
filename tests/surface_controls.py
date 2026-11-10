@@ -224,14 +224,18 @@ def build_enrollment():
 def semantic_negatives(build):
     executable = build / ("surface_api.exe" if sys.platform == "win32" else "surface_api")
     cases = (("--wrong-pixels",
-              "EXPECTED_SURFACE_WRONG_PIXELS offset=0 observed=16 expected=17"),
-             ("--short-budget", "EXPECTED_SURFACE_SHORT_BUDGET result_missing"))
+              "EXPECTED_SURFACE_MISMATCH component=luma offset=0 observed=17 expected=16"),
+             ("--wrong-chroma",
+              "EXPECTED_SURFACE_MISMATCH component=chroma offset=1 observed=129 expected=128"),
+             ("--short-budget", "EXPECTED_SURFACE_SHORT_BUDGET result_missing"),
+             ("--guest-fault",
+              "EXPECTED_SURFACE_GUEST_FAULT stop=GC_UNSUPPORTED pc=0x8000310c instruction=0x00000000"))
     for flag, expected in cases:
         result = subprocess.run([str(executable), flag], text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
         require(result.returncode == 42 and not result.stdout and result.stderr == expected + "\n",
                 "surface semantic negative failed for unintended reason: " + flag)
-    return 6
+    return len(cases)
 
 
 class SurfaceReportContractTests(unittest.TestCase):
