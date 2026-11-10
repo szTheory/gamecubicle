@@ -80,7 +80,7 @@ These are proposed phases inside the selected v0.2 milestone, ordered by depende
 **Avoids:** source-tree leakage, stale evidence, silent skips, or presenting local timing as hosted CI.
 **Research:** installed-consumer patterns are established; investigate only concrete failures.
 
-### Verification and phase ordering
+### Evidence strategy and phase ordering
 
 - Preserve the existing installed synthetic consumer; compile a copied out-of-tree consumer against installed headers/libraries, then retest after relocation with the old prefix absent.
 - Assert exact loaded bytes/ranges, BSS and ELF zero tails, entry and initial state, independent guest mailbox/register results, input-copy ownership, and reset restoration.
