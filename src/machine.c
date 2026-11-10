@@ -2,6 +2,37 @@
 #include <stdlib.h>
 #include <string.h>
 #include "load_plan.h"
+#ifdef GC_TEST_ALLOCATIONS
+#include "test_alloc.h"
+static unsigned allocation_failure;
+static size_t allocation_attempts, allocation_outstanding;
+int gc_test_alloc_fail_at(unsigned index) {
+    if (index>16) return 0;
+    allocation_failure=index; allocation_attempts=0; return 1;
+}
+size_t gc_test_alloc_attempts(void) { return allocation_attempts; }
+size_t gc_test_alloc_outstanding(void) { return allocation_outstanding; }
+static int fail_allocation(void) {
+    ++allocation_attempts;
+    return allocation_failure && allocation_attempts==allocation_failure;
+}
+static void *gc_owned_malloc(size_t size) {
+    if (fail_allocation()) return NULL;
+    void *p=malloc(size); if (p) ++allocation_outstanding; return p;
+}
+static void *gc_owned_calloc(size_t count,size_t size) {
+    if (fail_allocation()) return NULL;
+    void *p=calloc(count,size); if (p) ++allocation_outstanding; return p;
+}
+static void gc_owned_free(void *p) {
+    if (p) --allocation_outstanding;
+    free(p);
+}
+#else
+#define gc_owned_malloc malloc
+#define gc_owned_calloc calloc
+#define gc_owned_free free
+#endif
 
 struct gc_machine {
     uint8_t synthetic_ram[GC_RAM_SIZE];
@@ -54,7 +85,7 @@ gc_status gc_reset(gc_machine *m) {
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
     if (!out || !valid_image(image, size))
         return GC_INVALID_ARGUMENT;
-    gc_machine *m = calloc(1, sizeof(*m));
+    gc_machine *m = gc_owned_calloc(1, sizeof(*m));
     if (!m) return GC_OUT_OF_MEMORY;
     m->ram=m->synthetic_ram; m->ram_base=GC_RAM_BASE; m->ram_size=GC_RAM_SIZE;
     (void)gc_load(m, image, size);
@@ -63,8 +94,8 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
 }
 void gc_destroy(gc_machine *m) {
     if (!m) return;
-    if (m->profile==GC_PROFILE_HOMEBREW) { free(m->ram); free(m->plan.payload); }
-    free(m);
+    if (m->profile==GC_PROFILE_HOMEBREW) { gc_owned_free(m->ram); gc_owned_free(m->plan.payload); }
+    gc_owned_free(m);
 }
 gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
     if (!m || !valid_image(image, size)) return GC_INVALID_ARGUMENT;
@@ -80,7 +111,7 @@ static gc_status prepare_homebrew(gc_content_format f,const uint8_t *b,size_t si
     else if (f==GC_CONTENT_ELF) status=gc_parse_elf(b,size,p);
     else return GC_UNSUPPORTED_CONTENT;
     if (status!=GC_OK) return status;
-    p->payload=malloc(p->payload_size);
+    p->payload=gc_owned_malloc(p->payload_size);
     if (!p->payload) return GC_OUT_OF_MEMORY;
     for (size_t i=0;i<p->count;++i) {
         gc_segment *s=&p->segments[i];
@@ -93,10 +124,10 @@ gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc
     gc_load_plan plan={0};
     gc_status status=prepare_homebrew(f,b,size,&plan);
     if (status!=GC_OK) return status;
-    gc_machine *m=calloc(1,sizeof(*m));
-    if (!m) { free(plan.payload); return GC_OUT_OF_MEMORY; }
-    m->ram=malloc(GC_HOMEBREW_RAM_SIZE);
-    if (!m->ram) { free(plan.payload); free(m); return GC_OUT_OF_MEMORY; }
+    gc_machine *m=gc_owned_calloc(1,sizeof(*m));
+    if (!m) { gc_owned_free(plan.payload); return GC_OUT_OF_MEMORY; }
+    m->ram=gc_owned_malloc(GC_HOMEBREW_RAM_SIZE);
+    if (!m->ram) { gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
     m->profile=GC_PROFILE_HOMEBREW; m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
     (void)gc_reset(m); *out=m; return GC_OK;
@@ -108,7 +139,7 @@ gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,si
     gc_status status=prepare_homebrew(f,b,size,&plan);
     if (status!=GC_OK) return status;
     uint8_t *old=m->plan.payload;
-    m->plan=plan; (void)gc_reset(m); free(old); return GC_OK;
+    m->plan=plan; (void)gc_reset(m); gc_owned_free(old); return GC_OK;
 }
 gc_status gc_query_profile(const gc_machine *m,gc_profile_info *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
