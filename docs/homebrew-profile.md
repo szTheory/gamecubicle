@@ -145,12 +145,13 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
 Generated DOL/ELF and byte-array headers stay in the build tree. Canonical checks require the original
-synthetic inventory, a separate eighteen-case homebrew inventory, four private allocation cases and
-the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
+synthetic inventory, a separate eighteen-case container/homebrew inventory, seventeen
+compiled native cases, ten offline compiler-fixture controls, four private allocation
+cases and the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
 so the complete strict JSON reports survive CTest output limits. Missing/duplicate/skipped/zero-check cases, wrong words,
 layout, semantic expectation, insufficient budget, missing products and
-contradictory provenance fail explicitly. Normal checks execute synthetic, DOL and ELF through independent installed and
-relocated consumers, retaining exact compiled-header/archive and caller-fixture
+contradictory provenance fail explicitly. Normal checks execute synthetic, DOL, original
+ELF and compiler-built ELF through independent installed and relocated consumers, retaining exact compiled-header/archive and caller-fixture
 identities. Fixture files stay caller-owned outside producer/consumer/install trees. All native executables and core
 sources must actually compile/link/run with ASan/UBSan in the instrumented lane.
 Fresh producer receipts bind new parser/private header/tool/fixture/test inputs;
@@ -270,8 +271,8 @@ admitted case. Reported admitted/malformed/unsupported counts sum to 64 per form
 ELF seed is the declared base seed XOR 1. Known mutations have explicit expectations;
 unknown mutations are parser outcomes with refusal/reset invariants, never hardware
 truth. The campaign is not exhaustive fuzzing. Deterministic allocation-failure
-evidence is described below. Both homebrew routes also execute through the
-independent installed/relocated consumer with literal semantic/reset assertions.
+evidence is described in the private-allocation section. DOL, original ELF and compiled
+ELF all execute through the independent installed/relocated consumer with literal semantic/reset assertions.
 
 No hosted CI, hardware/cycles, other producer/runtime compatibility, firmware/disc boot, region/revision,
 MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence, game
