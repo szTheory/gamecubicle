@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.3
-milestone_name: Compiler-built homebrew execution
-status: Awaiting next milestone
-stopped_at: v0.3 complete locally; no active milestone
-last_updated: "2026-11-10T20:28:08.968937+00:00"
+milestone: v0.4
+milestone_name: Compiler-built software framebuffer
+status: planning
+last_updated: "2026-11-10T21:23:40.845Z"
 last_activity: 2026-11-10
-last_activity_desc: Milestone v0.3 completed and archived
-state_head: 107d921b2708b07f58220e7180f2c36860cf345d
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
-  percent: 100
-current_phase: 9
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,11 +24,11 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: Milestone v0.3 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-11-10 — Verified all12 selected requirements, independent reviews,
-integration and local archive; no human UAT or override remains.
+Status: Defining requirements
+Last activity: 2026-11-10 — Milestone v0.4 started
+
 
 ## Performance Metrics
 

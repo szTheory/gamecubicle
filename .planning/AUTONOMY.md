@@ -11,6 +11,17 @@ and publication remain separate gates. Do not inherit a sibling's selected miles
 
 ## Initialization and milestone work
 
+On 2026-11-10 the owner requested this fresh `$gsd-new-milestone` kickoff to
+select the next useful slice through focused upstream fan-out, primary sources
+and adversarial review, automatically follow the coherent recommendation, and
+run `$gsd-autonomous` through implementation, verification, reviews, fixes and
+local closeout, continuing phase numbering at 10. The selected recommendation
+is **Compiler-built software framebuffer** (v0.4): original runtime-input-driven
+compiled pixels in guest RAM, existing memory inspection, and an installed host
+luma-code export. This authorizes its routine local work and producer feasibility
+probe. It does not qualify or authorize VI/GX, timed video, physical testing,
+publication or a subsequent milestone. No repeated scope acceptance is needed.
+
 Use `$gsd-new-project --auto @.planning/bootstrap/PROJECT-SEED.md` for an
 uninitialized project. After GSD creates and validates its roadmap, use
 `$gsd-autonomous` for the selected milestone. Later milestones use the installed

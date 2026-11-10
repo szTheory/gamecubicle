@@ -24,20 +24,30 @@ consumers prove exact archive/header and three caller-fixture identities across 
 routes. All22 v0.1,19 v0.2 and12 v0.3 selected requirements passed their milestone
 verification; current v0.3 code/security/goal/integration review has no open issue.
 
-No active milestone is selected after this closeout. The evidence qualifies this exact
+Milestone v0.4 is now selected for local implementation after this closeout. The evidence qualifies this exact
 compiler fixture, not general C/EABI/CRT/libogc/devkitPPC/GCC, arbitrary compiler output,
 retail boot, hardware/cycles, devices, games, other hosts or hosted CI. No license,
 visibility, software release or publication is selected. The explicit producer replay
 host remains the admitted aarch64-macOS tool distribution; offline tests require no
 producer download or installation.
 
-## Next Milestone Goals
+## Current Milestone: v0.4 Compiler-built software framebuffer
 
-The owner selects the next product slice through fresh focused/adversarial upstream
-scoping under AUTONOMY.md. Broader compiler-produced integer/memory workloads and a
-first guest-derived GX/VI output slice are useful rolling candidates toward original
-playable software, alongside later SI/audio/boot/media work. None is initialized or
-authorized by this closeout. Continue phase numbering at10.
+**Goal:** Execute an original compiled runtime-input-driven software surface and
+inspect its exact guest-produced bytes through the installed native package.
+
+**Target features:**
+- A real pinned-compiler 64×48 packed YUYV-compatible surface loop, independent
+  baseline/alternate pixel oracles, and only measured ordinary integer forms.
+- Full state/failure/reset/isolation evidence and useful automated negative controls.
+- Existing memory-copy inspection and two installed/relocated consumer builds,
+  plus a deterministic host PGM visualization of stored luma codes.
+
+Focused CPU/product, graphics/architecture and verification research plus an
+independent adversarial pass selected this coherent slice. No new core image API
+or video capability is selected. This is software-produced image inspection,
+not VI/GX, a retail video mode, timed scanout or playable software. Public research
+and unresolved producer feasibility are recorded in research/v0.4-SYNTHESIS.md.
 
 ## Core Value
 
@@ -69,9 +79,9 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-None. All selected v0.3 requirements are validated; their exact outcomes and traceability
-are archived in [v0.3 requirements](milestones/v0.3-REQUIREMENTS.md). Later product
-milestones, license/publication and physical testing retain their separate authority.
+- [ ] Original compiler-built input-driven software surface through the native machine.
+- [ ] Independent instruction, image, state and failure evidence with real sanitizers.
+- [ ] Exact installed/relocated consumption and deterministic host luma-code export.
 
 ### Out of Scope
 
@@ -152,4 +162,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after verified local v0.3 completion.*
+*Last updated: 2026-11-10 after v0.4 upstream and adversarial selection.*
