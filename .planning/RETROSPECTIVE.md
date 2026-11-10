@@ -49,8 +49,60 @@ Precise model billing, session counts and hosted critical-path timings were not
 available and are not estimated. Lightweight delegated roles used configured
 Luna/xhigh routing; stronger planning roles were selected by the resolver.
 
+## v0.2 — Original DOL/ELF homebrew loading
+
+Completed locally 2026-11-10: three phases, four plans, eleven tasks. All selected
+requirements, integration, security and code review passed with no human UAT or waiver.
+
+### What worked
+
+Focused upstream research through format/architecture, fixture/toolchain, value/test
+and adversarial lenses converged on a runnable DOL slice before ELF hardening and
+installed qualification. Original assembly with independent goldens avoided a missing
+external producer blocking observable progress or unsupported compatibility claims.
+Complete RAM/reset comparisons and real-source private allocation injection tested the
+ownership contract without exporting testing controls. Negative controls checked exact
+intended refusal markers rather than accepting arbitrary crashes or assertions.
+
+### What was inefficient
+
+CTest's default output cap truncated expanded structured reports; an explicit bounded
+output budget resolved it. Importlib loading needed an explicit sibling import path.
+GSD language sniffing selected a no-op for CMake: bind the actual canonical command and
+exercise a matching-digest drift control. Do not let workflow defaults silently skip
+regression. Independent review turns spent several minutes on report prose after checks;
+keep future reports concise, save early and finish promptly when evidence is sufficient.
+
+The SDK again inferred zero tasks and no accomplishments. Reconcile summary metrics and
+actual deliverables. Archival adds harmless roadmap blank lines and moves covered paths:
+check exact phase bytes and nonblank roadmap preservation before updating fingerprints.
+Revalidate earlier enduring claims after successor changes; label staged observations
+historical rather than treating a new capability as a regression.
+
+### Patterns and lessons
+
+One native machine and normalized owned load plan serve both explicit formats. Standard
+library tools keep dependency trees flat. Source-to-native and source-to-installed tracers
+retain independent expectations; actual instrumented/private build inspection prevents
+false sanitizer/allocation proof. Exact package evidence and freshness cover caller
+fixtures, docs, CI/config and real header/archive identity. Only recurring useful checks
+enter canonical CI; no physical/manual test is invented for machine-observable claims.
+
+### Cost observations
+
+The post-production normal/sanitizer runs took 4.852s/3.872s; the independent verifier's
+fresh runs took 12.513s/8.712s. This variability is local wall time, not guest performance
+or hosted CI cost. Normal package proof remains dominated by two necessary independent
+consumer builds, with zero helper producer rebuilds; the sanitizer lane has no duplicate
+package proof. No speculative caches, matrix, concurrency or dependency was added.
+Configured lightweight research/review used Luna/xhigh; consequential planning/security
+used resolver-selected stronger roles. Precise billing/session totals were unavailable.
+
 ## Cross-milestone trends
 
-Only one milestone exists; no cross-milestone quality or speed trend can yet be
-established. Keep local workflow time separate from guest performance and keep
-hardware correctness separate from repeatability or emulator agreement.
+Both milestones benefited from early executable tracers, independent semantic oracles,
+actual installed consumption, exact negative controls and local cost receipts. Both
+exposed archive-summary parsing and path-fingerprint bookkeeping limits: verify and
+reconcile rather than trusting generated counts. No broad quality/speed trend or hosted
+savings is established from two local milestones. Hardware correctness remains distinct
+from deterministic execution and agreement between implementations.

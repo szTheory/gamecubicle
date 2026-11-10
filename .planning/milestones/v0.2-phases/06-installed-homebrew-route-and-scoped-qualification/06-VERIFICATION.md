@@ -6,47 +6,47 @@ score: 4/4 observable truths verified
 covered_files:
   - .github/workflows/check.yml
   - .planning/config.json
-  - .planning/phases/04-original-dol-through-the-native-api/04-01-PLAN.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-01-SUMMARY.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-CONTEXT.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-DISCUSSION-LOG.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-EDGE-PROBE.json
-  - .planning/phases/04-original-dol-through-the-native-api/04-PATTERNS.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-PLAN-CHECK.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-RESEARCH.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-REVIEW-DISPOSITION.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-REVIEW.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-SECURITY.md
-  - .planning/phases/04-original-dol-through-the-native-api/04-VALIDATION.md
-  - .planning/phases/04-original-dol-through-the-native-api/COVERAGE.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-01-PLAN.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-01-SUMMARY.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-02-PLAN.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-02-SUMMARY.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-CONTEXT.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-DISCUSSION-LOG.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-EDGE-PROBE.json
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-PATTERNS.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-PLAN-CHECK.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-RESEARCH.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW-DISPOSITION.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-SECURITY.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/05-VALIDATION.md
-  - .planning/phases/05-static-elf-and-transactional-loader-hardening/COVERAGE.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-01-PLAN.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-01-SUMMARY.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-CONTEXT.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-DISCUSSION-LOG.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-EDGE-PROBE.json
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-PATTERNS.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-PLAN-CHECK.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-RESEARCH.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-REVIEW-DISPOSITION.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-REVIEW.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-SECURITY.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/06-VALIDATION.md
-  - .planning/phases/06-installed-homebrew-route-and-scoped-qualification/COVERAGE.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-01-PLAN.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-01-SUMMARY.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-CONTEXT.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-DISCUSSION-LOG.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-EDGE-PROBE.json
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-PATTERNS.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-PLAN-CHECK.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-RESEARCH.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-REVIEW-DISPOSITION.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-REVIEW.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-SECURITY.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/04-VALIDATION.md
+  - .planning/milestones/v0.2-phases/04-original-dol-through-the-native-api/COVERAGE.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-01-PLAN.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-01-SUMMARY.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-02-PLAN.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-02-SUMMARY.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-CONTEXT.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-DISCUSSION-LOG.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-EDGE-PROBE.json
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-PATTERNS.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-PLAN-CHECK.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-RESEARCH.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW-DISPOSITION.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-REVIEW.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-SECURITY.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/05-VALIDATION.md
+  - .planning/milestones/v0.2-phases/05-static-elf-and-transactional-loader-hardening/COVERAGE.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-01-PLAN.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-01-SUMMARY.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-CONTEXT.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-DISCUSSION-LOG.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-EDGE-PROBE.json
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-PATTERNS.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-PLAN-CHECK.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-RESEARCH.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-REVIEW-DISPOSITION.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-REVIEW.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-SECURITY.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/06-VALIDATION.md
+  - .planning/milestones/v0.2-phases/06-installed-homebrew-route-and-scoped-qualification/COVERAGE.md
   - CMakeLists.txt
   - README.md
   - cmake/GameCubicleConfig.cmake.in
@@ -72,7 +72,7 @@ covered_files:
   - tools/build_dol.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:392f3f03275f067a89439c2cba6b424bf77b307fa11e2690e092a56528661a6d"
+covered_digest: "v4:sha256:173c2fd5bbec994561a3993a3aa2cd752d75ada4e4a40f3706b56e66eb883f40"
 behavior_unverified: 0
 overrides_applied: 0
 must_haves:
