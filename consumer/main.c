@@ -58,8 +58,12 @@ static int homebrew(gc_content_format format,const char *route,const char *path)
     const char *reason=read_fixture(path,image,&size);
     if (reason) {fprintf(stderr,"CONSUMER_INPUT_FAIL route=%s reason=%s\n",route,reason);return 2;}
     gc_machine *machine=NULL;int result=1;
-    if (gc_create_homebrew(format,image,size,&machine)!=GC_OK) {
-        fprintf(stderr,"CONSUMER_INPUT_FAIL route=%s reason=load\n",route);return 2;
+    gc_status status=gc_create_homebrew(format,image,size,&machine);
+    if (status!=GC_OK) {
+        if (status==GC_MALFORMED_CONTENT || status==GC_UNSUPPORTED_CONTENT) {
+            fprintf(stderr,"CONSUMER_INPUT_FAIL route=%s reason=load\n",route);return 2;
+        }
+        fprintf(stderr,"CONSUMER_CORE_FAIL route=%s status=%u\n",route,(unsigned)status);return 1;
     }
     memset(image,0,sizeof(image)); /* Original input cannot supply later execution/reset. */
     static const uint8_t initial_data[]={0,0,0,6,0xde,0xad,0xbe,0xef,0xde,0xad,0xbe,0xef};

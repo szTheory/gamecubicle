@@ -45,6 +45,7 @@ RIGHTS = {"instruction_source": "Original project-authored literal instruction s
           "distribution": "No project license or redistribution grant selected; admitted for local project validation"}
 COMMANDS = {"generate": "python3 tools/check.py --build-dir build --generate",
             "check": "python3 tools/check.py --build-dir build --check-provenance"}
+REGRESSION_COMMAND = "python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers"
 
 
 def digest(data):
@@ -342,6 +343,57 @@ def validate_wrong_result(result):
         raise ValueError("wrong-result control failed for unexpected reason")
 
 
+def validate_regression_routing(config=None):
+    if config is None: config=strict_json((ROOT/".planning/config.json").read_text())
+    workflow=config.get("workflow") if isinstance(config,dict) else None
+    if not isinstance(workflow,dict) or workflow.get("test_command")!=REGRESSION_COMMAND:
+        raise ValueError("configured regression command mismatch")
+
+
+def regression_controls():
+    base=strict_json((ROOT/".planning/config.json").read_text())
+    validate_regression_routing(base)
+    for command in (None,True,"true","python3 tools/check.py --build-dir build"):
+        changed=copy.deepcopy(base);changed["workflow"]["test_command"]=command
+        try: validate_regression_routing(changed)
+        except ValueError: continue
+        raise ValueError("regression routing drift accepted")
+
+
+def validate_package_receipt(package,build):
+    expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
+                "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
+                "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
+                "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused"}
+    if (not isinstance(package,dict) or package.get("status")!="passed" or not isinstance(package.get("evidence"),list)
+        or any(not isinstance(name,str) for name in package["evidence"]) or len(package["evidence"])!=len(expected)
+        or set(package["evidence"])!=expected or type(package.get("producer_builds")) is not int or package["producer_builds"]!=0
+        or type(package.get("consumer_builds")) is not int or package["consumer_builds"]!=2):
+        raise ValueError("required package proof or build inventory missing")
+    if not same_value(package.get("fixture_sha256"),strict_json(build_dol.ADMISSION.read_text())["products"]):
+        raise ValueError("package fixture identity map missing or changed")
+    if package.get("archive_sha256")!=digest((build/"libgamecubicle.a").read_bytes()) or package.get("header_sha256")!=digest((ROOT/"include/gamecubicle/gamecubicle.h").read_bytes()):
+        raise ValueError("package archive/header identity changed")
+
+
+def package_receipt_controls(package,build):
+    reordered=copy.deepcopy(package);reordered["evidence"].reverse();validate_package_receipt(reordered,build)
+    bad=[]
+    missing=copy.deepcopy(package);missing["evidence"].remove("relocated_elf");bad.append(missing)
+    duplicate=copy.deepcopy(package);duplicate["evidence"].append("initial_dol");bad.append(duplicate)
+    absent=copy.deepcopy(package);absent.pop("fixture_sha256");bad.append(absent)
+    wrong=copy.deepcopy(package);wrong["fixture_sha256"]["original-dol.dol"]="0"*64;bad.append(wrong)
+    swapped=copy.deepcopy(package);a=swapped["fixture_sha256"]["original-dol.dol"];b=swapped["fixture_sha256"]["original-homebrew.elf"]
+    swapped["fixture_sha256"]={"original-dol.dol":b,"original-homebrew.elf":a};bad.append(swapped)
+    extra=copy.deepcopy(package);extra["fixture_sha256"]["extra"]="0"*64;bad.append(extra)
+    for field in ("archive_sha256","header_sha256"):
+        wrong=copy.deepcopy(package);wrong[field]="0"*64;bad.append(wrong)
+    for sample in bad:
+        try: validate_package_receipt(sample,build)
+        except ValueError: continue
+        raise ValueError("incomplete/incorrect package receipt accepted")
+
+
 def producer_evidence(build):
     # Bind local test evidence to the actual inputs and outputs, not timestamps.
     sources = ("CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c",
@@ -350,7 +402,8 @@ def producer_evidence(build):
                "fixtures/original-sum.json", "src/dol.c", "src/load_plan.h", "tests/homebrew_api.c",
                "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
                "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h",
-               "src/test_alloc.h", "tests/allocation_api.c")
+               "src/test_alloc.h", "tests/allocation_api.c", "README.md", "docs/qualification.md",
+               ".github/workflows/check.yml", ".planning/config.json")
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
@@ -372,6 +425,8 @@ def producer_evidence_controls(expected):
                            ("sources", "src/elf.c"), ("sources", "tests/homebrew_support.h"),
                            ("artifacts", "generated/original-homebrew.elf"), ("artifacts", "generated/original_elf.h"),
                            ("sources", "src/test_alloc.h"), ("sources", "tests/allocation_api.c"),
+                           ("sources", "consumer/main.c"), ("sources", "docs/qualification.md"),
+                           ("sources", ".github/workflows/check.yml"), ("sources", ".planning/config.json"),
                            ("artifacts", "libgamecubicle_alloc_test.a"), ("artifacts", "allocation_api"),
                            ("artifacts", "generated/original-dol.dol"), ("artifacts", "homebrew_api"),
                            ("artifacts", "libgamecubicle.a"), ("artifacts", "ctest-results.xml"),
@@ -398,8 +453,8 @@ def package_stale_control(build, expected):
             target = copied / name; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(build / name, target)
         receipt = copied / "package-proof.json"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h")]
-        probes += [(copied/name,"missing") for name in ("generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api")]
+        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json")]
+        probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api")]
         for target,kind in probes:
             original=target.read_bytes()
             if kind=="stale": target.write_bytes(original+b"\n/* stale source probe */\n")
@@ -410,6 +465,17 @@ def package_stale_control(build, expected):
             if result.returncode != 1 or marker not in result.stdout or receipt.exists():
                 raise ValueError("actual source/artifact package refusal control failed: "+target.name)
             target.write_bytes(original)
+        # Isolate command alignment from freshness: a matching local digest must
+        # not make a deliberately drifted regression command qualify.
+        config_path=source/".planning/config.json"
+        config=strict_json(config_path.read_text());config["workflow"]["test_command"]="true"
+        config_path.write_text(json.dumps(config,indent=2)+"\n")
+        controlled=copy.deepcopy(expected);controlled["sources"][".planning/config.json"]=digest(config_path.read_bytes())
+        (copied/"producer-evidence.json").write_text(json.dumps(controlled)+"\n")
+        receipt.write_text('{"status":"passed"}')
+        result=run_process([sys.executable,source/"tools/package_check.py","--build-dir",copied])
+        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or receipt.exists():
+            raise ValueError("matching-digest drifted regression routing accepted")
 
 
 def validate_private_build(build):
@@ -453,6 +519,7 @@ def canonical(build, sanitizers=False):
     receipt_path.unlink(missing_ok=True)
     (build / "producer-evidence.json").unlink(missing_ok=True)
     (build / "package-proof.json").unlink(missing_ok=True)
+    validate_regression_routing();regression_controls()
     if (build / "CMakeCache.txt").exists() or any(p.exists() for p in outputs(build)):
         generation(build)
     else:
@@ -532,19 +599,7 @@ def canonical(build, sanitizers=False):
         package_stale_control(build, producer)
         run([sys.executable, ROOT / "tools/package_check.py", "--build-dir", build])
         package = strict_json(proof_path.read_text())
-        expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
-                    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
-                    "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity"}
-        if (package.get("status") != "passed" or not isinstance(package.get("evidence"), list) or
-            len(package["evidence"]) != len(expected) or set(package["evidence"]) != expected or
-            type(package.get("producer_builds")) is not int or package["producer_builds"] != 0 or
-            type(package.get("consumer_builds")) is not int or package["consumer_builds"] != 2):
-            raise ValueError("required package proof or build inventory missing")
-        if not same_value(package.get("fixture_sha256"),strict_json(build_dol.ADMISSION.read_text())["products"]):
-            raise ValueError("package fixture identity map missing or changed")
-        for field in ("archive_sha256", "header_sha256"):
-            if not isinstance(package.get(field), str) or not re.fullmatch("[a-f0-9]{64}", package[field]):
-                raise ValueError("package identity receipt missing")
+        validate_package_receipt(package,build);package_receipt_controls(package,build)
     timings["package_seconds"] = time.perf_counter() - stamp
     timings["total_seconds"] = time.perf_counter() - started
     receipt = {"status": "passed", "sanitizers": sanitizers, "timings": timings,

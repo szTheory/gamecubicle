@@ -17,7 +17,8 @@ import check
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
             "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
-            "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity"}
+            "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
+            "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused"}
 SYNTHETIC_LINE = "CONSUMER_PASS profile=synthetic-integer-1 retired=28 mailbox=15,15"
 DOL_LINE = "CONSUMER_PASS format=DOL profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
 ELF_LINE = "CONSUMER_PASS format=ELF profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
@@ -31,9 +32,9 @@ def require(condition, message):
     if not condition: raise ValueError(message)
 
 
-def command(args, env):
+def command(args, env, separate_stderr=False):
     return subprocess.run([str(x) for x in args], text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, env=env, timeout=60)
+                          stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT, env=env, timeout=60)
 
 
 def run(args, env):
@@ -63,6 +64,7 @@ def package_proof(build):
     require("CMAKE_BUILD_TYPE:STRING=Release" in cache, "tested Release build required")
     check.validate_producer_evidence(check.strict_json((build / "producer-evidence.json").read_text()),
                                      check.producer_evidence(build))
+    check.validate_regression_routing()
     report_file = build / "ctest-results.xml"
     cases = ET.parse(report_file).getroot().findall(".//testcase")
     require({c.get("name") for c in cases} == {"native_api", "homebrew_api", "allocation_api", "harness_controls"} and len(cases) == 4,
@@ -146,6 +148,28 @@ def package_proof(build):
             output = run([executable,caller/fixture_names[0],caller/fixture_names[1]], env)
             require(output == "\n".join((SYNTHETIC_LINE,DOL_LINE,ELF_LINE))+"\n", "consumer semantic output missing or changed")
             evidence.update((stage+"_dol",stage+"_elf"))
+            if stage=="initial":
+                for index,route in enumerate(("DOL","ELF")):
+                    paths=[caller/name for name in fixture_names]
+                    partial=SYNTHETIC_LINE+"\n"+(DOL_LINE+"\n" if index else "")
+                    for kind,reason in (("missing","open"),("wrong","load")):
+                        bad=list(paths);bad[index]=work/"not-created" if kind=="missing" else paths[1-index]
+                        negative=command([executable]+bad,env,separate_stderr=True)
+                        require(negative.returncode==2 and negative.stdout==partial and negative.stderr=="CONSUMER_INPUT_FAIL route="+route+" reason="+reason+"\n",
+                                "consumer input control failed for unintended reason: "+route+"/"+kind)
+                        evidence.add(kind+"_"+route.lower()+"_refused")
+                    # Exercise the demonstration reader's exact boundary independently
+                    # of the core's larger byte-span limit; no additional build.
+                    bounded=work/(route+"-reader-control")
+                    for length in (0,512,513):
+                        data=paths[index].read_bytes()
+                        bounded.write_bytes((data+bytes(513))[:length])
+                        bad=list(paths);bad[index]=bounded
+                        probe=command([executable]+bad,env,separate_stderr=True)
+                        if length==512:
+                            require(probe.returncode==0 and probe.stdout=="\n".join((SYNTHETIC_LINE,DOL_LINE,ELF_LINE))+"\n" and not probe.stderr,"consumer reader exact-cap acceptance failed")
+                        else:
+                            require(probe.returncode==2 and probe.stdout==partial and probe.stderr=="CONSUMER_INPUT_FAIL route="+route+" reason=size\n","consumer reader size refusal failed")
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
@@ -163,6 +187,7 @@ def package_proof(build):
     receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
                "header_sha256": header_sha, "fixture_sha256":expected_fixtures,
                "producer_builds": 0, "consumer_builds": consumer_builds}
+    check.validate_package_receipt(receipt,build)
     (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
     print("PACKAGE_PROOF_PASS " + json.dumps(receipt, sort_keys=True))
 
