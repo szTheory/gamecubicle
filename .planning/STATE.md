@@ -1,19 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.2
-status: Awaiting next milestone
-stopped_at: v0.2 complete locally; no active milestone
-last_updated: "2026-11-10T17:42:18.764Z"
+milestone: v0.3
+milestone_name: Compiler-built homebrew execution
+status: planning
+last_updated: "2026-11-10T18:30:57Z"
 last_activity: 2026-11-10
-last_activity_desc: Milestone v0.2 completed and archived
-state_head: dba000c4d1c9dcaf8521aec88ca2d3eef8406825
 progress:
   total_phases: 3
-  completed_phases: 3
-  total_plans: 4
-  completed_plans: 4
-milestone_name: Original DOL/ELF homebrew loading
-current_phase: 6
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -23,18 +20,21 @@ current_phase: 6
 See: .planning/PROJECT.md (updated 2026-11-10)
 
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic machine with reproducible behavior and integration evidence.
-**Current focus:** No active milestone; v0.2 completed and archived locally.
+**Current focus:** v0.3 — Compiler-built homebrew execution; Phase 7 ready to plan.
 
 ## Current Position
 
-Phase: Milestone v0.2 complete
-Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-11-10 — Verified local v0.2 closeout; all 19 requirements satisfied.
+Phase: 7 of 9 (Externally compiled C through the native machine); first of three v0.3 phases
+Plan: Not started; phase plan count TBD
+Status: Ready to plan
+Last activity: 2026-11-10 — v0.3 roadmap created; all 12 selected requirements mapped
+
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
-v0.2 completed three phases, four plans and eleven tasks. Normal and actual ASan/UBSan
+v0.3: no executable plans completed; producer/native/package cost not yet qualified.
+Historical v0.2 baseline: three phases, four plans and eleven tasks. Normal and actual ASan/UBSan
 checks passed with exact inventories and installed/relocated DOL/ELF/synthetic proof.
 Final-production local totals were 4.852s normal and 3.872s sanitized; independent fresh
 verification totals were 12.513s and 8.712s. Normal package proof uses two consumer builds
@@ -45,8 +45,15 @@ model billing and guest performance are unmeasured. Exact evidence is archived.
 
 ### Decisions
 
-- See PROJECT.md and archived v0.2 CONTEXT/SUMMARY/VERIFICATION for final contracts,
-  rationale, alternatives and executed evidence. No selected requirement remains open.
+- v0.3 is selected and authorized through local implementation, automated checks,
+  review, fixes and closeout; adopt supported synthesized recommendations without
+  repeated confirmation. See AUTONOMY.md and research/v0.3-*.md.
+- Admit one original pinned-Zig-produced freestanding C ELF with compiled C-to-C
+  call/return/stack work and volatile runtime input. Add only actual measured CPU
+  forms; preserve public register layout, synthetic behavior and capability value.
+- Canonical checks consume exact admitted bytes offline; explicit producer rebuild
+  byte-compares without rewriting admission. Require independent literal oracles,
+  strict provenance/rights/runtime inventory and existing two-build package proof.
 - AUTONOMY.md retains upstream focused/adversarial fan-out, coherent automatic adoption,
   small flat dependencies, useful early automated verification and measured CI/CD cost
   review. Future sessions should apply these without repeating the owner boilerplate.
@@ -55,30 +62,33 @@ model billing and guest performance are unmeasured. Exact evidence is archived.
 
 ### Pending Todos
 
-None within the completed milestone. No human verification or owner waiver is pending.
+Plan and execute Phases 7–9 in order, reusing focused research and prior contracts.
+No human verification or owner waiver is pending.
 
 ### Blockers/Concerns
 
-No blocker to completed local scope. External producer/toolchain/C/EABI/libogc,
-hardware/cycle correctness, devices, other hosts and hosted execution remain unqualified.
-License, visibility, remote provisioning, publication/release and future milestone or
-physical testing retain their separate authority gates.
+No live safety stop or blocker to planning. Final producer admission, meaningful
+compiled C-to-C execution and added CPU/state behavior require current evidence;
+feasibility probes do not qualify them. General EABI/CRT/libogc, hardware/cycles,
+devices, other hosts and hosted execution remain unqualified. License, visibility,
+remote provisioning, publication/release, physical testing and subsequent milestone
+selection retain their separate authority gates.
 
 ## Deferred Items
 
-No acknowledged verification override. ROADMAP.md lists unselected rolling product
-candidates; milestone archives preserve both completed scopes and qualification limits.
+No acknowledged verification override. ROADMAP.md preserves unselected rolling
+playability/compatibility horizons; milestone archives retain v0.1/v0.2 evidence.
 
 ## Session Continuity
 
 Last session: 2026-11-10
-Stopped at: v0.2 complete locally; no active milestone
-Resume file: .planning/continue.md
-Next actor: Owner opens a fresh context for the requested next-milestone kickoff. The recommended candidate is Compiler-built homebrew execution; formal scope is not yet initialized.
+Stopped at: v0.3 roadmap ready; Phase 7 planning next
+Resume file: None for active v0.3; .planning/continue.md is the prior kickoff handoff
+Next actor: Agent continues Phase 7 planning and authorized autonomous delivery.
 
 ## Operator Next Steps
 
-No active implementation remains. The owner requested clearing context, then starting
-the next milestone with upstream fan-out and autonomous delivery under AUTONOMY.md.
-Use .planning/continue.md for the kickoff recommendation, continue numbering at 7,
-and establish the new milestone scope through $gsd-new-milestone before execution.
+Continue with Phase 7 planning using current requirements and focused v0.3 research,
+then implementation and meaningful automated verification/review within selected
+scope. Do not restart milestone selection or resolved research. No user action is
+needed; the agent acts next. Stop only for a material new decision or milestone boundary.

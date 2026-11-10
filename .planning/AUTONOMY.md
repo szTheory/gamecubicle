@@ -22,6 +22,15 @@ synthesized recommendations, and `$gsd-autonomous` through that milestone.
 This authorizes its bounded local discussion, planning, implementation, checks,
 review, fixes and closeout. It does not authorize publication or a later milestone.
 
+On 2026-11-10 the owner selected **Compiler-built homebrew execution** for the
+next milestone, explicitly requested focused upstream fan-out and adversarial
+review, authorized automatic adoption of the synthesized recommendations, and
+requested `$gsd-autonomous` through implementation, automated verification,
+reviews and local closeout. This covers routine reversible producer acquisition
+and local tooling within that scope; publication, license, physical testing and
+subsequent milestones retain their separate gates. No repeated acceptance of
+the same recommended scope or phase choices is required.
+
 At each milestone discussion, read current decisions, state, roadmap,
 requirements, lessons, source, tests, CI and qualification gaps. Recheck only
 sibling/LibFuturo evidence that can change the decision. Research independent

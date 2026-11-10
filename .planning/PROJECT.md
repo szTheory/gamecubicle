@@ -18,18 +18,28 @@ private allocation-failure tests, actual ASan/UBSan and independently copied
 installed/relocated C consumers have current evidence. All 22 v0.1 and all 19 v0.2
 selected requirements passed independent verification and integration.
 
-No active milestone is selected. These original standard-library-built assembly
+v0.3 Compiler-built homebrew execution is selected. The completed original standard-library-built assembly
 fixtures do not qualify external compilers, C/EABI/libogc, retail startup/boot,
 hardware timing, devices, games, other hosts or hosted CI. No license, visibility,
 software release or publication is selected.
 
-## Next Milestone Goals
+## Current Milestone: v0.3 Compiler-built homebrew execution
 
-The owner selects the next product slice. Recommend an admitted external-toolchain
-fixture and the minimum additional Gekko behavior it needs, with explicit producer,
-rights and startup qualification. Broader CPU, GX/VI/input, audio and playable
-original software remain rolling candidates in ROADMAP.md; none is authorized by
-this closeout. Continue phase numbering at 7 after selection.
+**Goal:** An adopter can run one admitted externally compiled original freestanding C
+program through the deterministic native API and installed/relocated package.
+
+**Target features:**
+- Pinned Zig producer with original C caller/callee, explicit startup and stack,
+  real static ELF output, strict provenance and byte-for-byte rebuild evidence.
+- Only the measured PowerPC call/return/integer/stack forms required by that guest,
+  with independent architectural vectors and preserved synthetic behavior.
+- Offline canonical semantic/sanitizer checks, complete reset/refusal evidence and
+  exact installed/relocated caller-owned ELF consumption.
+
+Scope follows the upstream producer/architecture/verification research and adversarial
+review in `research/v0.3-*.md`, under the owner's instruction to adopt the synthesized
+recommendations. General EABI/CRT/libogc, devkitPPC/GCC, retail boot, hardware timing,
+devices, publication and license selection remain outside this milestone.
 
 ## Core Value
 
@@ -57,10 +67,12 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-None. The completed atomic v0.2 requirements and traceability are archived in
-[milestones/v0.2-REQUIREMENTS.md](milestones/v0.2-REQUIREMENTS.md).
-Broader homebrew/runtime, retail profiles, devices, boot and playable-software
-work remain unselected rolling candidates.
+- [ ] An admitted external producer builds a real original freestanding C ELF with
+  runtime input and compiled C-to-C call/return/stack behavior.
+- [ ] The bounded native machine implements the required measured CPU subset,
+  preserving startup, ownership, reset, refusal and synthetic contracts.
+- [ ] Independent semantic/architecture/negative evidence and installed/relocated
+  exact-artifact consumption qualify that one fixture with explicit limits.
 
 ### Out of Scope
 
@@ -138,4 +150,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after verified local v0.2 milestone completion.*
+*Last updated: 2026-11-10 for selected v0.3 compiler-built homebrew milestone.*
