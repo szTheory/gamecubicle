@@ -73,15 +73,18 @@ static int dol_copy_reset(void) {
     }
     gc_destroy(m); return 0;
 }
-static int refusal(gc_machine *m,const uint8_t *bytes,size_t size,gc_status expected) {
+static int refusal_format(gc_machine *m,gc_content_format format,const uint8_t *bytes,size_t size,gc_status expected) {
     gc_machine *out=m; struct state before; gc_progress p;
-    CHECK(gc_create_homebrew(GC_CONTENT_DOL,bytes,size,&out)==expected && out==m);
+    CHECK(gc_create_homebrew(format,bytes,size,&out)==expected && out==m);
     CHECK(capture(m,&before)==0);
-    CHECK(gc_load_homebrew(m,GC_CONTENT_DOL,bytes,size)==expected && unchanged(m,&before)==0);
+    CHECK(gc_load_homebrew(m,format,bytes,size)==expected && unchanged(m,&before)==0);
     free(before.memory);
     CHECK(gc_reset(m)==GC_OK && initial(m)==0);
     CHECK(gc_advance(m,64,&p)==GC_OK && result(m)==0);
     return 0;
+}
+static int refusal(gc_machine *m,const uint8_t *bytes,size_t size,gc_status expected) {
+    return refusal_format(m,GC_CONTENT_DOL,bytes,size,expected);
 }
 static int dol_file_bounds(void) {
     gc_machine *m=NULL,*out=NULL; uint8_t b[sizeof(original_dol_bytes)];
@@ -211,25 +214,206 @@ static int profile_isolation(void) {
     CHECK(gc_reset(a)==GC_OK && gc_advance(a,64,&p)==GC_OK && result(a)==0);
     gc_destroy(a);return 0;
 }
-static int control(int short_budget) {
+
+static int accepted_elf(const uint8_t *bytes,size_t size,int semantic) {
+    gc_machine *m=NULL;gc_progress p;
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,bytes,size,&m)==GC_OK);
+    if (semantic) {CHECK(initial(m)==0);CHECK(gc_advance(m,64,&p)==GC_OK && result(m)==0);}
+    gc_destroy(m);return 0;
+}
+static int elf_identity_tables(void) {
+    gc_machine *m=NULL,*out=NULL;uint8_t b[2048];
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,sizeof(original_elf_bytes),&m)==GC_OK);
+    for (size_t n=0;n<52;++n) {out=m;CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,n,&out)==GC_MALFORMED_CONTENT && out==m);}
+    const struct mutation {unsigned offset,width;uint32_t value;gc_status status;} mutations[]={
+        {0,4,0,GC_MALFORMED_CONTENT},{4,1,2,GC_UNSUPPORTED_CONTENT},{5,1,1,GC_UNSUPPORTED_CONTENT},
+        {6,1,0,GC_UNSUPPORTED_CONTENT},{7,1,3,GC_UNSUPPORTED_CONTENT},{8,1,1,GC_UNSUPPORTED_CONTENT},
+        {16,2,1,GC_UNSUPPORTED_CONTENT},{16,2,3,GC_UNSUPPORTED_CONTENT},{18,2,21,GC_UNSUPPORTED_CONTENT},
+        {20,4,0,GC_UNSUPPORTED_CONTENT},{36,4,1,GC_UNSUPPORTED_CONTENT},
+        {40,2,51,GC_MALFORMED_CONTENT},{40,2,53,GC_MALFORMED_CONTENT},{42,2,31,GC_MALFORMED_CONTENT},
+        {42,2,33,GC_MALFORMED_CONTENT},{44,2,0,GC_MALFORMED_CONTENT},{44,2,33,GC_MALFORMED_CONTENT},
+        {44,2,0xffff,GC_MALFORMED_CONTENT},{28,4,51,GC_MALFORMED_CONTENT},
+        {28,4,UINT32_MAX,GC_MALFORMED_CONTENT},{28,4,333,GC_MALFORMED_CONTENT}};
+    for (unsigned i=0;i<sizeof(mutations)/sizeof(mutations[0]);++i) {
+        memcpy(b,original_elf_bytes,sizeof(original_elf_bytes));const struct mutation *v=&mutations[i];
+        if(v->width==1) b[v->offset]=(uint8_t)v->value;
+        else if(v->width==2) put16(b+v->offset,(uint16_t)v->value);else put32(b+v->offset,v->value);
+        CHECK(refusal_format(m,GC_CONTENT_ELF,b,sizeof(original_elf_bytes),v->status)==0);
+    }
+    CHECK(refusal_format(m,GC_CONTENT_ELF,NULL,396,GC_INVALID_ARGUMENT)==0);
+    CHECK(refusal_format(m,GC_CONTENT_ELF,original_elf_bytes,SIZE_MAX,GC_MALFORMED_CONTENT)==0);
+    memcpy(b+1,original_elf_bytes,sizeof(original_elf_bytes));CHECK(accepted_elf(b+1,396,1)==0);
+    /* One load record is valid without data; thirty harmless records are also bounded. */
+    memcpy(b,original_elf_bytes,396);put16(b+44,1);CHECK(accepted_elf(b,396,0)==0);
+    memset(b,0,sizeof(b));memcpy(b,original_elf_bytes,116);put16(b+44,32);
+    put32(b+56,1536);put32(b+88,1600);memcpy(b+1536,original_elf_bytes+256,60);memcpy(b+1600,original_elf_bytes+384,12);
+    CHECK(accepted_elf(b,1612,1)==0);
+    memcpy(b,original_elf_bytes,396);memcpy(b+116,b+52,64);put32(b+28,116);
+    CHECK(accepted_elf(b,396,1)==0); /* table in a new bounded position */
+    uint8_t *large=calloc(1,(size_t)GC_MAX_CONTENT_SIZE+1);CHECK(large!=NULL);
+    memcpy(large,original_elf_bytes,396);CHECK(accepted_elf(large,GC_MAX_CONTENT_SIZE,1)==0);
+    CHECK(refusal_format(m,GC_CONTENT_ELF,large,(size_t)GC_MAX_CONTENT_SIZE+1,GC_MALFORMED_CONTENT)==0);
+    free(large);gc_destroy(m);return 0;
+}
+static int elf_segments(void) {
+    gc_machine *m=NULL;uint8_t b[512];
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,396,&m)==GC_OK);
+    for(unsigned record=0;record<2;++record) for(unsigned mode=0;mode<3;++mode) {
+        memcpy(b,original_elf_bytes,396);uint32_t address=record?DATA:TEXT;
+        put32(b+52+record*32+12,mode==0?0:(mode==1?address:address-GC_HOMEBREW_RAM_BASE));
+        CHECK(accepted_elf(b,396,1)==0);
+    }
+    const struct mutation {unsigned offset;uint32_t value;gc_status status;} mutations[]={
+        {64,0xc0003100,GC_MALFORMED_CONTENT},{64,0x3104,GC_MALFORMED_CONTENT},
+        {60,0x3100,GC_MALFORMED_CONTENT},{60,0xc0003100,GC_MALFORMED_CONTENT},{60,UINT32_MAX,GC_MALFORMED_CONTENT},
+        {56,UINT32_MAX,GC_MALFORMED_CONTENT},{68,UINT32_MAX,GC_MALFORMED_CONTENT},{72,59,GC_MALFORMED_CONTENT},
+        {72,0x1800001,GC_MALFORMED_CONTENT},{76,8,GC_UNSUPPORTED_CONTENT},{80,3,GC_MALFORMED_CONTENT},
+        {80,0x80000000,GC_MALFORMED_CONTENT},{56,257,GC_MALFORMED_CONTENT},
+        {72,0x2000,GC_MALFORMED_CONTENT},{104,11,GC_MALFORMED_CONTENT},
+        {92,TEXT+56,GC_MALFORMED_CONTENT}};
+    for(unsigned i=0;i<sizeof(mutations)/sizeof(mutations[0]);++i) {
+        memcpy(b,original_elf_bytes,396);put32(b+mutations[i].offset,mutations[i].value);
+        CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,mutations[i].status)==0);
+    }
+    const uint32_t alignments[]={0,1,2,4,16,256,4096};
+    for(unsigned i=0;i<7;++i) {memcpy(b,original_elf_bytes,396);put32(b+80,alignments[i]);CHECK(accepted_elf(b,396,1)==0);}
+    for(unsigned flags=0;flags<8;++flags) {memcpy(b,original_elf_bytes,396);put32(b+108,flags);CHECK(accepted_elf(b,396,1)==0);}
+    memcpy(b,original_elf_bytes,396);put32(b+92,TEXT+60);put32(b+96,TEXT+60-GC_HOMEBREW_RAM_BASE);
+    CHECK(accepted_elf(b,396,0)==0); /* exact memory adjacency */
+    memcpy(b,original_elf_bytes,396);put32(b+92,TEXT+59);put32(b+96,0);put32(b+112,1);
+    CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_MALFORMED_CONTENT)==0); /* one byte overlap, all other fields valid */
+    memcpy(b,original_elf_bytes,396);put32(b+88,256);CHECK(accepted_elf(b,396,0)==0); /* file payload reuse */
+    memcpy(b,original_elf_bytes,396);uint8_t tmp[32];memcpy(tmp,b+52,32);memcpy(b+52,b+84,32);memcpy(b+84,tmp,32);
+    CHECK(accepted_elf(b,396,1)==0); /* order does not change placement */
+    memset(b,0xa5,sizeof(b));memcpy(b,original_elf_bytes,396);CHECK(accepted_elf(b,sizeof(b),1)==0); /* tail is zero, never appended file bytes */
+    gc_destroy(m);return 0;
+}
+static int elf_metadata(void) {
+    gc_machine *m=NULL;uint8_t b[512];
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,396,&m)==GC_OK);
+    memcpy(b,original_elf_bytes,396);put32(b+32,UINT32_MAX);put16(b+46,0xffff);put16(b+48,0xffff);put16(b+50,0xffff);
+    CHECK(accepted_elf(b,396,1)==0);
+    const uint32_t ignored[]={0,4,6};
+    for(unsigned i=0;i<3;++i) {memcpy(b,original_elf_bytes,396);put16(b+44,3);memset(b+116,0xff,32);put32(b+116,ignored[i]);CHECK(accepted_elf(b,396,1)==0);}
+    const uint32_t refused[]={2,3,7,0x70000000,UINT32_MAX};
+    for(unsigned i=0;i<5;++i) {memcpy(b,original_elf_bytes,396);put16(b+44,3);put32(b+116,refused[i]);CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_UNSUPPORTED_CONTENT)==0);}
+    memcpy(b,original_elf_bytes,396);put16(b+44,3);memset(b+116,0xff,32);put32(b+116,1);put32(b+132,0);put32(b+136,0);
+    CHECK(accepted_elf(b,396,1)==0); /* both sizes zero ignore all irrelevant fields */
+    put32(b+132,1);CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_UNSUPPORTED_CONTENT)==0); /* flags are also unsupported */
+    memcpy(b,original_elf_bytes,396);put32(b+100,0);put32(b+104,16); /* pure zero-fill data segment */
+    CHECK(accepted_elf(b,396,0)==0);
+    gc_machine *zero=NULL;uint8_t actual[16],expected[16]={0};
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,b,396,&zero)==GC_OK && gc_read_memory(zero,DATA,actual,16)==GC_OK && memcmp(actual,expected,16)==0);
+    gc_destroy(zero);
+    put32(b+92,0x817fffff);put32(b+96,0x17fffff);
+    CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_MALFORMED_CONTENT)==0);
+    gc_destroy(m);return 0;
+}
+static int elf_entry(void) {
+    gc_machine *m=NULL;uint8_t b[512];gc_progress p;
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,396,&m)==GC_OK);
+    const uint32_t invalid[]={ENTRY+1,TEXT-4,TEXT+60,DATA,BSS,0x81800000};
+    for(unsigned i=0;i<6;++i) {memcpy(b,original_elf_bytes,396);put32(b+24,invalid[i]);CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_MALFORMED_CONTENT)==0);}
+    memcpy(b,original_elf_bytes,396);put32(b+76,4);CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_MALFORMED_CONTENT)==0);
+    memcpy(b,original_elf_bytes,396);put32(b+24,IDLE);put32(b+68,57);CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_MALFORMED_CONTENT)==0);
+    memcpy(b,original_elf_bytes,396);put32(b+24,TEXT+60);put32(b+72,64);CHECK(refusal_format(m,GC_CONTENT_ELF,b,396,GC_MALFORMED_CONTENT)==0);
+    memcpy(b,original_elf_bytes,396);put32(b+24,IDLE);
+    CHECK(gc_load_homebrew(m,GC_CONTENT_ELF,b,396)==GC_OK && gc_advance(m,32,&p)==GC_OK && p.stop==GC_BUDGET_EXHAUSTED && p.pc==IDLE);
+    memcpy(b,original_elf_bytes,396);put32(b+24,0x817ffffc);put32(b+60,0x817ffffc);put32(b+64,0x17ffffc);put32(b+68,4);put32(b+72,4);put32(b+256,0x48000000);
+    CHECK(gc_load_homebrew(m,GC_CONTENT_ELF,b,396)==GC_OK && gc_advance(m,32,&p)==GC_OK && p.pc==0x817ffffc && p.retired==32);
+    gc_destroy(m);return 0;
+}
+static int homebrew_cross_format(void) {
+    gc_machine *a=NULL,*b=NULL;gc_progress p;struct state state;
+    CHECK(gc_create_homebrew(GC_CONTENT_DOL,original_dol_bytes,396,&a)==GC_OK);
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,396,&b)==GC_OK);
+    CHECK(gc_advance(b,9,&p)==GC_OK && capture(b,&state)==0);
+    for(unsigned f=0;f<2;++f) {
+        gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t size;const uint8_t *source=fixture_bytes(format,&size);
+        uint8_t *owned=malloc(size);CHECK(owned!=NULL);memcpy(owned,source,size);
+        CHECK(gc_load_homebrew(a,format,owned,size)==GC_OK);memset(owned,0,size);free(owned);
+        CHECK(initial(a)==0 && gc_advance(a,64,&p)==GC_OK && result(a)==0);
+        CHECK(gc_reset(a)==GC_OK && gc_reset(a)==GC_OK && initial(a)==0 && unchanged(b,&state)==0);
+    }
+    free(state.memory);gc_destroy(a);
+    CHECK(gc_advance(b,55,&p)==GC_OK && result(b)==0);gc_destroy(b);return 0;
+}
+static int homebrew_fault_refusal(void) {
+    gc_machine *m=NULL,*control=NULL;
+    CHECK(gc_create_homebrew(GC_CONTENT_DOL,original_dol_bytes,396,&m)==GC_OK);
+    CHECK(gc_create_homebrew(GC_CONTENT_ELF,original_elf_bytes,396,&control)==GC_OK);
+    for(unsigned prior=0;prior<2;++prior) for(unsigned state=0;state<4;++state) for(unsigned candidate=0;candidate<2;++candidate) {
+        gc_content_format format=prior?GC_CONTENT_ELF:GC_CONTENT_DOL;
+        gc_progress before,expected,p;struct state snapshot;
+        CHECK(load_state(m,format,state,&before)==0 && load_state(control,format,state,&expected)==0 && capture(m,&snapshot)==0);
+        uint8_t bad[396]={0};
+        CHECK(gc_load_homebrew(m,candidate?GC_CONTENT_ELF:GC_CONTENT_DOL,bad,sizeof(bad))==GC_MALFORMED_CONTENT && unchanged(m,&snapshot)==0);
+        CHECK(gc_load_homebrew(m,(gc_content_format)99,bad,sizeof(bad))==GC_UNSUPPORTED_CONTENT && unchanged(m,&snapshot)==0);
+        if(candidate) {memcpy(bad,original_elf_bytes,396);put16(bad+16,3);CHECK(gc_load_homebrew(m,GC_CONTENT_ELF,bad,396)==GC_UNSUPPORTED_CONTENT && unchanged(m,&snapshot)==0);}
+        CHECK(gc_advance(m,1,&p)==GC_OK && gc_advance(control,1,&expected)==GC_OK);
+        CHECK(p.stop==expected.stop && p.pc==expected.pc && p.retired==expected.retired && p.instruction==expected.instruction);
+        if(state) CHECK(p.retired==0 && p.stop==before.stop && p.instruction==before.instruction);
+        free(snapshot.memory);CHECK(capture(control,&snapshot)==0 && unchanged(m,&snapshot)==0);free(snapshot.memory);
+        CHECK(gc_reset(m)==GC_OK && gc_reset(control)==GC_OK && capture(control,&snapshot)==0 && unchanged(m,&snapshot)==0);free(snapshot.memory);
+        CHECK(gc_advance(m,64,&p)==GC_OK && gc_advance(control,64,&expected)==GC_OK && p.stop==expected.stop && p.pc==expected.pc && p.instruction==expected.instruction && p.retired==expected.retired);
+        if(!state) CHECK(result(m)==0);
+    }
+    gc_destroy(control);gc_destroy(m);return 0;
+}
+static uint32_t random_input(uint32_t *state) {uint32_t x=*state;x^=x<<13;x^=x>>17;x^=x<<5;*state=x;return x;}
+static unsigned campaign_outcomes[2][3]; /* admitted, malformed, unsupported */
+static int homebrew_campaign(void) {
+    gc_machine *m=NULL;CHECK(gc_create_homebrew(GC_CONTENT_DOL,original_dol_bytes,396,&m)==GC_OK);
+    struct state baseline;CHECK(capture(m,&baseline)==0);
+    for(unsigned f=0;f<2;++f) {
+        gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t length;const uint8_t *source=fixture_bytes(format,&length);
+        uint32_t seed=UINT32_C(0x5ec0b1e3)^f;unsigned iterations=0;
+        for(unsigned i=0;i<64;++i) {
+            uint8_t b[512]={0};memcpy(b,source,length);size_t size=length;gc_status known=GC_OK;int classified=1;
+            if(i%8==1) {size=random_input(&seed)%(f?52:256);known=GC_MALFORMED_CONTENT;}
+            else if(i%8==2) {put32(b+(f?28:0),UINT32_MAX);known=GC_MALFORMED_CONTENT;}
+            else if(i%8==3) {if(f) put32(b+64,0);else {put32(b+4,UINT32_MAX);put32(b+0x4c,UINT32_MAX);}}
+            else if(i%8==4) {b[256+random_input(&seed)%60]^=(uint8_t)random_input(&seed);}
+            else if(i%8>=5) {size=1+random_input(&seed)%512;b[random_input(&seed)%size]^=(uint8_t)(1+random_input(&seed)%255);classified=0;}
+            CHECK(gc_load_homebrew(m,format,source,length)==GC_OK);gc_progress p;CHECK(gc_advance(m,9,&p)==GC_OK);
+            struct state snapshot;CHECK(capture(m,&snapshot)==0);
+            gc_status status=gc_load_homebrew(m,format,b,size);
+            if(classified) CHECK(status==known);
+            CHECK(status==GC_OK || status==GC_MALFORMED_CONTENT || status==GC_UNSUPPORTED_CONTENT);
+            ++campaign_outcomes[f][status==GC_OK?0:(status==GC_MALFORMED_CONTENT?1:2)];
+            if(status==GC_OK) {
+                struct state initial_state;CHECK(capture(m,&initial_state)==0);
+                CHECK(gc_advance(m,16,&p)==GC_OK && p.retired<=16 && (p.stop==GC_BUDGET_EXHAUSTED || p.stop==GC_UNSUPPORTED || p.stop==GC_FETCH_FAULT || p.stop==GC_MEMORY_FAULT));
+                CHECK(gc_reset(m)==GC_OK && unchanged(m,&initial_state)==0);free(initial_state.memory);
+            } else {CHECK(unchanged(m,&snapshot)==0);CHECK(gc_reset(m)==GC_OK && unchanged(m,&baseline)==0);}
+            free(snapshot.memory);++iterations;
+        }
+        CHECK(iterations==64 && campaign_outcomes[f][0]>0 && campaign_outcomes[f][1]>0);
+    }
+    free(baseline.memory);gc_destroy(m);return 0;
+}
+static int control(gc_content_format format,int short_budget) {
+    size_t size;const uint8_t *image=fixture_bytes(format,&size);
     gc_machine *m=NULL; gc_progress p; gc_registers r;
     active="negative_control";
-    CHECK(gc_create_homebrew(GC_CONTENT_DOL,original_dol_bytes,sizeof(original_dol_bytes),&m)==GC_OK);
+    CHECK(gc_create_homebrew(format,image,size,&m)==GC_OK);
     CHECK(gc_advance(m,short_budget ? 1 : 64,&p)==GC_OK);
     CHECK(gc_read_registers(m,&r)==GC_OK);
     if (!short_budget) CHECK(result(m)==0);
     if (short_budget ? r.gpr[4]!=21 : r.gpr[4]!=22) {
-        fputs(short_budget ? "EXPECTED_SHORT_BUDGET result_missing\n" : "EXPECTED_HOMEBREW_WRONG_RESULT observed=21 expected=22\n",stderr);
+        fprintf(stderr,short_budget ? "EXPECTED_SHORT_BUDGET format=%s result_missing\n" : "EXPECTED_HOMEBREW_WRONG_RESULT format=%s observed=21 expected=22\n",format==GC_CONTENT_ELF?"elf":"dol");
         gc_destroy(m); return 42;
     }
     gc_destroy(m); return 0;
 }
 int main(int argc,char **argv) {
-    if (argc==2 && strcmp(argv[1],"--wrong-result")==0) return control(0);
-    if (argc==2 && strcmp(argv[1],"--short-budget")==0) return control(1);
+    if(argc==3 && (strcmp(argv[1],"--wrong-result")==0 || strcmp(argv[1],"--short-budget")==0) && (strcmp(argv[2],"dol")==0 || strcmp(argv[2],"elf")==0))
+        return control(strcmp(argv[2],"elf")==0?GC_CONTENT_ELF:GC_CONTENT_DOL,strcmp(argv[1],"--short-budget")==0);
     if (argc!=1) return 2;
     struct test {const char *name;int (*run)(void);} tests[]={
         {"dol_semantics",dol_semantics},{"elf_semantics",elf_semantics},{"profile_contract",profile_contract},
+        {"elf_identity_tables",elf_identity_tables},{"elf_segments",elf_segments},{"elf_metadata",elf_metadata},{"elf_entry",elf_entry},
+        {"homebrew_cross_format",homebrew_cross_format},{"homebrew_fault_refusal",homebrew_fault_refusal},{"homebrew_campaign",homebrew_campaign},
         {"dol_file_bounds",dol_file_bounds},{"dol_guest_ranges",dol_guest_ranges},
         {"dol_overlaps",dol_overlaps},{"dol_entry",dol_entry},{"dol_empty_slots",dol_empty_slots},
         {"dol_copy_reset",dol_copy_reset},{"dol_refusal_state",dol_refusal_state},{"profile_isolation",profile_isolation}
@@ -246,5 +430,5 @@ int main(int argc,char **argv) {
         int rc=tests[i].run();if(rc || !checks) failed=1;
         printf("%s{\"name\":\"%s\",\"checks\":%u,\"status\":\"%s\"}",i?",":"",active,checks,rc?"failed":"passed");
     }
-    puts("]}"); return failed;
+    printf("],\"campaign\":{\"seed\":%u,\"cases_per_format\":64,\"input_cap\":512,\"retired_cap\":16,\"dol\":[%u,%u,%u],\"elf\":[%u,%u,%u]}}\n",UINT32_C(0x5ec0b1e3),campaign_outcomes[0][0],campaign_outcomes[0][1],campaign_outcomes[0][2],campaign_outcomes[1][0],campaign_outcomes[1][1],campaign_outcomes[1][2]); return failed;
 }
