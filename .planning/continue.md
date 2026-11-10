@@ -23,11 +23,24 @@ passed. Existing two consumer builds now prove four routes; no runtime dependenc
 
 ## Next useful action
 
-The owner selects the next product slice through $gsd-new-milestone. Broader
-compiler-generated integer/memory workloads and first guest-derived GX/VI output
-are useful rolling candidates toward playable original software; no recommendation
-is a frozen roadmap or authorization. Reuse settled decisions, then research only
-uncertainties that can change scope or evidence under AUTONOMY.md.
+The owner requested a fresh-context `$gsd-new-milestone` to select and scope the
+next useful product slice, then `$gsd-autonomous` through implementation,
+automated verification, reviews, fixes and local closeout. Do not initialize it
+in this handoff session. Continue phase numbering at10.
+
+Use focused upstream subagent fan-out across relevant decision/stakeholder lenses,
+primary-source research and useful cross-ecosystem comparisons; include an
+adversarial pass, synthesize compatible recommendations and automatically follow
+supported reversible choices. Stop research at diminishing returns. Apply the
+saved dependency, shift-left verification and measured CI/CD-efficiency policies
+in AUTONOMY.md throughout scoping, discussion, execution and closeout. The owner
+need not paste the generic boilerplate again.
+
+Broader compiler-generated integer/memory workloads and first guest-derived GX/VI
+output are rolling candidates toward playable original software; no title or
+roadmap is frozen. Reuse settled decisions and actual qualification, then research
+uncertainties that can change the recommendation or evidence. Material scope,
+authority, risk, cost and existing publication/physical-testing gates still apply.
 
 ## Evidence and standing limits
 
@@ -47,5 +60,4 @@ uncertainties that can change scope or evidence under AUTONOMY.md.
 - See LESSONS.md/RETROSPECTIVE.md for old-build enrollment, syntax-preserving stale
   probes, continuation after refusal, status-enum and generated-statistics fixes.
 
-No user action is needed for completed local work; the owner acts only when choosing
-new scope. Routine authorized maintenance needs no repeated acceptance boilerplate.
+No user action is needed for completed local work; the owner acts next by opening the requested fresh-context kickoff. Routine authorized maintenance needs no repeated acceptance boilerplate.

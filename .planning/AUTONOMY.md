@@ -75,6 +75,33 @@ and use targeted follow-up fan-out only for unresolved consequential questions.
 Treat the requested one-shot recommendation as a coherent decision set with
 explicit evidence limits; perfection is not a completion criterion.
 
+### Reaffirmed defaults for the next kickoff
+
+After v0.3 closeout, the owner reaffirmed these as standing defaults for both
+milestone scoping and phase discussion: focused subagent fan-out across relevant
+stakeholder specialties, breadth and depth for each unresolved decision, reputable
+primary sources, adversarial challenge and one coherent recommendation set.
+Compare other products or ecosystems where their actual patterns, failures or
+tradeoffs can change the decision. Use emulator/CPU/rendering/host/build/security/
+adopter lenses when relevant; use UI/UX conventions and least-surprise principles
+when the selected scope contains an interface. An unrelated role or language list
+is not a checklist. Stop at diminishing returns; do not promise perfection.
+
+Automatically follow supported reversible recommendations within the selected
+scope. The next fresh-context kickoff should use `$gsd-new-milestone` to select
+and scope the next useful GameCube product slice, then `$gsd-autonomous` through
+implementation, useful automated verification, reviews, fixes and local closeout.
+This records the requested next-session workflow; it does not initialize a
+milestone now or remove material scope/authority/risk/cost gates.
+
+The owner also reaffirmed useful automation at the earliest verification seam,
+including throwaway probes, with a target of zero human UAT wherever automated evidence can establish the
+outcome. Retain CI checks only for recurring value, record evidence/lessons to prevent repeated
+investigation, and inspect measured CI/CD bottlenecks before and after runs while
+preserving distinct coverage. Prefer small flat dependencies and clear original
+or rights-reviewed copied mechanisms when that tradeoff wins. Do not force
+automation without useful feedback or add a dependency/cache/matrix by habit.
+
 ### Dependencies
 
 Prefer a small, flat dependency tree. A small amount of clear project-owned code
