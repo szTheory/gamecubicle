@@ -22,19 +22,17 @@ whose behavior and integration claims are supported by reproducible evidence.
 - Completed early LibFuturo fit assessment; adoption remains unqualified — Phase 1.
 - Verified transactional load/refusal, independent instances, strict harness failures and actual ASan/UBSan native execution — Phase 2.
 
+- Verified byte-identical installed/relocated package through an independent C consumer, stale-evidence refusal, locally executed CI commands and measured workflow cost — Phase 3.
+
 ### Active
 
 - [ ] Define a retail GameCube target and honest boot/profile/subset claims.
-- [ ] Establish a portable C machine, bounded execution, original guest fixture,
-  meaningful semantic checks and an independent installed consumer.
-- [ ] Evaluate LibFuturo against actual GameCube needs without weakening the
-  native interface or assuming a qualified shared route.
+- [ ] Reopen LibFuturo fit only when a current reviewable contract can change the adoption decision.
 - [ ] Keep a rolling journey through input, GX/VI, audio, source-built homebrew,
   playable software, boot/disc behavior, persistence and broader compatibility.
 
-These are planning hypotheses. REQUIREMENTS.md will distinguish the selected
-milestone from later capabilities; this list does not select every discovery
-topic for the first milestone.
+These are unselected future candidates. The bounded native diagnostic is locally
+complete; no next milestone is selected.
 
 ### Out of Scope
 
@@ -93,9 +91,9 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
 | Name and target: GameCubicle, Nintendo GameCube | Explicit owner direction | Accepted |
-| Prefer portable C and a deterministic native machine boundary | Explicit owner direction | Accepted direction; details pending |
+| Prefer portable C and a deterministic native machine boundary | Explicit owner direction | Implemented C17 native boundary; only declared synthetic capabilities qualified |
 | Preserve existing autonomous configuration | Established project workflow; avoid duplicate onboarding | Accepted |
-| First milestone: original synthetic direct-entry diagnostic, bounded native C API and installed consumer | Owner accepted the recommendation ("follow ur recs") | Selected; retail region/revision/firmware/video remain deferred and unqualified |
+| First milestone: original synthetic direct-entry diagnostic, bounded native C API and installed consumer | Owner accepted the recommendation ("follow ur recs") | Locally verified; retail region/revision/firmware/video remain deferred and unqualified |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -108,4 +106,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-09 after Phase 2 verification; continuing selected milestone.*
+*Last updated: 2026-11-10 after final-source verification of all three phases.*

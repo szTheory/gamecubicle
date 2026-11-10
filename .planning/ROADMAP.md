@@ -13,19 +13,19 @@ a bounded native C API and an independent installed/relocated consumer.
 The synthetic profile defines its own initial state and narrow instruction
 subset. It selects no retail region, board/firmware revision or video mode and
 qualifies no retail reset, boot, hardware accuracy, GX or game compatibility.
-C17 and CMake are proposed implementation choices; version floors and supported
-host/compiler coverage require implementation evidence. License, visibility and
+C17 and CMake are implemented and locally verified on macOS arm64; broader
+host/compiler coverage and tool floors remain unqualified. License, visibility and
 publication are separate open gates; once scope is selected they do not prevent
 authorized local implementation and verification.
 
 ## Phases
 
 The three phases below belong only to the selected initial diagnostic milestone.
-Sequential numbering follows the current configuration; plan counts remain TBD.
+Sequential numbering follows the current configuration; all three plans are complete.
 
 - [x] **Phase 1: Original guest through the native API** - Reproduce and execute an original guest with independent semantic results and bounded progress. (completed 2026-11-10)
 - [x] **Phase 2: Reliable bounds and refusal behavior** - Preserve state across invalid requests and expose bounded failures through an adversarial harness. (completed 2026-11-10)
-- [ ] **Phase 3: Installed consumer and scoped qualification** - Prove installed/relocated integration and report exactly what the evidence establishes.
+- [x] **Phase 3: Installed consumer and scoped qualification** - Prove installed/relocated integration and report exactly what the evidence establishes. (completed 2026-11-10)
 
 ## Phase Details
 
@@ -53,7 +53,7 @@ Sequential numbering follows the current configuration; plan counts remain TBD.
   3. A caller can submit invalid, truncated, overflowing, misaligned or out-of-range direct-entry content and invalid API requests; checked size/address/entry arithmetic rejects them before execution and preserves machine state and caller outputs according to tested transactional postconditions.
   4. A non-completing guest returns at its instruction bound, while an independent external deadline detects a stuck core or harness and reports failure.
   5. A developer can observe the harness reject deliberately wrong results, missing output, malformed input/reports, guest failures, timeout/no progress and harness failures, and run targeted memory/undefined-behavior checks at implemented native/load/execute seams with failures and unavailable tools reported explicitly.
-**Plans:** TBD
+**Plans:** 1/1 plans complete
 
 ### Phase 3: Installed consumer and scoped qualification
 **Goal:** As a C developer, I want to discover, link and run the installed diagnostic after relocation, so that I can trust its package boundary and scoped evidence.
@@ -65,18 +65,18 @@ Sequential numbering follows the current configuration; plan counts remain TBD.
   2. The same consumer succeeds after the install prefix moves, with source/build lookup excluded and the chosen package, headers and library identity checked against that prefix.
   3. A maintainer can run locally verified CI commands aligned with the canonical check. Hosted execution and timing are marked unavailable unless an authorized configured provider actually runs them; any actual runs include measured critical-path and duplicate-work findings before matrix or caching growth.
   4. A user can read a self-contained capability/evidence report distinguishing synthetic guest semantics and package integration from unavailable hardware, boot and game evidence, with public citations, no private locators, and the next playable-software candidates clearly labeled unselected.
-**Plans:** TBD
+**Plans:** 1/1 plans complete
 
 ## Progress
 
 Execution order: Phase 1 → Phase 2 → Phase 3.
-Phase 1 is ready for planning; no requirement is verified.
+All three phases and all 22 selected requirements passed final-source verification.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Original guest through the native API | 1/1 | Complete    | 2026-11-10 |
 | 2. Reliable bounds and refusal behavior | 1/1 | Complete    | 2026-11-10 |
-| 3. Installed consumer and scoped qualification | 0/TBD | Not started | - |
+| 3. Installed consumer and scoped qualification | 1/1 | Complete    | 2026-11-10 |
 
 **Coverage:** 22/22 v1 requirements assigned exactly once; no orphans or duplicates.
 See [REQUIREMENTS.md](REQUIREMENTS.md#traceability) for the complete mapping.

@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.1
 current_phase: 3
 current_phase_name: Installed consumer and scoped qualification
-status: planning
-stopped_at: Phase 2 complete, ready to plan Phase 3
-last_updated: "2026-11-10T05:45:40.460Z"
+status: completed
+stopped_at: Phase 3 complete — all phases complete
+last_updated: "2026-11-10T06:43:09.266Z"
 last_activity: 2026-11-10
-last_activity_desc: Phase 2 complete, transitioned to Phase 3
-state_head: 79ddacda141d91b8dcfe2f45eef6fab48c923641
+last_activity_desc: Phase 3 complete
+state_head: a608eba0139fa1f17720efecb3744ed341fb1c5a
 progress:
   total_phases: 3
-  completed_phases: 2
-  total_plans: 2
-  completed_plans: 2
-  percent: 67
+  completed_phases: 3
+  total_plans: 3
+  completed_plans: 3
+  percent: 100
 milestone_name: Bounded native diagnostic
 ---
 
@@ -25,20 +25,20 @@ milestone_name: Bounded native diagnostic
 See: .planning/PROJECT.md (updated 2026-11-10)
 
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 3 — Installed consumer and scoped qualification.
+**Current focus:** Milestone integration audit and local closeout.
 
 ## Current Position
 
 Phase: 3 of 3 (Installed consumer and scoped qualification)
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-11-10 — Phase 2 complete, transitioned to Phase 3
+Plan: All three plans complete
+Status: All phases complete
+Last activity: 2026-11-10 — Phase 3 complete
 
-Progress: [███████░░░] 67%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
-Two implementation plans completed. Local canonical test execution is sub-second after build; hosted CI and hardware remain unmeasured.
+Three implementation plans completed. Local stage/build-count receipts are recorded; package proof uses two fresh consumer builds and no redundant producer build. Hosted CI and hardware remain unmeasured.
 
 ## Accumulated Context
 
@@ -46,18 +46,18 @@ Two implementation plans completed. Local canonical test execution is sub-second
 
 - Owner selected the bounded native diagnostic and all three roadmap phases ("follow ur recs"). Continue discussion, planning, implementation, verification and review autonomously within that scope.
 - Use an explicit synthetic state and narrow integer subset; no region/revision, firmware/video, retail boot, cycle accuracy or game compatibility is qualified.
-- C17/CMake are recommended; validate actual tools and host coverage during implementation.
+- C17/CMake implemented and locally verified on macOS arm64; other hosts/tool floors remain unqualified.
 - LibFuturo fit assessment is early scope; no adoption or shared edit is authorized.
 
 ### Pending Todos
 
-- Agent: Complete the selected installed/relocated consumer and scoped CI/evidence phase.
+- Agent: Finish integration audit and local milestone archive; no additional feature work selected.
 
 ### Blockers/Concerns
 
 - No active scope blocker. The first-milestone decision has been received.
 - License, visibility, publication and new milestone selection remain separate gates; they do not block selected local work.
-- Native diagnostic and refusal/isolation/instrumentation are implemented and verified; installed integration is next. Hardware and hosted CI remain unqualified.
+- Native diagnostic, refusal/isolation/instrumentation and installed/relocated integration are verified. Hardware and hosted CI remain unqualified.
 
 ## Deferred Items
 
@@ -66,6 +66,6 @@ See ROADMAP.md for unselected homebrew, GX/VI/input, audio/playability, boot/dis
 ## Session Continuity
 
 Last session: 2026-11-10
-Stopped at: Phase 2 complete, ready to plan Phase 3
+Stopped at: Phase 3 complete — all phases complete
 Resume file: None
 Next actor: Agent; no user action needed within selected scope.

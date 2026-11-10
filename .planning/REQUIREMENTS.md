@@ -6,7 +6,7 @@ deterministic machine with reproducible behavior and integration evidence.
 **Status:** Selected initial diagnostic milestone. The owner accepted the
 recommendation on 2026-11-09 ("follow ur recs"), authorizing local planning,
 implementation and required verification within this scope. Publication remains
-unselected. No requirement is verified yet.
+unselected. All 22 selected requirements are verified against the final local source.
 
 ## v1 Requirements
 
@@ -40,8 +40,8 @@ not exercise them. The profile must never imply retail reset/boot equivalence.
 
 ### Installed integration
 
-- [ ] **PKG-01**: An independent C consumer can discover an installed GameCubicle package, link its public target and execute the diagnostic using only installed public artifacts.
-- [ ] **PKG-02**: The same consumer works after the install prefix is relocated, with source/build-tree lookup excluded and package/header/library identity checked against the chosen prefix.
+- [x] **PKG-01**: An independent C consumer can discover an installed GameCubicle package, link its public target and execute the diagnostic using only installed public artifacts.
+- [x] **PKG-02**: The same consumer works after the install prefix is relocated, with source/build-tree lookup excluded and package/header/library identity checked against the chosen prefix.
 - [x] **PKG-03**: A developer can build the core in explicit C17 using the canonical local workflow, with documented tool versions, tested host coverage and unavailable proposed coverage clearly separated.
 - [x] **FIT-01**: An adopter can review an early LibFuturo fit assessment covering ownership, bounded time, analog controls/ports/rumble, raw A/V, firmware, disc sources and media/state identity; adoption remains unqualified unless a current reviewable contract and installed consumer establish the actual route.
 
@@ -50,8 +50,8 @@ not exercise them. The profile must never imply retail reset/boot equivalence.
 - [x] **TEST-01**: A developer can run one canonical local check that requires a named evidence inventory and fails on missing, empty or all-skipped required checks, including optimized builds with always-on assertions.
 - [x] **TEST-02**: The qualification harness demonstrates rejection of deliberately wrong guest results, missing output, malformed input/report, guest failure, timeout/no progress and harness failure, rather than reporting false success.
 - [x] **TEST-03**: A developer can run targeted memory/undefined-behavior checks at implemented native/load/execute seams, with failures and unavailable tools reported explicitly.
-- [ ] **TEST-04**: Maintainers have locally verified CI commands aligned with the canonical check, and any hosted execution/timing evidence is reported only when a configured authorized provider actually runs it; measured duplicate work is addressed before speculative matrix/caching growth.
-- [ ] **DOC-01**: A user can read a self-contained capability/evidence report distinguishing synthetic guest semantics, package integration, unavailable hardware/boot/game evidence and the next playable-software milestones, without private locators or unsupported accuracy claims.
+- [x] **TEST-04**: Maintainers have locally verified CI commands aligned with the canonical check, and any hosted execution/timing evidence is reported only when a configured authorized provider actually runs it; measured duplicate work is addressed before speculative matrix/caching growth.
+- [x] **DOC-01**: A user can read a self-contained capability/evidence report distinguishing synthetic guest semantics, package integration, unavailable hardware/boot/game evidence and the next playable-software milestones, without private locators or unsupported accuracy claims.
 
 ## v2 Requirements
 
@@ -85,7 +85,7 @@ explicit milestone selection and focused research, not automatic phase advance.
 ## Traceability
 
 Each v1 requirement maps to exactly one selected initial phase. The owner
-selected this milestone; no requirement is verified yet. Future candidates have
+selected this milestone; all 22 selected requirements are verified. Future candidates have
 no initial phase numbers or mappings.
 
 | Requirement | Phase | Status |
@@ -103,17 +103,17 @@ no initial phase numbers or mappings.
 | SAFE-01 | Phase 2 | Complete |
 | SAFE-02 | Phase 2 | Complete |
 | SAFE-03 | Phase 2 | Complete |
-| PKG-01 | Phase 3 | Pending |
-| PKG-02 | Phase 3 | Pending |
+| PKG-01 | Phase 3 | Complete |
+| PKG-02 | Phase 3 | Complete |
 | PKG-03 | Phase 1 | Complete |
 | FIT-01 | Phase 1 | Complete |
 | TEST-01 | Phase 1 | Complete |
 | TEST-02 | Phase 2 | Complete |
 | TEST-03 | Phase 2 | Complete |
-| TEST-04 | Phase 3 | Pending |
-| DOC-01 | Phase 3 | Pending |
+| TEST-04 | Phase 3 | Complete |
+| DOC-01 | Phase 3 | Complete |
 
 **Coverage:** 22/22 v1 requirements mapped exactly once; no orphans or duplicates.
 
 ---
-*Last updated: 2026-11-09 after owner selected the recommended diagnostic milestone.*
+*Last updated: 2026-11-10 after all three phases passed final-source verification.*

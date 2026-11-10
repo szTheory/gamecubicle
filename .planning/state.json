@@ -16,13 +16,13 @@
     {
       "number": "3",
       "name": "Installed consumer and scoped qualification",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step (plan phase 3)",
-    "reason": "Phase 3 of 3 — needs a plan"
+    "command": "$gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-11-10T05:45:40.478Z"
+  "updated_at": "2026-11-10T06:43:09.285Z"
 }

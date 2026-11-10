@@ -1,6 +1,6 @@
 ---
 phase: 02-reliable-bounds-and-refusal-behavior
-verified: 2026-11-10T05:43:03Z
+verified: 2026-11-10T06:36:33Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -15,9 +15,15 @@ covered_files:
   - tests/harness_controls.py
   - tests/native_api.c
   - tools/check.py
-covered_digest: "v4:sha256:b3f7168117778c1c16994cc8129f3c18788ef197d29e6b6c1461e3f80861fb82"
+covered_digest: "v4:sha256:914ffedf278ffef8a75673b8dbee4497ad849205293498c8a6621752ae185735"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: passed
+  previous_score: 5/5
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 decision_coverage:
   honored: 0
   total: 0
@@ -27,9 +33,9 @@ decision_coverage:
 # Phase 2: Reliable bounds and refusal behavior Verification Report
 
 **Phase Goal:** As a native caller, I want to request bounded execution and transactional refusals, so that invalid content and broken harnesses cannot silently corrupt state or report success.
-**Verified:** 2026-11-10T05:43:03Z
+**Verified:** 2026-11-10T06:36:33Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — final-source recheck
 
 ## User Flow Coverage
 
@@ -88,6 +94,8 @@ This native API phase has no rendered UI or database-backed values. The tested d
 
 ### Behavioral Spot-Checks
 
+Final-source recheck on 2026-11-10 reran both commands below after Phase 3 package changes. Normal and ASan/UBSan lanes exited 0 with CTest 2/2, all 12 native cases and ten host controls.
+
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
 | Required release/native and host-control evidence remains present and passes. | `python3 tools/check.py --build-dir build` | Exit 0; CTest 2/2. Exact 12-case native inventory, Release/NDEBUG evidence, strict report controls, wrong-result rejection, and 10 host controls passed. | ✓ PASS |
@@ -133,9 +141,9 @@ The installed decision-coverage query returned: “No trackable decisions in CON
 
 ### Gaps Summary
 
-No gaps found. Documentation keeps the evidence narrow: no hardware accuracy, same-instance concurrency, inaccessible-pointer sandbox, descendant process-tree cleanup, exhaustive fuzzing, installed consumer, hosted CI, or other-host qualification is claimed. The separate Phase 3 installed-consumer work remains in its own roadmap scope.
+No Phase 2 gap remains. This phase verifies bounded calls, refusal and harness behavior; installed/relocated package integration is verified separately by Phase 3. Hardware accuracy, same-instance concurrency, inaccessible-pointer sandboxing, descendant process-tree cleanup, exhaustive fuzzing, hosted CI and other-host qualification remain unclaimed.
 
 ---
 
-_Verified: 2026-11-10T05:43:03Z_  
+_Verified: 2026-11-10T05:43:03Z_
 _Verifier: the agent (gsd-verifier)_
