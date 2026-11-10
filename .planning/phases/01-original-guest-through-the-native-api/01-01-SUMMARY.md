@@ -75,6 +75,12 @@ No other host, floor-version build, hardware, hosted CI or installed consumer ra
 
 ## Remaining limits
 
+Post-review correction: WR-01 was reproduced and fixed in 5efd11e. The harness
+now rejects contradictory stable rights/oracle/command metadata and invalid tool
+descriptions. Targeted mutation probes and the full canonical check passed. The
+public contract separates schema/digest verification from historical truth and
+rights review. No implementation-core change or extra scope was required.
+
 The fixed synthetic profile and instruction subset are not a retail GameCube
 startup, complete Gekko model, cycle oracle, homebrew loader or game compatibility.
 No selected license, publication or redistribution grant exists. Phase 2 expands
