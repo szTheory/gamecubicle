@@ -292,6 +292,48 @@ static int machine_isolation(void) {
     CHECK(gc_reset(b) == GC_OK && gc_advance(b, 28, &p) == GC_OK && p.stop == GC_COMPLETE);
     gc_destroy(b); return 0;
 }
+static uint32_t next_input(uint32_t *seed) {
+    uint32_t x = *seed;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *seed = x; return x;
+}
+static int bounded_generated_inputs(void) {
+    uint32_t seed = UINT32_C(0xc0b1c1e3);
+    uint8_t bytes[GC_RAM_SIZE], expected[GC_RAM_SIZE] = {0}, output[128];
+    struct snapshot before, after;
+    gc_machine *m = NULL; gc_progress p;
+    memcpy(expected, original_sum_bytes, sizeof(original_sum_bytes));
+    CHECK(gc_create(original_sum_bytes, sizeof(original_sum_bytes), &m) == GC_OK);
+    const size_t lengths[] = {0,1,3,4,4095,4096,4097,SIZE_MAX};
+    for (unsigned i = 0; i < 256; ++i) {
+        for (size_t j = 0; j < sizeof(bytes); ++j) bytes[j] = (uint8_t)next_input(&seed);
+        size_t size = lengths[i % 8];
+        const uint8_t *source = i % 11 ? bytes : NULL;
+        int valid = source && (size == 4 || size == 4096);
+        CHECK(snapshot(m, &before));
+        gc_status status = gc_load(m, source, size);
+        CHECK(status == (valid ? GC_OK : GC_INVALID_ARGUMENT));
+        if (valid) {
+            memset(expected, 0, sizeof(expected)); memcpy(expected, source, size);
+            CHECK(gc_advance(m, 32, &p) == GC_OK && p.retired <= 32 && (p.pc & 3u) == 0);
+            CHECK((unsigned)p.stop <= GC_MEMORY_FAULT);
+        } else {
+            CHECK(snapshot(m, &after) && equal_state(&before, &after));
+        }
+        CHECK(gc_reset(m) == GC_OK && snapshot(m, &after));
+        CHECK(after.r.pc == GC_RAM_BASE && after.r.cr == 0 && memcmp(expected, after.ram, sizeof(expected)) == 0);
+        for (unsigned j = 0; j < 32; ++j) CHECK(after.r.gpr[j] == 0);
+        uint32_t address = GC_RAM_BASE - 1024u + next_input(&seed) % 8192u;
+        size_t count = next_input(&seed) % 129u;
+        int inside = address >= GC_RAM_BASE && (uint64_t)address + count <= (uint64_t)GC_RAM_BASE + GC_RAM_SIZE;
+        memset(output, 0x5A, sizeof(output));
+        status = gc_read_memory(m, address, output, count);
+        CHECK(status == (inside ? GC_OK : GC_INVALID_ARGUMENT));
+        if (inside) CHECK(memcmp(output, expected + (address - GC_RAM_BASE), count) == 0);
+        else for (size_t j = 0; j < sizeof(output); ++j) CHECK(output[j] == 0x5A);
+    }
+    gc_destroy(m); return 0;
+}
 static int wrong_result(void) {
     gc_machine *m = NULL; gc_progress p; gc_registers r;
     active = "wrong_result";
@@ -312,7 +354,7 @@ int main(int argc, char **argv) {
         {"split_repeatability", split_repeatability}, {"inspection_edges", inspection_edges},
         {"arithmetic_branch_edges", arithmetic_branch_edges}, {"memory_fault_edges", memory_fault_edges},
         {"load_transaction", load_transaction}, {"capability_refusal", capability_refusal},
-        {"machine_isolation", machine_isolation}
+        {"machine_isolation", machine_isolation}, {"bounded_generated_inputs", bounded_generated_inputs}
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;

@@ -23,7 +23,7 @@ WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
          0x90C50004, 0x48000008, 0x38E00063)
 REQUIRED = {"original_sum", "unsupported_first", "lifecycle_copy_reset", "budget_edges",
             "split_repeatability", "inspection_edges", "arithmetic_branch_edges", "memory_fault_edges",
-            "load_transaction", "capability_refusal", "machine_isolation"}
+            "load_transaction", "capability_refusal", "machine_isolation", "bounded_generated_inputs"}
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -38,6 +38,31 @@ COMMANDS = {"generate": "python3 tools/check.py --build-dir build --generate",
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def strict_json(text):
+    if not isinstance(text, str) or len(text) > 1024*1024:
+        raise ValueError("invalid or excessive JSON report")
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate JSON key: " + key)
+            result[key] = value
+        return result
+    def constant(value):
+        raise ValueError("nonfinite JSON value: " + value)
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+
+
+def same_value(actual, expected):
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return set(actual) == set(expected) and all(same_value(actual[k], v) for k, v in expected.items())
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(same_value(a, b) for a, b in zip(actual, expected))
+    return actual == expected
 
 
 def admission():
@@ -75,7 +100,7 @@ def validate_provenance(obj):
                 "initial": {"ram_base": 65536, "ram_size": 4096, "entry_pc": 65536,
                             "completion_pc": 65588, "gpr": [0]*32, "cr": 0, "ram_fill": 0}}
     for key, value in expected.items():
-        if obj.get(key) != value:
+        if not same_value(obj.get(key), value):
             raise ValueError("fixture admission mismatch: " + key)
     for key in ("rights", "commands", "reference_tools"):
         if not isinstance(obj.get(key), dict) or not obj[key] or any(not isinstance(v, str) or not v.strip() for v in obj[key].values()):
@@ -98,7 +123,7 @@ def validate_provenance(obj):
 
 def provenance(build):
     generation(build)
-    validate_provenance(json.loads(ADMISSION.read_text()))
+    validate_provenance(strict_json(ADMISSION.read_text()))
 
 
 def docs():
@@ -125,7 +150,7 @@ def artifact_controls():
             pass
         else:
             raise ValueError("missing-output control accepted")
-    base = json.loads(ADMISSION.read_text())
+    base = strict_json(ADMISSION.read_text())
     mutations = [("binary_sha256", None, "wrong"), ("oracle", None, "Independent arithmetic: decoder-derived value"),
                  ("rights", "instruction_source", "third-party protected SDK"),
                  ("reference_tools", "compiler", "not a compiler"),
@@ -163,28 +188,59 @@ def generation(build, write=False):
             raise ValueError("generated artifact missing or changed: " + path.name)
 
 
+class ProcessDeadline(subprocess.TimeoutExpired):
+    def __init__(self, args, timeout, pid, returncode):
+        super().__init__(args, timeout)
+        self.pid = pid
+        self.reaped = returncode is not None
+
+
+def run_process(args, timeout=60, separate_stderr=False):
+    args = [str(x) for x in args]
+    process = subprocess.Popen(args, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            # A descendant may retain a pipe. Scope is the attributable direct child.
+            process.stdout.close()
+            if process.stderr is not None: process.stderr.close()
+            process.wait(timeout=2)
+        raise ProcessDeadline(args, timeout, process.pid, process.returncode)
+    except BaseException:
+        process.kill()
+        process.wait(timeout=2)
+        raise
+    return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+
+
 def run(args, timeout=60):
-    result = subprocess.run([str(x) for x in args], cwd=ROOT, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    result = run_process(args, timeout)
     if result.returncode:
         raise ValueError("command failed (%s):\n%s" % (args[0], result.stdout))
     return result.stdout
 
 
 def validate_report(report):
-    if not isinstance(report, dict) or report.get("ndebug") is not True:
+    if not isinstance(report, dict) or set(report) != {"ndebug", "cases"} or report.get("ndebug") is not True:
         raise ValueError("optimized always-on checks not established")
     cases = report.get("cases")
     if not isinstance(cases, list) or not cases:
         raise ValueError("empty evidence inventory")
     names = []
     for case in cases:
-        if not isinstance(case, dict) or case.get("status") != "passed":
+        if not isinstance(case, dict) or set(case) != {"name", "checks", "status"} or case.get("status") != "passed":
             raise ValueError("failed/skipped/malformed case")
         n = case.get("checks")
         if type(n) is not int or n < 1:
             raise ValueError("case has no executed checks")
-        names.append(case.get("name"))
+        if not isinstance(case.get("name"), str):
+            raise ValueError("invalid evidence case name")
+        names.append(case["name"])
     if len(names) != len(set(names)) or set(names) != REQUIRED:
         raise ValueError("missing/duplicate/unexpected evidence case")
 
@@ -206,21 +262,32 @@ def report_controls(report):
         raise ValueError("report negative control was accepted")
 
 
-def canonical(build):
+def validate_wrong_result(result):
+    if (result.returncode != 42 or not isinstance(result.stderr, str) or
+        result.stderr.strip() != "EXPECTED_WRONG_RESULT observed=15 expected=16" or result.stdout):
+        raise ValueError("wrong-result control failed for unexpected reason")
+
+
+def canonical(build, sanitizers=False):
     if (build / "CMakeCache.txt").exists() or any(p.exists() for p in outputs(build)):
         generation(build)
     else:
         generation(build, True)
     provenance(build); docs()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
-         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"])
+         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DGAMECUBICLE_SANITIZERS=" + ("ON" if sanitizers else "OFF")])
     run(["cmake", "--build", build])
     generation(build)
-    commands = json.loads((build / "compile_commands.json").read_text())
+    commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
-    inventory = json.loads(run(["ctest", "--test-dir", build, "--show-only=json-v1"]))
-    if [t["name"] for t in inventory["tests"]] != ["native_api"]:
+    if sanitizers:
+        link_file = build / "CMakeFiles/native_api.dir/link.txt"
+        if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
+            or not link_file.is_file() or "-fsanitize=address,undefined" not in link_file.read_text()):
+            raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
+    inventory = strict_json(run(["ctest", "--test-dir", build, "--show-only=json-v1"]))
+    if sorted(t["name"] for t in inventory["tests"]) != ["harness_controls", "native_api"]:
         raise ValueError("CTest required inventory mismatch")
     report_path = build / "ctest-results.xml"
     report_path.unlink(missing_ok=True)
@@ -228,23 +295,29 @@ def canonical(build):
                   "--output-junit", report_path])
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
-    if len(cases) != 1 or cases[0].get("name") != "native_api" or any(cases[0].find(x) is not None for x in ("failure", "error", "skipped")):
+    if (len(cases) != 2 or {c.get("name") for c in cases} != {"native_api", "harness_controls"}
+        or any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped"))):
         raise ValueError("missing/failed/skipped CTest evidence")
-    report = json.loads(cases[0].findtext("system-out", ""))
+    native = next(c for c in cases if c.get("name") == "native_api")
+    controls = next(c for c in cases if c.get("name") == "harness_controls")
+    if "HARNESS_CONTROLS_PASS tests=10" not in controls.findtext("system-out", "").splitlines():
+        raise ValueError("missing executed harness-control inventory")
+    report = strict_json(native.findtext("system-out", ""))
     validate_report(report); report_controls(report)
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
-    control = subprocess.run([str(exe), "--wrong-result"], capture_output=True, text=True, timeout=10)
-    if control.returncode != 42 or control.stderr.strip() != "EXPECTED_WRONG_RESULT observed=15 expected=16":
-        raise ValueError("wrong-result control failed for unexpected reason")
+    control = run_process([exe, "--wrong-result"], timeout=10, separate_stderr=True)
+    validate_wrong_result(control)
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
+    if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build")
+    parser.add_argument("--sanitizers", action="store_true", help="require actual ASan+UBSan qualification")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--generate", action="store_true")
     group.add_argument("--check-generation", action="store_true")
@@ -265,7 +338,7 @@ def main():
         generation(build, args.generate)
         print("PASS: generation" if args.generate else "PASS: check-only generation")
     else:
-        canonical(build)
+        canonical(build, args.sanitizers)
 
 
 if __name__ == "__main__":
