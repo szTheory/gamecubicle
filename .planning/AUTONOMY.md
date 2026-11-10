@@ -151,3 +151,11 @@ owner-held files, paid services/budgets, destructive actions and materially new
 risk need their own applicable authority. Initial setup does not authorize any
 of them, sibling modifications or a new milestone's execution. Continue useful
 local work within scope while a separate publication/qualification gate is open.
+
+## CMake regression routing
+
+For this C core, `workflow.test_command` in config.json names the canonical normal
+and sanitizer commands. Use it for regression gates; the installed generic language
+sniffer otherwise falls back to a successful no-op for an unrecognized CMake project.
+Run the meaningful bounded canonical gate, preserve its inventories, and record any
+real failure before continuing. The command field is the routing source of truth.

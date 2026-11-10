@@ -18,6 +18,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 import shutil
+import shlex
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_dol
 
@@ -33,6 +34,7 @@ HOMEBREW_REQUIRED = {"dol_semantics", "profile_contract", "dol_file_bounds", "do
                      "dol_refusal_state", "profile_isolation", "elf_semantics", "elf_identity_tables",
                      "elf_segments", "elf_metadata", "elf_entry", "homebrew_cross_format",
                      "homebrew_fault_refusal", "homebrew_campaign"}
+ALLOCATION_REQUIRED = {"alloc_constructor", "alloc_replacement", "alloc_reset_inspection", "alloc_isolation"}
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -144,7 +146,7 @@ def docs():
                                          "Local cost and CI", "Limits and next scope", "Sources"}
     required["docs/homebrew-profile.md"] = {"Scope", "Initial state", "Native API and ownership",
         "DOL subset and bounds", "Static ELF subset", "Fixture and independent expectations", "Reproduction and automated evidence",
-        "Edge dispositions", "Qualification limits and sources"}
+        "Private allocation evidence", "Edge dispositions", "Qualification limits and sources"}
     for name, headings in required.items():
         text = (ROOT / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
@@ -347,11 +349,13 @@ def producer_evidence(build):
                "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
                "fixtures/original-sum.json", "src/dol.c", "src/load_plan.h", "tests/homebrew_api.c",
                "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
-               "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h")
+               "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h",
+               "src/test_alloc.h", "tests/allocation_api.c")
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
-                 "generated/original_elf.h", "generated/original-homebrew.elf")
+                 "generated/original_elf.h", "generated/original-homebrew.elf",
+                 "libgamecubicle_alloc_test.a", "allocation_api")
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -367,6 +371,8 @@ def producer_evidence_controls(expected):
                            ("sources", "src/dol.c"), ("sources", "src/load_plan.h"), ("sources", "tools/build_dol.py"),
                            ("sources", "src/elf.c"), ("sources", "tests/homebrew_support.h"),
                            ("artifacts", "generated/original-homebrew.elf"), ("artifacts", "generated/original_elf.h"),
+                           ("sources", "src/test_alloc.h"), ("sources", "tests/allocation_api.c"),
+                           ("artifacts", "libgamecubicle_alloc_test.a"), ("artifacts", "allocation_api"),
                            ("artifacts", "generated/original-dol.dol"), ("artifacts", "homebrew_api"),
                            ("artifacts", "libgamecubicle.a"), ("artifacts", "ctest-results.xml"),
                            ("artifacts", "native_api")):
@@ -392,8 +398,8 @@ def package_stale_control(build, expected):
             target = copied / name; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(build / name, target)
         receipt = copied / "package-proof.json"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h")]
-        probes += [(copied/name,"missing") for name in ("generated/original-homebrew.elf","generated/original_elf.h")]
+        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h")]
+        probes += [(copied/name,"missing") for name in ("generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api")]
         for target,kind in probes:
             original=target.read_bytes()
             if kind=="stale": target.write_bytes(original+b"\n/* stale source probe */\n")
@@ -404,6 +410,40 @@ def package_stale_control(build, expected):
             if result.returncode != 1 or marker not in result.stdout or receipt.exists():
                 raise ValueError("actual source/artifact package refusal control failed: "+target.name)
             target.write_bytes(original)
+
+
+def validate_private_build(build):
+    commands = strict_json((build / "compile_commands.json").read_text())
+    variants = {name:set() for name in ("machine.c","dol.c","elf.c")}
+    for row in commands:
+        command = row["command"]
+        private = bool(re.search(r"(?:gamecubicle_alloc_test|allocation_api)\.dir",command))
+        defines = [token for token in shlex.split(command) if token.startswith(("-DGC_TEST_ALLOCATIONS","/DGC_TEST_ALLOCATIONS"))]
+        if (private and defines not in (["-DGC_TEST_ALLOCATIONS=1"],["/DGC_TEST_ALLOCATIONS=1"])) or (not private and defines):
+            raise ValueError("private allocation macro leaked or missing")
+        name = Path(row["file"]).name
+        if name in variants: variants[name].add(private)
+    if any(value!={False,True} for value in variants.values()):
+        raise ValueError("normal/private actual core compile inventory missing")
+    cache = (build / "CMakeCache.txt").read_text()
+    nm = next((line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_NM:FILEPATH=")),None)
+    if not nm or not Path(nm).is_file(): raise ValueError("configured symbol tool unavailable")
+    def exports(name):
+        text = run([nm,"-g",build/name])
+        found = set()
+        for line in text.splitlines():
+            match = re.search(r"[0-9a-fA-F]+\s+([A-Za-z])\s+(\S+)\s*$",line)
+            if match and match[1] in {"T","D","B","S","R","W","V"}:
+                symbol = match[2]
+                if symbol.startswith("_gc_"): symbol=symbol[1:]
+                found.add(symbol)
+        return found
+    normal = exports("libgamecubicle.a"); private = exports("libgamecubicle_alloc_test.a")
+    expected = {"gc_test_alloc_fail_at","gc_test_alloc_attempts","gc_test_alloc_outstanding"}
+    if not expected<=private or any(name.startswith("gc_test_alloc_") for name in normal):
+        raise ValueError("private control symbol inclusion/exclusion failed")
+    if re.search(r"\bgc_test_alloc_\w+\b",(ROOT/"include/gamecubicle/gamecubicle.h").read_text()):
+        raise ValueError("private controls leaked into public header")
 
 
 def canonical(build, sanitizers=False):
@@ -436,12 +476,13 @@ def canonical(build, sanitizers=False):
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
-        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in ("native_api", "homebrew_api")]
+        link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in ("native_api", "homebrew_api", "allocation_api")]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
     inventory = strict_json(run(["ctest", "--test-dir", build, "--show-only=json-v1"]))
-    if sorted(t["name"] for t in inventory["tests"]) != ["harness_controls", "homebrew_api", "native_api"]:
+    validate_private_build(build)
+    if sorted(t["name"] for t in inventory["tests"]) != ["allocation_api", "harness_controls", "homebrew_api", "native_api"]:
         raise ValueError("CTest required inventory mismatch")
     report_path = build / "ctest-results.xml"
     report_path.unlink(missing_ok=True)
@@ -450,7 +491,7 @@ def canonical(build, sanitizers=False):
                   "--output-junit", report_path])
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
-    if (len(cases) != 3 or {c.get("name") for c in cases} != {"native_api", "homebrew_api", "harness_controls"}
+    if (len(cases) != 4 or {c.get("name") for c in cases} != {"native_api", "homebrew_api", "allocation_api", "harness_controls"}
         or any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped"))):
         raise ValueError("missing/failed/skipped CTest evidence")
     native = next(c for c in cases if c.get("name") == "native_api")
@@ -461,6 +502,8 @@ def canonical(build, sanitizers=False):
     validate_report(report); report_controls(report)
     homebrew = strict_json(next(c for c in cases if c.get("name") == "homebrew_api").findtext("system-out", ""))
     validate_report(homebrew, HOMEBREW_REQUIRED); report_controls(homebrew, HOMEBREW_REQUIRED)
+    allocation = strict_json(next(c for c in cases if c.get("name") == "allocation_api").findtext("system-out", ""))
+    validate_report(allocation, ALLOCATION_REQUIRED); report_controls(allocation, ALLOCATION_REQUIRED)
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -490,9 +533,9 @@ def canonical(build, sanitizers=False):
         run([sys.executable, ROOT / "tools/package_check.py", "--build-dir", build])
         package = strict_json(proof_path.read_text())
         expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
-                    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths"}
+                    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded"}
         if (package.get("status") != "passed" or not isinstance(package.get("evidence"), list) or
-            len(package["evidence"]) != 7 or set(package["evidence"]) != expected or
+            len(package["evidence"]) != 8 or set(package["evidence"]) != expected or
             type(package.get("producer_builds")) is not int or package["producer_builds"] != 0 or
             type(package.get("consumer_builds")) is not int or package["consumer_builds"] != 2):
             raise ValueError("required package proof or build inventory missing")
@@ -504,12 +547,14 @@ def canonical(build, sanitizers=False):
     receipt = {"status": "passed", "sanitizers": sanitizers, "timings": timings,
                "producer_build_invocations": 1, "native_cases": len(report["cases"]),
                "homebrew_cases": len(homebrew["cases"]),
+               "allocation_cases": len(allocation["cases"]),
                "campaign": homebrew["campaign"],
                "host_controls": 10, "package": package, "hosted_ci": "unavailable"}
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
     print("PASS: required homebrew inventory, independent source/golden/layout/results and insufficient-budget rejection")
+    print("PASS: required allocation failures, no-allocation reset/inspection and normal/private symbol boundary")
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")

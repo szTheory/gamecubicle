@@ -77,21 +77,21 @@ accessible. Parser work is bounded by fixed header slots and validated payload.
 
 ## Static ELF subset
 
-Accept ELF32 big-endian EM_PPC(20) ET_EXEC(2), both version fields1,
-SystemV OSABI/ABIversion0 and e_flags0. Unsupported identities/features yield
+Accept ELF32 big-endian EM_PPC(20) ET_EXEC(2), both version fields 1,
+SystemV OSABI/ABIversion 0 and e_flags 0. Unsupported identities/features yield
 GC_UNSUPPORTED_CONTENT; malformed magic, structure, table/count/extent/entry,
 address-pair and alignment conflicts yield GC_MALFORMED_CONTENT. Header sizes
-are exactly52 and program-record size32; count is1..32, e_phoff is at/after52
+are exactly 52 and program-record size 32; count is 1..32, e_phoff is at or after 52
 and the whole table must fit supplied bytes before any record pointer is formed.
 
 Only PT_LOAD creates mappings. Placement uses p_vaddr inside the cached window;
-p_paddr is accepted only as0, equal virtual address or corresponding physical
+p_paddr is accepted only as 0, equal virtual address or corresponding physical
 offset (vaddr-0x80000000). This is a narrow project policy, not current devkitPPC
 producer interoperability evidence. Require filesz<=memsz, complete file/memory
-ranges, known PF_R/W/X bits, and align0/1 or a power of two with matching low
+ranges, known PF_R/W/X bits, and align 0/1 or a power of two with matching low
 address/offset bits. Reject overlapping memory spans, including zero tails;
 source file bytes may be reused. Zero-file nonzero-memory spans are checked
-zero-fill mappings. Both sizes0 ignores other fields of that empty PT_LOAD.
+zero-fill mappings. Both sizes 0 ignores other fields of that empty PT_LOAD.
 Flags determine executable entry eligibility; RAM has no page protection.
 
 Entry is aligned and inside four complete executable file-backed bytes. Gaps,
@@ -113,9 +113,9 @@ does not establish devkitPPC, elf2dol, C/EABI or libogc interoperability.
 [Separately authored goldens](../fixtures/original-dol-golden.json) pin encoded
 words and field positions. DOL text is 60 bytes at 0x80003100, entry is 0x80003104,
 data is 12 bytes at 0x80004000 and BSS is 16 bytes at 0x80005000.
-ELF independently pins two PT_LOAD records: text at file0x100 with60 bytes,
-data at file0x180 with12 bytes and0x1010 memory bytes ending0x80005010;
-flags5/6 and alignment4, physical-offset p_paddr pairs. Original source and DOL
+ELF independently pins two PT_LOAD records: text at file offset 0x100 with 60 bytes,
+data at file offset 0x180 with 12 bytes and 0x1010 memory bytes ending at 0x80005010;
+flags 5/6 and alignment 4, physical-offset p_paddr pairs. Original source and DOL
 bytes remained identical when the ELF writer was added. The skipped
 leading unsupported word tests the declared entry. Input 6 is loaded from data;
 `6+5+4+3+2+1=21`. Mailboxes 0x80004004/0x80004008 become 21; r3=0,
@@ -143,8 +143,9 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
 Generated DOL/ELF and byte-array headers stay in the build tree. Canonical checks require the original
-synthetic inventory, a separate eighteen-case homebrew inventory and the existing
-host-harness inventory. Missing/duplicate/skipped/zero-check cases, wrong words,
+synthetic inventory, a separate eighteen-case homebrew inventory, four private allocation cases and
+the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
+so the complete strict JSON reports survive CTest output limits. Missing/duplicate/skipped/zero-check cases, wrong words,
 layout, semantic expectation, insufficient budget, missing products and
 contradictory provenance fail explicitly. Normal checks retain installed and
 relocated **synthetic** consumption with exact archive/header identity; new-route
@@ -153,6 +154,33 @@ sources must actually compile/link/run with ASan/UBSan in the instrumented lane.
 Fresh producer receipts bind new parser/private header/tool/fixture/test inputs;
 isolated actual changed-parser/private-header and missing-ELF-product probes verify
 standalone stale/missing rejection and removal of an old pass receipt.
+
+## Private allocation evidence
+
+A noninstalled test target compiles the actual core sources with GC_TEST_ALLOCATIONS.
+Its separate allocation executable controls a bounded fail-at index and observes
+attempt/outstanding counts; normal native tests and consumers link the normal core.
+Constructor payload, machine and RAM allocations (three per homebrew constructor)
+and the single replacement-payload allocation are each failed deterministically.
+A control beyond the last allocation succeeds. Rejected arguments/malformed/unsupported
+content allocate nothing and preserve their specific error even with failure armed.
+
+Replacement proof crosses both candidate/prior formats and partial-progress,
+unsupported-instruction, data-fault and fetch-fault states. It compares complete RAM,
+registers/PC/CR/profile/capabilities, sticky fault details and future reset against
+an uninjected control. Repeated reset, inspectors and capability calls make zero
+ownership-allocation attempts; an immediately subsequent allocating call still fails
+at the armed site. Candidate ownership is released on every failure; live objects
+remain isolated, and outstanding ownership returns to zero after destruction.
+
+Both lanes require these four named active cases. Compile commands require the macro
+only on private test targets, actual sanitizer flags/linkage cover both core variants,
+and parsed defined-global symbols provide a positive private-control and negative
+normal-archive check. The configured local CMake symbol tool is used without downloads.
+Normal install/export contains only the production library/public header; private
+header/variant files are refused by the package inventory. Exact archive/header identity
+carries that exclusion through installation/relocation. The library's ordinary interface
+contains no allocator hooks or global failure policy.
 
 ## Edge dispositions
 
@@ -168,7 +196,7 @@ dispositions establish the bounded behavior, not a new probe classification.
 | DOL-01 / encoding | literal BE goldens, exact loaded bytes and independent semantic result | Only authored forms, not external-toolchain proof |
 | DOL-01 / ordering | fixed slot parse, discontiguous destinations, pairwise overlap refusal | No load-order override semantics |
 | DOL-02 / adjacency | dol_overlaps and dol_entry test exact endpoints | Complete entry instruction required |
-| DOL-02 / precision | dol_file_bounds and dol_guest_ranges check overflow/size/window endpoints | Bounded campaign executed; allocation injection is the next phase5 plan |
+| DOL-02 / precision | dol_file_bounds and dol_guest_ranges check overflow/size/window endpoints | Bounded campaign and private allocation injection executed |
 | DOL-02 / concurrency | profile_isolation interleaves instances | Same-instance calls are serialized by caller |
 
 
@@ -179,16 +207,16 @@ Phase5 raw probe dispositions (classification remains historical):
 | FIX-01 / unclassified | independent words/DOL+ELF maps and read-only admission controls |
 | FIX-02 / idempotency | both semantic cases, copied input/reset and interleaved instances |
 | FIX-02 / concurrency | both semantic cases, copied input/reset and interleaved instances |
-| LIFE-01 / unclassified | full RAM/register/profile/fault/future-reset refusal matrix; allocation proof pending |
+| LIFE-01 / unclassified | full RAM/register/profile/fault/future-reset parser and allocation refusal matrices |
 | LIFE-02 / unclassified | cross-format source-free replacement and repeated reset |
 | ELF-01 / concurrency | ELF semantic and cross-format/isolation cases |
 | ELF-02 / unclassified | SHT and known program metadata ignored without dereference |
 | ELF-03 / concurrency | explicit identity/table/segment/alignment/address/entry matrices |
 | SAFE-04 / unclassified | fixed caps and exact range/count boundaries plus bounded campaign |
-| SAFE-05 / adjacency | private deterministic allocation evidence pending next plan |
-| SAFE-05 / empty | private deterministic allocation evidence pending next plan |
-| SAFE-05 / ordering | private deterministic allocation evidence pending next plan |
-| SAFE-05 / concurrency | private deterministic allocation evidence pending next plan |
+| SAFE-05 / adjacency | each ownership allocation failed, no-allocation reset, validation-before-allocation and isolated normal/private symbols |
+| SAFE-05 / empty | each ownership allocation failed, no-allocation reset, validation-before-allocation and isolated normal/private symbols |
+| SAFE-05 / ordering | each ownership allocation failed, no-allocation reset, validation-before-allocation and isolated normal/private symbols |
+| SAFE-05 / concurrency | each ownership allocation failed, no-allocation reset, validation-before-allocation and isolated normal/private symbols |
 | TEST-05 / unclassified | exact normal and actual sanitizer inventories/campaign receipts |
 | TEST-06 / unclassified | wrong words/maps/results/short-budget/missing products/provenance controls |
 
@@ -196,12 +224,12 @@ Phase5 raw probe dispositions (classification remains historical):
 
 Current local evidence covers both original containers, the declared static subset,
 full parser-refusal/cross-format ownership and a bounded fixed-seed campaign. Each
-format has64 cases, at most512 supplied bytes and16 retired instructions per
-admitted case. Reported admitted/malformed/unsupported counts sum to64 per format;
-ELF seed is the declared base seed XOR1. Known mutations have explicit expectations;
+format has 64 cases, at most 512 supplied bytes and 16 retired instructions per
+admitted case. Reported admitted/malformed/unsupported counts sum to 64 per format;
+ELF seed is the declared base seed XOR 1. Known mutations have explicit expectations;
 unknown mutations are parser outcomes with refusal/reset invariants, never hardware
 truth. The campaign is not exhaustive fuzzing. Deterministic allocation-failure
-injection remains the next phase5 plan; installed new-route execution remains phase6.
+evidence is described below. Installed new-route execution remains phase 6.
 
 No hosted CI, hardware/cycles, external producer, firmware/disc boot, region/revision,
 MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence, game

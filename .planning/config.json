@@ -53,7 +53,8 @@
     "ui_review": true,
     "_auto_chain_active": false,
     "use_worktrees": false,
-    "inline_plan_threshold": 3
+    "inline_plan_threshold": 3,
+    "test_command": "python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers"
   },
   "ship": {
     "pr_body_sections": []
