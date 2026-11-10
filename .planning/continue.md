@@ -1,63 +1,57 @@
-# Continue — v0.3 completed locally
+# Continue — v0.4 local work in progress
 
-## Last action and outcome
+## Current objective and authority
 
-Compiler-built homebrew execution is complete and archived. All12 selected
-requirements and independent code/security/goal/integration checks passed; no human
-UAT, open finding or verification override remains. Local planning checkpoint:
-`gsd/v0.3`. No active milestone or later phase is initialized.
+The owner selected the **Compiler-built software framebuffer** milestone and
+authorized local implementation, verification, reviews, fixes, and closeout for
+Phases 10–12. Publication, release, physical testing, and a later milestone remain
+separate decisions. Follow `AGENTS.md` and `.planning/AUTONOMY.md`; no repeated
+scope approval is needed for the selected work.
 
-Read AGENTS.md, .planning/AUTONOMY.md, STATE.md and PROJECT.md before future work.
-Evidence: milestones/v0.3-MILESTONE-AUDIT.md, v0.3-INTEGRATION.md, archived phases
-and docs/qualification.md. Phase numbering continues at10 after owner selection.
+## Current position
 
-## What changed
+Phase 10 Plan 10-01 and Plan 10-02 have execution summaries and current automated
+evidence. The normal and actual ASan/UBSan canonical commands passed all eight
+CTest targets. Normal standalone package proof retained exactly two consumer
+builds. Explicit isolated producer replay reproduced the admitted 1080-byte ELF
+exactly, and offline checks recorded zero guest producer invocations.
 
-A pinned admitted Zig0.17.1 Clang/LLD producer built a real original796-byte PowerPC
-ELF. Original compiled C caller/callee, startup and linker code use volatile input,
-two frames and LR return to literal29 at25 retired instructions. Five measured
-homebrew-only forms and separate LR inspection preserve existing register ABI and
-synthetic behavior. Full RAM/register/LR refusal/fault/reset/continuation/isolation,
-strict offline receipts, real sanitizers and installed/relocated exact consumption
-passed. Existing two consumer builds now prove four routes; no runtime dependency.
+**Phase 10 is awaiting parent reviews and has not been marked complete.** The
+parent executor is next: run code, security, and goal-backward reviews, apply any
+bounded in-scope fixes and retests, then update phase status and advance. No user
+action is required for that local review work.
 
-## Next useful action
+## Remaining selected work
 
-The owner requested a fresh-context `$gsd-new-milestone` to select and scope the
-next useful product slice, then `$gsd-autonomous` through implementation,
-automated verification, reviews, fixes and local closeout. Do not initialize it
-in this handoff session. Continue phase numbering at10.
+1. **Finish Phase 10 review and closeout.** Use the current Plan 10-01 and
+   [Plan 10-02 summary](phases/10-compiled-surface-tracer/10-02-SUMMARY.md).
+   Preserve the exact admitted product and offline/replay separation. Do not infer
+   hardware video, retail boot, device, general ABI, or publication qualification.
+2. **Phase 11 — State and failure integrity.** Add the planned exhaustive state,
+   continuation/reset, instruction-edge, refusal-postcondition, malformed-input,
+   fixture/admission, and current-report campaigns. Keep the useful native,
+   normal/sanitizer, and package evidence already established.
+3. **Phase 12 — Installed host output and qualification.** Extend actual installed
+   and relocated consumers for the admitted surface and host PGM output, then
+   produce offline qualification evidence. Keep hardware and other-host claims
+   separate from the evidence actually run.
+4. **Local milestone closeout.** After all three phases and required audits pass,
+   update milestone requirements, roadmap, state, lessons, and local artifacts.
+   Do not publish, release, provision remote CI, or select a later milestone
+   without its separate authority.
 
-Use focused upstream subagent fan-out across relevant decision/stakeholder lenses,
-primary-source research and useful cross-ecosystem comparisons; include an
-adversarial pass, synthesize compatible recommendations and automatically follow
-supported reversible choices. Stop research at diminishing returns. Apply the
-saved dependency, shift-left verification and measured CI/CD-efficiency policies
-in AUTONOMY.md throughout scoping, discussion, execution and closeout. The owner
-need not paste the generic boilerplate again.
+## Evidence and limits to retain
 
-Broader compiler-generated integer/memory workloads and first guest-derived GX/VI
-output are rolling candidates toward playable original software; no title or
-roadmap is frozen. Reuse settled decisions and actual qualification, then research
-uncertainties that can change the recommendation or evidence. Material scope,
-authority, risk, cost and existing publication/physical-testing gates still apply.
-
-## Evidence and standing limits
-
-- Explicit byte-identical producer replay and publisher-signature verification
-  are historical executed evidence. Offline regression executes exact admitted
-  bytes and never downloads/rebuilds/re-admits the guest. Explicit replay remains
-  pinned to the admitted aarch64-macOS tool archive, not generic cross-host proof.
-- Current public qualification states exact fixture support; general C/EABI/CRT/
-  libogc/devkitPPC/GCC, arbitrary output, retail boot/hardware/cycles/devices/games,
-  other hosts, hosted CI and LibFuturo adoption remain unqualified.
-- Publication/license/visibility, paid services, physical testing, sibling edits
-  and later milestones keep their separate authority boundaries. No remote exists.
-- Preserve complete independent oracles/rights inventories, source/artifact freshness,
-  sanitizer/private/installed evidence, exact required cases and meaningful CMake
-  regression routing. Archived path fingerprints were relocated only after exact
-  pre/post-byte comparison; do not blindly refresh verdicts.
-- See LESSONS.md/RETROSPECTIVE.md for old-build enrollment, syntax-preserving stale
-  probes, continuation after refusal, status-enum and generated-statistics fixes.
-
-No user action is needed for completed local work; the owner acts next by opening the requested fresh-context kickoff. Routine authorized maintenance needs no repeated acceptance boilerplate.
+- Plan 10-02's current reports include nine native surface cases, six named
+  representative controls, and complete source/artifact/report fingerprints.
+  The package proof records exactly two consumer builds and zero producer builds.
+- The replay receipt records the verified archive/compiler identities and exact
+  product hash, without a local archive path. Replay is explicit; normal,
+  sanitizer, and package regression remain offline and cannot auto-admit bytes.
+- Phase 11 owns exhaustive failure and mutation matrices. Phase 12 owns installed
+  surface/PGM behavior. No plan here establishes physical GameCube accuracy,
+  VI/GX rendering, retail compatibility, rights to redistribute, or publication
+  readiness.
+- Do not inherit sibling-project licensing, release status, or private files.
+  No remote/provider is configured; report hosted CI as unavailable rather than
+  provisioning or publishing.

@@ -14,10 +14,10 @@ Evidence: [v0.3 audit](milestones/v0.3-MILESTONE-AUDIT.md),
 
 ## Current Position
 
-v0.4 is selected; Phase 10 Plan 10-01 is complete and Plan 10-02 is ready.
+v0.4 is selected; Phase 10 Plans 10-01 and 10-02 have execution evidence.
 The owner authorized autonomous local implementation, verification, review, fixes
-and closeout through Phase 12 under [AUTONOMY.md](AUTONOMY.md). Plan 10-02 must
-run the admitted producer replay and canonical freshness/report gates before Phase 10 closes.
+and closeout through Phase 12 under [AUTONOMY.md](AUTONOMY.md). Phase 10 is awaiting
+parent code, security, and goal-backward reviews before it closes or advances.
 No repeated scope approval is needed. License, visibility, publication, release,
 remote provisioning, physical testing and a subsequent milestone retain their
 separate authority gates. Prior milestone evidence remains archived above.
@@ -55,9 +55,9 @@ establish calibrated YUV conversion or device scanout.
   2. A native caller can load the exact ELF through `gc_create_homebrew`, run its actual loop with an explicit cumulative-work ceiling and calls within the existing 4,096-retirement cap, and copy all 6,144 baseline bytes plus the completion marker; every byte matches an oracle derived independently from the literal surface specification.
   3. Before execution the surface is zero; a bounded partial run changes guest output while remaining visibly incomplete and cannot be accepted as a completed result.
   4. Changing only admitted runtime input data while preserving compiled text produces a distinct complete surface whose every byte matches a separately specified independent alternate oracle.
-**Plans**: 1/2 plans executed
+**Plans**: 2/2 plans executed
 - [x] 10-01-PLAN.md
-- [ ] 10-02-PLAN.md
+- [x] 10-02-PLAN.md
 
 **First planning action:** Perform a bounded real compile with the already pinned
 producer, verify its available identity, and inspect emitted forms, loop retention,
@@ -114,7 +114,7 @@ inspection is optional feedback, not an unobserved acceptance requirement.
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 10. Compiled surface tracer | v0.4 | 1/2 | In Progress | - |
+| 10. Compiled surface tracer | v0.4 | 2/2 | In Progress | - |
 | 11. State and failure integrity | v0.4 | 0/TBD | Not started | - |
 | 12. Installed host output and qualification | v0.4 | 0/TBD | Not started | - |
 
