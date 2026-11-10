@@ -1,0 +1,431 @@
+{
+  "oracle": {
+    "alternate_luma": [
+      32,
+      96,
+      176,
+      224
+    ],
+    "alternate_palette_words": [
+      545267840,
+      1619026048,
+      2961223808,
+      3766542464
+    ],
+    "ancestry": "Independent literal 64x48 source-level band specification; authored before native execution and never derived from emulator bytes.",
+    "baseline_luma": [
+      16,
+      80,
+      160,
+      235
+    ],
+    "baseline_palette_words": [
+      276828288,
+      1350586496,
+      2692784256,
+      3951094656
+    ],
+    "chroma": 128,
+    "compiled_main": 2147496208,
+    "entry": 2147496192,
+    "group_bytes": [
+      "Y0",
+      "U",
+      "Y1",
+      "V"
+    ],
+    "height": 48,
+    "idle": 2147496204,
+    "initial_ctr": 0,
+    "initial_mailbox": 0,
+    "initial_surface_byte": 0,
+    "mailbox_address": 2147510272,
+    "mailbox_value": 1,
+    "palette_address": 2147500032,
+    "retired": 1629,
+    "retirement_derivation": "3 + 6 + 4 * (4 + 12 * (32 + 1) + 4) + 4",
+    "rows_per_band": 12,
+    "schema": 1,
+    "stack_reservation": [
+      2147545088,
+      2147549184
+    ],
+    "stride": 128,
+    "surface_address": 2147504128,
+    "total_work_bound": 4096,
+    "width": 64
+  },
+  "product": {
+    "inventory": {
+      "dynamic_or_relocation_sections": [],
+      "embedded_surface_bytes": 0,
+      "emitted_forms": {
+        "addi": 8,
+        "addis": 4,
+        "b": 1,
+        "bc": 1,
+        "bdnz": 1,
+        "bl": 1,
+        "blr": 1,
+        "cmpli": 1,
+        "lwzx": 1,
+        "mtctr": 1,
+        "ori": 1,
+        "rlwinm": 1,
+        "stw": 32,
+        "stwu": 1
+      },
+      "entry": 2147496192,
+      "linked_libraries": [],
+      "sections": [
+        [
+          "",
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          ".text",
+          1,
+          6,
+          2147496192,
+          180,
+          220,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          ".input",
+          1,
+          3,
+          2147500032,
+          400,
+          16,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          ".surface",
+          8,
+          3,
+          2147504128,
+          416,
+          6144,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          ".mailbox",
+          8,
+          3,
+          2147510272,
+          416,
+          4,
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          ".symtab",
+          2,
+          0,
+          0,
+          416,
+          160,
+          7,
+          3,
+          4,
+          16
+        ],
+        [
+          ".shstrtab",
+          3,
+          0,
+          0,
+          576,
+          58,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          ".strtab",
+          3,
+          0,
+          0,
+          634,
+          123,
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "segments": [
+        [
+          1,
+          180,
+          2147496192,
+          2147496192,
+          220,
+          220,
+          5,
+          4
+        ],
+        [
+          1,
+          400,
+          2147500032,
+          2147500032,
+          16,
+          16,
+          6,
+          4
+        ],
+        [
+          1,
+          416,
+          2147504128,
+          2147504128,
+          0,
+          6144,
+          6,
+          4
+        ],
+        [
+          1,
+          416,
+          2147510272,
+          2147510272,
+          0,
+          4,
+          6,
+          4
+        ]
+      ],
+      "symbols": [
+        [
+          "",
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          "idle",
+          2147496204,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          "surface.c",
+          0,
+          0,
+          4,
+          0,
+          65521
+        ],
+        [
+          "_start",
+          2147496192,
+          16,
+          18,
+          0,
+          1
+        ],
+        [
+          "compiled_main",
+          2147496208,
+          204,
+          18,
+          0,
+          1
+        ],
+        [
+          "compiled_surface",
+          2147504128,
+          6144,
+          17,
+          0,
+          3
+        ],
+        [
+          "compiled_palette",
+          2147500032,
+          16,
+          17,
+          0,
+          2
+        ],
+        [
+          "compiled_done",
+          2147510272,
+          4,
+          17,
+          0,
+          4
+        ],
+        [
+          "__stack_reservation_start",
+          2147545088,
+          0,
+          16,
+          0,
+          65521
+        ],
+        [
+          "__stack_top",
+          2147549184,
+          0,
+          16,
+          0,
+          65521
+        ]
+      ],
+      "text_words": [
+        "3c208001",
+        "60210000",
+        "48000009",
+        "48000000",
+        "3c808000",
+        "3ca08000",
+        "38600000",
+        "38c45000",
+        "38854000",
+        "38a0000c",
+        "5467103a",
+        "7ce4382e",
+        "38c6ff80",
+        "7ca903a6",
+        "94e60080",
+        "90e60004",
+        "90e60008",
+        "90e6000c",
+        "90e60010",
+        "90e60014",
+        "90e60018",
+        "90e6001c",
+        "90e60020",
+        "90e60024",
+        "90e60028",
+        "90e6002c",
+        "90e60030",
+        "90e60034",
+        "90e60038",
+        "90e6003c",
+        "90e60040",
+        "90e60044",
+        "90e60048",
+        "90e6004c",
+        "90e60050",
+        "90e60054",
+        "90e60058",
+        "90e6005c",
+        "90e60060",
+        "90e60064",
+        "90e60068",
+        "90e6006c",
+        "90e60070",
+        "90e60074",
+        "90e60078",
+        "90e6007c",
+        "4200ff80",
+        "38630001",
+        "28030004",
+        "38c60080",
+        "4082ff60",
+        "3c608000",
+        "38800001",
+        "90836800",
+        "4e800020"
+      ],
+      "undefined_symbols": []
+    },
+    "name": "fixture.elf",
+    "sha256": "c67bfbbad04d31af4a5fda35aabb846d5d42669d544a7dea629bed5fc810b9c8",
+    "size": 1080
+  },
+  "profile": "homebrew-flat-mem1-1",
+  "recipe": {
+    "argv": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "surface.elf",
+      "start.s",
+      "surface.c"
+    ],
+    "environment": {
+      "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+      "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+    },
+    "libraries": [],
+    "schema": 1
+  },
+  "rights": {
+    "assets": "No external assets are linked or embedded.",
+    "generated_output": "Exact compiler output admitted for local checks; not a license or redistribution grant.",
+    "linked_inputs": "Only start.s and surface.c; no runtime, libraries, external assets or undefined symbols.",
+    "oracle": "Literal independent row/band contract; not generated from emulator execution or compiler output.",
+    "producer": "Official Zig 0.17.1 development tool only; Zig MIT and bundled LLVM/Clang/LLD Apache-2.0 WITH LLVM-exception; no tool redistribution.",
+    "producer_authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "redistribution": "No project license, publication or redistribution permission is selected.",
+    "source": "Original project-authored freestanding C source; local validation only.",
+    "startup_linker": "Original project-authored startup and linker script; no SDK, CRT or libogc."
+  },
+  "schema": 1,
+  "source_sha256": {
+    "link.ld": "f759bf195d46d26a459f6790ecd2dfa1bf77240572d0f79f901ec23874c2bdec",
+    "start.s": "d4b714c79356a76bf08063f045ea6aac1a10f8c7d44e06674e6d233bd28dbfde",
+    "surface.c": "940973779b6ff314bdca7d6b3f749099dd7ee7199787f42cf77a559dae0e9292"
+  },
+  "tool_script_sha256": "e1293b68675f5d3b19cad8ff16374b1c2ccc23049513d166292da667545c51f7",
+  "toolchain": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U",
+    "release": "0.17.1"
+  }
+}

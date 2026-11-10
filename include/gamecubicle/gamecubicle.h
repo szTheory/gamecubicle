@@ -53,6 +53,8 @@ typedef struct gc_registers {
  * LR is zero at creation/reset in both profiles. Only measured homebrew
  * call/return/SPR8 forms modify it; no general SPR or ABI support is implied. */
 typedef struct gc_control_registers { uint32_t lr; } gc_control_registers;
+/* Additive inspector; existing register/control layouts remain unchanged. */
+typedef struct gc_count_registers { uint32_t ctr; } gc_count_registers;
 typedef struct gc_progress {
     gc_stop stop;
     uint32_t retired;
@@ -76,7 +78,7 @@ gc_status gc_reset(gc_machine *machine);
 void gc_destroy(gc_machine *machine);
 
 /* Explicit project-defined flat direct entry; no firmware/console boot is done.
- * Copies validated content. Zero GPR/CR and RAM, then loaded sections and file PC.
+ * Copies validated content. Zero GPR/CR/LR/CTR and RAM, then loaded sections and file PC.
  * Replacement requires a homebrew instance; gc_load remains synthetic-only.
  * All failures preserve caller outputs, live state and future reset content.
  * At most 32 MiB input and 24 MiB mapped payload; DOL has 18 section slots.
@@ -115,6 +117,7 @@ gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
  */
 gc_status gc_read_registers(const gc_machine *machine, gc_registers *out);
 gc_status gc_read_control_registers(const gc_machine *machine, gc_control_registers *out);
+gc_status gc_read_count_registers(const gc_machine *machine, gc_count_registers *out);
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 
 #ifdef __cplusplus

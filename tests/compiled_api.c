@@ -85,7 +85,7 @@ static int stack_vectors(void) {
     return 0;
 }
 static int invalid_forms(void) {
-    const uint32_t bad[]={0x48000003,0x4e800021,0x4e800420,0x7c0802a7,0x7c0902a6,0x7c0803a7,0x7c0903a6,0x9420fff0};
+    const uint32_t bad[]={0x48000003,0x4e800021,0x4e800420,0x7c0802a7,0x7c0a03a6,0x7c0803a7,0x7c0903a7,0x9420fff0};
     for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);++i) {
         gc_machine *m=NULL;gc_progress p;gc_registers a,b;gc_control_registers c;
         CHECK(program(&bad[i],1,0,&m));CHECK(gc_read_registers(m,&a)==GC_OK);
@@ -94,12 +94,18 @@ static int invalid_forms(void) {
         CHECK(gc_read_control_registers(m,&c)==GC_OK && c.lr==0);
         CHECK(word(m,ENTRY)==bad[i]);gc_destroy(m);
     }
+    /* The exact SPR9 word formerly classified as unsupported now retires. */
+    const uint32_t moved=0x7c0903a6;gc_machine *positive=NULL;gc_progress progress;gc_count_registers counts;
+    CHECK(program(&moved,1,0,&positive));
+    CHECK(gc_advance(positive,1,&progress)==GC_OK && progress.retired==1 && progress.stop==GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_count_registers(positive,&counts)==GC_OK && counts.ctr==0);
+    gc_destroy(positive);
     return 0;
 }
 static int compatibility(void) {
     CHECK(sizeof(gc_registers)==136 && offsetof(gc_registers,cr)==128 && offsetof(gc_registers,pc)==132);
-    const uint32_t w[]={0x48000001,0x4e800020,0x7c0802a6,0x7c0803a6,0x9421fff0};
-    for(unsigned i=0;i<5;++i) {
+    const uint32_t w[]={0x48000001,0x4e800020,0x7c0802a6,0x7c0803a6,0x7c0903a6,0x9421fff0};
+    for(unsigned i=0;i<6;++i) {
         gc_machine *m=NULL;gc_progress p;uint32_t caps;gc_control_registers c;
         CHECK(program(w+i,1,1,&m));CHECK(gc_query_capabilities(m,&caps)==GC_OK && caps==7);
         CHECK(gc_advance(m,1,&p)==GC_OK && p.stop==GC_UNSUPPORTED && p.retired==0);
@@ -122,17 +128,20 @@ static int initial_reset(void) {
     }
     gc_destroy(m);return 0;
 }
-struct snapshot {gc_registers r;gc_control_registers c;gc_profile_info profile;uint32_t caps;uint8_t *ram;};
+struct snapshot {gc_registers r;gc_control_registers c;gc_count_registers n;gc_profile_info profile;uint32_t caps;uint8_t *ram;};
 static int capture(gc_machine *m,struct snapshot *s) {
-    CHECK(gc_read_registers(m,&s->r)==GC_OK && gc_read_control_registers(m,&s->c)==GC_OK);
+    CHECK(gc_read_registers(m,&s->r)==GC_OK && gc_read_control_registers(m,&s->c)==GC_OK &&
+          gc_read_count_registers(m,&s->n)==GC_OK);
     CHECK(gc_query_profile(m,&s->profile)==GC_OK && gc_query_capabilities(m,&s->caps)==GC_OK);
     s->ram=malloc(s->profile.ram_size);CHECK(s->ram!=NULL);
     CHECK(gc_read_memory(m,s->profile.ram_base,s->ram,s->profile.ram_size)==GC_OK);return 0;
 }
 static int same(gc_machine *m,const struct snapshot *s) {
-    gc_registers r;gc_control_registers c;gc_profile_info profile;uint32_t caps;uint8_t data[4096];
-    CHECK(gc_read_registers(m,&r)==GC_OK && gc_read_control_registers(m,&c)==GC_OK);
-    CHECK(r.pc==s->r.pc && r.cr==s->r.cr && memcmp(r.gpr,s->r.gpr,sizeof(r.gpr))==0 && c.lr==s->c.lr);
+    gc_registers r;gc_control_registers c;gc_count_registers n;gc_profile_info profile;uint32_t caps;uint8_t data[4096];
+    CHECK(gc_read_registers(m,&r)==GC_OK && gc_read_control_registers(m,&c)==GC_OK &&
+          gc_read_count_registers(m,&n)==GC_OK);
+    CHECK(r.pc==s->r.pc && r.cr==s->r.cr && memcmp(r.gpr,s->r.gpr,sizeof(r.gpr))==0 &&
+          c.lr==s->c.lr && n.ctr==s->n.ctr);
     CHECK(gc_query_profile(m,&profile)==GC_OK && gc_query_capabilities(m,&caps)==GC_OK);
     CHECK(profile.id==s->profile.id && profile.ram_base==s->profile.ram_base && profile.ram_size==s->profile.ram_size && caps==s->caps && strcmp(profile.name,s->profile.name)==0);
     for(uint32_t off=0;off<profile.ram_size;off+=sizeof(data)) {
