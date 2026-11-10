@@ -222,13 +222,9 @@ static int load_transaction(void) {
     memset(replacement, 0, sizeof(replacement));
     CHECK(gc_advance(m, 28, &p) == GC_OK && p.stop == GC_COMPLETE);
     CHECK(snapshot(m, &after) && after.ram[GC_RAM_SIZE-1] == 0xA5 && after.r.gpr[4] == 15);
-    const uint32_t loop[] = {0x48000000};
-    gc_machine *loop_machine = NULL;
-    CHECK(from_words(loop, 1, &loop_machine) == GC_OK);
     uint8_t short_image[4] = {0x48,0,0,0};
     CHECK(gc_load(m, short_image, 4) == GC_OK && snapshot(m, &before));
     CHECK(before.ram[GC_RAM_SIZE-1] == 0 && before.r.gpr[4] == 0);
-    gc_destroy(loop_machine);
     const size_t sizes[] = {0,1,3,4095,4097,SIZE_MAX};
     for (unsigned state = 0; state < 3; ++state) {
         uint8_t fault[4] = {0xFC,0,0,0};

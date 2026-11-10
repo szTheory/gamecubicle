@@ -28,6 +28,9 @@ static uint32_t signed_immediate(uint32_t word) {
     uint32_t immediate = word & UINT32_C(0xffff);
     return (immediate & UINT32_C(0x8000)) ? immediate | UINT32_C(0xffff0000) : immediate;
 }
+static int valid_image(const uint8_t *image, size_t size) {
+    return image && size && size <= GC_RAM_SIZE && !(size & 3u);
+}
 gc_status gc_reset(gc_machine *m) {
     if (!m) return GC_INVALID_ARGUMENT;
     memset(m->ram, 0, sizeof(m->ram));
@@ -38,27 +41,30 @@ gc_status gc_reset(gc_machine *m) {
     return GC_OK;
 }
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
-    if (!image || !out || !size || size > GC_RAM_SIZE || (size & 3u))
+    if (!out || !valid_image(image, size))
         return GC_INVALID_ARGUMENT;
     gc_machine *m = calloc(1, sizeof(*m));
     if (!m) return GC_OUT_OF_MEMORY;
-    memcpy(m->image, image, size);
-    m->image_size = size;
-    (void)gc_reset(m);
+    (void)gc_load(m, image, size);
     *out = m;
     return GC_OK;
 }
 void gc_destroy(gc_machine *m) { free(m); }
 gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
-    (void)m; (void)image; (void)size; return GC_INVALID_ARGUMENT;
+    if (!m || !valid_image(image, size)) return GC_INVALID_ARGUMENT;
+    memcpy(m->image, image, size);
+    m->image_size = size;
+    return gc_reset(m);
 }
 gc_status gc_query_capabilities(const gc_machine *m, uint32_t *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
-    *out = 0; return GC_OK;
+    *out = GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION;
+    return GC_OK;
 }
 gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
-    (void)required;
-    return m ? GC_UNSUPPORTED_CAPABILITY : GC_INVALID_ARGUMENT;
+    uint32_t available;
+    if (gc_query_capabilities(m, &available) != GC_OK) return GC_INVALID_ARGUMENT;
+    return (required & ~available) ? GC_UNSUPPORTED_CAPABILITY : GC_OK;
 }
 
 /* Validate a restricted instruction fully before changing its destination.
