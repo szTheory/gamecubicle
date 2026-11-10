@@ -20,6 +20,7 @@ whose behavior and integration claims are supported by reproducible evidence.
 - Verified original synthetic guest through a deterministic native C API with independently expected results, copied-content lifecycle, bounded progress and inspection — Phase 1.
 - Verified local strict-C17 Release workflow with named evidence/failure controls and original-fixture provenance — Phase 1.
 - Completed early LibFuturo fit assessment; adoption remains unqualified — Phase 1.
+- Verified transactional load/refusal, independent instances, strict harness failures and actual ASan/UBSan native execution — Phase 2.
 
 ### Active
 
@@ -107,4 +108,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-09 after Phase 1 verification; continuing selected milestone.*
+*Last updated: 2026-11-09 after Phase 2 verification; continuing selected milestone.*

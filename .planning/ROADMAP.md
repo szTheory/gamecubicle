@@ -24,7 +24,7 @@ The three phases below belong only to the selected initial diagnostic milestone.
 Sequential numbering follows the current configuration; plan counts remain TBD.
 
 - [x] **Phase 1: Original guest through the native API** - Reproduce and execute an original guest with independent semantic results and bounded progress. (completed 2026-11-10)
-- [ ] **Phase 2: Reliable bounds and refusal behavior** - Preserve state across invalid requests and expose bounded failures through an adversarial harness.
+- [x] **Phase 2: Reliable bounds and refusal behavior** - Preserve state across invalid requests and expose bounded failures through an adversarial harness. (completed 2026-11-10)
 - [ ] **Phase 3: Installed consumer and scoped qualification** - Prove installed/relocated integration and report exactly what the evidence establishes.
 
 ## Phase Details
@@ -43,7 +43,7 @@ Sequential numbering follows the current configuration; plan counts remain TBD.
 **Plans:** 1/1 plans complete
 
 ### Phase 2: Reliable bounds and refusal behavior
-**Goal:** As a native caller, I want bounded execution and transactional refusals, so that invalid content and broken harnesses cannot silently corrupt state or report success.
+**Goal:** As a native caller, I want to request bounded execution and transactional refusals, so that invalid content and broken harnesses cannot silently corrupt state or report success.
 **Mode:** mvp
 **Depends on:** Phase 1
 **Requirements:** CORE-05, CORE-06, SAFE-01, SAFE-02, SAFE-03, TEST-02, TEST-03
@@ -75,7 +75,7 @@ Phase 1 is ready for planning; no requirement is verified.
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Original guest through the native API | 1/1 | Complete    | 2026-11-10 |
-| 2. Reliable bounds and refusal behavior | 0/TBD | Not started | - |
+| 2. Reliable bounds and refusal behavior | 1/1 | Complete    | 2026-11-10 |
 | 3. Installed consumer and scoped qualification | 0/TBD | Not started | - |
 
 **Coverage:** 22/22 v1 requirements assigned exactly once; no orphans or duplicates.

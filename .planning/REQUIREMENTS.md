@@ -29,14 +29,14 @@ not exercise them. The profile must never imply retail reset/boot equivalence.
 - [x] **CORE-02**: A caller can advance with a finite retired-instruction work budget and distinguish completion, budget exhaustion and faults with exact reported progress; zero and excessive budgets have documented bounded behavior.
 - [x] **CORE-03**: A caller can inspect declared registers and RAM without triggering guest I/O side effects or changing machine state.
 - [x] **CORE-04**: A caller can repeat or split a diagnostic run into bounded advances and obtain the same final semantic state under the same declared inputs; reports label work counts as instructions rather than hardware cycles.
-- [ ] **CORE-05**: A caller can operate two machines independently and reset one without changing the other or leaving stale prior-run state.
-- [ ] **CORE-06**: A caller can query the synthetic route's supported capabilities and receive documented refusal for unavailable boot, input, A/V, media and snapshot operations without placeholder success.
+- [x] **CORE-05**: A caller can operate two machines independently and reset one without changing the other or leaving stale prior-run state.
+- [x] **CORE-06**: A caller can query the synthetic route's supported capabilities and receive documented refusal for unavailable boot, input, A/V, media and snapshot operations without placeholder success.
 
 ### Bounded untrusted input and refusal
 
-- [ ] **SAFE-01**: A caller can submit bounded direct-entry content with checked size/address/alignment/entry arithmetic, and invalid, truncated, overflowing or out-of-range input is rejected before execution.
-- [ ] **SAFE-02**: A rejected load or invalid API request preserves the machine and caller outputs according to explicit, tested transactional postconditions.
-- [ ] **SAFE-03**: A looping or non-completing guest returns at the declared work bound, while an external harness deadline detects a stuck core or harness and reports failure.
+- [x] **SAFE-01**: A caller can submit bounded direct-entry content with checked size/address/alignment/entry arithmetic, and invalid, truncated, overflowing or out-of-range input is rejected before execution.
+- [x] **SAFE-02**: A rejected load or invalid API request preserves the machine and caller outputs according to explicit, tested transactional postconditions.
+- [x] **SAFE-03**: A looping or non-completing guest returns at the declared work bound, while an external harness deadline detects a stuck core or harness and reports failure.
 
 ### Installed integration
 
@@ -48,8 +48,8 @@ not exercise them. The profile must never imply retail reset/boot equivalence.
 ### Meaningful qualification
 
 - [x] **TEST-01**: A developer can run one canonical local check that requires a named evidence inventory and fails on missing, empty or all-skipped required checks, including optimized builds with always-on assertions.
-- [ ] **TEST-02**: The qualification harness demonstrates rejection of deliberately wrong guest results, missing output, malformed input/report, guest failure, timeout/no progress and harness failure, rather than reporting false success.
-- [ ] **TEST-03**: A developer can run targeted memory/undefined-behavior checks at implemented native/load/execute seams, with failures and unavailable tools reported explicitly.
+- [x] **TEST-02**: The qualification harness demonstrates rejection of deliberately wrong guest results, missing output, malformed input/report, guest failure, timeout/no progress and harness failure, rather than reporting false success.
+- [x] **TEST-03**: A developer can run targeted memory/undefined-behavior checks at implemented native/load/execute seams, with failures and unavailable tools reported explicitly.
 - [ ] **TEST-04**: Maintainers have locally verified CI commands aligned with the canonical check, and any hosted execution/timing evidence is reported only when a configured authorized provider actually runs it; measured duplicate work is addressed before speculative matrix/caching growth.
 - [ ] **DOC-01**: A user can read a self-contained capability/evidence report distinguishing synthetic guest semantics, package integration, unavailable hardware/boot/game evidence and the next playable-software milestones, without private locators or unsupported accuracy claims.
 
@@ -98,18 +98,18 @@ no initial phase numbers or mappings.
 | CORE-02 | Phase 1 | Complete |
 | CORE-03 | Phase 1 | Complete |
 | CORE-04 | Phase 1 | Complete |
-| CORE-05 | Phase 2 | Pending |
-| CORE-06 | Phase 2 | Pending |
-| SAFE-01 | Phase 2 | Pending |
-| SAFE-02 | Phase 2 | Pending |
-| SAFE-03 | Phase 2 | Pending |
+| CORE-05 | Phase 2 | Complete |
+| CORE-06 | Phase 2 | Complete |
+| SAFE-01 | Phase 2 | Complete |
+| SAFE-02 | Phase 2 | Complete |
+| SAFE-03 | Phase 2 | Complete |
 | PKG-01 | Phase 3 | Pending |
 | PKG-02 | Phase 3 | Pending |
 | PKG-03 | Phase 1 | Complete |
 | FIT-01 | Phase 1 | Complete |
 | TEST-01 | Phase 1 | Complete |
-| TEST-02 | Phase 2 | Pending |
-| TEST-03 | Phase 2 | Pending |
+| TEST-02 | Phase 2 | Complete |
+| TEST-03 | Phase 2 | Complete |
 | TEST-04 | Phase 3 | Pending |
 | DOC-01 | Phase 3 | Pending |
 
