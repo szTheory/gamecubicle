@@ -24,6 +24,7 @@ typedef enum gc_status {
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
 #define GC_CAP_DOL_LOAD UINT32_C(512)
+#define GC_CAP_ELF_LOAD UINT32_C(1024)
 typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
 typedef enum gc_profile_id { GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW } gc_profile_id;
 typedef struct gc_profile_info {
@@ -76,7 +77,8 @@ void gc_destroy(gc_machine *machine);
  * All failures preserve caller outputs, live state and future reset content.
  * At most 32 MiB input and 24 MiB mapped payload; DOL has 18 section slots.
  * Oversized declared input is refused before reading content. Otherwise the
- * complete supplied span must be accessible. ELF is currently unsupported.
+ * complete supplied span must be accessible. ELF supports only the documented
+ * static ELF32 BE PowerPC program-header subset (at most 32 headers).
  * Reset uses owned content without allocating. Calls retain the synchronous,
  * valid-accessible-buffer and caller-serialization obligations above. */
 gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
@@ -86,7 +88,7 @@ gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
 gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
- * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL_LOAD.
+ * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */

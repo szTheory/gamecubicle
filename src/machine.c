@@ -75,8 +75,10 @@ gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
 }
 static gc_status prepare_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc_load_plan *p) {
     if (!b) return GC_INVALID_ARGUMENT;
-    if (f!=GC_CONTENT_DOL) return GC_UNSUPPORTED_CONTENT;
-    gc_status status=gc_parse_dol(b,size,p);
+    gc_status status;
+    if (f==GC_CONTENT_DOL) status=gc_parse_dol(b,size,p);
+    else if (f==GC_CONTENT_ELF) status=gc_parse_elf(b,size,p);
+    else return GC_UNSUPPORTED_CONTENT;
     if (status!=GC_OK) return status;
     p->payload=malloc(p->payload_size);
     if (!p->payload) return GC_OUT_OF_MEMORY;
@@ -117,7 +119,7 @@ gc_status gc_query_profile(const gc_machine *m,gc_profile_info *out) {
 gc_status gc_query_capabilities(const gc_machine *m, uint32_t *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
     *out = GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION;
-    if (m->profile==GC_PROFILE_HOMEBREW) *out |= GC_CAP_DOL_LOAD;
+    if (m->profile==GC_PROFILE_HOMEBREW) *out |= GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD;
     return GC_OK;
 }
 gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {

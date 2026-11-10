@@ -14,7 +14,7 @@ if(APPLE)
   endforeach()
 endif()
 
-add_library(gamecubicle STATIC src/machine.c src/dol.c)
+add_library(gamecubicle STATIC src/machine.c src/dol.c src/elf.c)
 add_library(GameCubicle::gamecubicle ALIAS gamecubicle)
 target_include_directories(gamecubicle PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -59,15 +59,16 @@ if(BUILD_TESTING)
   set_target_properties(native_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   add_test(NAME native_api COMMAND native_api)
   add_custom_command(OUTPUT "${GUEST_DIR}/original_dol.h" "${GUEST_DIR}/original-dol.dol"
+      "${GUEST_DIR}/original_elf.h" "${GUEST_DIR}/original-homebrew.elf"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_dol.py"
       --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate
     DEPENDS tools/build_dol.py fixtures/original-dol.s fixtures/original-dol-golden.json VERBATIM)
-  add_executable(homebrew_api tests/homebrew_api.c "${GUEST_DIR}/original_dol.h")
+  add_executable(homebrew_api tests/homebrew_api.c "${GUEST_DIR}/original_dol.h" "${GUEST_DIR}/original_elf.h")
   target_include_directories(homebrew_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(homebrew_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(homebrew_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   add_test(NAME homebrew_api COMMAND homebrew_api)
-  set_tests_properties(homebrew_api PROPERTIES TIMEOUT 20)
+  set_tests_properties(homebrew_api PROPERTIES TIMEOUT 45)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   add_test(NAME harness_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_controls.py")
   set_tests_properties(harness_controls PROPERTIES TIMEOUT 10)

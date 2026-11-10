@@ -17,6 +17,7 @@ typedef struct gc_load_plan {
 static inline uint32_t gc_be32(const uint8_t *p) {
     return (uint32_t)p[0]<<24 | (uint32_t)p[1]<<16 | (uint32_t)p[2]<<8 | p[3];
 }
+static inline uint16_t gc_be16(const uint8_t *p) { return (uint16_t)((unsigned)p[0]<<8 | p[1]); }
 static inline int gc_file_range(size_t size, uint32_t offset, uint32_t count) {
     return offset <= size && count <= size - offset;
 }
@@ -51,4 +52,5 @@ static inline int gc_plan_entry(const gc_load_plan *p) {
     return 0;
 }
 gc_status gc_parse_dol(const uint8_t *bytes,size_t size,gc_load_plan *out);
+gc_status gc_parse_elf(const uint8_t *bytes,size_t size,gc_load_plan *out);
 #endif
