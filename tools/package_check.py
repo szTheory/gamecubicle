@@ -15,13 +15,11 @@ import xml.etree.ElementTree as ET
 import check
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
-            "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
-            "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
-            "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused"}
+REQUIRED = check.PACKAGE_REQUIRED
 SYNTHETIC_LINE = "CONSUMER_PASS profile=synthetic-integer-1 retired=28 mailbox=15,15"
 DOL_LINE = "CONSUMER_PASS format=DOL profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
 ELF_LINE = "CONSUMER_PASS format=ELF profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
+COMPILED_LINE = "CONSUMER_PASS format=COMPILED profile=homebrew-flat-mem1-1 retired=25 mailbox=29"
 
 
 def sha(path):
@@ -99,8 +97,8 @@ def package_proof(build):
         for name in ("CMakeLists.txt", "main.c"): shutil.copy2(ROOT / "consumer" / name, source / name)
         prefix = work / "installed"
         caller = work / "caller-fixtures"; caller.mkdir()
-        fixture_names = ("original-dol.dol","original-homebrew.elf")
-        expected_fixtures = check.strict_json(check.build_dol.ADMISSION.read_text())["products"]
+        fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf")
+        expected_fixtures = check.package_fixture_products()
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
         for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
         forbidden = [ROOT,build,source,prefix,work/"relocated",work/"conflicting",work/"consumer-initial",work/"consumer-relocated",work/"consumer-wrong"]
@@ -108,7 +106,7 @@ def package_proof(build):
         def fixture_identities():
             actual = {name:sha(caller/name) for name in fixture_names}
             require(actual==expected_fixtures,"copied fixture identity mismatch")
-            evidence.update(("dol_fixture_identity","elf_fixture_identity"))
+            evidence.update(("dol_fixture_identity","elf_fixture_identity","compiled_fixture_identity"))
             return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
@@ -117,6 +115,7 @@ def package_proof(build):
         conflict = work / "conflicting"; shutil.copytree(prefix, conflict)
         def metadata(chosen, forbidden):
             require(not any("alloc_test" in p.name or p.name == "test_alloc.h" for p in chosen.rglob("*")), "private allocation files leaked into installation")
+            require(not any(p.name in set(fixture_names)|{"fixture.elf"} for p in chosen.rglob("*")),"guest fixture leaked into installation")
             evidence.add("private_controls_excluded")
             files = list(chosen.rglob("*.cmake"))
             require(files, "installed metadata missing")
@@ -149,12 +148,16 @@ def package_proof(build):
             fixture_identities()
             executable = consumer_build / "gamecubicle_consumer"
             require(run([executable],env)==SYNTHETIC_LINE+"\n","legacy zero-argument consumer output changed")
+            fixture_identities()
             output = run([executable,caller/fixture_names[0],caller/fixture_names[1]], env)
             require(output == "\n".join((SYNTHETIC_LINE,DOL_LINE,ELF_LINE))+"\n", "consumer semantic output missing or changed")
             evidence.update((stage+"_dol",stage+"_elf"))
+            fixture_identities()
+            require(run([executable,"--compiled",caller/"compiled.elf"],env)==COMPILED_LINE+"\n","compiled installed semantic output missing or changed")
+            evidence.add(stage+"_compiled")
             if stage=="initial":
                 for index,route in enumerate(("DOL","ELF")):
-                    paths=[caller/name for name in fixture_names]
+                    paths=[caller/name for name in fixture_names[:2]]
                     partial=SYNTHETIC_LINE+"\n"+(DOL_LINE+"\n" if index else "")
                     for kind,reason in (("missing","open"),("wrong","load")):
                         bad=list(paths);bad[index]=work/"not-created" if kind=="missing" else paths[1-index]
@@ -174,6 +177,28 @@ def package_proof(build):
                             require(probe.returncode==0 and probe.stdout=="\n".join((SYNTHETIC_LINE,DOL_LINE,ELF_LINE))+"\n" and not probe.stderr,"consumer reader exact-cap acceptance failed")
                         else:
                             require(probe.returncode==2 and probe.stdout==partial and probe.stderr=="CONSUMER_INPUT_FAIL route="+route+" reason=size\n","consumer reader size refusal failed")
+            if stage=="initial":
+                def compiled_failure(args,code,marker):
+                    probe=command([executable]+args,env,separate_stderr=True)
+                    require(probe.returncode==code and not probe.stdout and probe.stderr==marker+"\n","compiled consumer control failed for unintended reason: "+marker)
+                compiled_failure(["--compiled"],2,"CONSUMER_INPUT_FAIL route=COMPILED reason=argument")
+                evidence.add("missing_compiled_argument_refused")
+                compiled_failure(["--compiled",work/"missing-compiled"],2,"CONSUMER_INPUT_FAIL route=COMPILED reason=open")
+                evidence.add("missing_compiled_refused")
+                compiled_failure(["--compiled",caller/"original-dol.dol"],2,"CONSUMER_INPUT_FAIL route=COMPILED reason=load")
+                evidence.add("wrong_compiled_refused")
+                bounded=work/"compiled-reader-control"
+                for length in (0,1024,1025):
+                    bounded.write_bytes(((caller/"compiled.elf").read_bytes()+bytes(1025))[:length])
+                    if length==1024:
+                        require(run([executable,"--compiled",bounded],env)==COMPILED_LINE+"\n","compiled exact reader cap failed")
+                    else:compiled_failure(["--compiled",bounded],2,"CONSUMER_INPUT_FAIL route=COMPILED reason=size")
+                evidence.add("compiled_reader_bounds")
+                mutated=bytearray((caller/"compiled.elf").read_bytes())
+                require(mutated[172:176]==bytes.fromhex("3863000b"),"wrong-result instruction identity changed")
+                mutated[175]=12;wrong=work/"compiled-wrong-result.elf";wrong.write_bytes(mutated)
+                compiled_failure(["--compiled",wrong],1,"CONSUMER_COMPILED_RESULT_FAIL observed=30 expected=29")
+                evidence.add("compiled_wrong_result_refused")
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")

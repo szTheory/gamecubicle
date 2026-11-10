@@ -24,6 +24,13 @@ import build_dol
 import build_compiled
 
 CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api", "compiled_controls"}
+PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
+    "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
+    "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
+    "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused",
+    "initial_compiled", "relocated_compiled", "compiled_fixture_identity", "missing_compiled_argument_refused",
+    "missing_compiled_refused", "wrong_compiled_refused", "compiled_reader_bounds", "compiled_wrong_result_refused"}
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORDS = (0x3CA00001, 0x60A50800, 0x38600005, 0x38800000, 0x7C841A14,
@@ -363,37 +370,44 @@ def regression_controls():
         raise ValueError("regression routing drift accepted")
 
 
+def package_fixture_products():
+    return {**strict_json(build_dol.ADMISSION.read_text())["products"], "compiled.elf": build_compiled.PRODUCT_SHA}
+
+
 def validate_package_receipt(package,build):
-    expected = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
-                "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
-                "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
-                "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused"}
-    if (not isinstance(package,dict) or package.get("status")!="passed" or not isinstance(package.get("evidence"),list)
-        or any(not isinstance(name,str) for name in package["evidence"]) or len(package["evidence"])!=len(expected)
-        or set(package["evidence"])!=expected or type(package.get("producer_builds")) is not int or package["producer_builds"]!=0
-        or type(package.get("consumer_builds")) is not int or package["consumer_builds"]!=2):
+    keys={"status","evidence","archive_sha256","header_sha256","fixture_sha256","producer_builds","consumer_builds"}
+    if (type(package) is not dict or set(package)!=keys or package["status"]!="passed" or type(package["evidence"]) is not list
+        or any(type(name) is not str for name in package["evidence"]) or len(package["evidence"])!=len(PACKAGE_REQUIRED)
+        or set(package["evidence"])!=PACKAGE_REQUIRED or type(package["producer_builds"]) is not int or package["producer_builds"]!=0
+        or type(package["consumer_builds"]) is not int or package["consumer_builds"]!=2):
         raise ValueError("required package proof or build inventory missing")
-    if not same_value(package.get("fixture_sha256"),strict_json(build_dol.ADMISSION.read_text())["products"]):
+    if not same_value(package["fixture_sha256"],package_fixture_products()):
         raise ValueError("package fixture identity map missing or changed")
-    if package.get("archive_sha256")!=digest((build/"libgamecubicle.a").read_bytes()) or package.get("header_sha256")!=digest((ROOT/"include/gamecubicle/gamecubicle.h").read_bytes()):
+    if package["archive_sha256"]!=digest((build/"libgamecubicle.a").read_bytes()) or package["header_sha256"]!=digest((ROOT/"include/gamecubicle/gamecubicle.h").read_bytes()):
         raise ValueError("package archive/header identity changed")
 
 
 def package_receipt_controls(package,build):
     reordered=copy.deepcopy(package);reordered["evidence"].reverse();validate_package_receipt(reordered,build)
     bad=[]
-    missing=copy.deepcopy(package);missing["evidence"].remove("relocated_elf");bad.append(missing)
-    duplicate=copy.deepcopy(package);duplicate["evidence"].append("initial_dol");bad.append(duplicate)
-    absent=copy.deepcopy(package);absent.pop("fixture_sha256");bad.append(absent)
-    wrong=copy.deepcopy(package);wrong["fixture_sha256"]["original-dol.dol"]="0"*64;bad.append(wrong)
-    swapped=copy.deepcopy(package);a=swapped["fixture_sha256"]["original-dol.dol"];b=swapped["fixture_sha256"]["original-homebrew.elf"]
-    swapped["fixture_sha256"]={"original-dol.dol":b,"original-homebrew.elf":a};bad.append(swapped)
-    extra=copy.deepcopy(package);extra["fixture_sha256"]["extra"]="0"*64;bad.append(extra)
+    for name in PACKAGE_REQUIRED:
+        x=copy.deepcopy(package);x["evidence"].remove(name);bad.append(x)
+    for key in package:
+        x=copy.deepcopy(package);x.pop(key);bad.append(x)
+    x=copy.deepcopy(package);x["extra"]=True;bad.append(x)
+    for name in ("producer_builds","consumer_builds"):
+        x=copy.deepcopy(package);x[name]=True;bad.append(x)
+    x=copy.deepcopy(package);x["evidence"][0]=x["evidence"][1];bad.append(x)
+    x=copy.deepcopy(package);x["evidence"][0]="unexpected";bad.append(x)
+    for name in package_fixture_products():
+        x=copy.deepcopy(package);x["fixture_sha256"][name]="0"*64;bad.append(x)
+        x=copy.deepcopy(package);x["fixture_sha256"].pop(name);bad.append(x)
+    x=copy.deepcopy(package);x["fixture_sha256"]["extra"]="0"*64;bad.append(x)
     for field in ("archive_sha256","header_sha256"):
-        wrong=copy.deepcopy(package);wrong[field]="0"*64;bad.append(wrong)
+        x=copy.deepcopy(package);x[field]="0"*64;bad.append(x)
     for sample in bad:
-        try: validate_package_receipt(sample,build)
-        except ValueError: continue
+        try:validate_package_receipt(sample,build)
+        except ValueError:continue
         raise ValueError("incomplete/incorrect package receipt accepted")
 
 

@@ -43,19 +43,19 @@ cleanup:
 /* This adopter example accepts small caller-owned fixtures, not general files.
  * The core's separate byte-span limit is 32 MiB. Read at most cap+1 to detect
  * an extra byte without trusting a file length or allocating from it. */
-static const char *read_fixture(const char *path,uint8_t bytes[513],size_t *size) {
+static const char *read_fixture(const char *path,uint8_t *bytes,size_t cap,size_t *size) {
     FILE *file=fopen(path,"rb");
     if (!file) return "open";
-    size_t count=fread(bytes,1,513,file);
+    size_t count=fread(bytes,1,cap+1,file);
     int failed=ferror(file), ended=feof(file), closed=fclose(file);
     if (failed || closed) return "read";
-    if (!count || count>512) return "size";
+    if (!count || count>cap) return "size";
     if (!ended) return "read";
     *size=count; return NULL;
 }
 static int homebrew(gc_content_format format,const char *route,const char *path) {
     uint8_t image[513],bytes[32];size_t size;
-    const char *reason=read_fixture(path,image,&size);
+    const char *reason=read_fixture(path,image,512,&size);
     if (reason) {fprintf(stderr,"CONSUMER_INPUT_FAIL route=%s reason=%s\n",route,reason);return 2;}
     gc_machine *machine=NULL;int result=1;
     gc_status status=gc_create_homebrew(format,image,size,&machine);
@@ -90,7 +90,50 @@ static int homebrew(gc_content_format format,const char *route,const char *path)
 cleanup:
     gc_destroy(machine);return result;
 }
+static int compiled(const char *path) {
+    uint8_t image[1025],bytes[4];size_t size;
+    const char *reason=read_fixture(path,image,1024,&size);
+    if(reason) {fprintf(stderr,"CONSUMER_INPUT_FAIL route=COMPILED reason=%s\n",reason);return 2;}
+    gc_machine *machine=NULL;int result=1;
+    gc_status status=gc_create_homebrew(GC_CONTENT_ELF,image,size,&machine);
+    if(status!=GC_OK) {
+        if(status==GC_MALFORMED_CONTENT || status==GC_UNSUPPORTED_CONTENT) {
+            fputs("CONSUMER_INPUT_FAIL route=COMPILED reason=load\n",stderr);return 2;
+        }
+        fprintf(stderr,"CONSUMER_CORE_FAIL route=COMPILED status=%u\n",(unsigned)status);return 1;
+    }
+    memset(image,0,sizeof(image));
+    const uint8_t input[]={0,0,0,6},zero[]={0,0,0,0};
+    for(unsigned pass=0;pass<2;++pass) {
+        gc_registers r;gc_control_registers c;gc_progress p;gc_profile_info profile;uint32_t caps;
+        REQUIRE(gc_query_profile(machine,&profile)==GC_OK && profile.id==GC_PROFILE_HOMEBREW && strcmp(profile.name,"homebrew-flat-mem1-1")==0);
+        REQUIRE(gc_query_capabilities(machine,&caps)==GC_OK && caps==1543);
+        REQUIRE(gc_read_registers(machine,&r)==GC_OK && r.pc==UINT32_C(0x80003100) && r.cr==0);
+        for(unsigned i=0;i<32;++i)REQUIRE(r.gpr[i]==0);
+        REQUIRE(gc_read_control_registers(machine,&c)==GC_OK && c.lr==0);
+        REQUIRE(gc_read_memory(machine,UINT32_C(0x80004000),bytes,4)==GC_OK && memcmp(bytes,input,4)==0);
+        REQUIRE(gc_read_memory(machine,UINT32_C(0x80004004),bytes,4)==GC_OK && memcmp(bytes,zero,4)==0);
+        for(uint32_t address=UINT32_C(0x8000f000);address<UINT32_C(0x80010010);address+=4) {
+            REQUIRE(gc_read_memory(machine,address,bytes,4)==GC_OK && memcmp(bytes,zero,4)==0);
+        }
+        REQUIRE(gc_advance(machine,25,&p)==GC_OK && p.stop==GC_BUDGET_EXHAUSTED && p.retired==25 && p.pc==UINT32_C(0x80003114));
+        REQUIRE(gc_read_memory(machine,UINT32_C(0x80004004),bytes,4)==GC_OK);
+        uint32_t observed=(uint32_t)bytes[0]<<24 | (uint32_t)bytes[1]<<16 | (uint32_t)bytes[2]<<8 | bytes[3];
+        if(observed!=29) {fprintf(stderr,"CONSUMER_COMPILED_RESULT_FAIL observed=%u expected=29\n",(unsigned)observed);goto cleanup;}
+        REQUIRE(gc_read_registers(machine,&r)==GC_OK && r.gpr[1]==UINT32_C(0x80010000) && r.gpr[3]==29);
+        REQUIRE(gc_read_control_registers(machine,&c)==GC_OK && c.lr==UINT32_C(0x8000310c));
+        REQUIRE(gc_advance(machine,8,&p)==GC_OK && p.stop==GC_BUDGET_EXHAUSTED && p.retired==8 && p.pc==UINT32_C(0x80003114));
+        if(!pass)REQUIRE(gc_reset(machine)==GC_OK && gc_reset(machine)==GC_OK);
+    }
+    puts("CONSUMER_PASS format=COMPILED profile=homebrew-flat-mem1-1 retired=25 mailbox=29");result=0;
+cleanup:
+    gc_destroy(machine);return result;
+}
 int main(int argc,char **argv) {
+    if(argc>=2 && strcmp(argv[1],"--compiled")==0) {
+        if(argc!=3) {fputs("CONSUMER_INPUT_FAIL route=COMPILED reason=argument\n",stderr);return 2;}
+        return compiled(argv[2]);
+    }
     if (argc!=1 && argc!=3) {fputs("CONSUMER_USAGE_FAIL expected=0_or_2_paths\n",stderr);return 2;}
     int result=synthetic();if(result || argc==1) return result;
     result=homebrew(GC_CONTENT_DOL,"DOL",argv[1]);
