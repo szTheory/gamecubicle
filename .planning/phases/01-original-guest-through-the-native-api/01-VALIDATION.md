@@ -1,15 +1,15 @@
 ---
 phase: "01"
 slug: original-guest-through-the-native-api
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-11-09"
 ---
 
 # Phase 1 Validation Strategy
 
-**Scope:** Nyquist plan for the bounded synthetic integer guest and native C API. This is a plan, not execution evidence. No build/tests have run.
+**Scope:** Nyquist plan for the bounded synthetic integer guest and native C API. Execution evidence is recorded in 01-01-SUMMARY.md; all planned checks now run locally.
 
 ## Canonical Check
 
@@ -48,11 +48,10 @@ SAFE-02/03, TEST-02/03 and installed/relocated consumer requirements belong to l
 
 ## Wave 0 Requirements
 
-- [ ] CMake configuration, always-on C runner and canonical inventory harness.
-- [ ] Original fixture generator, profile manifest and semantic expectations.
+- [x] CMake configuration, always-on C runner and canonical inventory harness.
+- [x] Original fixture generator, profile manifest and semantic expectations.
 
-These are missing because implementation is greenfield. Put them in the first
-executable slice, not a separate infrastructure-only plan.
+Both infrastructure seams were created in the first executable slice and are now exercised by the canonical check.
 
 ## Sampling and Sign-Off
 
@@ -64,11 +63,16 @@ executable slice, not a separate infrastructure-only plan.
 | 01-01 Task 2 | `python3 tools/check.py --build-dir build` | Expanded lifecycle/copy/reset, budget, split-repeatability, inspection, arithmetic/branch and memory/fetch-fault inventory. |
 | 01-01 Task 3 | `python3 tools/check.py --build-dir build --check-generation`, then `--check-provenance`, then `--check-docs`, then canonical command | Unchanged reproducible output; tracked independent provenance/digests/rights; required profile/fit/evidence boundaries; complete current named inventory. |
 
-All commands are planned targets created by Task 1 and expanded in order. None
-has run during planning. Each PLAN task includes its explicit failure signals;
-this map does not waive an unresolved edge-probe item or mark validation passed.
+All commands were created in Task 1 and expanded in order, then run successfully. Each PLAN task includes explicit failure signals. The raw planning probe is not silently rewritten; concrete dispositions and residual limits are in docs/synthetic-profile.md.
 
 After each implementation task run the relevant executable checks; after each
 wave and before phase verification run the full canonical check. All tasks need
 non-watch automated checks and explicit failure signals. No manual-only behavior
-is required in this phase. Compliance stays false until actual evidence exists.
+is required in this phase. Current evidence covers all scoped requirements; independent goal verification follows.
+
+## Validation Audit
+
+- Gaps found: 0
+- Resolved: 0
+- Escalated: 0
+- Evidence: canonical Release/NDEBUG check passed with all eight required public-API cases, generator/admission checks and failure controls. Documentation truth is separately reviewed by the internal reviewer. No owner-only verification is required.
