@@ -416,7 +416,7 @@
     "start.s": "d4b714c79356a76bf08063f045ea6aac1a10f8c7d44e06674e6d233bd28dbfde",
     "surface.c": "940973779b6ff314bdca7d6b3f749099dd7ee7199787f42cf77a559dae0e9292"
   },
-  "tool_script_sha256": "2db9bfa2dea3c3dfd95174b82fe6ecc687eb8920b4ae64b8273af486ea62a6a0",
+  "tool_script_sha256": "52a47b19250e5423ce127d63835c8a7b6c268cf99a80e4aefb1bedeb3348d26e",
   "toolchain": {
     "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
     "archive_size": 54001240,

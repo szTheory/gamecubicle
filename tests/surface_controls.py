@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import build_surface as surface
+import check
 
 
 def require(ok, reason):
@@ -184,6 +185,7 @@ def report_drift():
     old_controls = {
         "surface_offline_identity", "surface_admission_drift", "surface_generated_missing",
         "surface_report_drift", "surface_build_enrollment", "surface_semantic_negatives",
+        "surface_chroma_mismatch", "surface_guest_fault", "surface_recipe_drift", "surface_tool_drift",
     }
 
     def valid(control):
@@ -340,6 +342,91 @@ def guest_fault(build):
         "EXPECTED_SURFACE_GUEST_FAULT stop=GC_UNSUPPORTED pc=0x8000310c instruction=0x00000000")
 
 
+def pgm_reject(data, reason):
+    try:
+        check.validate_surface_pgm_bytes(data)
+    except ValueError as error:
+        require(str(error) == "surface PGM " + reason,
+                "PGM control rejected for wrong reason: " + str(error))
+        return 1
+    raise ValueError("surface PGM negative accepted: " + reason)
+
+
+def surface_pgm_controls():
+    expected = check.expected_surface_pgm()
+    check.validate_surface_pgm_bytes(expected)
+    cases = 1
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-surface-pgm-") as temporary:
+        missing = Path(temporary) / "missing.pgm"
+        try:
+            check.read_surface_pgm(missing)
+        except ValueError as error:
+            require(str(error) == "surface PGM missing",
+                    "missing PGM rejected for wrong reason: " + str(error))
+            cases += 1
+        else:
+            raise ValueError("missing surface PGM accepted")
+        wrong_header = b"P2\n64 48\n255\n" + expected[len(check.SURFACE_PGM_HEADER):]
+        cases += pgm_reject(wrong_header, "header")
+        cases += pgm_reject(expected[:-1], "size")
+        cases += pgm_reject(expected + b"\0", "size")
+        changed = bytearray(expected)
+        changed[len(check.SURFACE_PGM_HEADER)] ^= 1
+        cases += pgm_reject(bytes(changed), "raster")
+    return cases
+
+
+def surface_output_receipt_controls(build):
+    expected = check.expected_surface_pgm()
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-surface-receipt-") as temporary:
+        isolated = Path(temporary)
+        shutil.copy2(build / "libgamecubicle.a", isolated / "libgamecubicle.a")
+        artifact = isolated / "installed-surface.pgm"
+        artifact.write_bytes(expected)
+        receipt = {
+            "status": "passed", "evidence": sorted(check.PACKAGE_REQUIRED),
+            "archive_sha256": check.digest((isolated / "libgamecubicle.a").read_bytes()),
+            "header_sha256": check.digest((check.ROOT / "include/gamecubicle/gamecubicle.h").read_bytes()),
+            "fixture_sha256": check.package_fixture_products(),
+            "producer_builds": 0, "consumer_builds": 2,
+            "surface_output": {"path": "installed-surface.pgm", "size": len(expected),
+                               "sha256": check.digest(expected)},
+        }
+        check.validate_package_receipt(receipt, isolated)
+        cases = 1
+
+        def reject(value, reason):
+            try:
+                check.validate_package_receipt(value, isolated)
+            except ValueError as error:
+                require(str(error) == reason,
+                        "surface output receipt rejected for wrong reason: " + str(error))
+                return 1
+            raise ValueError("surface output receipt negative accepted: " + reason)
+
+        for field, value in (("path", "../installed-surface.pgm"), ("size", True),
+                             ("size", len(expected)-1)):
+            bad = copy.deepcopy(receipt)
+            bad["surface_output"][field] = value
+            cases += reject(bad, "surface output receipt malformed")
+        bad = copy.deepcopy(receipt)
+        bad["surface_output"]["sha256"] = "0" * 64
+        cases += reject(bad, "surface output receipt identity mismatch")
+
+        artifact.unlink()
+        cases += reject(receipt, "surface PGM missing")
+        artifact.write_bytes(expected[:-1])
+        cases += reject(receipt, "surface PGM size")
+        tampered = bytearray(expected)
+        tampered[len(check.SURFACE_PGM_HEADER)] ^= 1
+        artifact.write_bytes(tampered)
+        cases += reject(receipt, "surface PGM raster")
+        matching_digest = copy.deepcopy(receipt)
+        matching_digest["surface_output"]["sha256"] = check.digest(bytes(tampered))
+        cases += reject(matching_digest, "surface PGM raster")
+    return cases
+
+
 class SurfaceReportContractTests(unittest.TestCase):
     def test_control_report_accepts_complete_exact_inventory(self):
         report = {"schema": 1, "cases": [
@@ -365,6 +452,8 @@ def run_controls(build):
         ("surface_semantic_negatives", lambda: semantic_negatives(build)),
         ("surface_chroma_mismatch", lambda: chroma_mismatch(build)),
         ("surface_guest_fault", lambda: guest_fault(build)),
+        ("surface_pgm_controls", surface_pgm_controls),
+        ("surface_output_receipt_controls", lambda: surface_output_receipt_controls(build)),
     ):
         cases.append({"name": name, "checks": operation(), "status": "passed"})
     result = {"schema": 1, "cases": cases}

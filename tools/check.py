@@ -512,12 +512,17 @@ def validate_producer_evidence(actual, expected):
 
 def producer_evidence_controls(expected):
     validate_producer_evidence(copy.deepcopy(expected), expected)
+    if "installed-surface.pgm" in expected["artifacts"]:
+        raise ValueError("post-package surface output must stay outside producer evidence")
     for category, name in (("sources", "src/machine.c"), ("sources", "include/gamecubicle/gamecubicle.h"),
                            ("sources", "src/dol.c"), ("sources", "src/load_plan.h"), ("sources", "tools/build_dol.py"),
                            ("sources", "src/elf.c"), ("sources", "tests/homebrew_support.h"),
                            ("artifacts", "generated/original-homebrew.elf"), ("artifacts", "generated/original_elf.h"),
                            ("sources", "src/test_alloc.h"), ("sources", "tests/allocation_api.c"),
-                           ("sources", "consumer/main.c"), ("sources", "docs/qualification.md"),
+                           ("sources", "consumer/main.c"), ("sources", "tools/package_check.py"),
+                           ("sources", "fixtures/surface/oracle.json"), ("sources", "fixtures/original-sum.json"),
+                           ("sources", "README.md"), ("sources", "docs/homebrew-profile.md"),
+                           ("sources", "docs/qualification.md"),
                            ("sources", ".github/workflows/check.yml"), ("sources", ".planning/config.json"),
                            ("artifacts", "libgamecubicle_alloc_test.a"), ("artifacts", "allocation_api"),
                            ("artifacts", "generated/original-dol.dol"), ("artifacts", "homebrew_api"),
@@ -561,10 +566,11 @@ def package_stale_control(build, expected):
         env = dict(os.environ)
         env["GAMECUBICLE_STALE_CONTROL_MARKER"] = str(consumer_marker)
         receipt = copied / "package-proof.json"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json",
+        retained_pgm = copied / "installed-surface.pgm"
+        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","tools/package_check.py","tools/check.py","README.md","docs/homebrew-profile.md","docs/qualification.md","fixtures/original-sum.json",".github/workflows/check.yml",".planning/config.json",
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
             "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
-            "tests/compiled_api.c","tests/compiled_controls.py", "tools/check.py", "tools/build_surface.py",
+            "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
             "tests/surface_api.c", "tests/surface_controls.py", "fixtures/surface/surface.c",
             "fixtures/surface/admission.json", "fixtures/surface/oracle.json",
             "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf")]
@@ -594,6 +600,8 @@ def package_stale_control(build, expected):
                     rights = value["rights"]
                     key = next(key for key, item in rights.items() if isinstance(item, str))
                     rights[key] += " Stale probe."
+                elif target.name == "original-sum.json":
+                    value["source_sha256"] = "0" * 64
                 elif target.name == "config.json":
                     value["workflow"]["test_command"] += " --stale-probe"
                 elif target.name in ("surface-api-report.json", "surface-controls-report.json"):
@@ -614,14 +622,15 @@ def package_stale_control(build, expected):
             if kind in ("stale", "stale_json"): mutate_stale(target,original)
             else: target.unlink()
             receipt.write_text('{"status":"passed"}')
+            retained_pgm.write_bytes(expected_surface_pgm())
             result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied],env=env)
             marker = ("producer evidence missing or stale" if kind in ("stale", "stale_json") else
                       "No module named 'build_surface'" if target == source / "tools/build_surface.py" else
                       target.name)
-            if result.returncode != 1 or marker not in result.stdout or receipt.exists() or consumer_marker.exists():
+            if result.returncode != 1 or marker not in result.stdout or receipt.exists() or retained_pgm.exists() or consumer_marker.exists():
                 raise ValueError("actual source/artifact package refusal control failed: %s rc=%s expected=%s output=%s consumer=%s receipt=%s" %
                                   (target.name, result.returncode, marker, result.stdout[-1000:],
-                                  consumer_marker.exists(), receipt.exists()))
+                                  consumer_marker.exists(), receipt.exists() or retained_pgm.exists()))
             target.write_bytes(original)
         # Isolate command alignment from freshness: a matching local digest must
         # not make a deliberately drifted regression command qualify.
@@ -632,8 +641,9 @@ def package_stale_control(build, expected):
         controlled["sources"]["consumer/CMakeLists.txt"]=digest(consumer_cmake.read_bytes())
         (copied/"producer-evidence.json").write_text(json.dumps(controlled)+"\n")
         receipt.write_text('{"status":"passed"}')
+        retained_pgm.write_bytes(expected_surface_pgm())
         result=run_process([sys.executable,source/"tools/package_check.py","--build-dir",copied],env=env)
-        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or receipt.exists() or consumer_marker.exists():
+        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or receipt.exists() or retained_pgm.exists() or consumer_marker.exists():
             raise ValueError("matching-digest drifted regression routing accepted")
 
 
