@@ -118,7 +118,37 @@ def admission_drift():
             obj["rights"]["source"] = "Unreviewed source."
             path.write_text(json.dumps(obj, indent=2) + "\n")
         cases.append(refusal(tool, build, fixture, "surface admission mismatch", admission, change_rights))
+        fixture_product = fixture / "fixture.elf"
+        cases.append(refusal(tool, build, fixture, "fixture.elf", fixture_product,
+                             lambda path: path.unlink()))
     return sum(cases)
+
+
+def recipe_drift():
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-surface-recipe-") as temporary:
+        root = Path(temporary)
+        tool, fixture = copied_surface(root)
+        build = root / "build"
+        require(invoke(tool, build, "--generate").returncode == 0,
+                "surface recipe fixture setup failed")
+        recipe = fixture / "recipe.json"
+        def change_recipe(path):
+            obj = json.loads(path.read_text())
+            obj["argv"][0] = "cc-probe"
+            path.write_text(json.dumps(obj, indent=2) + "\n")
+        return refusal(tool, build, fixture, "surface recipe contract", recipe, change_recipe)
+
+
+def tool_drift():
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-surface-tool-") as temporary:
+        root = Path(temporary)
+        tool, fixture = copied_surface(root)
+        build = root / "build"
+        require(invoke(tool, build, "--generate").returncode == 0,
+                "surface tool fixture setup failed")
+        return refusal(tool, build, fixture, "surface admission mismatch", tool,
+                       lambda path: path.write_bytes(path.read_bytes() +
+                           b"\n# syntax-preserving validator identity probe\n"))
 
 
 def generated_missing():
@@ -146,35 +176,98 @@ def generated_missing():
 
 
 def report_drift():
-    native = {"ndebug": True, "cases": [
-        {"name": name, "checks": 1, "status": "passed"}
-        for name in sorted(surface.NATIVE_REQUIRED)
-    ]}
-    controls = {"schema": 1, "cases": [
-        {"name": name, "checks": 1, "status": "passed"}
-        for name in sorted(surface.CONTROL_REQUIRED)
-    ]}
-    surface.validate_report(native)
-    surface.validate_report(controls, True)
-    reordered = copy.deepcopy(controls)
-    reordered["cases"].reverse()
-    surface.validate_report(reordered, True)
-    invalid = []
-    missing = copy.deepcopy(native)
-    missing["cases"].pop()
-    invalid.append(missing)
-    for field, value in (("checks", True), ("checks", 1.0), ("status", "failed"),
-                         ("status", 1)):
-        changed = copy.deepcopy(controls)
-        changed["cases"][0][field] = value
-        invalid.append(changed)
-    for report in invalid:
+    old_native = {
+        "surface_baseline", "surface_initial_zero", "surface_partial_progress",
+        "surface_alternate_input", "surface_work_bounds", "surface_isa_forms",
+        "surface_invalid_forms", "surface_profile_compatibility", "surface_ctr_inspection",
+    }
+    old_controls = {
+        "surface_offline_identity", "surface_admission_drift", "surface_generated_missing",
+        "surface_report_drift", "surface_build_enrollment", "surface_semantic_negatives",
+    }
+
+    def valid(control):
+        required = surface.CONTROL_REQUIRED if control else surface.NATIVE_REQUIRED
+        rows = [{"name": name, "checks": 1, "status": "passed"} for name in sorted(required)]
+        return {"schema": 1, "cases": rows} if control else {"ndebug": True, "cases": rows}
+
+    checks = 0
+    def accepts(report, control):
+        nonlocal checks
+        surface.validate_report(report, control)
+        checks += 1
+
+    def rejects(report, control, reason):
+        nonlocal checks
         try:
-            surface.validate_report(report)
-        except ValueError:
-            continue
-        raise ValueError("surface malformed or incomplete report accepted")
-    return 7
+            surface.validate_report(report, control)
+        except ValueError as error:
+            require(str(error) == reason,
+                    "surface report rejected for wrong reason: expected %s, got %s" %
+                    (reason, str(error)))
+            checks += 1
+            return
+        raise ValueError("surface report mutation accepted: " + reason)
+
+    for control in (False, True):
+        base = valid(control)
+        accepts(base, control)
+        reordered = copy.deepcopy(base)
+        reordered["cases"].reverse()
+        accepts(reordered, control)
+        required = surface.CONTROL_REQUIRED if control else surface.NATIVE_REQUIRED
+        for name in sorted(required):
+            changed = copy.deepcopy(base)
+            changed["cases"] = [row for row in changed["cases"] if row["name"] != name]
+            rejects(changed, control, "surface report inventory")
+
+        old = old_controls if control else old_native
+        outdated = {"schema": 1, "cases": [
+            {"name": name, "checks": 1, "status": "passed"} for name in sorted(old)
+        ]} if control else {"ndebug": True, "cases": [
+            {"name": name, "checks": 1, "status": "passed"} for name in sorted(old)
+        ]}
+        rejects(outdated, control, "surface report inventory")
+
+        changed = copy.deepcopy(base); changed["cases"][1]["name"] = changed["cases"][0]["name"]
+        rejects(changed, control, "surface case name")
+        changed = copy.deepcopy(base); changed["cases"][0]["name"] = "unknown_surface_case"
+        rejects(changed, control, "surface case name")
+        changed = copy.deepcopy(base); changed["cases"][0]["name"] = ""
+        rejects(changed, control, "surface case name")
+        changed = copy.deepcopy(base); changed["cases"] = []
+        rejects(changed, control, "surface report inventory")
+
+        top_fields = ("schema", "cases") if control else ("ndebug", "cases")
+        for field in top_fields:
+            changed = copy.deepcopy(base)
+            changed.pop(field)
+            rejects(changed, control, "surface control report shape" if control else "surface native report shape")
+        changed = copy.deepcopy(base); changed["unexpected"] = 1
+        rejects(changed, control, "surface control report shape" if control else "surface native report shape")
+        for field in ("name", "checks", "status"):
+            changed = copy.deepcopy(base); changed["cases"][0].pop(field)
+            rejects(changed, control, "surface case shape")
+        changed = copy.deepcopy(base); changed["cases"][0]["unexpected"] = 1
+        rejects(changed, control, "surface case shape")
+        changed = copy.deepcopy(base); changed["cases"][0] = "malformed row"
+        rejects(changed, control, "surface case shape")
+
+        for value in (0, -1, True, 1.0):
+            changed = copy.deepcopy(base); changed["cases"][0]["checks"] = value
+            rejects(changed, control, "surface check count")
+        for value in ("failed", 1, None):
+            changed = copy.deepcopy(base); changed["cases"][0]["status"] = value
+            rejects(changed, control, "surface case status")
+
+        if control:
+            for value in (True, "1", 2):
+                changed = copy.deepcopy(base); changed["schema"] = value
+                rejects(changed, True, "surface control report schema")
+        else:
+            changed = copy.deepcopy(base); changed["ndebug"] = False
+            rejects(changed, False, "surface native report requires NDEBUG")
+    return checks
 
 
 def build_enrollment():
@@ -221,21 +314,30 @@ def build_enrollment():
     return 6
 
 
-def semantic_negatives(build):
+def semantic_negative(build, flag, expected):
     executable = build / ("surface_api.exe" if sys.platform == "win32" else "surface_api")
+    result = subprocess.run([str(executable), flag], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    require(result.returncode == 42 and not result.stdout and result.stderr == expected + "\n",
+            "surface semantic negative failed for unintended reason: " + flag)
+    return 1
+
+
+def semantic_negatives(build):
     cases = (("--wrong-pixels",
               "EXPECTED_SURFACE_MISMATCH component=luma offset=0 observed=17 expected=16"),
-             ("--wrong-chroma",
-              "EXPECTED_SURFACE_MISMATCH component=chroma offset=1 observed=129 expected=128"),
-             ("--short-budget", "EXPECTED_SURFACE_SHORT_BUDGET result_missing"),
-             ("--guest-fault",
-              "EXPECTED_SURFACE_GUEST_FAULT stop=GC_UNSUPPORTED pc=0x8000310c instruction=0x00000000"))
-    for flag, expected in cases:
-        result = subprocess.run([str(executable), flag], text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-        require(result.returncode == 42 and not result.stdout and result.stderr == expected + "\n",
-                "surface semantic negative failed for unintended reason: " + flag)
-    return len(cases)
+             ("--short-budget", "EXPECTED_SURFACE_SHORT_BUDGET result_missing"))
+    return sum(semantic_negative(build, flag, expected) for flag, expected in cases)
+
+
+def chroma_mismatch(build):
+    return semantic_negative(build, "--wrong-chroma",
+        "EXPECTED_SURFACE_MISMATCH component=chroma offset=1 observed=129 expected=128")
+
+
+def guest_fault(build):
+    return semantic_negative(build, "--guest-fault",
+        "EXPECTED_SURFACE_GUEST_FAULT stop=GC_UNSUPPORTED pc=0x8000310c instruction=0x00000000")
 
 
 class SurfaceReportContractTests(unittest.TestCase):
@@ -255,10 +357,14 @@ def run_controls(build):
     for name, operation in (
         ("surface_offline_identity", offline_identity),
         ("surface_admission_drift", admission_drift),
+        ("surface_recipe_drift", recipe_drift),
+        ("surface_tool_drift", tool_drift),
         ("surface_generated_missing", generated_missing),
         ("surface_report_drift", report_drift),
         ("surface_build_enrollment", build_enrollment),
         ("surface_semantic_negatives", lambda: semantic_negatives(build)),
+        ("surface_chroma_mismatch", lambda: chroma_mismatch(build)),
+        ("surface_guest_fault", lambda: guest_fault(build)),
     ):
         cases.append({"name": name, "checks": operation(), "status": "passed"})
     result = {"schema": 1, "cases": cases}

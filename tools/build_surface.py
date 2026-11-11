@@ -100,6 +100,8 @@ NATIVE_REQUIRED = {
 CONTROL_REQUIRED = {
     'surface_offline_identity', 'surface_admission_drift', 'surface_generated_missing',
     'surface_report_drift', 'surface_build_enrollment', 'surface_semantic_negatives',
+    'surface_chroma_mismatch', 'surface_guest_fault', 'surface_recipe_drift',
+    'surface_tool_drift',
 }
 
 

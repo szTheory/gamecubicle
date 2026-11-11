@@ -8,6 +8,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import platform
 import re
 from pathlib import Path
@@ -265,10 +266,11 @@ class ProcessDeadline(subprocess.TimeoutExpired):
         self.reaped = returncode is not None
 
 
-def run_process(args, timeout=60, separate_stderr=False):
+def run_process(args, timeout=60, separate_stderr=False, env=None):
     args = [str(x) for x in args]
     process = subprocess.Popen(args, cwd=ROOT, text=True, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT)
+                               stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
+                               env=env)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -486,29 +488,79 @@ def package_stale_control(build, expected):
         for name in list(expected["artifacts"]) + ["producer-evidence.json"]:
             target = copied / name; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(build / name, target)
+        # A marker in the copied consumer project proves stale/missing evidence
+        # is rejected before package_check reaches either installed consumer build.
+        consumer_marker = work / "consumer-build-reached"
+        consumer_cmake = source / "consumer/CMakeLists.txt"
+        consumer_cmake.write_text(consumer_cmake.read_text() +
+            '\nif(DEFINED ENV{GAMECUBICLE_STALE_CONTROL_MARKER})\n'
+            '  file(APPEND "$ENV{GAMECUBICLE_STALE_CONTROL_MARKER}" "reached")\n'
+            'endif()\n')
+        controlled = copy.deepcopy(expected)
+        controlled["sources"]["consumer/CMakeLists.txt"] = digest(consumer_cmake.read_bytes())
+        (copied / "producer-evidence.json").write_text(json.dumps(controlled) + "\n")
+        env = dict(os.environ)
+        env["GAMECUBICLE_STALE_CONTROL_MARKER"] = str(consumer_marker)
         receipt = copied / "package-proof.json"
         probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","docs/qualification.md",".github/workflows/check.yml",".planning/config.json",
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
             "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
-            "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
+            "tests/compiled_api.c","tests/compiled_controls.py", "tools/check.py", "tools/build_surface.py",
             "tests/surface_api.c", "tests/surface_controls.py", "fixtures/surface/surface.c",
-            "fixtures/surface/admission.json")]
+            "fixtures/surface/admission.json", "fixtures/surface/oracle.json",
+            "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf")]
         probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
             "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
             "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
             "surface-api-report.json", "surface-controls-report.json", "surface_api",
             )]
-        probes += [(source/"fixtures/compiled/fixture.elf","missing")]
-        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml")]
+        probes += [(source/name,"missing") for name in ("fixtures/compiled/fixture.elf",
+            "fixtures/surface/fixture.elf", "fixtures/surface/oracle.json", "tests/surface_api.c",
+            "tests/surface_controls.py")]
+        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api")]
+        probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
+
+        def mutate_stale(target, original):
+            if target.suffix == ".py":
+                target.write_bytes(original + b"\n# syntax-preserving stale source probe\n")
+            elif target.suffix == ".xml":
+                target.write_bytes(original + b"\n")
+            elif target.suffix == ".json":
+                value = strict_json(original.decode())
+                if target.name == "recipe.json":
+                    value["argv"][0] += "-stale-probe"
+                elif target.name == "oracle.json":
+                    value["ancestry"] += " Stale probe."
+                elif target.name == "admission.json":
+                    rights = value["rights"]
+                    key = next(key for key, item in rights.items() if isinstance(item, str))
+                    rights[key] += " Stale probe."
+                elif target.name == "config.json":
+                    value["workflow"]["test_command"] += " --stale-probe"
+                elif target.name in ("surface-api-report.json", "surface-controls-report.json"):
+                    value["cases"][0]["checks"] += 1
+                else:
+                    raise ValueError("unclassified JSON package-stale probe: " + target.name)
+                target.write_text(json.dumps(value, indent=2) + "\n")
+            elif target.name == "fixture.elf":
+                changed = bytearray(original); changed[400] ^= 1
+                target.write_bytes(changed)
+            elif target.name in ("surface_api", "compiled_api"):
+                target.write_bytes(original + b"stale-artifact-probe")
+            else:
+                target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
+
         for target,kind in probes:
             original=target.read_bytes()
-            if kind=="stale": target.write_bytes(original+(b"\n# stale source probe\n" if target.suffix==".py" else b"\n" if target.suffix==".xml" else b"\n/* stale source probe */\n"))
+            if kind in ("stale", "stale_json"): mutate_stale(target,original)
             else: target.unlink()
             receipt.write_text('{"status":"passed"}')
-            result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied])
-            marker = "producer evidence missing or stale" if kind=="stale" else target.name
-            if result.returncode != 1 or marker not in result.stdout or receipt.exists():
-                raise ValueError("actual source/artifact package refusal control failed: "+target.name)
+            result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied],env=env)
+            marker = "producer evidence missing or stale" if kind in ("stale", "stale_json") else target.name
+            if result.returncode != 1 or marker not in result.stdout or receipt.exists() or consumer_marker.exists():
+                raise ValueError("actual source/artifact package refusal control failed: %s rc=%s expected=%s output=%s consumer=%s receipt=%s" %
+                                  (target.name, result.returncode, marker, result.stdout[-1000:],
+                                  consumer_marker.exists(), receipt.exists()))
             target.write_bytes(original)
         # Isolate command alignment from freshness: a matching local digest must
         # not make a deliberately drifted regression command qualify.
@@ -516,10 +568,11 @@ def package_stale_control(build, expected):
         config=strict_json(config_path.read_text());config["workflow"]["test_command"]="true"
         config_path.write_text(json.dumps(config,indent=2)+"\n")
         controlled=copy.deepcopy(expected);controlled["sources"][".planning/config.json"]=digest(config_path.read_bytes())
+        controlled["sources"]["consumer/CMakeLists.txt"]=digest(consumer_cmake.read_bytes())
         (copied/"producer-evidence.json").write_text(json.dumps(controlled)+"\n")
         receipt.write_text('{"status":"passed"}')
-        result=run_process([sys.executable,source/"tools/package_check.py","--build-dir",copied])
-        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or receipt.exists():
+        result=run_process([sys.executable,source/"tools/package_check.py","--build-dir",copied],env=env)
+        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or receipt.exists() or consumer_marker.exists():
             raise ValueError("matching-digest drifted regression routing accepted")
 
 
