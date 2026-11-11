@@ -1,17 +1,16 @@
-# Continue — v0.4 Phase12 active
-Owner authorized focusedmilestoneresearch/recommendation adoption and autonomous
-phases10–12 implementation/verification/reviews/fixes/localcloseout. v0.4 is
-Compiler-built software framebuffer. Phases10–11 independently verified/complete;
-reports in theirphasefolders. Allnativebaseline/alternate6144bytes, zero/partial,
-1629work, fullstate/refusal/reset/ownership/isolation/ISA/negative/freshness pass.
-No core/guest change inPhase11; packagepreimportstaleproofgap fixed; peerresetimage
-andterminalisolation reviewgap fixed/re-reviewed. No openledger/finding/waiver/UAT.
+# Continue — v0.4 Phase 12 review pending
 
-Agent continues Phase12 FB07–10: exact installedsurface route plus hostPGM from
-copiedguestYbytes in same2consumerbuilds, honestpublicqualification, normal and
-actualsanitizer/freshness, reviews/fixes, then milestoneaudit/archive/localcloseout.
-No useraction needed. Read AGENTS AUTONOMY STATE ROADMAP and Phase12CONTEXT.
-Allautomatedapps/tests background/headless bydefault; preserve desktopfocus.
-No image/coreAPI/video capability/VI/GX/time/device/generalABI/hardware claim.
-No publication/license/remote/physical/latermilestone authority. Offlineproducer0;
-explicit pinnedproducerreplay separate, exact admittedinputs unchanged.
+Phase 12 Plan 12-01 implementation is complete. The installed `--surface` route
+exports the checked guest surface to a fixed direct-Y PGM; initial and relocated
+installed consumers pass, and the final normal plus actual ASan/UBSan gates passed.
+The plan summary and receipts are in
+[`12-01-SUMMARY.md`](phases/12-installed-host-output-and-qualification/12-01-SUMMARY.md).
+
+No implementation blocker or user action is pending. The parent is next: perform
+the requested code, security, coverage and goal-backward reviews, fix any findings
+within Phase 12, then decide the milestone audit/archive steps. Phase 12 and v0.4
+remain open until that review and closeout; do not start another milestone.
+
+Keep automated checks headless/background to preserve desktop focus. Hardware,
+other hosts, hosted CI, LibFuturo, retail boot, VI/GX and broader device behavior
+remain unqualified. The installed PGM is a direct-Y visualization, not video output.

@@ -11,10 +11,10 @@
 - [x] **FB-04**: Each added instruction form behaves across independent operand/alias/boundary vectors and refuses unsupported variants without changing faulting-instruction state.
 - [x] **FB-05**: A caller can split execution, repeatedly reset, replace copied content and interleave instances with full state and future-reset integrity, while all legacy routes remain unchanged.
 - [x] **FB-06**: Automated controls reject wrong pixels, insufficient work, guest failure, missing/changed fixture, changed oracle/recipe/source and missing/stale reports for the intended reasons.
-- [ ] **FB-07**: The existing installed and relocated consumer builds execute the exact caller-supplied ELF through installed header/archive, check every raw byte, and reject identity/input failures.
-- [ ] **FB-08**: A host demo exports a deterministic PGM luma-code visualization from copied guest output, with exact header/raster and missing/wrong-output controls.
-- [ ] **FB-09**: Canonical offline normal and actual ASan/UBSan gates enforce new named inventories/freshness without guest rebuild/download; explicit producer replay byte-compares without re-admission.
-- [ ] **FB-10**: Developers can use the exact fixture with honest public qualification and rolling VI/GX prerequisites; measured local costs are reviewed without unsupported hosted, hardware or performance claims.
+- [x] **FB-07**: The existing installed and relocated consumer builds execute the exact caller-supplied ELF through installed header/archive, check every raw byte, and reject identity/input failures.
+- [x] **FB-08**: A host demo exports a deterministic PGM luma-code visualization from copied guest output, with exact header/raster and missing/wrong-output controls.
+- [x] **FB-09**: Canonical offline normal and actual ASan/UBSan gates enforce new named inventories/freshness without guest rebuild/download; explicit producer replay byte-compares without re-admission.
+- [x] **FB-10**: Developers can use the exact fixture with honest public qualification and rolling VI/GX prerequisites; measured local costs are reviewed without unsupported hosted, hardware or performance claims.
 
 ## Future Requirements
 
@@ -39,10 +39,10 @@ Host PGM maps stored Y codes directly; it is not calibrated YUV conversion.
 | FB-04 | Phase 11 | Complete |
 | FB-05 | Phase 11 | Complete |
 | FB-06 | Phase 11 | Complete |
-| FB-07 | Phase 12 | Pending |
-| FB-08 | Phase 12 | Pending |
-| FB-09 | Phase 12 | Pending |
-| FB-10 | Phase 12 | Pending |
+| FB-07 | Phase 12 | Complete |
+| FB-08 | Phase 12 | Complete |
+| FB-09 | Phase 12 | Complete |
+| FB-10 | Phase 12 | Complete |
 
 Coverage: 10 selected; 10 mapped exactly once across phases 10–12; 0 unmapped or duplicated.
 

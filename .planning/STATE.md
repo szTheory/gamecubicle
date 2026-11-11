@@ -5,16 +5,16 @@ milestone_name: Compiler-built software framebuffer
 current_phase: 12
 current_phase_name: Installed host output and qualification
 status: executing
-stopped_at: Phase 11 complete, ready to plan Phase 12
-last_updated: "2026-11-11T01:22:53.634Z"
+stopped_at: Completed 12-01 plan execution; awaiting parent reviews
+last_updated: "2026-11-11T02:01:03.416Z"
 last_activity: 2026-11-10
 last_activity_desc: Phase 12 execution started
-state_head: 4a9aa08084aa6263f1dd75b3601c0e305fda8277
+state_head: 819977c72cfdb5b847e491b5b89a780a436769e7
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
   percent: 67
 ---
 
@@ -49,6 +49,7 @@ Hosted cost, model billing and guest/hardware performance remain unmeasured.
 | Phase 10 P01 | 26min | 2 tasks | 14 files |
 | Phase 10 P02 | 22min | 2 tasks | 7 files |
 | Phase 11 P01 | 31min | 3 tasks | 7 files |
+| Phase 12 P01 | 34min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -68,6 +69,10 @@ Hosted cost, model billing and guest/hardware performance remain unmeasured.
 - [Phase 10]: Keep offline regression producer-free; run the pinned producer only through explicit isolated byte-comparing replay.
 - [Phase 11]: Use independent literal instruction outcomes and full mapped-state comparisons for surface lifecycle and refusal evidence.
 - [Phase 11]: Make semantic and copied-tree negatives reach actual checks, require exact reasons, and clear package proof before validator imports.
+- [Phase 12]: Keep --surface separate from the legacy and --compiled readers; require exactly 1080 input bytes.
+- [Phase 12]: Validate semantic completion and all 6144 raw guest bytes before exclusively creating the fixed direct-Y PGM.
+- [Phase 12]: Bind the retained PGM only after both existing consumers pass, outside pre-package producer evidence.
+- [Phase 12]: Keep installed proof normal-only; actual sanitizer runs cover native and control suites without another consumer build.
 
 ### Pending Todos
 
@@ -88,8 +93,8 @@ archived; ROADMAP.md retains unselected product horizons toward useful play.
 
 ## Session Continuity
 
-Last session: 2026-11-11T00:18:58.638Z
-Stopped at: Phase 11 complete, ready to plan Phase 12
+Last session: 2026-11-11T02:01:03.303Z
+Stopped at: Completed 12-01 plan execution; awaiting parent reviews
 Resume file: .planning/continue.md
 
 Next actor: Agent carries Phase12 through planning, implementation, meaningful
