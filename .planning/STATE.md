@@ -3,8 +3,8 @@ gsd_state_version: "1.0"
 milestone: v0.4
 milestone_name: Compiler-built software framebuffer
 status: Awaiting next milestone
-stopped_at: v0.4 complete locally — no active milestone
-last_updated: "2026-11-11T02:54:10.030Z"
+stopped_at: Owner-requested pause after v0.4 local closeout
+last_updated: "2026-11-11T03:02:25.857Z"
 last_activity: 2026-11-10
 last_activity_desc: Verified local milestone archive and closeout
 progress:
@@ -68,7 +68,9 @@ No selected v0.4 requirement is deferred; zero acknowledged verification overrid
 
 ## Session Continuity
 
-Resume: [continue.md](continue.md). No active phase or implementation work remains.
+Owner requested pause after local closeout. Resume with `$gsd-resume-work` using
+[HANDOFF.json](HANDOFF.json), [.continue-here.md](.continue-here.md) and
+[continue.md](continue.md). No active phase or implementation work remains.
 Automated apps/tests stay background/headless to preserve desktop focus.
 Next actor: owner, only if/when selecting a future milestone; numbering continues at13.
 No user action is needed for this completed local work.

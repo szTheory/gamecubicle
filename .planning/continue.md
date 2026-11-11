@@ -31,3 +31,7 @@ adoption of coherent reversible recommendations, small flat dependencies, meanin
 automated checks at the earliest seam, exact negative controls and measured CI critical
 path review. Keep automated apps/tests headless/background to preserve desktop focus.
 Only new material scope/authority/risk/cost or an applicable boundary needs owner input.
+
+Owner-requested pause saved in [HANDOFF.json](HANDOFF.json) and
+[.continue-here.md](.continue-here.md). Use `$gsd-resume-work` to restore context;
+there is no unfinished phase to execute. Wait for owner direction on a next milestone.
