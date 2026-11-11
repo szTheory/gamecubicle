@@ -16,13 +16,13 @@
     {
       "number": "12",
       "name": "Installed host output and qualification",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 3 of 3 · 67% · executing"
+    "command": "$gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
   },
-  "updated_at": "2026-11-11T01:22:53.646Z"
+  "updated_at": "2026-11-11T02:33:16.594Z"
 }

@@ -1,36 +1,41 @@
 ---
 phase: 11-state-and-failure-integrity
-verified: "2026-11-11T00:49:42Z"
+verified: 2026-11-11T02:26:30Z
 status: passed
-score: 5/5 must-haves verified
+score: 4/4 must-haves verified
 covered_files:
   - .planning/phases/11-state-and-failure-integrity/11-01-PLAN.md
   - .planning/phases/11-state-and-failure-integrity/11-01-SUMMARY.md
-  - .planning/phases/11-state-and-failure-integrity/11-REVIEW-DISPOSITION.md
-  - .planning/phases/11-state-and-failure-integrity/11-REVIEW.md
-  - .planning/phases/11-state-and-failure-integrity/11-SECURITY.md
-  - .planning/phases/11-state-and-failure-integrity/11-VALIDATION.md
+  - CMakeLists.txt
+  - build-sanitizers/CMakeCache.txt
+  - build-sanitizers/CMakeFiles/surface_api.dir/link.txt
   - build-sanitizers/check-report.json
   - build-sanitizers/compile_commands.json
   - build-sanitizers/ctest-results.xml
   - build-sanitizers/surface-api-report.json
   - build-sanitizers/surface-controls-report.json
   - build-sanitizers/surface-proof.json
+  - build-sanitizers/surface_api
   - build/check-report.json
   - build/ctest-results.xml
+  - build/libgamecubicle.a
   - build/package-proof.json
   - build/producer-evidence.json
   - build/surface-api-report.json
   - build/surface-controls-report.json
   - build/surface-proof.json
+  - build/surface_api
   - fixtures/original-sum.json
   - fixtures/surface/admission.json
+  - fixtures/surface/fixture.elf
+  - fixtures/surface/oracle.json
+  - src/machine.c
   - tests/surface_api.c
   - tests/surface_controls.py
   - tools/build_surface.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:6ce1a00790a099e5ce9ba5414cd7c3c666aa508e0257c869742d1f08e68e0484"
+covered_digest: "v4:sha256:47c0b6fb055c19a47da337a6aa7ab9fba06094a9d8df41f7089eb52444c76445"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage: { honored: 0, total: 0, not_honored: [] }
@@ -38,85 +43,49 @@ decision_coverage: { honored: 0, total: 0, not_honored: [] }
 
 # Phase 11: State and Failure Integrity Verification Report
 
-**Phase Goal:** Native callers can trust software-surface execution, continuation and reset, and receive specific failures without corrupted machine or caller state.  
-**Verified:** 2026-11-11T00:49:42Z — **Status:** passed — **Re-verification:** No
+**Phase Goal:** Native callers can trust software-surface execution, continuation and reset, and receive specific failures without corrupted machine or caller state.
+**Verified:** 2026-11-11T02:26:30Z — **Status:** passed
+**Re-verification:** No — the earlier passed report had no gaps; this current-tree check replaces its stale fingerprint after shared evidence changes.
 
 ## Goal Achievement
 
 ### Observable Truths
 
-| # | Truth | Status | Evidence |
+| # | Truth | Status | Current evidence |
 |---|---|---|---|
-| 1 | Hand-word vectors cover accepted operand/alias/boundary behavior; unsupported forms are atomic and sticky. | ✓ VERIFIED | Fresh normal and ASan/UBSan binaries pass `surface_instruction_edges` (147,800 checks), including `rlwinm`, `lwzx`, `mtctr`, `bdnz`, `cmpli`, and repeated full-state refusal checks (`tests/surface_api.c:276-460`). |
-| 2 | Split continuation, reset/replay, replacement and interleaved machines preserve full state and owned future images; legacy routes remain intact. | ✓ VERIFIED | Fresh `surface_state_integrity` compares all 24 MiB RAM plus registers/profile/capabilities, caller-buffer changes, paired reset images, peer progress and sticky faults. Both JUnit inventories include eight passing legacy/current targets. |
-| 3 | Refusals preserve machine and caller state under normal and actual sanitizers. | ✓ VERIFIED | Out-of-range reads retain sentinel buffers and all machine state; invalid advance/load preserve outputs/state. Both lanes pass; sanitizer compile/link flags, ASan runtime and UBSan references were confirmed. |
-| 4 | Semantic and evidence failures emit their intended reasons; timeout/harness errors cannot qualify. | ✓ VERIFIED | Four fresh negative modes in both binaries returned exact code 42, empty stdout and expected marker. Fresh controls passed all 10 rows/110 checks; isolated package stale/missing controls refused before consumer builds and cleared seeded proof. |
-| 5 | Exact inventories and current normal/sanitizer evidence are enforced offline, with zero guest producer and two normal consumers. | ✓ VERIFIED | Current normal source/artifact digests (48/23) validate; both receipts and 8-target JUnit reports pass and match 11 native/10 control report copies. Offline receipts show zero guest-producer invocations; normal package proof shows 0 producer and 2 consumer builds. |
+| 1 | Independent hand-word vectors prove selected instruction operands, aliases and boundaries; unsupported forms preserve faulting state and remain terminal. | ✓ VERIFIED | Current normal and ASan/UBSan reports pass `surface_instruction_edges` (147,800 checks) and refusal cases. Literal vectors cover `rlwinm`, `lwzx`, `mtctr`, `bdnz` and `cmpli`; unsupported encodings require zero retirement, unchanged full state, exact fault PC/word and sticky positive-budget results. |
+| 2 | Continuation, reset/replay, copied-content replacement and interleaved instances preserve complete observable state and each machine's future reset image. | ✓ VERIFIED | `surface_state_integrity` passes in both lanes (522,797 checks). The test compares all 24 MiB RAM plus GPR/CR/PC/LR/CTR, profile and capabilities across split/full runs, repeated resets, replacement after caller-buffer clearing, peer operations and terminal faults. |
+| 3 | Refused operations and faults preserve live/future state and caller output buffers under normal and actual ASan/UBSan execution. | ✓ VERIFIED | Current named state/refusal tests check out-of-range copies, mapped-end crossings, invalid budgets/replacements, destination sentinels, continuation after refusal and repeated reset after terminal state. Both normal and instrumented CTest inventories pass. |
+| 4 | Incorrect pixels, insufficient work, guest faults and changed/missing/stale evidence fail with specific reasons; generic harness failure cannot satisfy a negative. | ✓ VERIFIED | Both current control reports pass all 12 exact control names. The Phase 11 semantic luma/chroma/work/fault, recipe/tool/admission/report drift and copied-tree freshness controls remain present, require exact exit/output reasons, and reject stale/missing evidence. |
 
-**Score:** 5/5 truths verified (0 behavior-unverified).
+**Score:** 4/4 roadmap truths verified (0 present, behavior-unverified).
 
-### Required Artifacts
+The prior Phase 11 report passed, but its coverage digest predates later shared checker/report changes. This report rechecks the current source and final v0.4 evidence. Its previous 11-native/10-control counts are not repeated as current claims: the final inventories are 11 native and 12 controls, with original Phase 11 names retained.
 
-| Artifact | Status | Evidence |
+### Required Artifacts and Links
+
+| Artifact / connection | Status | Evidence |
 |---|---|---|
-| `tests/surface_api.c` | ✓ Substantive, wired | 11 exact cases; CMake links test to `GameCubicle::gamecubicle`; fresh 690,206 checks pass. |
-| `tests/surface_controls.py` | ✓ Substantive, wired | 10 exact bounded controls; fresh 110 checks pass. |
-| `tools/build_surface.py` | ✓ Substantive, wired | Enforces exact 11/10 inventories consumed by validators. |
-| `tools/check.py` | ✓ Substantive, wired | Validates current evidence, JUnit/report equality and package freshness. |
+| `tests/surface_api.c` | ✓ VERIFIED | Eleven exact named native cases, including full-state instruction edge and reset/refusal cases; CMake links the executable to the library containing `src/machine.c`. |
+| `tests/surface_controls.py` | ✓ VERIFIED | Twelve exact controls exercise native negatives, strict reports/admission, package freshness and PGM/output receipts; subprocess results require intended reason markers. |
+| `tools/build_surface.py` / `tools/check.py` | ✓ VERIFIED | Exact current native/control inventory and report shape are checked before accepting normal or sanitizer evidence. |
+| `tools/check.py` → `tools/package_check.py` | ✓ WIRED (manual) | Canonical checking validates source/artifact and JUnit freshness before invoking the normal package proof; sanitizer mode intentionally has no duplicate package manifest. |
 
-**Artifacts:** 4/4 plan-declared artifacts verified. `tools/package_check.py` was also inspected and exercised as supplemental evidence.
+The generic key-link checker misses the C API-to-core source boundary because the test names the public API, not `src/machine.c`; the actual CMake library and calls were traced manually. State data comes from the live machine through public inspection and memory-copy APIs; expected instruction outcomes are independent literal hand-word vectors, not emulator-derived snapshots.
 
-### Key Links
+### Behavioral Spot-Checks and Requirements
 
-| Link | Status | Evidence |
-|---|---|---|
-| `surface_api.c` → `src/machine.c` | ✓ Wired manually | Public API calls flow through CMake's `surface_api` link; core source list includes `src/machine.c`. GSD's direct-reference check missed this boundary. |
-| `surface_controls.py` → `surface_api` | ✓ Wired | CTest invokes Python controls; they run the built binary with exact result checks. |
-| `check.py` → `package_check.py` | ✓ Wired | Current fingerprint and copied-tree refusals precede normal consumer builds. |
-
-### Data Flow
-
-`gc_read_memory` reads guest-produced RAM from the admitted ELF/hand-word machine; expected bytes are independent literal vectors. No mock/static output feeds the assertions. Dynamic UI data is not applicable.
-
-### Behavioral Spot-Checks
-
-| Check | Result |
-|---|---|
-| Fresh normal + sanitizer `surface_api` binaries | 11 cases/690,206 checks passed in each. |
-| Four exact semantic negatives in both binaries | All expected return codes and stderr markers passed. |
-| `python3 tests/surface_controls.py --build-dir build` | 10 controls/110 checks passed. |
-| Isolated copied-tree package freshness matrix | Stale/missing cases refused before consumer build; seeded receipt removed. |
-| Current receipts/JUnit/reports/fingerprints | Both lanes passed; normal source/artifact hashes and both report copies match. |
-
-No canonical full gate was rerun; fresh targeted checks did not mutate shared build receipts.
-
-### Probe Execution
-
-No phase-declared or conventional `probe-*.sh` was found. Fresh native, control and isolated freshness probes above were run directly.
-
-### Requirements Coverage
+The current final configured normal and actual ASan/UBSan receipts both say `passed`; both JUnit files contain the same eight CTest targets without failure, error or skip. The normal evidence manifest contains 48 sources and 23 artifacts, all matching current digests. It records zero guest-producer invocations, zero package producer builds and exactly two normal consumers. The sanitizer lane confirms instrumented compile and link commands and executes the full native/control suite. No probe script was declared or found.
 
 | Requirement | Status | Evidence |
 |---|---|---|
-| FB-04 | ✓ Satisfied | Five-form literal vectors and atomic/sticky refusal checks pass. |
-| FB-05 | ✓ Satisfied | Full-state continuation, ownership, reset and isolation tests pass in both lanes; legacy targets pass. |
-| FB-06 | ✓ Satisfied | Exact semantic, admission, source/recipe/report and copied-tree failure controls pass. |
+| FB-04 | ✓ Satisfied | Independent operand/alias/boundary vectors and atomic unsupported-form checks pass. |
+| FB-05 | ✓ Satisfied | Full-state continuation, ownership, repeated reset and peer isolation pass; legacy targets remain in the same CTest inventories. |
+| FB-06 | ✓ Satisfied | Specific semantic and evidence refusals plus current/missing/stale freshness controls pass in both lanes. |
 
-No Phase 11 requirements are orphaned. Decision coverage found no trackable CONTEXT decisions (0/0).
-
-### Test Quality and Anti-Patterns
-
-No skipped tests, circular expected-value generation, debt markers, placeholders or empty implementations were found in the changed test/implementation files. The expected surface comes from the independent row/band contract.
-
-### Human Verification Required
-
-None. This foundation/API phase has no UI, physical-device or external-service acceptance behavior; automated evidence covers its contract.
-
-### Gaps Summary
-
-**No gaps found.** Phase 12 installed output, PGM and qualification work is outside this phase. These results establish only the selected software-surface and instruction subset, not general GameCube compatibility or GX/VI/hardware behavior.
+Test-quality and anti-pattern scans found no disabled linked test, circular expected-value generation, unresolved debt marker or placeholder. Decision coverage: no trackable CONTEXT decisions (0/0). Human verification: none; state and refusal outcomes are directly observable and exercised by named tests. **Gaps summary:** none for the selected contract. This does not establish general PowerPC/GameCube hardware accuracy, VI/GX, or physical-device behavior.
 
 ---
 
-_Verified: 2026-11-11T00:49:42Z_  
+_Verified: 2026-11-11T02:26:30Z_
 _Verifier: the agent (gsd-verifier)_

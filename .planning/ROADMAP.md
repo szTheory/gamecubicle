@@ -42,7 +42,7 @@ establish calibrated YUV conversion or device scanout.
 
 - [x] **Phase 10: Compiled surface tracer** - Execute the real compiled loop and compare baseline and alternate-input surfaces against independent bytes. (completed 2026-11-10)
 - [x] **Phase 11: State and failure integrity** - Preserve complete execution/reset state and reject incorrect results and evidence for the intended reasons. (completed 2026-11-10)
-- [ ] **Phase 12: Installed host output and qualification** - Prove exact installed/relocated consumption, host PGM output and offline qualification.
+- [x] **Phase 12: Installed host output and qualification** - Prove exact installed/relocated consumption, host PGM output and offline qualification. (completed 2026-11-10)
 
 ## Phase Details
 
@@ -100,7 +100,7 @@ needed unless new contradictory evidence changes the selected boundary.
   3. The canonical offline normal and actual ASan/UBSan commands enforce the new named case/control inventories and source/artifact/report freshness while preserving all legacy coverage, with no guest download or producer invocation.
   4. Explicit producer replay byte-compares the exact admitted product without re-admission; the installed proof retains exactly two consumer builds and introduces no runtime dependency.
   5. Public usage and qualification explain the exact fixture, luma-code mapping and unqualified hardware/host routes, identify concrete later VI/GX prerequisites and record measured local stage costs; no extra build, cache, matrix or hosted/performance claim is introduced without evidence.
-**Plans**: 1/1 plans executed
+**Plans**: 1/1 plans complete
 - [x] 12-01-PLAN.md
 
 **UI hint**: yes
@@ -119,7 +119,7 @@ inspection is optional feedback, not an unobserved acceptance requirement.
 |-------|-----------|----------------|--------|-----------|
 | 10. Compiled surface tracer | v0.4 | 2/2 | Complete    | 2026-11-10 |
 | 11. State and failure integrity | v0.4 | 1/1 | Complete    | 2026-11-10 |
-| 12. Installed host output and qualification | v0.4 | 1/1 | In Progress | - |
+| 12. Installed host output and qualification | v0.4 | 1/1 | Complete    | 2026-11-10 |
 
 **Coverage:** All 10 selected requirements map exactly once: FB-01–03 to Phase 10,
 FB-04–06 to Phase 11 and FB-07–10 to Phase 12. No requirement is deferred or orphaned.
