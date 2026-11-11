@@ -209,3 +209,17 @@ reviews next.
 - All task commit hashes are ancestors of the recorded plan head.
 - Plan commit count and before/after heads were measured from the persisted ledger.
 - Phase 12 remains open for parent review and closeout.
+
+## Parent review remediation
+
+Security audit verified all authored mitigations; independent code/coverage review
+found a canonical early-failure gap: package proof was cleared but the previous
+retained PGM could survive before package_check started. Parent first reproduced
+that gap with the new isolated regression, then invalidated output alongside the
+other proofs at canonical entry. The existing output-receipt control now forces
+the first guard to fail, forbids subprocess launch and checks all seeded evidence
+is removed, restoring its patched functions in finally. Direct controls and the
+complete normal/actualsanitizer pair passed after the correction. Focused code
+re-review closed the warning; coverage re-audit is complete. No core, guest,
+producer recipe/product, PGM oracle, capability or API changed; only reviewed
+legacy checker-source identity was maintained. Goal verification follows.

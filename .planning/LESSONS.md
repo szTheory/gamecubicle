@@ -137,3 +137,15 @@ games. New milestones, license and publication remain separate owner choices.
 - Deepening evidence of correct behavior does not need an artificial formal TDD
   red commit when tdd_mode is off. Add meaningful assertions/negative controls at
   the earliest seam; retain independent source expectations and required gates.
+
+- Invalidate both qualification receipts and retained derived artifacts at every
+  executable pipeline entry, before a validation/build/import can fail. A later
+  package helper's cleanup cannot cover an earlier canonical failure. An isolated
+  first-guard failure with process traps verifies this cheaply without a build.
+- Keep retained post-generation output outside a pre-generation fingerprint to
+  avoid a freshness cycle; independently validate its complete bytes and bind
+  path/size/digest only after successful generation. Digest agreement alone is
+  insufficient when wrong bytes can carry a matching forged digest.
+- Stage timings on a shared computer vary. Preserve observed before/after values
+  and actual build counts; do not infer an optimization cause from one aggregate
+  run. No duplicate consumer build was found in v0.4; required new coverage stays.

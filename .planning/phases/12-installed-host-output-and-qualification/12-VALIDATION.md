@@ -1,98 +1,44 @@
-# Phase 12 Validation Architecture
+---
+phase: 12
+slug: installed-host-output-and-qualification
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
+created: 2026-11-10
+---
+# Phase 12 Validation
 
-This phase adds no core image API or new external dependency. Keep verification headless and in the existing normal plus actual ASan/UBSan gates. The configured test workflow is enabled and points to the two commands below. `[VERIFIED: .planning/config.json:26,50; tools/check.py:60-63]`
+## Canonical verification
 
-## Commands
-
-Canonical normal gate:
-
-```sh
-python3 tools/check.py --build-dir build
-```
-
-Actual ASan/UBSan gate:
-
-```sh
-python3 tools/check.py --build-dir build-sanitizers --sanitizers
-```
-
-Configured combined command:
+The configured headless gate is:
 
 ```sh
 python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
-Installed PGM usage from a separately built consumer:
+This re-audit used the persisted current receipts and read-only checks; it did not rerun either canonical command or mutate the shared build artifacts. Both `check-report.json` files say `passed`. Both JUnit reports contain exactly the eight configured CTest targets and have no failed, errored, or skipped cases. In each build, the copied surface reports exactly match the `surface_api` and `surface_controls` JUnit output. The normal producer-evidence record matches the current 48 source and 23 artifact files. The normal package proof validates against the retained PGM, and the identical package receipt is embedded in the normal `check-report.json`.
 
-```sh
-<installed-consumer> --surface fixtures/surface/fixture.elf build/surface.pgm
-```
+The strict surface inventories are 11 native cases and 12 control cases in both lanes. The native inventory retains all earlier cases and adds no CTest target. The 12 controls are `surface_offline_identity`, `surface_admission_drift`, `surface_generated_missing`, `surface_report_drift`, `surface_build_enrollment`, `surface_semantic_negatives`, `surface_chroma_mismatch`, `surface_guest_fault`, `surface_recipe_drift`, `surface_tool_drift`, `surface_pgm_controls`, and `surface_output_receipt_controls`. Missing, duplicate, skipped, malformed, unknown, or zero-check rows fail validation. The normal package receipt enforces its exact 39-name inventory, exactly two consumer builds, and zero producer builds.
 
-The package checker must run this route through its existing initial and relocated consumer executables, using separate fresh output paths outside source/build/install trees. It checks both complete outputs and retains one independently validated copy under `build/installed-surface.pgm`. Do not add a third consumer build or invoke the guest producer.
+The sanitizer cache is `GAMECUBICLE_SANITIZERS=ON`. All five native compile commands and link commands carry `-fsanitize=address,undefined`; compile commands also carry `-fno-sanitize-recover=all`. The sanitizer receipt passed after running the complete native/control CTest inventory and reports no consumer package proof. This establishes instrumented native and control execution; the installed host writer itself is only qualified against the normal archive.
 
-## Test Framework and Current Inventory
+## Requirement evidence
 
-The current canonical CTest target inventory is recorded as:
+| Requirement | Automated command and evidence | Result and limit |
+|---|---|---|
+| FB-07 | `python3 tools/check.py --build-dir build`; `build/package-proof.json`, `build/check-report.json`, `build/ctest-results.xml`. | **green** — The initial and relocated installed consumers use the exact caller-owned surface ELF, installed public header, and selected archive. Before each positive surface invocation the package gate rechecks caller, header, and archive identities. The consumer requires the exact 1,080-byte input, bounds execution at 4,096 retirements, requires mailbox/idle completion at 1,629, and compares all 6,144 raw bytes to literal expectations. Package identity, missing/wrong input, exact reader bounds, and a same-size wrong palette reaching raw offset 0 are refused for the expected reasons. Existing legacy routes remain in the same two consumer runs. |
+| FB-08 | Normal command above; `tests/surface_controls.py`, `build/installed-surface.pgm`, and the post-generation package receipt. | **green** — Both complete initial/relocated files are 3,085 bytes and match the independent fixed `P5\n64 48\n255\n` header plus literal 3,072-byte direct-Y raster; the files also match each other. PGM controls reject missing, wrong-header, short, trailing, and altered-raster files. Receipt controls reject malformed fields, missing/tampered output, and a tampered output whose receipt digest is updated to match it. Non-creatable output is refused, existing bytes are preserved, and invalid input does not alter an existing destination. |
+| FB-09 | Combined canonical command above; both current `ctest-results.xml` and `surface-proof.json` files, normal `producer-evidence.json`, `package-proof.json`, and `check-report.json`. | **green** — Normal and sanitizer lanes enforce the 11/12 surface inventories, current reports and offline fixture identity without downloading or invoking the guest producer. Normal freshness covers 48 current source and 23 artifact identities, including the test JUnit, and isolated stale/missing probes require refusal before a consumer build while clearing seeded pass receipts. The `surface_output_receipt_controls` case seeds all four prior pass files, forces a failure at the first canonical guard, traps any subprocess launch, and verifies the exact failure plus removal of every seeded file. `tools/check.py` now removes the retained PGM with its receipts before any canonical checks. After both consumer outputs pass, the retained PGM is independently validated, bound by path/size/SHA-256 in the package receipt, and embedded in the check receipt. Current receipts report zero guest-producer calls; the package proof reports two consumer builds and zero producer builds. The explicit Phase 10 replay remains historical: its receipt records one producer call and the same exact product digest as the current admission. The replay compares bytes and does not re-admit output; Phase 12 did not replay it. |
+| FB-10 | Both canonical commands run document-section checks; source freshness checks bind the public docs. Reviewed `README.md`, `docs/homebrew-profile.md`, and `docs/qualification.md`. | **green** — Public instructions identify the exact fixture and command, direct Y-code mapping, provenance and rights limits, local evidence, and concrete VI/GX prerequisites. They do not claim calibrated color, display, scanout, hardware, hosted, cross-host, or performance qualification. Current receipts record 34.518 s normal total / 15.320 s package stage and 32.811 s sanitizer total / 0.035 s refusal stage; these are single-run local timings, not hosted cost or emulator performance. |
 
-```python
-CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
-                  "compiled_controls", "surface_api", "surface_controls"}
-```
+## Package and artifact behavior
 
-`[VERIFIED: tools/check.py:28-29]`
+`tools/package_check.py` copies the exact admitted `surface.elf` into caller-owned temporary storage, outside producer, consumer-source, build, and install trees. It builds the existing initial and relocated consumers once each, verifies the actual installed header/archive and prefix selection, and runs the surface route through both. Each consumer finishes raw-byte validation before it exclusively opens its new PGM path. The verifier checks the complete files before retaining `build/installed-surface.pgm`. `tools/check.py` bounds retained-file reads and independently verifies the literal oracle and receipt digest. The generated PGM does not enter the fingerprint assembled before package generation, so no freshness cycle is introduced.
 
-| Property | Value |
-|---|---|
-| Framework | Strict C17, CMake/CTest, Python standard library |
-| Config | Root `CMakeLists.txt`; exact runtime report/inventory enforced in `tools/check.py` and `tools/package_check.py` |
-| Current CTest inventory | `native_api`, `homebrew_api`, `allocation_api`, `harness_controls`, `compiled_api`, `compiled_controls`, `surface_api`, `surface_controls` `[VERIFIED: tools/check.py:28-29]` |
-| Canonical normal | `python3 tools/check.py --build-dir build` |
-| Actual sanitizer | `python3 tools/check.py --build-dir build-sanitizers --sanitizers` |
+The offline surface receipt records `generated_outputs_checked: true` and zero guest-producer invocations in both builds. The normal package receipt records 39 exact evidence names, two consumer builds and zero producer builds. The package helper clears the retained PGM and package receipt before importing validators, and removes the current retained PGM on failure after generation begins. The `canonical_startup_refusal` check covers an earlier failure too: it seeds all four prior receipts/artifacts, forces a failure before process launch, and verifies complete cleanup. The sanitizer command runs actual instrumented native/control targets and refuses installation of sanitizer artifacts; it does not build duplicate installed consumers.
 
-The configuration already lists the canonical combined command verbatim:
+## Limits and Wave 0
 
-```text
-"test_command": "python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers"
-```
+The writer checks `fwrite` and `fclose`, and attempts to remove an incomplete file created by that invocation. No portable libc fault seam forces either post-open failure, so those branches are expressly unobserved. Successful full-file writes, open failures, no-overwrite behavior, and destination preservation are covered. Human image inspection is unnecessary for these byte-level criteria. Historical producer replay/authentication is not refreshed by the offline gates.
 
-`[VERIFIED: .planning/config.json:20-28]`
-
-## Phase Requirements → Evidence
-
-| Requirement | Behavior | Evidence and command | Type |
-|---|---|---|---|
-| FB-07 | Both installed consumers accept the exact caller ELF, read through the installed header/archive, verify every raw byte and refuse missing/wrong identity/input. | Package proof from the normal canonical command; assert archive/header and fixture hashes before each positive run; preserve existing legacy modes. | Integration |
-| FB-08 | Consumer emits the fixed P5 header plus every direct Y code; missing, wrong, short, overlong or unwritable output fails specifically. | Same package proof: validate complete bytes against an independent Python oracle for initial and relocated consumer runs; exercise missing/wrong output and destination-preservation controls. | Integration/control |
-| FB-09 | Normal and actual sanitizer lanes enforce exact native/control inventories, source/product/report freshness and zero producer invocation; explicit replay remains separate. | Run both canonical commands. Extend current `surface_controls` JSON inventory and `PACKAGE_REQUIRED` evidence names; validate the retained PGM from the post-package receipt only. | Regression/integration |
-| FB-10 | Public docs identify exact fixture reproduction, direct code mapping, rights/qualification limits, concrete later VI/GX prerequisites and measured local costs. | Doc-section and source/artifact fingerprint checks in both canonical commands; verify wording does not claim hardware, cross-host, hosted CI or performance qualification. | Documentation/freshness |
-
-## Required Positive and Negative Controls
-
-- Raw surface: compare every byte against the literal baseline contract before export; require semantic completion and the fixed work bound. Existing native surface cases remain mandatory in both lanes.
-- PGM oracle: independently construct expected header and raster from geometry plus literal band values; compare file length and every byte. Do not derive expected PGM bytes from the consumer's file or from observed guest RAM.
-- PGM refusal controls: missing output, wrong header, truncated/extra raster data and a mutated raster byte each fail for the intended reason; missing/wrong files must not leave a pass receipt.
-- Consumer I/O: a non-creatable destination returns nonzero, writes an exact stderr error and no stdout success marker. A pre-existing output file is refused unchanged. Invalid/missing ELF also leaves an existing destination unchanged because output creation follows guest validation.
-- Package identity: check caller input digest, installed header/archive identity and selected prefix before each positive route; check both PGM files against the independent oracle and each other after relocation.
-- Freshness: include new consumer/checker/oracle/control/doc inputs in source freshness; bind the retained PGM digest to `package-proof.json` and `check-report.json`. Keep the generated PGM out of the producer fingerprint assembled before package generation to avoid a circular input requirement. A missing/tampered retained PGM or receipt must fail validation.
-- Provenance/exclusions: caller ELF and temporary PGM paths stay outside producer, consumer-source, install and package trees. Copy one verified PGM to the ignored build directory only after both package consumers pass. Preserve installed-header/archive identities; fixture/test/private/source headers remain excluded from installation.
-
-Suggested named additions to the existing exact inventories: PGM missing/header/raster controls inside the current surface-control report; `initial_surface`, `relocated_surface`, `surface_output_identity`, `surface_output_error_refused`, and `surface_existing_output_preserved` in the package evidence set. Keep the legacy names and exact count of two consumer builds. Existing source/artifact/report freshness controls should cover the added source and receipt fields before package consumers run.
-
-The package helper retains the existing build-count check:
-
-```python
-require(consumer_builds==2,"consumer build inventory changed")
-```
-
-`[VERIFIED: tools/package_check.py:243-249]`
-
-## Sampling and Cost
-
-- Per implementation task: run only the directly affected existing CTest/control target in the normal build, then the same targeted target under `build-sanitizers` once the control exists.
-- Per phase gate: run both canonical commands above. The normal command owns the two installed/relocated consumers; the sanitizer lane retains actual ASan/UBSan execution and installation refusal, with no duplicate package proof.
-- Pre-change saved receipts (not rerun for research): normal total 10.455 s, package stage 4.973 s; sanitizer total 10.613 s, package/refusal stage 0.086 s. These are local single-run values, not hosted CI or product performance. `[VERIFIED: build/check-report.json:1-12; build-sanitizers/check-report.json:1-12]`
-- After the phase gate, compare stage receipts, consumer build count and producer invocation count. The normal package stage currently buys two fresh consumers and performs zero helper producer builds; hosted cost is unavailable. Do not add caches, matrices, dependencies or duplicate builds unless measured results show a concrete need. `[VERIFIED: tools/package_check.py:243-249; docs/qualification.md:127-139]`
-
-## Wave 0 Gaps
-
-None. Existing C17/CMake/CTest, Python standard-library checks, normal and sanitizer build directories, installed-package proof and report-freshness framework cover the phase. Extend the current surface-control/package inventories instead of adding another build lane or consumer executable.
+Existing C17/CMake/CTest, Python standard-library controls, and the two canonical build directories cover the phase requirements. **Wave 0 and Nyquist validation are complete.** Parent reran the direct surface controls and both canonical lanes after the cleanup fix. This re-audit did not rerun canonical gates or mutate shared build artifacts. The writer's post-open libc fault branches remain explicitly unobserved, and installed host writing remains normal-only.
