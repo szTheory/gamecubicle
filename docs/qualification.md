@@ -2,7 +2,8 @@
 
 ## Scope and result
 
-The current local evidence establishes four native routes:
+The current local evidence establishes four existing machine routes plus one
+installed surface-output route:
 
 - `synthetic-integer-1`: original literal integer guest, mailbox 15/15, 28 retired
   instructions and its synthetic completion PC.
@@ -15,6 +16,10 @@ The current local evidence establishes four native routes:
   ELF,796 bytes, original caller/callee/startup/linker only, runtime input 6→29 at 25
   retirements, two frames and LR save/restore. The native code and independent
   installed consumers assert the source-derived literal result.
+- The exact admitted software-surface ELF also runs through those same installed
+  consumers. Each checks the complete guest surface and exports an independently
+  validated raw P5 PGM. This host file is a direct Y-code visualization from guest
+  RAM, not a display, VI scanout or GX result.
 
 The project-assembled homebrew reaches an ordinary idle loop after32steps; a 64-instruction caller budget
 retires 64 and reports exhaustion, not console/OS exit. Flat 24 MiB startup, zero
@@ -22,17 +27,19 @@ GPR/CR/LR, entry, subset, bounds and refusal/reset behavior are project contract
 [the profile](homebrew-profile.md), not retail startup or hardware qualification.
 
 A copied two-file standalone C consumer uses only installed public declarations and
-the imported normal archive. It executes all four routes before and after relocation,
-with old prefix absent, literal independent results, copied-input ownership and repeated
-reset. Actual compiled-header and imported-archive paths are inside the selected prefix
+the imported normal archive. It executes all four machine routes and the separate
+surface output route before and after relocation, with the old prefix absent, literal
+independent results, copied-input ownership and repeated reset. Actual compiled-header and imported-archive paths are inside the selected prefix
 and their hashes match the tested producer artifacts. Ambient conflict cannot replace
 explicit discovery; deliberate wrong-prefix selection fails specifically for identity.
 Exported metadata contains no producer or former-prefix paths.
 
-Caller-owned DOL/original-ELF/compiled-ELF copies live outside producer, consumer and install trees. Actual
-copied hashes match admitted generated products before each positive prefix run. They
-are excluded from installation. The demonstration reader accepts at most512bytes for
-legacy modes and1024bytes for `--compiled path`; these are distinct from the core's32 MiB input cap. The original no-argument synthetic
+Caller-owned DOL/original-ELF/compiled-ELF/surface-ELF copies live outside producer,
+consumer and install trees. Actual copied hashes match admitted generated products
+before each positive prefix run, and inputs are excluded from installation. The
+demonstration reader accepts at most512bytes for legacy modes and1024bytes for
+`--compiled path`. The separate `--surface` route requires exactly1080 bytes; these
+limits differ from the core's32 MiB input cap. The original no-argument synthetic
 consumer mode also remains checked.
 
 ## Reproduction
@@ -44,7 +51,8 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 
 The normal command builds producer targets once, runs native/harness controls, then
 installs that tested normal artifact and builds two fresh independent consumers. Both
-prefixes run synthetic/DOL/original-ELF/compiled-ELF. Missing-path, wrong-format and exact reader-boundary
+prefixes run synthetic/DOL/original-ELF/compiled-ELF and the admitted surface ELF, with
+complete PGM output checked independently. Missing-path, wrong-format and exact reader-boundary
 controls reuse the initial executable; they add no build. The instrumented command
 executes actual normal/private ASan/UBSan evidence and verifies installation refusal.
 No manual UAT is needed for these selected machine-observable outcomes.
@@ -55,6 +63,7 @@ Fixture reproduction is explicit and verification is read-only:
 python3 tools/build_dol.py --build-dir build --generate
 python3 tools/build_dol.py --build-dir build --check
 python3 tools/build_compiled.py --build-dir build --check
+python3 tools/build_surface.py --build-dir build --check
 ```
 
 Offline compiled regression copies/checks exact admitted bytes and never downloads or
@@ -75,6 +84,55 @@ See the [README installed example](../README.md#use-the-installed-c-package).
 The package helper itself installs only into owned temporary storage and creates no
 system files, remote, publication or release.
 
+## Installed surface qualification
+
+The normal installed-package check executes the exact admitted
+[surface ELF](../fixtures/surface/fixture.elf) through the initial and relocated
+consumers. It checks caller-file, installed archive and compiled public-header
+identity before each positive route. The consumer accepts exactly 1080 bytes,
+requires mailbox 1 at `0x80006800` and PC `0x8000310c` after 1629 retired
+instructions within a 4096-instruction bound, and reads all 6144 bytes at
+`0x80005000` through the installed memory API. It checks every `Y0,U,Y1,V`
+byte against the literal baseline before creating output.
+
+Each successful run writes a 3085-byte `P5\n64 48\n255\n` file with 3072
+direct stored-Y samples. The package verifier independently builds the expected
+raster from literal bands, rejects wrong/missing/short/trailing output, and
+compares the complete initial and relocated files. After both pass it retains
+`build/installed-surface.pgm`; the post-generation package receipt binds its fixed
+relative name, size and digest and is embedded in `check-report.json`. The retained
+file stays outside the pre-package producer fingerprint to avoid a receipt cycle.
+
+The normal package evidence requires exactly two consumer builds and zero guest
+producer invocations. The separate actual sanitizer lane executes native and
+control targets with ASan/UBSan, but does not install a consumer. The installed
+host writer runs against the normal archive and is not sanitizer-qualified.
+
+Offline `build_surface.py --check` verifies unchanged admitted source, recipe,
+oracle, tool identity and product without invoking the guest producer. Phase 10's
+exact producer replay and compiler-publisher authentication are historical
+evidence; Phase 12 did not rerun or re-authenticate unchanged producer inputs.
+Explicit replay remains an optional, caller-supplied archive operation and only
+byte-compares; it never re-admits changed output. The surface fixture's source,
+build tool, linked inputs, generated bytes and rights remain separate records.
+No runtime dependency was added.
+
+## Surface error and fault limits
+
+The `--surface` consumer returns 2 for input refusal, 1 for execution or semantic
+result failure, and 3 for output failure. Each failure has a specific stderr marker
+and no stdout success line. It opens the destination exclusively, so an existing
+file remains unchanged; incomplete files created by this invocation are removed
+when cleanup is possible. The installed package controls exercise missing and
+wrong inputs, the exact input-size boundary, a same-size palette mutation reaching
+the raw comparator, an uncreatable destination, and existing-file preservation.
+
+The writer checks `fwrite` and `fclose`, but the project has no portable deterministic
+libc fault seam for forcing either post-open failure. Those two error branches are
+not fault-injected by the current local checks; successful full-byte output and
+actual open/refusal paths are checked. This limitation does not imply that an
+injected write or close failure was observed.
+
 ## Evidence inventory
 
 | Boundary | Observed automated evidence |
@@ -85,9 +143,9 @@ system files, remote, publication or release.
 | Allocation lifecycle | Every constructor ownership site and replacement allocation failed deterministically for both formats; full RAM/register/profile/caps/terminal/future-reset preservation, cleanup and zero-allocation reset/inspection |
 | Memory/UB | Actual ASan/UBSan compile/link/run of both normal and private actual-source variants and all native executables |
 | Harness and oracles | Exact active reports; wrong words/maps/results, insufficient work, missing output, contradictory admission, missing/skipped/duplicate/zero-check and malformed evidence refuse |
-| Installed adoption | Initial and relocated four-route consumers, actual archive/compiled-header identities, admitted caller-file hashes, conflict/wrong-prefix/path checks and specific missing/wrong-input controls |
+| Installed adoption | Initial and relocated consumers for four legacy routes plus the exact surface route; actual archive/compiled-header/caller-file identities, complete PGM oracle, conflict/wrong-prefix/path checks and specific input/output controls |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
-| Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; actual isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
+| Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
 | CI preparation | Existing single-job canonical commands, local actionlint; hosted execution/timing unavailable |
 
 The separate report inventories remain mandatory. Empty reports and successful CTest
@@ -120,16 +178,19 @@ the runtime and installed package. No project redistribution/publication grant f
 
 Each successful canonical run emits `check-report.json` with monotonic preparation,
 configure/build, native/control, package and total durations plus build counts. Normal
-package receipts identify the exact tested archive/header and all three caller fixture products.
+package receipts identify the exact tested archive/header and all four caller fixture products,
+plus the PGM only after its post-package validation.
 Per-run numerical observations are retained there and in execution summaries; changing
 a prose timing table does not trigger a self-invalidating source/hash/retest cycle.
 
-The observed normal package stage is the largest local stage because two consumer builds
-must be fresh to prove independent discovery and relocation. It performs zero producer
-rebuilds. The private core source compilation supplies distinct failure-injection evidence;
-normal production tests still execute the normal library. The sanitizer lane performs no
-duplicate package proof. Negative freshness probes refuse before consumer builds, and input
-controls reuse an already-built consumer. No measured redundant producer build remains.
+The normal package stage uses two fresh consumer builds to prove independent discovery
+and relocation, and performs zero producer rebuilds. Its receipt distinguishes those
+counts from native/control and compile/build timings; stage totals do not attribute the
+observed time change to any one check. The private core source compilation supplies
+distinct failure-injection evidence; normal production tests still execute the normal
+library. The sanitizer lane performs no duplicate package proof. Negative freshness
+probes refuse before consumer builds, and input controls reuse an already-built consumer.
+No duplicate consumer build or producer rebuild remains within a successful package run.
 
 The prepared workflow has one job with canonical normal and instrumented commands, no
 matrix, downloads, caches or uploads. No remote/provider is configured. Hosted setup,
@@ -164,12 +225,22 @@ There is no software release or publication. Broader admitted producer fixtures,
 guest-derived graphics/input/audio, an original playable loop and separate boot/media/
 persistence routes remain future work requiring their own selected scope and evidence.
 
+## VI/GX prerequisites
+
+Treat the retained PGM as software-produced guest RAM. Timed video requires a
+specified VI register map, address/stride/format rules, guest-time scanout scheduling,
+memory-visibility evidence and independent scanout checks. Hardware rendering also
+requires independently checked GX command parsing/state behavior and pixel-format
+evidence. A host PGM or a software surface does not satisfy either boundary. DSP/ARAM,
+SI input, and retail firmware/disc boot remain separate selected machine boundaries.
+
 ## Sources
 
 - [Zig signed downloads](https://ziglang.org/download/), [Clang cross compilation](https://clang.llvm.org/docs/CrossCompilation.html) and [compiled fixture admission](../fixtures/compiled/admission.json) — producer identity and bounded exact-fixture contract.
 
 - [Native homebrew contract and primary format/ISA references](homebrew-profile.md), [synthetic profile](synthetic-profile.md) and [fixture admission](../fixtures/original-dol.json).
 - [ELF generic ABI program headers](https://refspecs.linuxfoundation.org/elf/gabi4+/ch5.pheader.html) and [PowerPC ELF supplement](https://refspecs.linuxfoundation.org/elf/elfspec_ppc.pdf) — format conventions, not console startup.
+- [Netpbm PGM specification](https://netpbm.sourceforge.net/doc/pgm.html) — P5 header/raster structure and sample interpretation; direct-Y codes here are not calibrated gray values.
 - [CMake import/export guide](https://cmake.org/cmake/help/latest/guide/importing-exporting/index.html) — relocatable package mechanics.
 - [Clang AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) — instrumentation guidance; actual execution evidence is local.
 - [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) and [prepared workflow](../.github/workflows/check.yml) — preparation, not an observed hosted run.

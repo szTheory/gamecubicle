@@ -156,22 +156,61 @@ def provenance(build):
     validate_provenance(strict_json(ADMISSION.read_text()))
 
 
-def docs():
+def docs(root=ROOT):
     required = {"README.md": {"Build and check", "Evidence limits", "Reproduce the fixture"},
                 "docs/synthetic-profile.md": {"Initial state", "Instruction subset", "Oracle and provenance",
                                               "API contract", "Qualification", "Edge dispositions", "Sources"},
                 "docs/libfuturo-fit.md": {"Current decision", "Boundary matrix", "Qualification gate"}}
     required["docs/qualification.md"] = {"Scope and result", "Reproduction", "Evidence inventory",
-                                         "Local cost and CI", "Limits and next scope", "Sources"}
+                                         "Installed surface qualification", "Surface error and fault limits",
+                                         "Local cost and CI", "Limits and next scope", "VI/GX prerequisites", "Sources"}
+    required["README.md"].add("Export the admitted surface PGM")
     required["docs/homebrew-profile.md"] = {"Scope", "Initial state", "Native API and ownership",
         "DOL subset and bounds", "Static ELF subset", "Fixture and independent expectations", "Reproduction and automated evidence",
-        "Private allocation evidence", "Edge dispositions", "Qualification limits and sources"}
+        "Private allocation evidence", "Surface fixture provenance", "Installed surface output contract",
+        "VI and GX prerequisites", "Edge dispositions", "Qualification limits and sources"}
     for name, headings in required.items():
-        text = (ROOT / name).read_text()
+        text = (Path(root) / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
         if not headings <= actual:
             raise ValueError("missing documented boundary in " + name)
     # Section checks prove document inventory only. Internal review checks claim accuracy.
+
+
+def docs_controls():
+    controlled = {
+        "README.md": {"Export the admitted surface PGM"},
+        "docs/homebrew-profile.md": {"Surface fixture provenance", "Installed surface output contract",
+                                     "VI and GX prerequisites"},
+        "docs/qualification.md": {"Installed surface qualification", "Surface error and fault limits",
+                                  "VI/GX prerequisites"},
+    }
+    all_docs = {"README.md", "docs/synthetic-profile.md", "docs/libfuturo-fit.md",
+                "docs/homebrew-profile.md", "docs/qualification.md"}
+    checks = 0
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-doc-controls-") as directory:
+        temporary = Path(directory)
+        for name in all_docs:
+            target = temporary / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, target)
+        docs(temporary)
+        for name, headings in controlled.items():
+            target = temporary / name
+            original = target.read_text()
+            for heading in sorted(headings):
+                target.write_text("\n".join(line for line in original.splitlines()
+                                              if line.strip() != "## " + heading) + "\n")
+                try:
+                    docs(temporary)
+                except ValueError as error:
+                    if str(error) != "missing documented boundary in " + name:
+                        raise ValueError("documentation control rejected for wrong reason: " + str(error))
+                    checks += 1
+                else:
+                    raise ValueError("missing documentation section accepted: " + name + "/" + heading)
+            target.write_text(original)
+    return checks
 
 
 def artifact_controls():
@@ -693,7 +732,7 @@ def canonical(build, sanitizers=False):
         generation(build)
     else:
         generation(build, True)
-    provenance(build); docs()
+    provenance(build); docs(); docs_controls()
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
@@ -812,6 +851,7 @@ def canonical(build, sanitizers=False):
     print("PASS: required homebrew inventory, independent source/golden/layout/results and insufficient-budget rejection")
     print("PASS: required allocation failures, no-allocation reset/inspection and normal/private symbol boundary")
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
+    print("PASS: required surface documentation sections and missing-section controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")
     print("PASS: exact admitted compiler ELF, independent C/CPU semantics and offline provenance/report controls")

@@ -3,8 +3,9 @@
 GameCubicle is a portable C17 Nintendo GameCube emulator project. Its current
 qualified scope includes an original synthetic integer guest, original project-assembled
 DOL/static PowerPC ELF, and one admitted Zig-built freestanding C ELF through a
-deterministic native C API and installed/relocated package. These are
-machine and embedding steps toward useful GameCube play.
+deterministic native C API and installed/relocated package. The admitted software
+surface ELF also runs through that installed package and produces an independently
+checked direct-Y PGM file. These are machine and embedding steps toward useful GameCube play.
 
 ## Build and check
 
@@ -95,12 +96,38 @@ cmake -S consumer -B build-consumer -DCMAKE_BUILD_TYPE=Release -DEXPECTED_PREFIX
 cmake --build build-consumer
 build-consumer/gamecubicle_consumer build/generated/original-dol.dol build/generated/original-homebrew.elf
 build-consumer/gamecubicle_consumer --compiled fixtures/compiled/fixture.elf
+build-consumer/gamecubicle_consumer --surface fixtures/surface/fixture.elf build/surface.pgm
 ```
 
-The demonstration reader caps legacy files at 512 bytes and compiled-mode files at 1024 bytes;
-the core byte-span cap is32 MiB.
+The demonstration reader caps legacy files at 512 bytes, compiled-mode files at
+1024 bytes, and the exact surface ELF route at 1080 bytes; the core byte-span cap
+is 32 MiB. Each route has its own reader and invocation.
 No-argument consumer invocation retains the original synthetic mode. Canonical checks
 perform the stronger independent source/input copying and relocation proof automatically.
+
+## Export the admitted surface PGM
+
+The `--surface` route accepts the exact 1080-byte
+[surface ELF](fixtures/surface/fixture.elf), checks its named homebrew profile and
+capabilities, and advances at most 4096 retired instructions. It stops at the
+fixture's mailbox/idle marker after 1629 instructions, copies all 6144 bytes from
+guest RAM through the installed public memory API, and checks every byte against
+the independent [surface oracle](fixtures/surface/oracle.json) before opening a
+host file. Retired instructions are work units, not GameCube cycles.
+
+The consumer writes a fixed raw PGM with header `P5\n64 48\n255\n` and a 3072-byte
+raster containing each stored Y0/Y1 pair directly. It does not perform calibrated
+YUV conversion, display the image, or model VI/GX scanout. PGM sample semantics
+are described by the [Netpbm specification](https://netpbm.sourceforge.net/doc/pgm.html);
+this project's direct-Y visualization does not claim calibrated gray values.
+
+The normal canonical check runs this route through the same two standalone
+consumers before and after install-prefix relocation, compares the complete output
+to an independent literal PGM oracle, and retains the verified artifact at
+`build/installed-surface.pgm`. The package receipt binds its size and digest after
+generation. The [profile](docs/homebrew-profile.md#installed-surface-output-contract)
+and [qualification record](docs/qualification.md#installed-surface-qualification)
+describe the output/error contract, provenance and limits.
 
 ## Evidence limits
 
