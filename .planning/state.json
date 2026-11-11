@@ -11,7 +11,7 @@
     {
       "number": "11",
       "name": "State and failure integrity",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "12",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 2 of 3 · 33% · executing"
+    "label": "Advance to the next step (plan phase 12)",
+    "reason": "Phase 3 of 3 — needs a plan"
   },
-  "updated_at": "2026-11-10T23:42:05.417Z"
+  "updated_at": "2026-11-11T00:51:09.539Z"
 }

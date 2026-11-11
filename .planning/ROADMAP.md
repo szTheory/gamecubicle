@@ -41,7 +41,7 @@ establish calibrated YUV conversion or device scanout.
 ## Phases
 
 - [x] **Phase 10: Compiled surface tracer** - Execute the real compiled loop and compare baseline and alternate-input surfaces against independent bytes. (completed 2026-11-10)
-- [ ] **Phase 11: State and failure integrity** - Preserve complete execution/reset state and reject incorrect results and evidence for the intended reasons.
+- [x] **Phase 11: State and failure integrity** - Preserve complete execution/reset state and reject incorrect results and evidence for the intended reasons. (completed 2026-11-10)
 - [ ] **Phase 12: Installed host output and qualification** - Prove exact installed/relocated consumption, host PGM output and offline qualification.
 
 ## Phase Details
@@ -117,7 +117,7 @@ inspection is optional feedback, not an unobserved acceptance requirement.
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
 | 10. Compiled surface tracer | v0.4 | 2/2 | Complete    | 2026-11-10 |
-| 11. State and failure integrity | v0.4 | 1/1 | Review pending | - |
+| 11. State and failure integrity | v0.4 | 1/1 | Complete    | 2026-11-10 |
 | 12. Installed host output and qualification | v0.4 | 0/TBD | Not started | - |
 
 **Coverage:** All 10 selected requirements map exactly once: FB-01–03 to Phase 10,

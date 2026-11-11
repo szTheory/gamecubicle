@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v0.4
 milestone_name: Compiler-built software framebuffer
-current_phase: 11
-current_phase_name: State and failure integrity
-status: executing
-stopped_at: Phase 11 Plan 11-01 implementation and canonical gates passed; parent review pending
-last_updated: "2026-11-11T00:18:58.720Z"
+current_phase: 12
+current_phase_name: Installed host output and qualification
+status: planning
+stopped_at: Phase 11 complete, ready to plan Phase 12
+last_updated: "2026-11-11T00:51:09.527Z"
 last_activity: 2026-11-10
-last_activity_desc: Phase 11 Plan 11-01 implementation and canonical gates passed; parent review pending
-state_head: d3a36c4eb791c62b3701f5d54ab4d63dd8bbe907
+last_activity_desc: Phase 11 complete, transitioned to Phase 12
+state_head: 08654669e7d0ec18d9d34cbcc05a29f016a09a0d
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 3
   completed_plans: 3
-  percent: 33
+  percent: 67
 ---
 
 # Project State
@@ -25,15 +25,15 @@ progress:
 See .planning/PROJECT.md, REQUIREMENTS.md and research/SUMMARY.md (2026-11-10).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 11 — State and failure integrity
+**Current focus:** Phase 12 — Installed host output and qualification
 
 ## Current Position
 
-Phase: 11 (State and failure integrity) — EXECUTING
-Plan: 1 of 1
-Status: Executing Phase 11
-Last activity: 2026-11-10 — Phase 11 implementation and canonical gates passed; independent review pending
-Progress: [███░░░░░░░] 33%
+Phase: 12 — Installed host output and qualification
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-11-10 — Phase 11 complete, transitioned to Phase 12
+Progress: [███████░░░] 67%
 
 ## Performance Metrics
 
@@ -75,12 +75,11 @@ No separate pending todo or human UAT. The roadmap carries all selected work.
 
 ### Blockers/Concerns
 
-Phase 10 native, normal/actualsanitizer, explicit replay, code/security/Nyquist
-and goal verification passed its independent reviews. Phase 11 implementation,
-normal and actual sanitizer evidence passed; parent review is pending. Normal
-package producer fingerprint is distinct from current sanitizer build/JUnit/instrumentation.
-General ABI/runtime, retail/devices, other hosts and hosted execution remain
-unqualified; publication/physical testing and later milestones keep separate gates.
+Phases10–11 passed normal/actualsanitizer, independent code/security/coverage/goal
+checks. Peer reset-image/terminal review gap fixed and re-reviewed; no open ledger,
+finding, humanUAT or waiver. Phase12 installedsurface/PGM remains selected work.
+Hardware/devices/generalABI/otherhosts/hostedCI/publication remain unqualified.
+All apps/tests stay background/headless by default under the saved owner correction.
 
 ## Deferred Items
 
@@ -90,13 +89,8 @@ archived; ROADMAP.md retains unselected product horizons toward useful play.
 ## Session Continuity
 
 Last session: 2026-11-11T00:18:58.638Z
-Stopped at: Phase 11 Plan 11-01 implementation and canonical gates passed; parent review pending
+Stopped at: Phase 11 complete, ready to plan Phase 12
 Resume file: .planning/continue.md
 
-Next actor: Parent completes Phase 11 code, security, coverage, and goal review; then the authorized Phase 12 work can continue.
-
-## Operator Next Steps
-
-Complete the pending Phase 11 reviews, then continue to Phase12 installed surface/PGM
-and local milestone audit/closeout. Existing authorization includes checks/reviews/fixes.
-No user action is needed.
+Next actor: Agent carries Phase12 through planning, implementation, meaningful
+verification, reviews/fixes and local milestone audit/archive. No user action needed.

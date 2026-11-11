@@ -139,6 +139,16 @@ from initial architecture; require actual consumer evidence for adoption.
 
 ## Verification and efficiency
 
+### Background automation
+
+Owner correction on 2026-11-10: launch automated apps and tests in the background
+by default so the shared computer remains usable. Headless checks and shell
+builds should keep desktop focus unchanged. Use foreground only when a specific
+check genuinely requires it; explain the need before activation and bound the
+foreground interval. Diagnose background failures within existing limits; a
+timeout alone does not authorize taking focus. Preserve this preference across
+future project sessions and any host/demo automation introduced here.
+
 ### Local commits with branch-none workflow
 
 When the owner has selected `git.branching_strategy: none` and authorized the
