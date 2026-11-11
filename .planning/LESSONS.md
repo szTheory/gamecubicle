@@ -122,3 +122,18 @@ games. New milestones, license and publication remain separate owner choices.
   executed coverage is green, so milestone audit does not misclassify sound evidence.
 - Keep roadmap plan counts/descriptions current after planning. The phase-completion
   handler updates checkboxes but may leave original TBD labels in narrative sections.
+
+## v0.4 state and evidence lessons
+
+- Clear a previous pass receipt at the executable validator entry before importing
+  local validator modules. Missing dependencies are real harness failures; a
+  failed import must not leave an old successful receipt available. Test this
+  separately from semantic input drift and prove no downstream build was reached.
+- Interleaved-instance isolation must cover current state, each owned future-reset
+  image and terminal behavior. Compare independently retained expected images after
+  competing replacements/resets; fault one machine while the peer advances,
+  resets and replaces, then replay both images. Single-instance lifecycle tests
+  cannot establish absence of cross-instance hidden-state coupling.
+- Deepening evidence of correct behavior does not need an artificial formal TDD
+  red commit when tdd_mode is off. Add meaningful assertions/negative controls at
+  the earliest seam; retain independent source expectations and required gates.

@@ -147,3 +147,17 @@ Phase 11 implementation and normal plus actual sanitizer gates are ready for the
 ---
 *Plan: 11-01*
 *Execution completed: 2026-11-10 local time*
+
+## Parent review remediation
+
+Independent security and automatedcoverage audits passed. Standard code review
+found WR-01: the interleaved peer case proved current state but missed competing
+future-reset images and terminal coupling. Parent fixed it in a focused test
+commit: retain independent baseline/alternate initial images, compare paired
+resets after replacements, preserve one sticky fault across peer advance/reset/
+replacement, and replay both owned images twice with full state and pixel checks.
+Fresh targeted tests and the complete configured normal/actualsanitizer pair
+passed after this change. Focused independent re-review closed WR-01; no open
+finding/waiver remains. No production core, guest/product/oracle/recipe/API or
+admission field changed for the review fix. WINDOWS receipt-cleanup deviation is
+verified fixed, not waived. Phase advancement still awaits goal verification.
