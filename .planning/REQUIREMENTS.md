@@ -51,7 +51,7 @@ Phase 10 begins with an actual bounded pinned-producer compile before its final
 instruction inventory and implementation plan are fixed. Geometry/input/output
 remain fixture/host knowledge, existing memory inspection and profile/capability
 ABI are unchanged, and qualification retains exactly two consumer builds with
-zero runtime dependencies. All statuses are pending implementation and evidence.
+zero runtime dependencies. All selected statuses are verified complete against the final build and independent phase/integration reviews.
 
 Selection/adoption authority: owner kickoff and AUTONOMY.md; synthesis and
 adversarial alternatives: research/v0.4-SYNTHESIS.md and v0.4-ADVERSARIAL.md.

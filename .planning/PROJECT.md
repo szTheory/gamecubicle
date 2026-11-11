@@ -10,39 +10,37 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-Three milestones are complete locally; v0.4 Phases10–11 are independently verified.
-The portable C17 deterministic core runs synthetic integer, original DOL/static
-ELF assembly, original compiled caller/callee, and a separately admitted1080-byte
-compiled software-surface guest through the explicit flat homebrew route.
-The new real C loop writes6144 input-driven bytes in1629 retirements; baseline,
-alternate, zero/partial progress, measured integer forms and separateCTR inspection
-have normal/actualASan/UBSan evidence. Exact producer replay matched. This is
-software pixels in RAM inspected through the native API, not GX/VI or scanout.
+Four milestones are complete locally through v0.4. The portable C17 machine runs
+its synthetic integer route, original DOL/static ELF assembly, the admitted
+compiled caller/callee, and an original compiler-built software surface through
+`homebrew-flat-mem1-1`. The exact 1,080-byte surface ELF uses a real runtime-palette
+loop to produce 6,144 bytes in 1,629 retirements. Baseline and alternate images,
+zero/partial progress, five measured ordinary integer forms and additive CTR
+inspection have independent native evidence.
 
-Phase11 verified independent instruction/state/failure campaigns, including paired
-reset-image/terminal isolation and fail-closed package receipt cleanup. Phase12 adds actual
-installed/relocated surface consumption and host PGM output. Existing installed
-consumer evidence still qualifies prior routes only, using2consumer builds.
-No license/visibility/publication is selected. Retail/devices/cycles/generalABI,
-other hosts and hostedCI remain unqualified. v0.3 evidence stays archived.
+Full RAM/GPR/CR/PC/LR/CTR continuation, refusals, owned reset/replacement images,
+terminal behavior and peer isolation pass under normal and actual ASan/UBSan
+checks. The same two installed/relocated consumer builds now prove five routes
+and export an independently checked, receipt-bound direct-Y PGM through the
+public header/archive. No runtime dependency or extra build lane was added.
+Code, security, coverage, goal and cross-phase integration checks have no open
+finding, selected requirement, human UAT or verification override.
 
-## Current Milestone: v0.4 Compiler-built software framebuffer
+This establishes software pixels in guest RAM and a host visualization, not
+GX/EFB/VI, timed scanout, calibrated color or playable software. The installed
+writer used the normal archive; post-open libc write/close failures were not
+fault-injected. Historical explicit producer replay byte-matched the admitted
+guest; current checks remain offline. General ABI/libogc/retail/hardware/cycles,
+other hosts and hosted CI remain unqualified. No license, visibility, release or
+publication is selected. GSD milestone labels are local planning checkpoints.
 
-**Goal:** Execute an original compiled runtime-input-driven software surface and
-inspect its exact guest-produced bytes through the installed native package.
+## Next Milestone Goals
 
-**Target features:**
-- A real pinned-compiler 64×48 packed YUYV-compatible surface loop, independent
-  baseline/alternate pixel oracles, and only measured ordinary integer forms.
-- Full state/failure/reset/isolation evidence and useful automated negative controls.
-- Existing memory-copy inspection and two installed/relocated consumer builds,
-  plus a deterministic host PGM visualization of stored luma codes.
-
-Focused CPU/product, graphics/architecture and verification research plus an
-independent adversarial pass selected this coherent slice. No new core image API
-or video capability is selected. This is software-produced image inspection,
-not VI/GX, a retail video mode, timed scanout or playable software. Public research
-and unresolved producer feasibility are recorded in research/v0.4-SYNTHESIS.md.
+No next milestone is selected. Continue phase numbering at 13 after a separate
+owner selection through the saved focused upstream/adversarial protocol. Keep
+actual VI registers, memory visibility and guest-time scanout, GX/EFB/copy,
+SI input, audio/ARAM and a small original playable loop on the rolling roadmap.
+The current software-buffer result is a sequencing step toward useful play.
 
 ## Core Value
 
@@ -52,6 +50,10 @@ whose behavior and integration claims are supported by reproducible evidence.
 ## Requirements
 
 ### Validated
+
+- Verified exact installed/relocated surface consumption, full independent raw/PGM
+  bytes, no-overwrite errors, strict post-generation receipts and current offline
+  qualification with the existing two consumer builds — v0.4 Phase 12.
 
 - Verified surface-specific full-state continuation/refusal/reset/replacement/instance isolation, independent instruction edges, actual semantic negatives and stale/missing evidence controls — v0.4 Phase11.
 
@@ -78,9 +80,9 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- Verified original compiler-built input-driven software surface through the native machine — v0.4 Phase10.
-- Verified independent instruction, image, state and failure evidence with real sanitizers — v0.4 Phase11.
-- [ ] Exact installed/relocated consumption and deterministic host luma-code export.
+None. All ten selected v0.4 requirements are verified. Exact outcomes and
+traceability are archived in milestones/v0.4-REQUIREMENTS.md. A future milestone
+and publication/physical qualification retain their separate authority gates.
 
 ### Out of Scope
 
@@ -149,6 +151,10 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Pinned Zig0.17.1 external producer and exact original C ELF | Small isolated development producer with authenticated archive, no linked runtime, strict source/product/oracle rights inventory and actual byte replay | Good — exact native and installed/relocated fixture verified |
 | Five measured homebrew-only call/LR/update forms and separate LR inspector | Real compiled calls/frames without changing synthetic acceptance/refusals or existing gc_registers layout | Good — independent vectors, full-state refusal/reset/continuation and real sanitizers |
 | Offline admitted bytes plus explicit non-admitting replay | Avoid downloads/guest rebuilding in canonical/sanitizer/package work while retaining actual external producer proof | Good — zero guest producer calls per regression, same two consumer builds now prove four routes |
+| v0.4 compiler-built software surface through existing memory inspection | Useful compiled loop and visible host artifact without inventing a device/frame API | Good — independent baseline/alternate, zero/partial, native and installed evidence |
+| General measured homebrew forms and additive CTR inspector | Support actual compiled output while preserving existing layouts, profiles and capabilities | Good — literal instruction edges and complete state/failure checks |
+| Fixed exclusive host PGM export and post-generation receipt | Preserve caller files, compare independent bytes and avoid a freshness cycle | Good — both installed consumers and semantic/output/receipt negatives |
+| Invalidate receipts and retained artifacts before imports or canonical checks | Early harness failures must not leave stale success evidence | Good — isolated missing-validator and earliest-guard regressions |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -161,4 +167,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after v0.4 upstream and adversarial selection.*
+*Last updated: 2026-11-10 after verified local v0.4 closeout.*
