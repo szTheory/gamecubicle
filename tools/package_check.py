@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,9 @@ def clear_prior_package_proof():
     parser.add_argument("--build-dir", type=Path,
                         default=Path(__file__).resolve().parents[1] / "build")
     args, _unknown = parser.parse_known_args(sys.argv[1:])
-    (args.build_dir.resolve() / "package-proof.json").unlink(missing_ok=True)
+    build = args.build_dir.resolve()
+    (build / "package-proof.json").unlink(missing_ok=True)
+    (build / "installed-surface.pgm").unlink(missing_ok=True)
 
 
 clear_prior_package_proof()
@@ -32,6 +35,7 @@ SYNTHETIC_LINE = "CONSUMER_PASS profile=synthetic-integer-1 retired=28 mailbox=1
 DOL_LINE = "CONSUMER_PASS format=DOL profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
 ELF_LINE = "CONSUMER_PASS format=ELF profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
 COMPILED_LINE = "CONSUMER_PASS format=COMPILED profile=homebrew-flat-mem1-1 retired=25 mailbox=29"
+SURFACE_LINE = "CONSUMER_PASS route=SURFACE profile=homebrew-flat-mem1-1 retired=1629 pgm=64x48"
 
 
 def sha(path):
@@ -68,6 +72,7 @@ def clean_environment():
 
 def package_proof(build):
     (build / "package-proof.json").unlink(missing_ok=True)
+    (build / "installed-surface.pgm").unlink(missing_ok=True)
     cache = (build / "CMakeCache.txt").read_text()
     require("CMAKE_PROJECT_NAME:STATIC=GameCubicle" in cache, "GameCubicle producer build required")
     require("GAMECUBICLE_SANITIZERS:BOOL=OFF" in cache, "normal tested build required; sanitizer artifacts are development-only")
@@ -117,6 +122,7 @@ def package_proof(build):
     header_sha = sha(ROOT / "include/gamecubicle/gamecubicle.h")
     compiler = next(line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_C_COMPILER:"))
     consumer_builds = 0
+    surface_outputs = {}
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
         work = Path(temporary).resolve()
@@ -125,8 +131,8 @@ def package_proof(build):
         for name in ("CMakeLists.txt", "main.c"): shutil.copy2(ROOT / "consumer" / name, source / name)
         prefix = work / "installed"
         caller = work / "caller-fixtures"; caller.mkdir()
-        fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf")
-        guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h"}
+        fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf","surface.elf")
+        guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h", "installed-surface.pgm"}
         expected_fixtures = check.package_fixture_products()
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
         for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
@@ -136,6 +142,7 @@ def package_proof(build):
             actual = {name:sha(caller/name) for name in fixture_names}
             require(actual==expected_fixtures,"copied fixture identity mismatch")
             evidence.update(("dol_fixture_identity","elf_fixture_identity","compiled_fixture_identity"))
+            evidence.add("surface_fixture_identity")
             return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
@@ -173,6 +180,14 @@ def package_proof(build):
             headers = [Path(x) for x in tokens if x.endswith("/gamecubicle/gamecubicle.h")]
             require(len(headers) == 1 and inside(headers[0], chosen) and sha(headers[0]) == header_sha,
                     "actual compiled header identity mismatch")
+            selected_archive = Path(selected[1])
+
+            def installed_identity():
+                require(inside(selected_archive, chosen) and sha(selected_archive) == archive_sha,
+                        "installed surface archive identity mismatch")
+                require(inside(headers[0], chosen) and sha(headers[0]) == header_sha,
+                        "installed surface compiled-header identity mismatch")
+
             evidence.add("compiled_header_identity")
             fixture_identities()
             executable = consumer_build / "gamecubicle_consumer"
@@ -228,6 +243,118 @@ def package_proof(build):
                 mutated[175]=12;wrong=work/"compiled-wrong-result.elf";wrong.write_bytes(mutated)
                 compiled_failure(["--compiled",wrong],1,"CONSUMER_COMPILED_RESULT_FAIL observed=30 expected=29")
                 evidence.add("compiled_wrong_result_refused")
+
+                def surface_failure(args, code, marker):
+                    probe=command([executable,*args],env,separate_stderr=True)
+                    require(probe.returncode==code and not probe.stdout and probe.stderr==marker+"\n",
+                            "surface consumer control failed: expected status=%d stdout='' stderr=%r; got status=%d stdout=%r stderr=%r" %
+                            (code,marker+"\n",probe.returncode,probe.stdout,probe.stderr))
+                    return probe
+
+                surface_failure(["--surface"],2,"CONSUMER_INPUT_FAIL route=SURFACE reason=argument")
+                missing_output=work/"surface-missing-input.pgm"
+                surface_failure(["--surface",work/"missing-surface.elf",missing_output],2,
+                                "CONSUMER_INPUT_FAIL route=SURFACE reason=open")
+                wrong_container_input=work/"surface-wrong-container.dol"
+                dol_bytes=(caller/"original-dol.dol").read_bytes()
+                require(len(dol_bytes)<1080,"surface wrong-container fixture unexpectedly exceeds exact route size")
+                wrong_container_input.write_bytes(dol_bytes+bytes(1080-len(dol_bytes)))
+                wrong_container=work/"surface-wrong-container.pgm"
+                surface_failure(["--surface",wrong_container_input,wrong_container],2,
+                                "CONSUMER_INPUT_FAIL route=SURFACE reason=load")
+                require(not missing_output.exists() and not wrong_container.exists(),
+                        "surface input refusal left an output file")
+                evidence.add("surface_input_refused")
+
+                surface_input=caller/"surface.elf"
+                surface_bytes=surface_input.read_bytes()
+                surface_id_mutation=bytearray(surface_bytes)
+                require(len(surface_id_mutation)==1080 and
+                        hashlib.sha256(surface_bytes).hexdigest()==expected_fixtures["surface.elf"],
+                        "surface fixture identity changed before identity control")
+                surface_id_mutation[-1]^=1
+                surface_input.write_bytes(surface_id_mutation)
+                refused=False
+                try:
+                    fixture_identities()
+                except ValueError as error:
+                    refused=str(error)=="copied fixture identity mismatch"
+                finally:
+                    surface_input.write_bytes(surface_bytes)
+                require(refused,"surface fixture identity mutation was not specifically refused")
+                evidence.add("surface_fixture_identity_refused")
+
+                bounded=work/"surface-reader-control.elf"
+                reader_output=work/"surface-reader-valid.pgm"
+                for length in (0,1079,1080,1081):
+                    bounded.write_bytes((surface_bytes+bytes(1081))[:length])
+                    if length==1080:
+                        fixture_identities();installed_identity()
+                        require(run([executable,"--surface",bounded,reader_output],env)==SURFACE_LINE+"\n",
+                                "surface exact reader cap did not accept 1080 bytes")
+                        check.validate_surface_pgm_bytes(reader_output.read_bytes())
+                        reader_output.unlink()
+                    else:
+                        surface_failure(["--surface",bounded,reader_output],2,
+                                        "CONSUMER_INPUT_FAIL route=SURFACE reason=size")
+                        require(not reader_output.exists(),"surface reader refusal left an output file")
+                evidence.add("surface_reader_bounds")
+
+                # Resolve the first PT_LOAD file offset for the admitted palette,
+                # verify its literal bytes, then change only the first Y code.
+                palette_address=0x80004000
+                phoff=int.from_bytes(surface_bytes[28:32],"big")
+                phentsize=int.from_bytes(surface_bytes[42:44],"big")
+                phnum=int.from_bytes(surface_bytes[44:46],"big")
+                require(phentsize==32,"surface ELF program-header width changed")
+                palette_offset=None
+                for index in range(phnum):
+                    p_type,p_offset,p_vaddr,_paddr,p_filesz,_memsz,_flags,_align=struct.unpack_from(
+                        ">8I",surface_bytes,phoff+index*phentsize)
+                    if p_type==1 and p_vaddr<=palette_address and palette_address+4<=p_vaddr+p_filesz:
+                        palette_offset=p_offset+(palette_address-p_vaddr);break
+                require(palette_offset is not None and
+                        surface_bytes[palette_offset:palette_offset+4]==bytes.fromhex("10801080"),
+                        "surface baseline palette identity changed")
+                wrong_surface=bytearray(surface_bytes);wrong_surface[palette_offset]=17
+                wrong_surface_path=work/"surface-wrong-result.elf";wrong_surface_path.write_bytes(wrong_surface)
+                wrong_output=work/"surface-wrong-result.pgm"
+                surface_failure(["--surface",wrong_surface_path,wrong_output],1,
+                    "CONSUMER_SURFACE_RESULT_FAIL reason=raw offset=0 observed=17 expected=16")
+                require(not wrong_output.exists(),"surface wrong-result refusal left an output file")
+                evidence.add("surface_wrong_result_refused")
+
+                no_directory_output=work/"surface-no-such-directory"/"output.pgm"
+                surface_failure(["--surface",surface_input,no_directory_output],3,
+                                "CONSUMER_OUTPUT_FAIL route=SURFACE reason=open")
+                require(not no_directory_output.exists(),"surface failed output path created an artifact")
+                evidence.add("surface_output_error_refused")
+
+                existing_output=work/"surface-existing-output.pgm"
+                existing_bytes=b"preserve this existing output\n";existing_output.write_bytes(existing_bytes)
+                surface_failure(["--surface",surface_input,existing_output],3,
+                                "CONSUMER_OUTPUT_FAIL route=SURFACE reason=open")
+                require(existing_output.read_bytes()==existing_bytes,
+                        "surface existing output was changed on refusal")
+                invalid_existing=work/"surface-invalid-input-existing-output.pgm"
+                invalid_bytes=b"preserve before input refusal\n";invalid_existing.write_bytes(invalid_bytes)
+                surface_failure(["--surface",wrong_container_input,invalid_existing],2,
+                                "CONSUMER_INPUT_FAIL route=SURFACE reason=load")
+                require(invalid_existing.read_bytes()==invalid_bytes,
+                        "invalid surface input changed an existing output")
+                evidence.add("surface_existing_output_preserved")
+
+            # Reassert all copied caller input and the actual compiled header/archive
+            # immediately before each installed/relocated positive surface run.
+            fixture_identities();installed_identity()
+            surface_output=work/(stage+"-surface.pgm")
+            require(not surface_output.exists(),"surface positive output path was not fresh")
+            require(run([executable,"--surface",caller/"surface.elf",surface_output],env)==SURFACE_LINE+"\n",
+                    "installed surface consumer semantic output missing or changed")
+            surface_data=check.validate_surface_pgm_bytes(surface_output.read_bytes())
+            require(surface_data==check.expected_surface_pgm(),"installed surface output differs from independent oracle")
+            surface_outputs[stage]=surface_data
+            evidence.add(stage+"_surface")
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
@@ -240,13 +367,27 @@ def package_proof(build):
         require(rejected.returncode != 0 and "GC_PACKAGE_PREFIX_MISMATCH" in rejected.stdout,
                 "wrong-prefix control did not reject specifically for identity")
         evidence.add("wrong_prefix_refused")
+        require(surface_outputs.get("initial")==surface_outputs.get("relocated") and
+                surface_outputs.get("initial")==check.expected_surface_pgm(),
+                "initial/relocated surface output identity changed")
+        evidence.add("surface_output_identity")
         require(evidence == REQUIRED, "package evidence inventory incomplete")
         require(consumer_builds==2,"consumer build inventory changed")
-    receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
-               "header_sha256": header_sha, "fixture_sha256":expected_fixtures,
-               "producer_builds": 0, "consumer_builds": consumer_builds}
-    check.validate_package_receipt(receipt,build)
-    (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    retained=build/"installed-surface.pgm"
+    try:
+        retained.write_bytes(surface_outputs["initial"])
+        output_receipt={"path":"installed-surface.pgm","size":len(surface_outputs["initial"]),
+                        "sha256":hashlib.sha256(surface_outputs["initial"]).hexdigest()}
+        receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
+                   "header_sha256": header_sha, "fixture_sha256":expected_fixtures,
+                   "producer_builds": 0, "consumer_builds": consumer_builds,
+                   "surface_output":output_receipt}
+        check.validate_package_receipt(receipt,build)
+        (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
+    except Exception:
+        retained.unlink(missing_ok=True)
+        (build / "package-proof.json").unlink(missing_ok=True)
+        raise
     print("PACKAGE_PROOF_PASS " + json.dumps(receipt, sort_keys=True))
 
 

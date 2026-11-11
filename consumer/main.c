@@ -129,7 +129,128 @@ static int compiled(const char *path) {
 cleanup:
     gc_destroy(machine);return result;
 }
+static int surface(const char *input_path, const char *output_path) {
+    static const char header[] = "P5\n64 48\n255\n";
+    uint8_t image[1081], raw[6144], pgm[sizeof(header)-1+3072];
+    uint8_t mailbox[4];
+    size_t size;
+    const char *reason = read_fixture(input_path, image, 1080, &size);
+    if (reason) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=SURFACE reason=%s\n", reason);
+        return 2;
+    }
+    if (size != 1080) {
+        fputs("CONSUMER_INPUT_FAIL route=SURFACE reason=size\n", stderr);
+        return 2;
+    }
+
+    gc_machine *machine = NULL;
+    gc_status status = gc_create_homebrew(GC_CONTENT_ELF, image, size, &machine);
+    if (status != GC_OK) {
+        if (status == GC_MALFORMED_CONTENT || status == GC_UNSUPPORTED_CONTENT) {
+            fputs("CONSUMER_INPUT_FAIL route=SURFACE reason=load\n", stderr);
+            return 2;
+        }
+        fprintf(stderr, "CONSUMER_CORE_FAIL route=SURFACE status=%u\n", (unsigned)status);
+        return 1;
+    }
+    memset(image, 0, sizeof(image));
+
+    gc_profile_info profile;
+    uint32_t capabilities;
+    if (gc_query_profile(machine, &profile) != GC_OK ||
+        profile.id != GC_PROFILE_HOMEBREW ||
+        strcmp(profile.name, "homebrew-flat-mem1-1") != 0 ||
+        profile.ram_base != UINT32_C(0x80000000) ||
+        profile.ram_size != UINT32_C(0x01800000) ||
+        gc_query_capabilities(machine, &capabilities) != GC_OK || capabilities != 1543 ||
+        gc_require_capabilities(machine, GC_CAP_BOOT) != GC_UNSUPPORTED_CAPABILITY) {
+        fputs("CONSUMER_SURFACE_RESULT_FAIL reason=profile_or_capability\n", stderr);
+        gc_destroy(machine);
+        return 1;
+    }
+
+    uint32_t retired = 0;
+    int complete = 0;
+    while (retired < 4096) {
+        gc_progress progress;
+        gc_registers registers;
+        status = gc_advance(machine, 1, &progress);
+        if (status != GC_OK || progress.retired != 1 ||
+            progress.stop != GC_BUDGET_EXHAUSTED ||
+            gc_read_registers(machine, &registers) != GC_OK ||
+            gc_read_memory(machine, UINT32_C(0x80006800), mailbox,
+                           sizeof(mailbox)) != GC_OK) {
+            fprintf(stderr, "CONSUMER_SURFACE_RESULT_FAIL reason=execution retired=%u\n",
+                    (unsigned)retired);
+            gc_destroy(machine);
+            return 1;
+        }
+        retired += progress.retired;
+        uint32_t marker = (uint32_t)mailbox[0] << 24 |
+                          (uint32_t)mailbox[1] << 16 |
+                          (uint32_t)mailbox[2] << 8 | mailbox[3];
+        if (marker == 1 && registers.pc == UINT32_C(0x8000310c)) {
+            complete = 1;
+            break;
+        }
+    }
+    if (!complete || retired != 1629) {
+        fprintf(stderr, "CONSUMER_SURFACE_RESULT_FAIL reason=completion retired=%u complete=%u\n",
+                (unsigned)retired, (unsigned)complete);
+        gc_destroy(machine);
+        return 1;
+    }
+    if (gc_read_memory(machine, UINT32_C(0x80005000), raw, sizeof(raw)) != GC_OK) {
+        fputs("CONSUMER_SURFACE_RESULT_FAIL reason=memory\n", stderr);
+        gc_destroy(machine);
+        return 1;
+    }
+
+    size_t pixel = 0;
+    for (unsigned row = 0; row < 48; ++row) {
+        uint8_t expected_y = (const uint8_t[]){16, 80, 160, 235}[row / 12];
+        for (unsigned group = 0; group < 32; ++group) {
+            size_t offset = (size_t)row * 128 + group * 4;
+            const uint8_t expected[4] = {expected_y, 128, expected_y, 128};
+            for (unsigned byte = 0; byte < 4; ++byte) {
+                if (raw[offset + byte] != expected[byte]) {
+                    fprintf(stderr,
+                            "CONSUMER_SURFACE_RESULT_FAIL reason=raw offset=%u observed=%u expected=%u\n",
+                            (unsigned)(offset + byte), (unsigned)raw[offset + byte],
+                            (unsigned)expected[byte]);
+                    gc_destroy(machine);
+                    return 1;
+                }
+            }
+            pgm[sizeof(header)-1 + pixel++] = raw[offset];
+            pgm[sizeof(header)-1 + pixel++] = raw[offset + 2];
+        }
+    }
+    memcpy(pgm, header, sizeof(header)-1);
+    gc_destroy(machine);
+
+    FILE *output = fopen(output_path, "wbx");
+    if (!output) {
+        fputs("CONSUMER_OUTPUT_FAIL route=SURFACE reason=open\n", stderr);
+        return 3;
+    }
+    size_t written = fwrite(pgm, 1, sizeof(pgm), output);
+    int close_failed = fclose(output) != 0;
+    if (written != sizeof(pgm) || close_failed) {
+        remove(output_path);
+        fprintf(stderr, "CONSUMER_OUTPUT_FAIL route=SURFACE reason=%s\n",
+                written != sizeof(pgm) ? "write" : "close");
+        return 3;
+    }
+    puts("CONSUMER_PASS route=SURFACE profile=homebrew-flat-mem1-1 retired=1629 pgm=64x48");
+    return 0;
+}
 int main(int argc,char **argv) {
+    if(argc>=2 && strcmp(argv[1],"--surface")==0) {
+        if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=SURFACE reason=argument\n",stderr);return 2;}
+        return surface(argv[2],argv[3]);
+    }
     if(argc>=2 && strcmp(argv[1],"--compiled")==0) {
         if(argc!=3) {fputs("CONSUMER_INPUT_FAIL route=COMPILED reason=argument\n",stderr);return 2;}
         return compiled(argv[2]);

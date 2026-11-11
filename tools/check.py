@@ -33,7 +33,11 @@ PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity"
     "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused",
     "initial_compiled", "relocated_compiled", "compiled_fixture_identity", "missing_compiled_argument_refused",
     "missing_compiled_refused", "wrong_compiled_refused", "compiled_reader_bounds", "compiled_wrong_result_refused",
-    "surface_native_inventory", "surface_control_inventory", "surface_offline_generation"}
+    "surface_native_inventory", "surface_control_inventory", "surface_offline_generation",
+    "initial_surface", "relocated_surface", "surface_fixture_identity", "surface_output_identity",
+    "surface_input_refused", "surface_reader_bounds", "surface_wrong_result_refused",
+    "surface_output_error_refused", "surface_existing_output_preserved",
+    "surface_fixture_identity_refused"}
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -376,11 +380,54 @@ def regression_controls():
 
 
 def package_fixture_products():
-    return {**strict_json(build_dol.ADMISSION.read_text())["products"], "compiled.elf": build_compiled.PRODUCT_SHA}
+    return {**strict_json(build_dol.ADMISSION.read_text())["products"],
+            "compiled.elf": build_compiled.PRODUCT_SHA,
+            "surface.elf": build_surface.PRODUCT_SHA}
+
+
+SURFACE_PGM_HEADER = b"P5\n64 48\n255\n"
+SURFACE_PGM_SIZE = len(SURFACE_PGM_HEADER) + 64 * 48
+
+
+def expected_surface_pgm():
+    # Independent literal contract: each 4-byte Y0,U,Y1,V group exports Y0,Y1.
+    raster = bytes(value for band in (16, 80, 160, 235)
+                   for _row in range(12) for _group in range(32)
+                   for value in (band, band))
+    return SURFACE_PGM_HEADER + raster
+
+
+def surface_pgm_reason(data):
+    if type(data) is not bytes:
+        return "raster"
+    if len(data) < len(SURFACE_PGM_HEADER) or data[:len(SURFACE_PGM_HEADER)] != SURFACE_PGM_HEADER:
+        return "header"
+    if len(data) != SURFACE_PGM_SIZE:
+        return "size"
+    if data[len(SURFACE_PGM_HEADER):] != expected_surface_pgm()[len(SURFACE_PGM_HEADER):]:
+        return "raster"
+    return None
+
+
+def validate_surface_pgm_bytes(data):
+    reason = surface_pgm_reason(data)
+    if reason:
+        raise ValueError("surface PGM " + reason)
+    return data
+
+
+def read_surface_pgm(path):
+    try:
+        with Path(path).open("rb") as stream:
+            data = stream.read(SURFACE_PGM_SIZE + 1)
+    except FileNotFoundError as error:
+        raise ValueError("surface PGM missing") from error
+    validate_surface_pgm_bytes(data)
+    return data
 
 
 def validate_package_receipt(package,build):
-    keys={"status","evidence","archive_sha256","header_sha256","fixture_sha256","producer_builds","consumer_builds"}
+    keys={"status","evidence","archive_sha256","header_sha256","fixture_sha256","producer_builds","consumer_builds","surface_output"}
     if (type(package) is not dict or set(package)!=keys or package["status"]!="passed" or type(package["evidence"]) is not list
         or any(type(name) is not str for name in package["evidence"]) or len(package["evidence"])!=len(PACKAGE_REQUIRED)
         or set(package["evidence"])!=PACKAGE_REQUIRED or type(package["producer_builds"]) is not int or package["producer_builds"]!=0
@@ -390,6 +437,15 @@ def validate_package_receipt(package,build):
         raise ValueError("package fixture identity map missing or changed")
     if package["archive_sha256"]!=digest((build/"libgamecubicle.a").read_bytes()) or package["header_sha256"]!=digest((ROOT/"include/gamecubicle/gamecubicle.h").read_bytes()):
         raise ValueError("package archive/header identity changed")
+    output=package["surface_output"]
+    if (type(output) is not dict or set(output)!={"path","size","sha256"} or
+        output.get("path")!="installed-surface.pgm" or type(output.get("size")) is not int or
+        output.get("size")!=SURFACE_PGM_SIZE or type(output.get("sha256")) is not str or
+        not re.fullmatch(r"[0-9a-f]{64}",output["sha256"])):
+        raise ValueError("surface output receipt malformed")
+    retained=read_surface_pgm(build/output["path"])
+    if output["sha256"]!=digest(expected_surface_pgm()) or output["sha256"]!=digest(retained):
+        raise ValueError("surface output receipt identity mismatch")
 
 
 def package_receipt_controls(package,build):
@@ -410,6 +466,9 @@ def package_receipt_controls(package,build):
     x=copy.deepcopy(package);x["fixture_sha256"]["extra"]="0"*64;bad.append(x)
     for field in ("archive_sha256","header_sha256"):
         x=copy.deepcopy(package);x[field]="0"*64;bad.append(x)
+    for field,value in (("path","../installed-surface.pgm"),("size",True),("size",SURFACE_PGM_SIZE-1),
+                        ("sha256","0"*64)):
+        x=copy.deepcopy(package);x["surface_output"][field]=value;bad.append(x)
     for sample in bad:
         try:validate_package_receipt(sample,build)
         except ValueError:continue
