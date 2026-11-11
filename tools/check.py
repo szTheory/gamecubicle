@@ -727,6 +727,7 @@ def canonical(build, sanitizers=False):
     receipt_path.unlink(missing_ok=True)
     (build / "producer-evidence.json").unlink(missing_ok=True)
     (build / "package-proof.json").unlink(missing_ok=True)
+    (build / "installed-surface.pgm").unlink(missing_ok=True)
     validate_regression_routing();regression_controls()
     if (build / "CMakeCache.txt").exists() or any(p.exists() for p in outputs(build)):
         generation(build)

@@ -376,6 +376,46 @@ def surface_pgm_controls():
     return cases
 
 
+def canonical_startup_refusal():
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-canonical-startup-") as temporary:
+        isolated = Path(temporary)
+        names = ("check-report.json", "producer-evidence.json", "package-proof.json",
+                 "installed-surface.pgm")
+        for name in names:
+            (isolated / name).write_bytes(check.expected_surface_pgm() if name.endswith(".pgm")
+                                          else b'{"status":"passed"}')
+        previous_guard = check.validate_regression_routing
+        previous_run = check.run
+        previous_process = check.run_process
+        launched = []
+
+        def early_failure():
+            raise ValueError("expected early canonical failure")
+
+        def no_process(*args, **kwargs):
+            launched.append(args)
+            raise ValueError("unexpected process before canonical refusal")
+
+        check.validate_regression_routing = early_failure
+        check.run = check.run_process = no_process
+        try:
+            try:
+                check.canonical(isolated)
+            except ValueError as error:
+                require(str(error) == "expected early canonical failure",
+                        "canonical startup control failed for wrong reason: " + str(error))
+            else:
+                raise ValueError("canonical startup control accepted forced early failure")
+        finally:
+            check.validate_regression_routing = previous_guard
+            check.run = previous_run
+            check.run_process = previous_process
+        require(not launched, "canonical startup refusal launched a process")
+        require(all(not (isolated / name).exists() for name in names),
+                "canonical early failure retained prior proof or surface output")
+    return 3
+
+
 def surface_output_receipt_controls(build):
     expected = check.expected_surface_pgm()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-surface-receipt-") as temporary:
@@ -424,7 +464,7 @@ def surface_output_receipt_controls(build):
         matching_digest = copy.deepcopy(receipt)
         matching_digest["surface_output"]["sha256"] = check.digest(bytes(tampered))
         cases += reject(matching_digest, "surface PGM raster")
-    return cases
+    return cases + canonical_startup_refusal()
 
 
 class SurfaceReportContractTests(unittest.TestCase):
