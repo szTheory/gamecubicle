@@ -12,6 +12,18 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+# Invalidate any prior pass receipt before imports that may fail, including a
+# missing/stale validator module. This keeps startup failures fail-closed.
+def clear_prior_package_proof():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--build-dir", type=Path,
+                        default=Path(__file__).resolve().parents[1] / "build")
+    args, _unknown = parser.parse_known_args(sys.argv[1:])
+    (args.build_dir.resolve() / "package-proof.json").unlink(missing_ok=True)
+
+
+clear_prior_package_proof()
+
 import check
 
 ROOT = Path(__file__).resolve().parents[1]

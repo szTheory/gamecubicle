@@ -516,7 +516,7 @@ def package_stale_control(build, expected):
             )]
         probes += [(source/name,"missing") for name in ("fixtures/compiled/fixture.elf",
             "fixtures/surface/fixture.elf", "fixtures/surface/oracle.json", "tests/surface_api.c",
-            "tests/surface_controls.py")]
+            "tests/surface_controls.py", "tools/build_surface.py")]
         probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api")]
         probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
 
@@ -556,7 +556,9 @@ def package_stale_control(build, expected):
             else: target.unlink()
             receipt.write_text('{"status":"passed"}')
             result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied],env=env)
-            marker = "producer evidence missing or stale" if kind in ("stale", "stale_json") else target.name
+            marker = ("producer evidence missing or stale" if kind in ("stale", "stale_json") else
+                      "No module named 'build_surface'" if target == source / "tools/build_surface.py" else
+                      target.name)
             if result.returncode != 1 or marker not in result.stdout or receipt.exists() or consumer_marker.exists():
                 raise ValueError("actual source/artifact package refusal control failed: %s rc=%s expected=%s output=%s consumer=%s receipt=%s" %
                                   (target.name, result.returncode, marker, result.stdout[-1000:],
