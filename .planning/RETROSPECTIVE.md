@@ -154,11 +154,62 @@ producer replay is separate historical evidence. Required role routing used Luna
 for lightweight review/research and resolver-selected stronger planning/security roles.
 No cache, extra matrix, build or runtime dependency was added without measured need.
 
+## v0.4 — Compiler-built software framebuffer
+
+Completed locally 2026-11-10: three phases, four plans, ten tasks and ten verified
+requirements; all independent reviews and integration passed without overrides or UAT.
+
+### What was built
+
+A real compiler loop produces a runtime-palette 64×48 packed software surface through
+native memory inspection. Independent baseline/alternate bytes, zero/partial progress,
+ordinary integer semantics and complete lifecycle/state proof accompany an installed
+host PGM export. Two consumer builds prove five routes with no runtime dependency.
+
+### What worked
+
+Focused upstream research and adversarial synthesis selected software pixels as a
+coherent bounded step toward useful play. A real producer probe fixed the emitted
+inventory before implementation. Independent literal expectations and precise negatives
+caught errors beyond result hashes. Reviews exposed peer reset-image/terminal coupling,
+proof cleanup before validator import, and retained-image cleanup at canonical entry;
+each gap was corrected and rechecked. Existing consumer builds absorbed the new route.
+
+### What was inefficient
+
+Some report/handoff completion stalled after decisive checks. Save concise results early,
+return after required read-back, and reconcile durable artifacts after an interrupted
+agent rather than repeating whole campaigns. Preserve an existing report until its
+replacement is ready. Shared-file changes required a final joint revalidation; plan that
+once after integration rather than repeatedly refreshing earlier reports. Archive CLI
+counts were correct this time, but stale global state and roadmap prose still needed
+manual reconciliation. No formal TDD claim is made from retrospective test additions.
+
+### Patterns and lessons
+
+Pair public artifact receipts with cleanup at every failure-entry boundary: an old image
+can survive even when proof was removed. Full visible state alone cannot establish an
+independent future reset image or sticky terminal state; reset and continue competing
+instances to expose hidden coupling. Bind generated output after successful consumption,
+without introducing a producer-manifest freshness cycle. Preserve phase/covered-input
+bytes before archive relocation and change only fingerprint paths in phase verdicts.
+The owner correction makes background/headless automation the standing default.
+
+### Cost observations
+
+Final local normal/sanitizer totals were about 34.5s/32.8s, with the normal package
+stage about15.3s; earlier runs were substantially faster under different shared-host
+load. These are variable local wall times, not stable performance gains, hosted cost or
+guest speed. Exactly two necessary consumer builds and zero recurring producer builds
+remain; no speculative cache, matrix, runtime dependency or concurrency was added.
+Billing/session totals are unavailable. Keep distinct coverage while reducing duplicate
+campaigns, not by inferring savings from noisy wall time.
+
 ## Cross-milestone trends
 
-All three milestones benefited from early executable tracers, independent semantic oracles,
+All four milestones benefited from early executable tracers, independent semantic oracles,
 actual installed consumption, exact negative controls and local cost receipts. They
 exposed archive-summary parsing and path-fingerprint bookkeeping limits: verify and
 reconcile rather than trusting generated counts. No broad quality/speed trend or hosted
-savings is established from three local milestones. Hardware correctness remains distinct
+savings is established from four local milestones. Hardware correctness remains distinct
 from deterministic execution and agreement between implementations.

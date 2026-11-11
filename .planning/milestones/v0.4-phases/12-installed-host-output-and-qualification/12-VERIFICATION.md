@@ -4,8 +4,8 @@ verified: 2026-11-11T02:26:30Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
-  - .planning/phases/12-installed-host-output-and-qualification/12-01-PLAN.md
-  - .planning/phases/12-installed-host-output-and-qualification/12-01-SUMMARY.md
+  - .planning/milestones/v0.4-phases/12-installed-host-output-and-qualification/12-01-PLAN.md
+  - .planning/milestones/v0.4-phases/12-installed-host-output-and-qualification/12-01-SUMMARY.md
   - CMakeLists.txt
   - README.md
   - build-sanitizers/CMakeCache.txt
@@ -40,7 +40,7 @@ covered_files:
   - tools/build_surface.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:fff3d73061cf88eff29f5b634bbc3e5990ede24cb700c29750b58aa68d32bd5f"
+covered_digest: "v4:sha256:4e3e3533b70a5e59104ba0961ec3bf69d996410ce0efcff0a7060e846a8607c2"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage: { honored: 0, total: 0, not_honored: [] }

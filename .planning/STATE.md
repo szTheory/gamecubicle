@@ -2,99 +2,73 @@
 gsd_state_version: "1.0"
 milestone: v0.4
 milestone_name: Compiler-built software framebuffer
-current_phase: 12
-status: completed
-stopped_at: Phase 12 complete — all phases complete
-last_updated: "2026-11-11T02:33:16.540Z"
+status: Awaiting next milestone
+stopped_at: v0.4 complete locally — no active milestone
+last_updated: "2026-11-11T02:54:10.030Z"
 last_activity: 2026-11-10
-last_activity_desc: Phase 12 complete
-state_head: a5b4aac0a47e48484be129d1364d7f622c2758c1
+last_activity_desc: Verified local milestone archive and closeout
 progress:
   total_phases: 3
   completed_phases: 3
   total_plans: 4
   completed_plans: 4
   percent: 100
+current_phase: 12
 ---
 
 # Project State
 
 ## Project Reference
 
-See .planning/PROJECT.md, REQUIREMENTS.md and research/SUMMARY.md (2026-11-10).
+See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
+[AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 12 — Installed host output and qualification
+**Current focus:** No active milestone; v0.4 complete locally.
 
 ## Current Position
 
-Phase: 12
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-11-10 — Phase 12 complete
-Progress: [██████████] 100%
+Phases 10–12, four plans and all ten selected requirements are verified complete.
+Normal and actual ASan/UBSan checks, independent code/security/coverage/goal reviews,
+cross-phase integration and milestone audit passed. All review findings are closed;
+no human UAT, verification override or selected requirement remains open.
 
-## Performance Metrics
-
-v0.4: Phase 10 Plan 10-01 complete (2 tasks, 14 files, 26 minutes); Plan 10-02 complete (2 tasks, 7 files, 22 minutes); Phase 10 passed independent code/security/coverage/goal review.
-v0.3 historical evidence: three phases, three plans, seven tasks; exact compiled
-ELF, full-state native checks, offline controls and two installed consumer builds.
-Archived summaries and receipts retain those results and variable local timings.
-Hosted cost, model billing and guest/hardware performance remain unmeasured.
-**Per-Plan Metrics:**
-
-| Plan | Duration | Tasks | Files |
-|------|----------|-------|-------|
-| Phase 10 P01 | 26min | 2 tasks | 14 files |
-| Phase 10 P02 | 22min | 2 tasks | 7 files |
-| Phase 11 P01 | 31min | 3 tasks | 7 files |
-| Phase 12 P01 | 34min | 3 tasks | 10 files |
+Archived evidence: [roadmap](milestones/v0.4-ROADMAP.md),
+[requirements](milestones/v0.4-REQUIREMENTS.md),
+[audit](milestones/v0.4-MILESTONE-AUDIT.md), [integration](v0.4-INTEGRATION.md),
+[archive preservation](milestones/v0.4-ARCHIVE-VERIFICATION.json).
+Local checkpoint `gsd/v0.4` is planning history, not a software release/publication.
 
 ## Accumulated Context
 
-### Decisions
+The original compiled loop produces independently checked baseline/alternate software
+pixels in guest RAM through existing memory inspection. Complete RAM/GPR/CR/PC/LR/CTR,
+continuation, owned reset/replacement images, refusals and peer isolation are checked.
+The same two installed/relocated consumer builds prove five routes and a retained,
+fully checked direct-Y PGM in `build/installed-surface.pgm`.
 
-- Owner authorized adoption and autonomous local phases 10–12; no repeated scope
-  acceptance is needed. AUTONOMY.md preserves material gates and later milestone boundaries.
-- Select original compiled 64×48 packed software pixels from runtime data, independent
-  baseline/alternate bytes and zero/partial-progress proof; no hand-patched C output.
-- Reuse gc_read_memory and the unchanged profile/capability ABI; no core image API,
-  GX/VI, MMIO, guest time or hardware video claims. Host PGM maps stored Y codes.
-- Offline checks consume admitted bytes; explicit replay only byte-compares. Keep
-  exactly two installed consumer builds, all legacy routes and zero runtime dependencies.
-- [Phase 10]: The five emitted integer forms are implemented as ordinary homebrew decoder semantics; CTR is inspected additively without changing existing public layouts.
-- [Phase 10]: Detect surface enrollment from CMakeCache and compile_commands.json before reconfiguration; enrolled builds with missing generated evidence fail closed.
-- [Phase 10]: Require current exact native/control inventories and source, generated artifact, and report fingerprints in standalone package proof.
-- [Phase 10]: Keep offline regression producer-free; run the pinned producer only through explicit isolated byte-comparing replay.
-- [Phase 11]: Use independent literal instruction outcomes and full mapped-state comparisons for surface lifecycle and refusal evidence.
-- [Phase 11]: Make semantic and copied-tree negatives reach actual checks, require exact reasons, and clear package proof before validator imports.
-- [Phase 12]: Keep --surface separate from the legacy and --compiled readers; require exactly 1080 input bytes.
-- [Phase 12]: Validate semantic completion and all 6144 raw guest bytes before exclusively creating the fixed direct-Y PGM.
-- [Phase 12]: Bind the retained PGM only after both existing consumers pass, outside pre-package producer evidence.
-- [Phase 12]: Keep installed proof normal-only; actual sanitizer runs cover native and control suites without another consumer build.
+Current regressions are offline, with zero guest-producer invocations and no runtime
+dependency. The explicit pinned-producer replay is historical byte-identical evidence.
+Normal package evidence binds current sources/artifacts; actual ASan/UBSan flags and
+execution qualify native/control checks. The installed host writer used normal builds.
+Post-open libc write/close failures were handled but not fault-injected.
 
-### Pending Todos
+## Blockers and Limits
 
-No separate pending todo or human UAT. The roadmap carries all selected work.
-
-### Blockers/Concerns
-
-Phases10–11 passed normal/actualsanitizer, independent code/security/coverage/goal
-checks. Peer reset-image/terminal review gap fixed and re-reviewed; no open ledger,
-finding, humanUAT or waiver. Phase12 installedsurface/PGM remains selected work.
-Hardware/devices/generalABI/otherhosts/hostedCI/publication remain unqualified.
-All apps/tests stay background/headless by default under the saved owner correction.
+No blocker remains within the completed scope. GX/EFB/VI, timed scanout, calibrated
+color, general ABI/libogc, retail boot, devices, hardware/cycle accuracy, other hosts,
+hosted CI, LibFuturo adoption and playable-game compatibility remain unqualified.
+These future product boundaries are not deferred selected requirements or waivers.
+License, visibility, publication, release and physical testing remain separate gates.
 
 ## Deferred Items
 
-No selected v0.4 requirement is deferred. Completed milestone evidence remains
-archived; ROADMAP.md retains unselected product horizons toward useful play.
+No selected v0.4 requirement is deferred; zero acknowledged verification overrides.
+[ROADMAP.md](ROADMAP.md) preserves unselected rolling candidates toward useful play.
 
 ## Session Continuity
 
-Last session: 2026-11-11T02:01:03.303Z
-Stopped at: Phase 12 complete — all phases complete
-Resume file: .planning/continue.md
-
-Next actor: Parent performs code, security, coverage and goal-backward reviews and fixes findings, then decides milestone audit/archive. No user action needed.
-verification, reviews/fixes and local milestone audit/archive. No user action needed.
+Resume: [continue.md](continue.md). No active phase or implementation work remains.
+Automated apps/tests stay background/headless to preserve desktop focus.
+Next actor: owner, only if/when selecting a future milestone; numbering continues at13.
+No user action is needed for this completed local work.

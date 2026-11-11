@@ -4,10 +4,10 @@ verified: 2026-11-11T02:26:30Z
 status: passed
 score: 6/6 must-haves verified
 covered_files:
-  - .planning/phases/10-compiled-surface-tracer/10-01-PLAN.md
-  - .planning/phases/10-compiled-surface-tracer/10-01-SUMMARY.md
-  - .planning/phases/10-compiled-surface-tracer/10-02-PLAN.md
-  - .planning/phases/10-compiled-surface-tracer/10-02-SUMMARY.md
+  - .planning/milestones/v0.4-phases/10-compiled-surface-tracer/10-01-PLAN.md
+  - .planning/milestones/v0.4-phases/10-compiled-surface-tracer/10-01-SUMMARY.md
+  - .planning/milestones/v0.4-phases/10-compiled-surface-tracer/10-02-PLAN.md
+  - .planning/milestones/v0.4-phases/10-compiled-surface-tracer/10-02-SUMMARY.md
   - CMakeLists.txt
   - build-sanitizers/CMakeCache.txt
   - build-sanitizers/CMakeFiles/surface_api.dir/link.txt
@@ -44,7 +44,7 @@ covered_files:
   - tools/build_surface.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:ce31c749355be7d0d4a408149fdb58dac3d097bdfe6337e68d85ec6687182585"
+covered_digest: "v4:sha256:eea092203d11b6c9ecdc843fe8a5f251932faa849f2b4b0dee20dab157bb0db7"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage: { honored: 0, total: 0, not_honored: [] }

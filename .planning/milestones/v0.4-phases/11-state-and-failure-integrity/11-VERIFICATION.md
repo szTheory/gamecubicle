@@ -4,8 +4,8 @@ verified: 2026-11-11T02:26:30Z
 status: passed
 score: 4/4 must-haves verified
 covered_files:
-  - .planning/phases/11-state-and-failure-integrity/11-01-PLAN.md
-  - .planning/phases/11-state-and-failure-integrity/11-01-SUMMARY.md
+  - .planning/milestones/v0.4-phases/11-state-and-failure-integrity/11-01-PLAN.md
+  - .planning/milestones/v0.4-phases/11-state-and-failure-integrity/11-01-SUMMARY.md
   - CMakeLists.txt
   - build-sanitizers/CMakeCache.txt
   - build-sanitizers/CMakeFiles/surface_api.dir/link.txt
@@ -35,7 +35,7 @@ covered_files:
   - tools/build_surface.py
   - tools/check.py
   - tools/package_check.py
-covered_digest: "v4:sha256:47c0b6fb055c19a47da337a6aa7ab9fba06094a9d8df41f7089eb52444c76445"
+covered_digest: "v4:sha256:dfb5e0bec9646060041cd978977d19998f0bfac9cd1debc4c0006e24d08e452b"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage: { honored: 0, total: 0, not_honored: [] }

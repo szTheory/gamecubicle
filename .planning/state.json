@@ -1,28 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.4 — Compiler-built software framebuffer",
-  "phases": [
-    {
-      "number": "10",
-      "name": "Compiled surface tracer",
-      "status": "complete"
-    },
-    {
-      "number": "11",
-      "name": "State and failure integrity",
-      "status": "complete"
-    },
-    {
-      "number": "12",
-      "name": "Installed host output and qualification",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v0.4",
+  "phases": [],
   "next": {
-    "command": "$gsd-new-milestone",
-    "label": "Start a new milestone",
-    "reason": "All phases complete — start a new milestone"
+    "command": "$gsd-progress",
+    "label": "Show progress",
+    "reason": "No active milestone; v0.4 complete locally"
   },
-  "updated_at": "2026-11-11T02:33:16.594Z"
+  "updated_at": "2026-11-11T02:54:10.030Z"
 }

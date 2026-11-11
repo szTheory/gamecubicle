@@ -1,5 +1,38 @@
 # GameCubicle milestones
 
+## v0.4 — Compiler-built software framebuffer (complete locally: 2026-11-10)
+
+Delivered one original compiler-built, runtime-input-driven software surface through
+native memory inspection and the independently installed/relocated C package.
+
+- The admitted real compiled loop produces all 6,144 bytes of a 64×48 surface;
+  independent baseline/alternate bytes, initial zeros and partial progress are checked.
+- Five measured ordinary integer forms and additive CTR inspection preserve existing
+  public layouts, profiles and capabilities, without a new core video interface.
+- Independent instruction vectors and complete execution/reset/refusal/peer-state
+  checks pass under normal and actual ASan/UBSan execution.
+- The same two installed consumer builds now prove five routes and export a fully
+  checked direct-Y PGM, with exclusive output creation and strict retained-artifact proof.
+- Explicit isolated producer replay byte-matched the admitted ELF; recurring checks
+  remain offline with zero producer invocations and no runtime dependency.
+
+**Scope:**3 phases,4 plans,10 tasks; all10 selected requirements verified.
+**Closeout:**verified; zero overrides, open findings/threats or human UAT.
+**Evidence:**[audit](milestones/v0.4-MILESTONE-AUDIT.md),
+[integration](v0.4-INTEGRATION.md), [roadmap](milestones/v0.4-ROADMAP.md),
+[requirements](milestones/v0.4-REQUIREMENTS.md),
+[archive preservation](milestones/v0.4-ARCHIVE-VERIFICATION.json),
+[qualification](../docs/qualification.md).
+**Local checkpoint:**`gsd/v0.4`, planning only; no remote push, release or publication.
+**Limits:**software pixels and host visualization do not qualify GX/VI, timed scanout,
+calibrated color, general ABI or playable-game compatibility. The installed writer used
+normal builds; post-open libc failures were not fault-injected. Other hosts, hardware
+and hosted CI remain unqualified. Local timing receipts do not establish hosted cost
+or emulator performance.
+**Next:**no active milestone; a future owner-selected scope continues numbering at13.
+
+---
+
 ## v0.3 — Compiler-built homebrew execution (complete locally: 2026-11-10)
 
 Delivered one admitted real Zig0.17.1 Clang/LLD original freestanding C ELF through
