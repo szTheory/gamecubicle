@@ -662,13 +662,23 @@ static int surface_owned_replacement(void) {
     return 0;
 }
 
+static int reset_isolated_pair(gc_machine *first, const struct full_state *first_initial,
+                               gc_machine *second, const struct full_state *second_initial) {
+    CHECK(gc_reset(first)==GC_OK && same_full(first,first_initial)==0);
+    CHECK(gc_reset(second)==GC_OK && same_full(second,second_initial)==0);
+    CHECK(same_full(first,first_initial)==0);
+    return 0;
+}
+
 static int surface_peer_isolation(void) {
     uint8_t alternate[sizeof(surface_fixture)]; alternate_bytes(alternate);
     gc_machine *baseline_machine=NULL,*alternate_machine=NULL;
     gc_progress progress;
-    struct full_state peer={0};
+    struct full_state baseline_initial={0},alternate_initial={0},peer={0};
     CHECK(gc_create_homebrew(GC_CONTENT_ELF,surface_fixture,sizeof(surface_fixture),&baseline_machine)==GC_OK);
+    CHECK(capture_full(baseline_machine,&baseline_initial)==0);
     CHECK(gc_create_homebrew(GC_CONTENT_ELF,alternate,sizeof(alternate),&alternate_machine)==GC_OK);
+    CHECK(capture_full(alternate_machine,&alternate_initial)==0);
 
     CHECK(capture_full(alternate_machine,&peer)==0);
     CHECK(gc_advance(baseline_machine,100,&progress)==GC_OK && progress.retired==100);
@@ -679,21 +689,91 @@ static int surface_peer_isolation(void) {
     CHECK(same_full(baseline_machine,&peer)==0); release_full(&peer);
 
     CHECK(capture_full(alternate_machine,&peer)==0);
-    CHECK(gc_reset(baseline_machine)==GC_OK);
+    CHECK(gc_reset(baseline_machine)==GC_OK && same_full(baseline_machine,&baseline_initial)==0);
     CHECK(same_full(alternate_machine,&peer)==0); release_full(&peer);
+    CHECK(reset_isolated_pair(baseline_machine,&baseline_initial,
+                             alternate_machine,&alternate_initial)==0);
 
     CHECK(capture_full(baseline_machine,&peer)==0);
-    CHECK(gc_reset(alternate_machine)==GC_OK);
+    CHECK(gc_reset(alternate_machine)==GC_OK && same_full(alternate_machine,&alternate_initial)==0);
     CHECK(same_full(baseline_machine,&peer)==0); release_full(&peer);
+    CHECK(reset_isolated_pair(alternate_machine,&alternate_initial,
+                             baseline_machine,&baseline_initial)==0);
 
     CHECK(capture_full(alternate_machine,&peer)==0);
     CHECK(gc_load_homebrew(baseline_machine,GC_CONTENT_ELF,alternate,sizeof(alternate))==GC_OK);
+    CHECK(same_full(baseline_machine,&alternate_initial)==0);
     CHECK(same_full(alternate_machine,&peer)==0); release_full(&peer);
+    CHECK(reset_isolated_pair(baseline_machine,&alternate_initial,
+                             alternate_machine,&alternate_initial)==0);
 
     CHECK(capture_full(baseline_machine,&peer)==0);
     CHECK(gc_load_homebrew(alternate_machine,GC_CONTENT_ELF,surface_fixture,sizeof(surface_fixture))==GC_OK);
+    CHECK(same_full(alternate_machine,&baseline_initial)==0);
     CHECK(same_full(baseline_machine,&peer)==0); release_full(&peer);
+    CHECK(reset_isolated_pair(alternate_machine,&baseline_initial,
+                             baseline_machine,&alternate_initial)==0);
 
+    /* One instance owns the baseline with an unsupported idle word. Its expected
+     * reset image is independently derived from the saved original startup RAM. */
+    uint8_t fault_image[sizeof(surface_fixture)];
+    memcpy(fault_image,surface_fixture,sizeof(fault_image));
+    memset(fault_image+192,0,4);
+    struct full_state fault_initial=baseline_initial,terminal={0};
+    fault_initial.ram=malloc(GC_HOMEBREW_RAM_SIZE);
+    CHECK(fault_initial.ram!=NULL);
+    memcpy(fault_initial.ram,baseline_initial.ram,GC_HOMEBREW_RAM_SIZE);
+    memset(fault_initial.ram+(IDLE-GC_HOMEBREW_RAM_BASE),0,4);
+    CHECK(gc_load_homebrew(baseline_machine,GC_CONTENT_ELF,fault_image,sizeof(fault_image))==GC_OK);
+    memset(fault_image,0,sizeof(fault_image));
+    CHECK(same_full(baseline_machine,&fault_initial)==0);
+    CHECK(same_full(alternate_machine,&baseline_initial)==0);
+    CHECK(reset_isolated_pair(baseline_machine,&fault_initial,
+                             alternate_machine,&baseline_initial)==0);
+
+    CHECK(capture_full(alternate_machine,&peer)==0);
+    CHECK(gc_advance(baseline_machine,1629,&progress)==GC_OK && progress.retired==1629 &&
+          progress.stop==GC_BUDGET_EXHAUSTED && progress.pc==IDLE);
+    CHECK(check_surface(baseline_machine,0)==0 && read_guest_word(baseline_machine,MAILBOX)==1);
+    CHECK(gc_advance(baseline_machine,1,&progress)==GC_OK && progress.stop==GC_UNSUPPORTED &&
+          progress.retired==0 && progress.pc==IDLE && progress.instruction==0);
+    CHECK(capture_full(baseline_machine,&terminal)==0);
+    CHECK(same_full(alternate_machine,&peer)==0); release_full(&peer);
+
+    CHECK(gc_advance(alternate_machine,100,&progress)==GC_OK && progress.retired==100 &&
+          progress.stop==GC_BUDGET_EXHAUSTED);
+    CHECK(same_full(baseline_machine,&terminal)==0);
+    CHECK(gc_advance(baseline_machine,5,&progress)==GC_OK && progress.stop==GC_UNSUPPORTED &&
+          progress.retired==0 && progress.pc==IDLE && progress.instruction==0);
+    CHECK(gc_reset(alternate_machine)==GC_OK && same_full(alternate_machine,&baseline_initial)==0);
+    CHECK(same_full(baseline_machine,&terminal)==0);
+    CHECK(gc_load_homebrew(alternate_machine,GC_CONTENT_ELF,alternate,sizeof(alternate))==GC_OK);
+    memset(alternate,0,sizeof(alternate));
+    CHECK(same_full(alternate_machine,&alternate_initial)==0);
+    CHECK(gc_reset(alternate_machine)==GC_OK && same_full(alternate_machine,&alternate_initial)==0);
+    CHECK(same_full(baseline_machine,&terminal)==0);
+    CHECK(gc_advance(baseline_machine,5,&progress)==GC_OK && progress.stop==GC_UNSUPPORTED &&
+          progress.retired==0 && progress.pc==IDLE && progress.instruction==0);
+
+    for (unsigned replay=0;replay<2;++replay) {
+        CHECK(reset_isolated_pair(baseline_machine,&fault_initial,
+                                 alternate_machine,&alternate_initial)==0);
+        CHECK(gc_advance(baseline_machine,1629,&progress)==GC_OK && progress.retired==1629 &&
+              progress.stop==GC_BUDGET_EXHAUSTED && progress.pc==IDLE);
+        CHECK(check_surface(baseline_machine,0)==0 && same_full(baseline_machine,&terminal)==0);
+        CHECK(gc_advance(baseline_machine,1,&progress)==GC_OK && progress.stop==GC_UNSUPPORTED &&
+              progress.retired==0 && progress.pc==IDLE && progress.instruction==0);
+        CHECK(gc_advance(alternate_machine,1629,&progress)==GC_OK && progress.retired==1629 &&
+              progress.stop==GC_BUDGET_EXHAUSTED && progress.pc==IDLE);
+        CHECK(check_surface(alternate_machine,1)==0 && read_guest_word(alternate_machine,MAILBOX)==1);
+        CHECK(gc_advance(alternate_machine,1,&progress)==GC_OK && progress.retired==1 &&
+              progress.stop==GC_BUDGET_EXHAUSTED && progress.pc==IDLE);
+        CHECK(gc_advance(baseline_machine,5,&progress)==GC_OK && progress.stop==GC_UNSUPPORTED &&
+              progress.retired==0 && progress.pc==IDLE && progress.instruction==0);
+        CHECK(same_full(baseline_machine,&terminal)==0);
+    }
+    release_full(&terminal); release_full(&fault_initial);
+    release_full(&alternate_initial); release_full(&baseline_initial);
     gc_destroy(alternate_machine); gc_destroy(baseline_machine);
     return 0;
 }
