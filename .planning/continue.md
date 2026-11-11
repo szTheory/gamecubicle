@@ -1,20 +1,23 @@
-# Continue — v0.4 Phase11 active
+# Continue — v0.4 Phase 11 active; parent review pending
 
-Owner requested new-milestone research/recommendation adoption followed by
-autonomous phases10–12 implementation/verification/reviews/fixes/local closeout.
-v0.4 Compiler-built software framebuffer selected by focused primary-source
-research +adversarial review. Phase10 complete with2plans, independent code,
-security, coverage and goal verification. Evidence: phases/10-compiled-surface-tracer.
-Exact1080-byte original compiled input-driven64×48 YUYV-compatible RAM surface;
-all6144 baseline/alternate bytes, zero/partial,1629work,5general homebrew forms,
-additiveCTR inspector. Normal/actualsanitizer and isolated producer replay pass.
-Existing2installed consumers still qualify legacy routes; no installedsurface yet.
+The owner selected the Compiler-built software framebuffer milestone and authorized
+local work across Phases 10–12. Phase 10 is complete and independently reviewed.
+Phase 11 Plan 11-01 implementation and its canonical normal plus actual ASan/UBSan
+gates are complete. Summary: `.planning/phases/11-state-and-failure-integrity/11-01-SUMMARY.md`.
 
-Agent continues Phase11 FB04–06 state/failure integrity, then Phase12 FB07–10
-installedsurface/PGM/qualification, reviews and local milestone audit/archive.
-No user action needed, no waiver/active safety stop. Read AUTONOMY/STATE/ROADMAP.
-No new imageAPI/video capability/VI/GX/time/device/generalABI/hardware claims.
-No publication/license/physical testing/subsequent milestone authorization.
-Pinned producer archive remains local from v0.3, explicit replay separate from
-offline regression. Current config explicitly permits local branch-none/main
-commits; push/publication remains gated. Do not repeat completed research/plans.
+Phase 11 evidence has eleven native cases and ten controls passing in both final
+receipts. All eight CTest targets passed in each run. Normal package proof used
+exactly two installed consumers and zero producer builds; offline evidence records
+zero guest-producer invocations. The four plan-range commits are `21ff587`,
+`05e45b9`, `faed90e`, and the scoped receipt-cleanup fix `d3a36c4`.
+
+**Next actor:** Parent orchestrator completes independent code, security, coverage,
+and goal review for Phase 11. Phase 11 remains active until those reviews finish.
+Then continue with Phase 12, which is already authorized for routine local planning,
+implementation, verification, review, and fixes. No user action is needed.
+
+Keep the selected producer, guest bytes, API and capabilities fixed. Do not add
+GX/VI, guest timing, devices, broad ABI support, hardware qualification, publication,
+license decisions, fixture replay, or another milestone without its applicable
+authority. Offline regression remains producer-free and the existing two-consumer
+package proof remains the limit.

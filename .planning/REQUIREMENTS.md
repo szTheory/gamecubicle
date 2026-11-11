@@ -8,9 +8,9 @@
 - [x] **FB-01**: A developer can reproduce one separately admitted original C/startup/linker ELF with the pinned producer, exact source/product/map/symbol/form inventory, no linked runtime/assets, and separate rights/oracle records.
 - [x] **FB-02**: A native caller can execute the exact compiled loop within a total-work bound and inspect every baseline raw surface byte and semantic completion marker against independent expectations.
 - [x] **FB-03**: A native caller observes zero initial surface, incomplete partial progress, and a distinct fully checked alternate image from changed runtime data with identical compiled text.
-- [ ] **FB-04**: Each added instruction form behaves across independent operand/alias/boundary vectors and refuses unsupported variants without changing faulting-instruction state.
-- [ ] **FB-05**: A caller can split execution, repeatedly reset, replace copied content and interleave instances with full state and future-reset integrity, while all legacy routes remain unchanged.
-- [ ] **FB-06**: Automated controls reject wrong pixels, insufficient work, guest failure, missing/changed fixture, changed oracle/recipe/source and missing/stale reports for the intended reasons.
+- [x] **FB-04**: Each added instruction form behaves across independent operand/alias/boundary vectors and refuses unsupported variants without changing faulting-instruction state.
+- [x] **FB-05**: A caller can split execution, repeatedly reset, replace copied content and interleave instances with full state and future-reset integrity, while all legacy routes remain unchanged.
+- [x] **FB-06**: Automated controls reject wrong pixels, insufficient work, guest failure, missing/changed fixture, changed oracle/recipe/source and missing/stale reports for the intended reasons.
 - [ ] **FB-07**: The existing installed and relocated consumer builds execute the exact caller-supplied ELF through installed header/archive, check every raw byte, and reject identity/input failures.
 - [ ] **FB-08**: A host demo exports a deterministic PGM luma-code visualization from copied guest output, with exact header/raster and missing/wrong-output controls.
 - [ ] **FB-09**: Canonical offline normal and actual ASan/UBSan gates enforce new named inventories/freshness without guest rebuild/download; explicit producer replay byte-compares without re-admission.
@@ -36,9 +36,9 @@ Host PGM maps stored Y codes directly; it is not calibrated YUV conversion.
 | FB-01 | Phase 10 | Complete |
 | FB-02 | Phase 10 | Complete |
 | FB-03 | Phase 10 | Complete |
-| FB-04 | Phase 11 | Pending |
-| FB-05 | Phase 11 | Pending |
-| FB-06 | Phase 11 | Pending |
+| FB-04 | Phase 11 | Complete |
+| FB-05 | Phase 11 | Complete |
+| FB-06 | Phase 11 | Complete |
 | FB-07 | Phase 12 | Pending |
 | FB-08 | Phase 12 | Pending |
 | FB-09 | Phase 12 | Pending |

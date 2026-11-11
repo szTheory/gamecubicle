@@ -14,10 +14,11 @@ Evidence: [v0.3 audit](milestones/v0.3-MILESTONE-AUDIT.md),
 
 ## Current Position
 
-v0.4 is selected; Phase 10 Plans 10-01 and 10-02 have execution evidence.
+v0.4 is selected; Phase 10 Plans 10-01 and 10-02 passed independent review.
 The owner authorized autonomous local implementation, verification, review, fixes
-and closeout through Phase 12 under [AUTONOMY.md](AUTONOMY.md). Phase 10 is awaiting
-parent code, security, and goal-backward reviews before it closes or advances.
+and closeout through Phase 12 under [AUTONOMY.md](AUTONOMY.md). Phase 11 Plan 11-01
+and its normal and actual sanitizer gates passed; parent code, security, coverage,
+and goal-backward reviews are pending before Phase 11 closes or Phase 12 advances.
 No repeated scope approval is needed. License, visibility, publication, release,
 remote provisioning, physical testing and a subsequent milestone retain their
 separate authority gates. Prior milestone evidence remains archived above.
@@ -80,7 +81,8 @@ has not yet established the new product's feasibility or instruction inventory.
   2. A caller gets identical complete RAM/GPR/CR/PC/LR results from split-budget continuation, repeated reset/replay and interleaved independent machines; copied-content replacement and later caller-buffer changes preserve ownership and future-reset behavior, with legacy routes unchanged.
   3. Faults and refused operations, including out-of-range memory copies, preserve the specified full live/future-reset state and untouched caller buffers under normal and actual ASan/UBSan execution.
   4. Wrong luma/chroma bytes, insufficient total work, specific guest faults, missing/changed fixtures, altered oracle/recipe/source and missing/stale reports produce their intended non-success markers; a timeout or generic harness error cannot count as a valid image or the expected guest failure.
-**Plans**: TBD
+**Plans**: 1/1 plan complete
+- [x] 11-01-PLAN.md (execution and canonical checks complete; independent review pending)
 
 Reuse Phase 10's producer, fixture and architecture decisions. Extend useful
 full-state and report/admission controls without weakening earlier inventories
@@ -115,7 +117,7 @@ inspection is optional feedback, not an unobserved acceptance requirement.
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
 | 10. Compiled surface tracer | v0.4 | 2/2 | Complete    | 2026-11-10 |
-| 11. State and failure integrity | v0.4 | 0/TBD | Not started | - |
+| 11. State and failure integrity | v0.4 | 1/1 | Review pending | - |
 | 12. Installed host output and qualification | v0.4 | 0/TBD | Not started | - |
 
 **Coverage:** All 10 selected requirements map exactly once: FB-01–03 to Phase 10,
