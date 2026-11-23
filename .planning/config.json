@@ -92,14 +92,14 @@
   "effort": {
     "routing_tier_defaults": {
       "light": "xhigh",
-      "standard": "xhigh",
+      "standard": "medium",
       "heavy": "high"
     }
   },
   "resolve_model_ids": "omit",
   "model_profile_overrides": {
     "codex": {
-      "opus": "gpt-6.1-sol",
+      "opus": "gpt-6.2-sol",
       "sonnet": "gpt-6-luna",
       "haiku": "gpt-6-luna"
     },
@@ -109,6 +109,6 @@
       "haiku": "claude-haiku-5-5"
     }
   },
-  "runtime": "codex",
+  "runtime": "claude",
   "granularity": "standard"
 }

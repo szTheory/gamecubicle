@@ -50,7 +50,8 @@ security and user value. The owner explicitly authorizes focused subagent fan-ou
 for discussion and research, including adversarial review, across future sessions
 in this project. Delegate independent decisions with clear file ownership; use
 additional rounds only while they can change the decision or verification. For lightweight
-Codex delegation, prefer GPT-6 Luna with xhigh reasoning; reserve stronger
+delegation, use the active runtime's light tier from `.planning/config.json`
+(Claude: Haiku 5.5 at xhigh; Codex: GPT-6 Luna at xhigh); reserve stronger
 synthesis/review for consequential tradeoffs. Include an adversarial pass and
 stop adding research when it no longer changes the recommendation or test.
 
