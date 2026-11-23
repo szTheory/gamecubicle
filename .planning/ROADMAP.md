@@ -6,6 +6,7 @@
 - [x] **v0.2 — Original DOL/ELF homebrew loading** — phases 4–6 complete locally. [Archive](milestones/v0.2-ROADMAP.md).
 - [x] **v0.3 — Compiler-built homebrew execution** — phases 7–9 complete locally. [Archive](milestones/v0.3-ROADMAP.md).
 - [x] **v0.4 — Compiler-built software framebuffer** — phases 10–12 complete locally. [Archive](milestones/v0.4-ROADMAP.md).
+- [ ] **v0.5 — Guest time, MMIO and VI scanout** — phases 13–15, in progress (0 of 3 complete). [Requirements](REQUIREMENTS.md).
 
 These are local GSD planning checkpoints, not software releases or publication.
 Evidence: [v0.4 audit](milestones/v0.4-MILESTONE-AUDIT.md),
@@ -14,11 +15,66 @@ Evidence: [v0.4 audit](milestones/v0.4-MILESTONE-AUDIT.md),
 
 ## Current Position
 
-No active milestone. All selected v0.4 requirements, phase reviews and integration
-checks passed; local closeout is complete without overrides or human UAT.
-Future milestone selection uses the saved upstream/adversarial protocol and starts
-at Phase 13. No later phase is initialized. License, visibility, publication, release,
+v0.5 "Guest time, MMIO and VI scanout" is active at Phase 13 (not started). Selection
+basis: [v0.5 synthesis](research/v0.5-SYNTHESIS.md) and
+[adversarial review](research/v0.5-ADVERSARIAL.md), adopted under AUTONOMY.md.
+Phase 13 holds the scanout fallback gate (FORM-02): if the producer probe of the real
+guest source exceeds the agreed cut and constraining the source does not fix it,
+scanout requirements move to the next milestone and this roadmap is updated.
+No later milestone is initialized. License, visibility, publication, release,
 remote provisioning and physical testing retain their separate authority gates.
+
+## Phases
+
+- [ ] **Phase 13: Seams, benchmark and measured forms** - No-behavior-change interpreter seams, a local benchmark, a real-guest producer probe and independently verified compiled forms
+- [ ] **Phase 14: Guest time, address windows and polled VI timing** - Additive profile with model clock, MMIO dispatch and guest-programmed VI registers polled against closed-form timing
+- [ ] **Phase 15: XFB scanout, frame API and installed VI proof** - Field-end XFB latch, raw frame API, original double-buffering guest and installed-consumer qualification
+
+## Phase Details
+
+### Phase 13: Seams, benchmark and measured forms
+**Goal**: The interpreter has memory/profile seams that change no existing behavior, the baseline cost is known, and every compiled instruction form the real VI guest needs is measured and independently verified, or the scanout cut is triggered honestly.
+**Depends on**: Nothing (first phase of v0.5; builds on v0.4 evidence)
+**Requirements**: SEAM-01, SEAM-02, SEAM-03, FORM-01, FORM-02
+**Success Criteria** (what must be TRUE):
+  1. All v0.1-v0.4 native, sanitizer and installed/relocated evidence passes byte-identical after the refactor, with no public header, capability or golden change.
+  2. A developer can run a local manual benchmark that reports min/median guest-execution time, separate from reset, on the admitted surface fixture; it is not part of any CI gate.
+  3. The pinned producer is reacquired through hash/signature-checked admission, compiles the real VI guest source, and a recorded probe lists the emitted instruction forms, helper calls and volatile-MMIO output before any new form is implemented.
+  4. Each form the probe shows is required passes independent hand-word vectors (operands, aliasing, address edges), and unsupported variants fault while preserving faulting-instruction state.
+  5. A recorded gate decision states that the probe is within the cut (about ten new forms, no FPU or compiler-runtime helpers), or that the guest source was constrained, or that scanout requirements moved to the next milestone with this roadmap updated.
+**Plans**: TBD
+
+### Phase 14: Guest time, address windows and polled VI timing
+**Goal**: A new additive profile gives a guest a deterministic model clock, cached/uncached/hardware address windows and a guest-programmable VI whose polled field and frame counts follow closed-form arithmetic, with every existing profile unchanged.
+**Depends on**: Phase 13
+**Requirements**: TIME-01, TIME-02, TIME-03, MMIO-01, MMIO-02, VI-01, VI-02
+**Success Criteria** (what must be TRUE):
+  1. A caller can create the new profile, read u64 model ticks, the fixed ticks-per-retirement constant (K<=3) and model version through `gc_read_guest_time`, while `gc_advance`, `GC_MAX_BUDGET` and existing profiles behave as before; docs state ticks are not hardware cycles.
+  2. A guest reading the time base (`mftb`/TBL/TBU) sees closed-form model-clock values, including 32-bit wrap, identical across advance budgets of 1, 17 and 4096.
+  3. A guest reaches RAM through the cached 0x80000000 and uncached 0xC0000000 aliases and the 0xCC000000 hardware window; unmapped and misaligned/wrong-width access faults with existing fault semantics, and the flat profile still faults at 0xCC000000.
+  4. `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) appear only on the new profile; synthetic 7 and homebrew 1543 capability values are unchanged.
+  5. A guest can program and read back VI timing, display-configuration and XFB-address registers per a literal table cross-checked against a second independent source, and DPV/DI polling shows NTSC field and frame counts matching closed-form arithmetic (525 half-lines, 59.94 Hz anchor), split-invariant, with at most one VI deadline firing per advance call.
+**Plans**: TBD
+
+### Phase 15: XFB scanout, frame API and installed VI proof
+**Goal**: A consumer holding only the installed header and archive can run an original compiled guest that double-buffers across several frames and read every flipped frame back as raw YUYV, with limits stated exactly.
+**Depends on**: Phase 14
+**Requirements**: VI-03, FRAME-01, FRAME-02, GUEST-01, GUEST-02, PKG-01, PKG-02, PKG-03
+**Success Criteria** (what must be TRUE):
+  1. At field end the machine latches a copy of the guest-programmed XFB; a guest that programs zero, out-of-range or overflowing extents yields a flagged blank frame, never an API error or host out-of-bounds access.
+  2. `gc_query_video` and `gc_read_video` copy raw YUYV into a caller buffer; a short buffer returns `GC_BUFFER_TOO_SMALL` with required bytes and writes no pixels, no frame yet returns `GC_NO_FRAME`, refusals preserve outputs and state, and `GC_CAP_VIDEO` is set only on the VI profile with the core doing no color conversion.
+  3. An original freestanding C guest (admitted with source, recipe, producer, product and independent oracle ancestry; no libogc, SDK or protected content) programs VI and flips between two buffers across at least three frames driven by DI/DPV polling, and native tests match every raw pixel of each flipped frame to a literal independent oracle, with tearing/wrong-buffer and wrong-expected-byte controls failing as expected.
+  4. The same two installed/relocated consumer builds run the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes, with legacy routes and goldens unchanged.
+  5. Canonical offline normal and actual ASan/UBSan checks pass with named inventories, third-profile allocation-failure coverage, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest, within +8 s native cost and under 60 s total locally; qualification, profile docs and the LibFuturo fit note state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration).
+**Plans**: TBD
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 13. Seams, benchmark and measured forms | 0/TBD | Not started | - |
+| 14. Guest time, address windows and polled VI timing | 0/TBD | Not started | - |
+| 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 
 ## Rolling Horizons
 

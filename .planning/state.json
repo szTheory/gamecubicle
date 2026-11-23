@@ -1,12 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.4",
+  "milestone": "v0.5",
   "phases": [],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Show progress",
-    "reason": "No active milestone; v0.4 complete locally"
+    "command": "/gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-11-11T02:54:10.030Z"
+  "updated_at": "2026-11-23T23:20:35.451Z"
 }

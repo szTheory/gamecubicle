@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v0.5
 milestone_name: Guest time, MMIO and VI scanout
 status: planning
-last_updated: "2026-11-23T23:20:35.448Z"
+last_updated: "2026-11-23T23:40:00.000Z"
 last_activity: 2026-11-23
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -21,14 +21,16 @@ See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** No active milestone; v0.4 complete locally.
+**Current focus:** Phase 13 — Seams, benchmark and measured forms (v0.5, 0 of 3 phases).
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 13 of 15 (Seams, benchmark and measured forms)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-11-23 — Milestone v0.5 started
+Status: Roadmap created; ready to plan Phase 13
+Last activity: 2026-11-23 — v0.5 roadmap created (phases 13-15, 20/20 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
 
 ## Accumulated Context
 
@@ -44,24 +46,32 @@ Normal package evidence binds current sources/artifacts; actual ASan/UBSan flags
 execution qualify native/control checks. The installed host writer used normal builds.
 Post-open libc write/close failures were handled but not fault-injected.
 
+v0.5 decisions in force (from the synthesis and adversarial review): ticks are a
+deterministic model of retired work (K<=3), never hardware cycles; one VI deadline
+scalar, no general event queue; capabilities are static per profile with `GC_NO_FRAME`
+for no frame yet; VI latch points, reset values and edge behavior without independent
+sources are labeled project-defined. Phase 13 probes the real VI guest source with the
+pinned producer; FORM-02 is the fallback gate that can move scanout to the next milestone.
+
 ## Blockers and Limits
 
-No blocker remains within the completed scope. GX/EFB/VI, timed scanout, calibrated
-color, general ABI/libogc, retail boot, devices, hardware/cycle accuracy, other hosts,
-hosted CI, LibFuturo adoption and playable-game compatibility remain unqualified.
-These future product boundaries are not deferred selected requirements or waivers.
-License, visibility, publication, release and physical testing remain separate gates.
+No blocker. Pre-phase checks still open: pinned-producer reacquisition (Zig is not
+installed locally), core clock/time-base ratio, VI offsets/widths and half-line
+constants against a second source, and YAGCD/libogc license status. GX/EFB, interrupts,
+SI, audio, calibrated color, general ABI/libogc, retail boot, hardware/cycle accuracy,
+other hosts, hosted CI, LibFuturo adoption and playable-game compatibility remain
+unqualified. License, visibility, publication, release and physical testing remain
+separate gates.
 
 ## Deferred Items
 
-No selected v0.4 requirement is deferred; zero acknowledged verification overrides.
-[ROADMAP.md](ROADMAP.md) preserves unselected rolling candidates toward useful play.
+No selected v0.5 requirement is deferred. If FORM-02 triggers, the scanout requirements
+move to the next milestone with the roadmap updated. [ROADMAP.md](ROADMAP.md) preserves
+unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-Owner paused after local closeout, then resumed on 2026-11-23; the pause handoff was
-consumed and the runtime switch to Claude was committed. See [continue.md](continue.md).
-No active phase or implementation work remains.
+Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: owner, only if/when selecting a future milestone; numbering continues at13.
-No user action is needed for this completed local work.
+Next actor: GSD workflow, `/gsd-plan-phase 13` (discuss first if desired).
+No user action is needed for this planning work.

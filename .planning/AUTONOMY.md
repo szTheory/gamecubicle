@@ -114,6 +114,31 @@ preserving distinct coverage. Prefer small flat dependencies and clear original
 or rights-reviewed copied mechanisms when that tradeoff wins. Do not force
 automation without useful feedback or add a dependency/cache/matrix by habit.
 
+### Standing `$gsd-new-milestone` procedure (owner-set 2026-11-23)
+
+Every `$gsd-new-milestone` run, with or without arguments, does this without asking
+"what do you want to build next?":
+
+1. Load project, roadmap, state, lessons, source, tests and qualification gaps.
+2. Refresh `## Rolling Horizons` in ROADMAP.md (near/mid/long term) from what the last
+   milestone proved and what is newly unblocked.
+3. Select the next milestone yourself: coherent, toward playable rights-cleared play, not a toy.
+4. Fan out subagents (context efficiency) with the owner's boilerplate: for each decision
+   point consider breadth and depth across relevant role lenses (architecture, API,
+   security, verification/rights, build/CI/performance, domain/hardware, product/adopter;
+   UI/UX only when an interface is in scope), pros/cons, patterns/anti-patterns/footguns,
+   other emulators/ecosystems, reputable primary sources (label sourced vs recalled vs
+   inference), an adversarial pass, diminishing-returns stopping; synthesize one coherent
+   recommendation set and auto-follow it for routine reversible choices.
+5. Prefer small copied/owned mechanisms over dependencies; run cheap consistency checks
+   before long suites; find bottlenecks and low-hanging fruit rather than repeating failures.
+6. Skip the "research?" and scope-confirmation prompts (research is step 4), create
+   requirements and roadmap, commit, then tell the owner the single command to run after
+   `/clear` for the whole milestone end to end: `/gsd-autonomous`.
+
+Material scope, authority, risk, cost, publication, license, hardware or irreversible
+actions still need the owner. Recalled (unfetched) facts must be verified before a phase freezes.
+
 ### Dependencies
 
 Prefer a small, flat dependency tree. A small amount of clear project-owned code
