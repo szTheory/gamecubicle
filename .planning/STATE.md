@@ -68,9 +68,9 @@ No selected v0.4 requirement is deferred; zero acknowledged verification overrid
 
 ## Session Continuity
 
-Owner requested pause after local closeout. Resume with `$gsd-resume-work` using
-[HANDOFF.json](HANDOFF.json), [.continue-here.md](.continue-here.md) and
-[continue.md](continue.md). No active phase or implementation work remains.
+Owner paused after local closeout, then resumed on 2026-11-23; the pause handoff was
+consumed and the runtime switch to Claude was committed. See [continue.md](continue.md).
+No active phase or implementation work remains.
 Automated apps/tests stay background/headless to preserve desktop focus.
 Next actor: owner, only if/when selecting a future milestone; numbering continues at13.
 No user action is needed for this completed local work.
