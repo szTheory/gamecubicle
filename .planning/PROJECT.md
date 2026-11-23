@@ -34,13 +34,23 @@ guest; current checks remain offline. General ABI/libogc/retail/hardware/cycles,
 other hosts and hosted CI remain unqualified. No license, visibility, release or
 publication is selected. GSD milestone labels are local planning checkpoints.
 
-## Next Milestone Goals
+## Current Milestone: v0.5 Guest time, MMIO and VI scanout
 
-No next milestone is selected. Continue phase numbering at 13 after a separate
-owner selection through the saved focused upstream/adversarial protocol. Keep
-actual VI registers, memory visibility and guest-time scanout, GX/EFB/copy,
-SI input, audio/ARAM and a small original playable loop on the rolling roadmap.
-The current software-buffer result is a sequencing step toward useful play.
+**Goal:** Give the deterministic machine its first guest-visible device path: a
+versioned guest-time model, an address-window/MMIO seam and a guest-programmed Video
+Interface whose scanned-out XFB is read back as a raw frame by an installed consumer.
+
+**Target features:**
+- No-behavior-change interpreter seams, a local baseline benchmark and measured compiled
+  byte/halfword/arithmetic forms found by probing the real fixture source with the pinned producer.
+- A new additive profile with address windows, MMIO dispatch, model guest ticks and
+  polled VI timing (DPV/DI); the flat profile and v0.1-v0.4 evidence stay unchanged.
+- Field-end XFB latch and a pull-based raw YUYV frame API, plus an original compiled guest
+  that double-buffers and flips frames, consumed through the two existing installed builds.
+
+Scope cuts, fallback and verification list: [v0.5 synthesis](research/v0.5-SYNTHESIS.md)
+and [adversarial review](research/v0.5-ADVERSARIAL.md). SI input (v0.6) and GX
+clear/EFB copy (v0.7) stay on the rolling roadmap; v0.5 does not authorize them.
 
 ## Core Value
 
@@ -80,9 +90,10 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-None. All ten selected v0.4 requirements are verified. Exact outcomes and
-traceability are archived in milestones/v0.4-REQUIREMENTS.md. A future milestone
-and publication/physical qualification retain their separate authority gates.
+Selected for v0.5 (IDs assigned in REQUIREMENTS.md): seams and benchmark, measured
+compiled forms, guest time, address windows/MMIO, VI timing, XFB frame readback,
+original compiled VI guest, installed-consumer proof and qualification. A future
+milestone and publication/physical qualification retain their separate gates.
 
 ### Out of Scope
 
@@ -167,4 +178,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-10 after verified local v0.4 closeout.*
+*Last updated: 2026-11-23 after starting milestone v0.5.*

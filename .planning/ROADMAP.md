@@ -20,22 +20,46 @@ Future milestone selection uses the saved upstream/adversarial protocol and star
 at Phase 13. No later phase is initialized. License, visibility, publication, release,
 remote provisioning and physical testing retain their separate authority gates.
 
-## Unselected Rolling Candidates
+## Rolling Horizons
 
-These are future product horizons, without initial phase numbers or initial
-requirement mappings. Each requires its own milestone selection and focused
-evidence; the diagnostic is sequencing toward useful GameCube play.
+Refreshed 2026-11-23 at v0.5 kickoff from the [v0.5 synthesis](research/v0.5-SYNTHESIS.md).
+Horizons are direction, not commitments: no phase numbers or requirement mappings
+until a milestone is selected through the saved fan-out protocol. Each milestone
+refreshes this section. Local sequencing steps are not a product ceiling.
 
-- Broader devkitPPC/GCC, DOL conversion and homebrew startup beyond the selected exact Zig-produced C ELF; qualify EABI/CRT/libogc only for services actually exercised and admitted producer samples.
-- Broader Gekko/system/FPU/paired-single, translation, cache visibility and scheduling behavior against independent expectations.
-- Guest-derived GX/EFB/VI output and four-port SI standard-pad input, including analog axes/triggers, digital clicks and rumble, separate from host presentation and physical mapping.
-- DSP/AI audio and ARAM transfers, followed by a small original rights-cleared playable input/audio/video loop.
-- Separately selected firmware/boot and DI/disc routes with lawful inputs, exact retail profiles when relevant, and explicit media identities and errors.
-- EXI cards, SRAM/RTC, host durability and identity-checked snapshots as distinct observable outcomes.
-- A useful host frontend, optional contract-preserving bridges and performance improvements justified by measured correct workloads.
+### Near term (next one to three milestones)
 
-Research horizons in [SUMMARY.md](research/SUMMARY.md) do not authorize these
-candidates. LibFuturo adoption remains unqualified until a current reviewable
-contract and real installed consumer establish an actual route; assessment alone
-does not authorize shared edits. Publication, license and release decisions remain
-separate from future local implementation authorization.
+- **v0.5 Guest time, MMIO and VI scanout** (selected 2026-11-23; see current milestone):
+  seam refactor, measured compiled byte/halfword/arithmetic forms, guest-time model,
+  address-window/MMIO dispatch, guest-programmed VI timing and XFB scanout as a raw frame.
+- **v0.6 SI standard-pad input and rumble output:** four ports through the MMIO seam,
+  logical input sampled at advance start, analog axes/triggers plus digital clicks,
+  an original guest that turns scripted input into scanned-out pixels.
+- **v0.7 GX clear and EFB-to-XFB copy:** smallest honest FIFO/command slice that
+  draws through VI; needs an independent oracle for RGB-to-YUV encode first.
+
+### Mid term
+
+- Interrupt/exception substrate (external interrupt, decrementer, MSR/rfi, PI) and the
+  libogc VSync/PAD callback path; admit libogc/devkitPPC producer samples only for
+  services actually exercised.
+- Broader Gekko behavior against independent expectations: FPU and paired-single,
+  BAT/MMU translation, cache visibility and scheduling, wider integer coverage.
+- DSP/AI audio and ARAM transfers; then a small original rights-cleared playable
+  input/audio/video loop.
+- Performance: decoded-instruction cache or other measured improvements, justified
+  by a correct benchmarked workload and the non-gating A/B baseline.
+
+### Long term
+
+- Separately selected firmware/boot and DI/disc routes with lawful inputs, exact retail
+  profiles when relevant, and explicit media identities and errors.
+- EXI cards, SRAM/RTC, host durability and identity-checked snapshots.
+- A useful host frontend, optional contract-preserving bridges (libretro, LibFuturo
+  when a current contract and installed consumer exist), other hosts and hosted CI.
+- Hardware-capture qualification where an owner decision and physical access exist.
+
+Research horizons in [SUMMARY.md](research/SUMMARY.md) do not authorize these.
+LibFuturo adoption remains unqualified: its current input contract has no analog
+axes, port identity or rumble output, so a GameCube route needs a separately
+authorized contract change. Publication, license and release stay separate gates.

@@ -1,19 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.4
-milestone_name: Compiler-built software framebuffer
-status: Awaiting next milestone
-stopped_at: Owner-requested pause after v0.4 local closeout
-last_updated: "2026-11-11T03:02:25.857Z"
-last_activity: 2026-11-10
-last_activity_desc: Verified local milestone archive and closeout
+milestone: v0.5
+milestone_name: Guest time, MMIO and VI scanout
+status: planning
+last_updated: "2026-11-23T23:20:35.448Z"
+last_activity: 2026-11-23
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 4
-  completed_plans: 4
-  percent: 100
-current_phase: 12
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,16 +25,10 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phases 10–12, four plans and all ten selected requirements are verified complete.
-Normal and actual ASan/UBSan checks, independent code/security/coverage/goal reviews,
-cross-phase integration and milestone audit passed. All review findings are closed;
-no human UAT, verification override or selected requirement remains open.
-
-Archived evidence: [roadmap](milestones/v0.4-ROADMAP.md),
-[requirements](milestones/v0.4-REQUIREMENTS.md),
-[audit](milestones/v0.4-MILESTONE-AUDIT.md), [integration](v0.4-INTEGRATION.md),
-[archive preservation](milestones/v0.4-ARCHIVE-VERIFICATION.json).
-Local checkpoint `gsd/v0.4` is planning history, not a software release/publication.
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-11-23 — Milestone v0.5 started
 
 ## Accumulated Context
 
