@@ -107,12 +107,16 @@ Every other form above is covered by the `forms_api` inventory: twelve named cas
 `forms_synthetic_refused` and `forms_time_base_refused`). Instruction words and
 expected values are literals tagged with an id; the separate stdlib script
 `tools/forms_reference.py` re-derives each tag from the PowerPC pseudo-code and the
-MPC750 field layouts without sharing code with the core, and the manual command
+MPC750 field layouts without sharing code with the core, and
 `python3 -I tools/forms_reference.py --check tests/forms_api.c` fails on any
-changed, missing, duplicated or unknown tag. That script is outside the canonical
-gate; the `forms_api` executable itself is a mandatory part of both canonical
-lanes. The semantics were derived from the instruction-set documents and agree
-with the emulator by test; no original hardware was observed.
+changed, missing, duplicated or unknown tag. `tools/check.py` runs that command and
+the script's `--self-test` before the build in both canonical lanes (stdlib only,
+well under a second), and proves the stage itself refuses a changed literal, a
+dropped tag, an absent script and a zero-vector pass; the `forms_api` executable is
+also a mandatory part of both lanes. Because the stage runs in the gate, a literal
+edited together with the emulator no longer passes. The semantics were derived from
+the instruction-set documents and agree with the emulator by test; no original
+hardware was observed.
 
 This is the measured subset for the probed draft guest, not general PowerPC or
 Gekko compatibility. It establishes no floating-point or paired-single, cache,

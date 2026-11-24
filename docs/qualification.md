@@ -49,7 +49,9 @@ python3 tools/check.py --build-dir build
 python3 tools/check.py --build-dir build-sanitizers --sanitizers
 ```
 
-The normal command builds producer targets once, runs native/harness controls, then
+Both commands first run the stdlib-only `tools/forms_reference.py` derivation of the
+`forms_api` expected values (a fraction of a second; the counts and duration are
+recorded in the receipt as `forms_reference`). The normal command builds producer targets once, runs native/harness controls, then
 installs that tested normal artifact and builds two fresh independent consumers. Both
 prefixes run synthetic/DOL/original-ELF/compiled-ELF and the admitted surface ELF, with
 complete PGM output checked independently. Missing-path, wrong-format and exact reader-boundary
@@ -139,7 +141,7 @@ injected write or close failure was observed.
 |---|---|
 | Synthetic machine | Exact original semantic, unsupported-form, lifecycle, bounds, isolation and generated-input inventory; legacy capability value 7 retained |
 | DOL/static ELF | Required semantic/header/range/overlap/entry/metadata and cross-format ownership/refusal/reset cases; homebrew capability value 1543 |
-| Measured integer forms | `forms_api`: twelve named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control and ASan/UBSan execution. 224 ISA-derived vectors cover the twelve probed forms (operands, aliasing, base register zero, condition-register and RAM edges, refused and faulting variants with full-state preservation, synthetic-profile refusal, forty neighbouring forms pinned as refused). The four time-base encodings are pinned as refused on both profiles; their values are Phase 14 TIME-02. A separate manual stdlib script, outside the canonical gate, re-derives every tagged expected value from the instruction-set pseudo-code. These are project policies for the probed draft guest, not hardware observations or general PowerPC compatibility |
+| Measured integer forms | `forms_api`: twelve named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control and ASan/UBSan execution. 224 ISA-derived vectors cover the twelve probed forms (operands, aliasing, base register zero, condition-register and RAM edges, refused and faulting variants with full-state preservation, synthetic-profile refusal, forty neighbouring forms pinned as refused). The four time-base encodings are pinned as refused on both profiles; their values are Phase 14 TIME-02. A stdlib script, `tools/forms_reference.py`, re-derives every tagged expected value from the instruction-set pseudo-code, and `tools/check.py` runs it before the build in both canonical lanes with changed-literal, dropped-tag, absent-script and zero-vector controls, so a literal edited together with the emulator fails the gate. These are project policies for the probed draft guest, not hardware observations or general PowerPC compatibility |
 | Untrusted containers | Fixed caps and explicit accept/refuse matrices plus 64 fixed-seed cases per format, at most 512 bytes and 16 retired instructions per admitted campaign case |
 | Allocation lifecycle | Every constructor ownership site and replacement allocation failed deterministically for both formats; full RAM/register/profile/caps/terminal/future-reset preservation, cleanup and zero-allocation reset/inspection |
 | Memory/UB | Actual ASan/UBSan compile/link/run of both normal and private actual-source variants and all native executables |

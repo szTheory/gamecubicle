@@ -5,8 +5,9 @@ This script is a port of the PowerPC Programming Environments Manual (PEM)
 chapter 8 pseudo-code and the MPC750UM Appendix A field layouts, written with
 Python integers and IBM bit numbering (bit 0 is the most significant bit). It
 shares no code with src/machine.c, never reads emulator output, and is
-deliberately outside tools/check.py, CMake and CI: it is the committed
-derivation behind every tagged expected value in tests/forms_api.c.
+run by tools/check.py (--check and --self-test, before the build, in both
+canonical lanes; stdlib only, no CMake or build output needed): it is the
+committed derivation behind every tagged expected value in tests/forms_api.c.
 
 A tag is a C literal followed by a comment `ref:<id>`. For every id this script
 defines, the C file must carry exactly one tag whose literal equals the value

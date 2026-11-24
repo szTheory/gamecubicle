@@ -58,6 +58,10 @@ FORMS_REQUIRED = {"forms_byte_half_loads", "forms_byte_half_stores", "forms_upda
                   "forms_memory_refusals", "forms_nonmemory_refusals", "forms_synthetic_refused",
                   "forms_time_base_refused"}
 FORMS_WRONG_RESULT = "EXPECTED_FORMS_WRONG_RESULT observed=0x00008001 expected=0xffff8001"
+FORMS_REFERENCE = ROOT / "tools/forms_reference.py"
+FORMS_REFERENCE_C_FILE = ROOT / "tests/forms_api.c"
+FORMS_REFERENCE_CHECK = re.compile(r"FORMS_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)")
+FORMS_REFERENCE_SELF_TEST = re.compile(r"FORMS_REF_SELFTEST_PASS cases=([1-9][0-9]*) known_answers=([1-9][0-9]*)")
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -283,6 +287,71 @@ def homebrew_controls():
         try: build_dol.validate_provenance(bad)
         except ValueError: continue
         raise ValueError("contradictory homebrew admission accepted: " + field)
+
+
+def run_forms_reference(arguments, script=None):
+    script = FORMS_REFERENCE if script is None else script
+    return run_process([sys.executable, "-I", script] + [str(item) for item in arguments],
+                       timeout=30, separate_stderr=True)
+
+
+def validate_forms_reference(result, pattern):
+    # Exit 0, an empty stderr and exactly one line that is the nonzero pass inventory; anything else
+    # (a mismatch, a missing script, a pass over zero vectors) is not evidence.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        reason = (lines[0] if lines else (result.stderr or "").strip() or "no output")[:200]
+        raise ValueError("independent forms derivation did not pass: " + reason)
+    return tuple(int(value) for value in match.groups())
+
+
+def forms_reference_controls():
+    # Validator-only controls first: none of these may be accepted as a passing derivation.
+    passing = subprocess.CompletedProcess([], 0, "FORMS_REF_PASS vectors=1 tags=1\n", "")
+    validate_forms_reference(passing, FORMS_REFERENCE_CHECK)
+    for bad in (subprocess.CompletedProcess([], 0, "FORMS_REF_PASS vectors=0 tags=0\n", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "FORMS_REF_PASS vectors=1 tags=1\n", "warning"),
+                subprocess.CompletedProcess([], 1, "FORMS_REF_PASS vectors=1 tags=1\n", ""),
+                subprocess.CompletedProcess([], 0, "FORMS_REF_PASS vectors=1 tags=1\nextra\n", ""),
+                subprocess.CompletedProcess([], 0, "FORMS_REF_SELFTEST_PASS cases=1 known_answers=1\n", "")):
+        try: validate_forms_reference(bad, FORMS_REFERENCE_CHECK)
+        except ValueError: continue
+        raise ValueError("forms derivation validator accepted a non-pass result")
+    # Real runs against a changed literal, a dropped tag and an absent script must fail for their own reasons.
+    text = FORMS_REFERENCE_C_FILE.read_text()
+    flipped, count = re.subn(r"(0[xX][0-9A-Fa-f]*)([0-9A-Fa-f])(\)?[uU]?\s*/\*\s*ref:)",
+                             lambda m: m[1] + "%x" % (int(m[2], 16) ^ 1) + m[3], text, count=1)
+    dropped = text.replace("/* ref:", "/* xref:", 1)
+    if count != 1 or dropped == text:
+        raise ValueError("forms derivation control could not build a mutation of tests/forms_api.c")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-forms-reference-controls-") as directory:
+        mutated = Path(directory) / "forms_api.c"
+        for marker, changed in (("FORMS_REF_MISMATCH", flipped), ("FORMS_REF_MISSING", dropped)):
+            mutated.write_text(changed)
+            result = run_forms_reference(["--check", mutated])
+            if result.returncode != 1 or not result.stdout.startswith(marker):
+                raise ValueError("forms derivation control failed for unexpected reason: " + marker)
+            try: validate_forms_reference(result, FORMS_REFERENCE_CHECK)
+            except ValueError: continue
+            raise ValueError("changed forms literal accepted: " + marker)
+        absent = run_forms_reference(["--check", FORMS_REFERENCE_C_FILE], Path(directory) / "absent.py")
+        try: validate_forms_reference(absent, FORMS_REFERENCE_CHECK)
+        except ValueError: return
+        raise ValueError("missing forms derivation script accepted")
+
+
+def forms_reference_stage():
+    # Python-only and independent of the build: re-derive every tagged tests/forms_api.c literal from the
+    # ISA pseudo-code, prove the derivation's own mutation controls, then prove this stage refuses failures.
+    vectors, tags = validate_forms_reference(
+        run_forms_reference(["--check", FORMS_REFERENCE_C_FILE]), FORMS_REFERENCE_CHECK)
+    cases, known_answers = validate_forms_reference(
+        run_forms_reference(["--self-test"]), FORMS_REFERENCE_SELF_TEST)
+    forms_reference_controls()
+    return {"check_vectors": vectors, "check_tags": tags,
+            "self_test_cases": cases, "self_test_known_answers": known_answers}
 
 
 def fixture():
@@ -741,6 +810,9 @@ def canonical(build, sanitizers=False):
     else:
         generation(build, True)
     provenance(build); docs(); docs_controls()
+    stamp = time.perf_counter()
+    forms_reference = forms_reference_stage()
+    timings["forms_reference_seconds"] = time.perf_counter() - stamp
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
@@ -853,6 +925,7 @@ def canonical(build, sanitizers=False):
                "homebrew_cases": len(homebrew["cases"]),
                "allocation_cases": len(allocation["cases"]),
                "forms_cases": len(forms["cases"]),
+               "forms_reference": forms_reference,
                "compiled_cases": len(compiled["cases"]), "compiled_control_cases": len(compiled_controls["cases"]),
                "surface_cases": len(surface_native["cases"]),
                "surface_control_cases": len(surface_controls["cases"]),
@@ -866,6 +939,7 @@ def canonical(build, sanitizers=False):
     print("PASS: required homebrew inventory, independent source/golden/layout/results and insufficient-budget rejection")
     print("PASS: required allocation failures, no-allocation reset/inspection and normal/private symbol boundary")
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
+    print("PASS: independent ISA re-derivation of every tagged forms_api literal with changed-literal, missing-tag and missing-script controls")
     print("PASS: required surface documentation sections and missing-section controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")
