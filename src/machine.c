@@ -66,6 +66,41 @@ static uint32_t signed_immediate(uint32_t word) {
     uint32_t immediate = word & UINT32_C(0xffff);
     return (immediate & UINT32_C(0x8000)) ? immediate | UINT32_C(0xffff0000) : immediate;
 }
+#if defined(__GNUC__) || defined(__clang__)
+#define GC_NOINLINE __attribute__((noinline))
+#else
+#define GC_NOINLINE
+#endif
+/* True for every profile that owns the flat guest RAM and accepts the measured
+ * homebrew-family forms; false only for the fixed synthetic profile. */
+static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
+/* Guest data accesses. The fast path is the aligned RAM window test; every other
+ * address takes a separate non-inlined path that today is the same refusal.
+ * Both return nonzero for a fault, which callers map to GC_MEMORY_FAULT before
+ * any destination, address-update register or PC changes. Instruction fetch and
+ * the gc_read_memory inspector deliberately do not use these accessors. */
+static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out) {
+    (void)m; (void)ea; (void)out;
+    return 1;
+}
+static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t value) {
+    (void)m; (void)ea; (void)value;
+    return 1;
+}
+static int mem_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
+    if (!(ea & 3u) && mapped(m, ea, 4)) {
+        *out = read_word(m->ram + (ea - m->ram_base));
+        return 0;
+    }
+    return mem_read32_slow(m, ea, out);
+}
+static int mem_write32(gc_machine *m, uint32_t ea, uint32_t value) {
+    if (!(ea & 3u) && mapped(m, ea, 4)) {
+        write_word(m->ram + (ea - m->ram_base), value);
+        return 0;
+    }
+    return mem_write32_slow(m, ea, value);
+}
 static int valid_image(const uint8_t *image, size_t size) {
     return image && size && size <= GC_RAM_SIZE && !(size & 3u);
 }
@@ -98,7 +133,7 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
 }
 void gc_destroy(gc_machine *m) {
     if (!m) return;
-    if (m->profile==GC_PROFILE_HOMEBREW) { gc_owned_free(m->ram); gc_owned_free(m->plan.payload); }
+    if (homebrew_family(m)) { gc_owned_free(m->ram); gc_owned_free(m->plan.payload); }
     gc_owned_free(m);
 }
 gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
@@ -138,7 +173,7 @@ gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc
 }
 gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,size_t size) {
     if (!m || !b) return GC_INVALID_ARGUMENT;
-    if (m->profile!=GC_PROFILE_HOMEBREW) return GC_UNSUPPORTED_CONTENT;
+    if (!homebrew_family(m)) return GC_UNSUPPORTED_CONTENT;
     gc_load_plan plan={0};
     gc_status status=prepare_homebrew(f,b,size,&plan);
     if (status!=GC_OK) return status;
@@ -154,7 +189,7 @@ gc_status gc_query_profile(const gc_machine *m,gc_profile_info *out) {
 gc_status gc_query_capabilities(const gc_machine *m, uint32_t *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
     *out = GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION;
-    if (m->profile==GC_PROFILE_HOMEBREW) *out |= GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD;
+    if (homebrew_family(m)) *out |= GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD;
     return GC_OK;
 }
 gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
@@ -172,13 +207,14 @@ static gc_stop step(gc_machine *m, uint32_t word) {
     const unsigned rt = (word >> 21) & 31u, ra = (word >> 16) & 31u;
     const unsigned rb = (word >> 11) & 31u;
     const uint32_t base = ra ? r->gpr[ra] : 0;
+    const int family = homebrew_family(m);
     uint32_t next = r->pc + 4u;
     switch (op) {
     case 14: r->gpr[rt] = base + signed_immediate(word); break;
     case 15: r->gpr[rt] = base + ((word & UINT32_C(0xffff)) << 16); break;
     case 24: r->gpr[ra] = r->gpr[rt] | (word & UINT32_C(0xffff)); break;
     case 21: {
-        if (m->profile!=GC_PROFILE_HOMEBREW || (word & 1u)) return GC_UNSUPPORTED;
+        if (!family || (word & 1u)) return GC_UNSUPPORTED;
         const unsigned sh=(word >> 11) & 31u;
         const unsigned mb=(word >> 6) & 31u;
         const unsigned me=(word >> 1) & 31u;
@@ -193,12 +229,11 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         break;
     }
     case 31:
-        if (m->profile==GC_PROFILE_HOMEBREW && (word & UINT32_C(0x7ff))==(23u << 1)) {
+        if (family && (word & UINT32_C(0x7ff))==(23u << 1)) {
             if (word & 1u) return GC_UNSUPPORTED;
             const uint32_t address=(ra ? r->gpr[ra] : 0u) + r->gpr[rb];
-            if ((address & 3u) || !mapped(m,address,4)) return GC_MEMORY_FAULT;
-            uint8_t *p=m->ram+(address-m->ram_base);
-            const uint32_t value=read_word(p);
+            uint32_t value;
+            if (mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
             r->gpr[rt]=value;
             break;
         }
@@ -206,32 +241,33 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt] = r->gpr[ra] + r->gpr[rb]; break;
         }
         /* Exact SPR8 moves; reserved/Rc bits are part of the mask. */
-        if (m->profile==GC_PROFILE_HOMEBREW &&
+        if (family &&
             (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0802a6)) {
             r->gpr[rt]=m->lr; break;
         }
-        if (m->profile==GC_PROFILE_HOMEBREW &&
+        if (family &&
             (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0803a6)) {
             m->lr=r->gpr[rt]; break;
         }
-        if (m->profile==GC_PROFILE_HOMEBREW &&
+        if (family &&
             (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) {
             m->ctr=r->gpr[rt]; break;
         }
         return GC_UNSUPPORTED;
     case 19:
-        if (m->profile!=GC_PROFILE_HOMEBREW || word!=UINT32_C(0x4e800020))
+        if (!family || word!=UINT32_C(0x4e800020))
             return GC_UNSUPPORTED;
         next=m->lr & ~UINT32_C(3); break;
     case 32:
     case 36:
     case 37: {
-        if (op==37 && (m->profile!=GC_PROFILE_HOMEBREW || !ra)) return GC_UNSUPPORTED;
+        if (op==37 && (!family || !ra)) return GC_UNSUPPORTED;
         uint32_t address = base + signed_immediate(word);
-        if ((address & 3u) || !mapped(m,address, 4)) return GC_MEMORY_FAULT;
-        uint8_t *p = m->ram + (address - m->ram_base);
-        if (op == 32) r->gpr[rt] = read_word(p);
-        else write_word(p, r->gpr[rt]);
+        if (op == 32) {
+            uint32_t value;
+            if (mem_read32(m, address, &value)) return GC_MEMORY_FAULT;
+            r->gpr[rt] = value;
+        } else if (mem_write32(m, address, r->gpr[rt])) return GC_MEMORY_FAULT;
         if (op==37) r->gpr[ra]=address;
         break;
     }
@@ -245,7 +281,7 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         break;
     }
     case 10: {
-        if (m->profile!=GC_PROFILE_HOMEBREW || (word & UINT32_C(0x03e00000)))
+        if (!family || (word & UINT32_C(0x03e00000)))
             return GC_UNSUPPORTED;
         const uint32_t a=r->gpr[ra];
         const uint32_t b=word & UINT32_C(0xffff);
@@ -254,7 +290,7 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         break;
     }
     case 18: {
-        if ((word & 2u) || ((word & 1u) && m->profile!=GC_PROFILE_HOMEBREW)) return GC_UNSUPPORTED;
+        if ((word & 2u) || ((word & 1u) && !family)) return GC_UNSUPPORTED;
         uint32_t displacement = word & UINT32_C(0x03fffffc);
         if (displacement & UINT32_C(0x02000000)) displacement |= UINT32_C(0xfc000000);
         next = r->pc + displacement;
@@ -262,7 +298,7 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         break;
     }
     case 16: {
-        if (m->profile==GC_PROFILE_HOMEBREW && rt==16u) {
+        if (family && rt==16u) {
             if (word & 3u) return GC_UNSUPPORTED;
             const uint32_t ctr=m->ctr-1u;
             m->ctr=ctr;
