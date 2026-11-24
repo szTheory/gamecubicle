@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v0.5
 current_phase: 13
 current_phase_name: Seams, benchmark and measured forms
-status: executing
-stopped_at: Completed 13-04-PLAN.md
-last_updated: "2026-11-24T03:43:06.041Z"
+status: verifying
+stopped_at: Completed 13-05-PLAN.md
+last_updated: "2026-11-24T03:51:01.684Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 execution started
-state_head: ce9d8fdcdb2e8d5c8d9e171e30d3b4c0a71c8be1
+state_head: 51d7e04d8d32139b6bc882830da64061f62e463e
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 5
-  completed_plans: 4
+  completed_plans: 5
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -31,7 +31,7 @@ machine with reproducible behavior and integration evidence.
 
 Phase: 13 (Seams, benchmark and measured forms) — EXECUTING
 Plan: 5 of 5
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-11-23 — Phase 13 execution started
 
 Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
@@ -75,8 +75,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-24T03:43:06.021Z
-**Stopped at:** Completed 13-04-PLAN.md
+**Last session:** 2026-11-24T03:51:01.667Z
+**Stopped at:** Completed 13-05-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -92,6 +92,7 @@ No user action is needed for this planning work.
 | Phase 13 P02 | 10min | 3 tasks | 2 files |
 | Phase 13 P03 | 6min | 2 tasks | 6 files |
 | Phase 13 P04 | 10 min | 3 tasks | 7 files |
+| Phase 13 P05 | 6min | 2 tasks | 4 files |
 
 ## Decisions
 
@@ -105,3 +106,5 @@ No user action is needed for this planning work.
 - [Phase 13]: Phase 13 plan 04: exactly the Implement-line forms are implemented; the synthetic profile refuses all, unlisted neighbours stay refused, time-base words stay refused (SC4 exception)
 - [Phase 13]: Phase 13 plan 04: halfword and word accesses require natural alignment, byte accesses none; update lwzux refuses RA=0 and RA=RD and updates RA only after the load
 - [Phase 13]: Phase 13 plan 04: every tagged test literal is re-derived by tools/forms_reference.py (outside the gate); forms_api enrolled with FORMS_REQUIRED and a forms wrong-result control, original-sum re-admitted (source_sha256 only)
+- [Phase 13]: 13-05: Documented only the twelve Implement-line forms; no carry, divide or XER rules exist because no such form was probed
+- [Phase 13]: 13-05: Time-base words stay refused-and-pinned on both profiles; values are Phase 14 TIME-02 (explicit exception to SC4)
