@@ -149,3 +149,75 @@ games. New milestones, license and publication remain separate owner choices.
 - Stage timings on a shared computer vary. Preserve observed before/after values
   and actual build counts; do not infer an optimization cause from one aggregate
   run. No duplicate consumer build was found in v0.4; required new coverage stays.
+
+## Phase 13 seams, probe and forms lessons
+
+Observations from executing this phase on one macOS arm64 host; each states what
+was seen, not a general rule about other hosts or producers.
+
+- macOS `CLOCK_MONOTONIC` is only microsecond granular, which quantizes a workload
+  of a few microseconds. Darwin also hides `CLOCK_MONOTONIC_RAW` when
+  `_POSIX_C_SOURCE` is defined, so the benchmark driver uses
+  `CLOCK_MONOTONIC_RAW` under `__APPLE__` without defining that macro and defines
+  it elsewhere. The non-Apple branch was only compiled and run here by undefining
+  `__APPLE__` (microsecond-quantized samples); no Linux run exists. The host clock
+  stays in the benchmark tool and never enters the core.
+- A compiler can spell the time-base read as `mfspr` (extended opcode, XO 339)
+  while the ISA names `mftb` (XO 371). The pinned Zig 0.17.1 / Clang 22.1.8
+  emitted `mfspr` XO 339 with register 268 for the probed source, and `llvm-mc`
+  assembles `mftb` the same way. Count, classify and pin time-base words by
+  encoding and accept both encodings and both registers (268 and 269), not the
+  source mnemonic. This is one source and one producer, not a general claim.
+- The macOS system `openssl` is LibreSSL 3.3.6, whose `pkeyutl` has no `-rawin`
+  option, so it cannot do the raw-message Ed25519 verification that the minisign
+  format needs. Resolve the binary explicitly (option, environment variable, then
+  PATH), assert that it reports OpenSSL 3, and treat a missing or wrong binary as a
+  local failure rather than an unavailable source. Pointing the tool at the system
+  binary prints `PRODUCER_FAIL: openssl`.
+- A benchmark drift control must corrupt a word that executes inside the sampled
+  budget. Zeroing the first word of the compiled entry function (file offset 196)
+  makes the guest refuse after three retirements; offsets 192 to 195 hold the idle
+  branch, which the budget never reaches, so zeroing them detects nothing. The
+  self-test asserts the control bytes are nonzero and that the pristine fixture is
+  accepted before it corrupts anything.
+- A refactor with no intended behavior change needs its baseline captured before
+  the change lands. Here the canonical reports were recorded at the last commit
+  before the seam, and the comparison drops only timings, the new forms case count
+  and the archive digest (which changes with any core edit). Keep that gitignored
+  baseline directory until the phase closes; later plans compare against it.
+- A byte-identical differential run of two trees (20,000 generated programs per
+  profile, 1,012,416 output lines, normal and ASan/UBSan) plus mutation probes was
+  more informative than reading the diff. Mutated trees also had to produce
+  different output, which shows the harness itself can fail. A mutant that cannot
+  change behavior is an equivalent mutant (checking one mapped byte instead of two
+  for `lhz` behind an alignment rule): record it rather than weakening a test.
+- A plan's site inventory can be wrong. The seam plan named `gc_query_profile` as a
+  homebrew-comparison site, but the function contains none; grep the real source
+  before accepting a list, record the deviation and write down what the next phase
+  must do instead (a per-profile name table).
+- Freeze a counting rule, thresholds and hard zeros as module constants before any
+  probe report exists, check the rule's interpreter-set port against the real
+  engine (259,415 words, zero mismatches), and publish how sensitive the verdict
+  is. The gate was within the cut with zero margin on the total bound; counting
+  the time-base read or reading "about ten" as one unwidened bound would each have
+  been over the cut.
+- Test the failure branches of a one-shot network acquisition against a local test
+  server first. A body shorter than its declared length was being returned silently
+  and would have surfaced as a misleading size failure after the single permitted
+  attempt had been spent.
+- Expected values need an independent derivation and a two-way check. In the first
+  generation of the forms reference script every expected output was zero because
+  of a copy mistake; the runtime test disagreed at once while the emulator was
+  right, so nothing wrong was committed. Cross-check hand-composed words with an
+  independent assembler as well (150 of 152 matched, and the two `mftb` words differ
+  by design), and pin unlisted neighbouring encodings as refused so "only the
+  listed forms were added" is a tested property.
+- Enroll a new test target in the canonical gate with one batched edit followed by
+  the explicit re-admission command, so no commit leaves the gate half-enrolled.
+  `tools/check.py` binds the public docs into its package freshness digests, so a
+  documentation edit also requires the canonical gates to run again; commit the
+  docs before the phase-close run, not after it.
+- Observed canonical gate cost at phase close on a shared computer with a warm build
+  tree: normal 9.3 s (native and control stage 4.6 s, package stage 4.1 s) and
+  sanitizer 8.2 s (native stage 7.7 s), well under the 34.5 s plan estimate. No
+  cause is inferred from one run, and no hosted timing exists.
