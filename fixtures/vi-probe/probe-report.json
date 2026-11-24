@@ -1,0 +1,319 @@
+{
+  "argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "probe.elf",
+    "start.s",
+    "vi_guest.c"
+  ],
+  "barriers": {
+    "dcbf": 1,
+    "eieio": 1,
+    "isync": 0,
+    "sync": 2
+  },
+  "bounds": {
+    "new_form_count_max": 12,
+    "new_form_count_semantic_max": 10
+  },
+  "cut_failed_bounds": [],
+  "cut_verdict": "within-cut",
+  "elf_linked": true,
+  "forms": [
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "10.crfnz0.res0.l0",
+      "name": "cmpli"
+    },
+    {
+      "class": "existing",
+      "count": 22,
+      "key": "14",
+      "name": "addi"
+    },
+    {
+      "class": "existing",
+      "count": 10,
+      "key": "15",
+      "name": "addis"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "16.bo12.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 5,
+      "key": "16.bo16.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "16.bo4.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "18.aa0.lk0",
+      "name": "b"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "18.aa0.lk1",
+      "name": "bl"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "19/16.lk0.bo20",
+      "name": "bclr"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "21.rc0",
+      "name": "rlwinm"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "24",
+      "name": "ori"
+    },
+    {
+      "class": "new",
+      "count": 3,
+      "key": "28",
+      "name": "andi."
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/215.rc0",
+      "name": "stbx"
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/32.rc0.crfnz0.l0",
+      "name": "cmpl"
+    },
+    {
+      "class": "time-base-phase-14",
+      "count": 2,
+      "key": "31/339.rc0.spr268",
+      "name": "mfspr(268)"
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/40.oe0.rc0",
+      "name": "subf"
+    },
+    {
+      "class": "new",
+      "count": 5,
+      "key": "31/444.rc0",
+      "name": "or"
+    },
+    {
+      "class": "existing",
+      "count": 5,
+      "key": "31/467.rc0.spr9",
+      "name": "mtspr(9)"
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/55.rc0",
+      "name": "lwzux"
+    },
+    {
+      "class": "no-op-class",
+      "count": 2,
+      "key": "31/598.rc0",
+      "name": "sync"
+    },
+    {
+      "class": "no-op-class",
+      "count": 1,
+      "key": "31/854.rc0",
+      "name": "eieio"
+    },
+    {
+      "class": "no-op-class",
+      "count": 1,
+      "key": "31/86.rc0",
+      "name": "dcbf"
+    },
+    {
+      "class": "existing",
+      "count": 6,
+      "key": "32",
+      "name": "lwz"
+    },
+    {
+      "class": "existing",
+      "count": 5,
+      "key": "36",
+      "name": "stw"
+    },
+    {
+      "class": "existing",
+      "count": 5,
+      "key": "37",
+      "name": "stwu"
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "38",
+      "name": "stb"
+    },
+    {
+      "class": "new",
+      "count": 2,
+      "key": "40",
+      "name": "lhz"
+    },
+    {
+      "class": "new",
+      "count": 10,
+      "key": "44",
+      "name": "sth"
+    }
+  ],
+  "forms_source": "elf",
+  "fpu_opcodes": [],
+  "link_diagnostic": null,
+  "loader_compatible": true,
+  "memory_width_forms": {
+    "16": {
+      "load": 2,
+      "store": 10
+    },
+    "32": {
+      "load": 7,
+      "store": 10
+    },
+    "8": {
+      "load": 0,
+      "store": 2
+    }
+  },
+  "new_form_count": 12,
+  "new_form_count_semantic": 9,
+  "new_forms": [
+    "28",
+    "31/215.rc0",
+    "31/32.rc0.crfnz0.l0",
+    "31/40.oe0.rc0",
+    "31/444.rc0",
+    "31/55.rc0",
+    "31/598.rc0",
+    "31/854.rc0",
+    "31/86.rc0",
+    "38",
+    "40",
+    "44"
+  ],
+  "producer": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "key_id": "863aad8d55e700d9",
+    "release": "0.17.1",
+    "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+    "verification": "OpenSSL Ed25519 minisign primary+global"
+  },
+  "product": {
+    "entry": 2147496192,
+    "name": "probe.elf",
+    "segments": [
+      [
+        1,
+        180,
+        2147496192,
+        2147496192,
+        420,
+        420,
+        5,
+        4
+      ],
+      [
+        1,
+        600,
+        2147500032,
+        2147500032,
+        32,
+        32,
+        6,
+        4
+      ],
+      [
+        1,
+        640,
+        2147504128,
+        2147504128,
+        0,
+        12288,
+        6,
+        32
+      ],
+      [
+        1,
+        640,
+        2147516416,
+        2147516416,
+        0,
+        12,
+        6,
+        4
+      ]
+    ],
+    "sha256": "42cbb4f2e5c5ede3ce1a80b23cc01dfc17f7ec6673e039ea90cff8aa050d5f2e",
+    "size": 1356
+  },
+  "schema": 1,
+  "sources": {
+    "link.ld": "7c4770bef528be1e58ae7c4d7bbf7d82be2382b7c8e37bbe5cf21b9452d00cca",
+    "start.s": "af214ac097e2d62f00cc7c8e8c5f2d2b53db75273671837249d1ed68818c6524",
+    "vi_guest.c": "142ba33edea0b0f89987d77610d7dfcba1b96c3d58a8933f91e0804fc925b265"
+  },
+  "text_words": 105,
+  "time_base_words": [
+    "7c0c42a6",
+    "7fcc42a6"
+  ],
+  "unclassified": [],
+  "undefined_symbols": []
+}
