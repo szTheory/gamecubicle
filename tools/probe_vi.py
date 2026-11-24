@@ -454,16 +454,42 @@ def report_from_build(sources, result):
     return report_from_object(sources, result.object_bytes, result.diagnostic), None
 
 
-def reduce_paths(line):
-    """Reduce every path in a diagnostic to its basename; the public report carries no local paths."""
-    line = re.sub(r"[^\s'\"():;,]*/([^\s'\"():;,/]+)", r'\1', line)
-    return line.replace('/', ' ')[:300]
+PATH_WITHHELD = 'link failed (diagnostic withheld: path-like text)'
+ABSOLUTE_PATH_START = re.compile(r"(?<![^\s'\"():;,=<>\[])/\S")
+RELATIVE_PATH = re.compile(r"[^\s'\"():;,]*/([^\s'\"():;,/]+)")
 
 
-def first_error_line(text):
+def private_directories(*known):
+    """Every spelling (as given and fully resolved) of the directories that must not reach the report."""
+    found = set()
+    for item in known + (ROOT, Path.home(), tempfile.gettempdir()):
+        text = str(item)
+        found.update((text, os.path.realpath(text)))
+    return found
+
+
+def reduce_paths(line, private=()):
+    """Reduce every path in a diagnostic to its basename; the public report carries no local paths.
+
+    A pattern cannot see across whitespace, so it is not the privacy control. The known private
+    directories are substituted literally (longest first, spaces included); any absolute path that is
+    still present afterwards, or any slash left after relative paths are reduced, fails closed.
+    """
+    names = {str(item).rstrip('/') for item in private}
+    for prefix in sorted((name for name in names if len(name) > 1), key=len, reverse=True):
+        line = line.replace(prefix + '/', '').replace(prefix, '<dir>')
+    if ABSOLUTE_PATH_START.search(line):
+        return PATH_WITHHELD
+    line = RELATIVE_PATH.sub(r'\1', line)
+    if '/' in line:
+        return PATH_WITHHELD
+    return line[:300]
+
+
+def first_error_line(text, private=()):
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     pick = next((line for line in lines if 'error' in line.lower()), lines[0] if lines else 'link failed')
-    return reduce_paths(pick)
+    return reduce_paths(pick, private)
 
 
 # --- modes -----------------------------------------------------------------------------------
@@ -538,16 +564,17 @@ def producer_build(archive, sidecar, openssl):
             zig, env = producer.extract_toolchain(data, work)
             workdir = work / 'build'
             workdir.mkdir()
+            private = private_directories(work, workdir, fixture)
             for source in SOURCE_NAMES:
                 shutil.copy2(fixture / source, workdir / source)
             code, text = producer.run_tool([zig] + object_argv(), workdir, env, BUILD_TIMEOUT)
             if code != 0:
-                print('PROBE_DIAG: ' + first_error_line(text), file=sys.stderr)
+                print('PROBE_DIAG: ' + first_error_line(text, private), file=sys.stderr)
                 raise ValueError('compile')
             obj = read_bounded(workdir / 'vi_guest.o', ELF_LIMIT)
             code, text = producer.run_tool([zig] + probe_argv(), workdir, env, BUILD_TIMEOUT)
             if code != 0:
-                return BuildResult(obj, None, first_error_line(text))
+                return BuildResult(obj, None, first_error_line(text, private))
             return BuildResult(obj, read_bounded(workdir / PRODUCT_NAME, ELF_LIMIT), None)
 
     return build
@@ -812,9 +839,26 @@ def self_test():
 
     @case('diagnostic_paths_reduced')
     def _():
-        line = first_error_line('note\nld.lld: error: undefined symbol: __udivdi3 in /private/var/x/y/vi_guest.o:(probe_main)\n')
+        line = first_error_line('note\nld.lld: error: undefined symbol: __udivdi3 in /private/var/x/y/vi_guest.o:(probe_main)\n',
+                                ('/private/var/x/y',))
         expect('/' in line, False, 'no slash')
         expect(line, 'ld.lld: error: undefined symbol: __udivdi3 in vi_guest.o:(probe_main)', 'basename')
+        expect(reduce_paths('error: cannot open build/start.s: No such file'),
+               'error: cannot open start.s: No such file', 'relative path')
+
+    @case('diagnostic_spaced_paths_fail_closed')
+    def _():
+        spaced = '/Users/Jane Doe/tmp/gamecubicle-probe-ab12'
+        text = 'ld.lld: error: cannot open %s/build/start.s: No such file' % spaced
+        known = first_error_line(text, (spaced, spaced + '/build'))
+        expect(known, 'ld.lld: error: cannot open start.s: No such file', 'known spaced directory')
+        # A directory the caller did not name is never guessed at across the space: the line is withheld.
+        for unknown in (text, 'error: bad input /Users/Jane Doe/other/x.o', 'error: in /opt/tool/a.o:(f)'):
+            line = first_error_line(unknown)
+            expect(line, PATH_WITHHELD, 'unknown absolute path: ' + unknown)
+            expect(('Jane' in line, '/' in line), (False, False), 'no leaked component')
+        expect(first_error_line('error: not a directory a/b/', ()), PATH_WITHHELD, 'trailing slash residue')
+        expect(set(private_directories('/x y/z')) >= {'/x y/z', str(Path.home()), str(ROOT)}, True, 'private set')
 
     for name, function in results:
         try:
