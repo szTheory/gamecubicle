@@ -3,16 +3,17 @@ gsd_state_version: "1.0"
 milestone: v0.5
 current_phase: 13
 current_phase_name: Seams, benchmark and measured forms
-status: planning
-last_updated: "2026-11-24T02:37:19.355Z"
+status: executing
+stopped_at: Completed 13-01-PLAN.md
+last_updated: "2026-11-24T02:52:13.737Z"
 last_activity: 2026-11-23
-last_activity_desc: v0.5 roadmap created (phases 13-15, 20/20 requirements mapped)
-state_head: 2e944d021aec7ae74ac50cbd43df0468a5a3bc75
+last_activity_desc: Phase 13 execution started
+state_head: 31dc742c201f53ada09f98a8d48b127d14f5bb77
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 5
-  completed_plans: 0
+  completed_plans: 1
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -24,14 +25,14 @@ See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 13 — Seams, benchmark and measured forms (v0.5, 0 of 3 phases).
+**Current focus:** Phase 13 — Seams, benchmark and measured forms
 
 ## Current Position
 
-Phase: 13 (Seams, benchmark and measured forms) — READY TO EXECUTE
-Plan: —
-Status: Roadmap created; ready to plan Phase 13
-Last activity: 2026-11-23 — v0.5 roadmap created (phases 13-15, 20/20 requirements mapped)
+Phase: 13 (Seams, benchmark and measured forms) — EXECUTING
+Plan: 2 of 5
+Status: Ready to execute
+Last activity: 2026-11-23 — Phase 13 execution started
 
 Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
 
@@ -74,7 +75,22 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
+**Last session:** 2026-11-24T02:52:13.706Z
+**Stopped at:** Completed 13-01-PLAN.md
+**Resume file:** None
+
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
 Automated apps/tests stay background/headless to preserve desktop focus.
 Next actor: GSD workflow, `/gsd-plan-phase 13` (discuss first if desired).
 No user action is needed for this planning work.
+
+## Performance Metrics
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 13 P01 | 13 min | 3 tasks | 5 files |
+
+## Decisions
+
+- [Phase 13]: Phase 13-01 seam: guest data access via internal mem_read32/mem_write32 (aligned-RAM fast path, separate non-inlined slow path) and one homebrew_family predicate; gc_query_profile unchanged (no homebrew comparison); fetch and inspector stay direct
+- [Phase 13]: Phase 13-01 benchmark: tools/bench.py plus bench_advance.c stay outside CMake, CTest, tools/check.py and CI; nonzero exit only for harness failure or workload drift; pre-seam baseline evidence kept in gitignored build-phase13-baseline/ for 13-04 and 13-05

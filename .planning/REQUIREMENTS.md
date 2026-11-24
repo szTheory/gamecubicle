@@ -9,7 +9,7 @@
 ### Seams and measurement
 
 - [ ] **SEAM-01**: Memory access and profile behavior pass through internal accessors with a RAM fast path and a distinct slow path, using one profile-family predicate; all v0.1-v0.4 native, sanitizer and installed evidence passes byte-identical with no public change.
-- [ ] **SEAM-02**: A local manual benchmark times guest execution separately from reset on the admitted surface fixture and reports min/median of repeated samples; it is not a CI gate.
+- [x] **SEAM-02**: A local manual benchmark times guest execution separately from reset on the admitted surface fixture and reports min/median of repeated samples; it is not a CI gate.
 - [ ] **SEAM-03**: The pinned producer is reacquired by hash/signature-checked admission and compiles the real VI guest source; the emitted instruction forms, helpers and volatile-MMIO output are recorded before any form is implemented.
 
 ### Measured compiled forms
@@ -74,7 +74,7 @@
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | SEAM-01 | Phase 13 | Pending |
-| SEAM-02 | Phase 13 | Pending |
+| SEAM-02 | Phase 13 | Complete |
 | SEAM-03 | Phase 13 | Pending |
 | FORM-01 | Phase 13 | Pending |
 | FORM-02 | Phase 13 | Pending |
