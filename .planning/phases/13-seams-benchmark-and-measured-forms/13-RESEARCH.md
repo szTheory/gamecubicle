@@ -578,17 +578,22 @@ Command class: `clang --target=powerpc-unknown-none -mcpu=750 -mno-altivec -O2 -
 5. **Canonical runs only at close and after the check.py enrollment;** per-task feedback uses the quick run. All commands run headless in the background (AUTONOMY.md "Background automation").
 6. **Network/producer step is its own task** with an explicit blocked outcome ("source unreachable") that does not fabricate pinned evidence.
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Implement the TB read (`mfspr 268/269`, `mftb`) in Phase 13?**
    - Known: the draft needs it; a deterministic value needs the Phase 14 model clock.
    - Recommendation: record raw words and author vectors in Phase 13, count it toward the cut as "Phase 14", implement with TIME-02; keep it refused on the flat profile.
+   - RESOLVED: 13-02-PLAN.md Decision 3 classes the four encodings `time-base-phase-14`, records them as raw words and excludes them from both cut counts; 13-04-PLAN.md `forms_time_base_refused` pins them as refused on both profiles; Phase 14 TIME-02 implements their values. This departs from the recommendation above to count the TB read: the exclusion is a pre-registered, reversible planning choice (AUTONOMY.md), and 13-03-PLAN.md Task 2 requires the gate document to state the verdict both with and without the TB read counted (one `**Time-base readings:**` line checked against the report), to name the exclusion and the "about ten" to <=10 semantic / <=12 total widening as the deciding choices, and to record in its Outcome rationale what each reading would have done. For the indicative constrained-plus-barriers draft (9 semantic + 3 no-op-class) that is total 12 (margin 0) without the TB read and 13 (over) with it. This reconciliation note is committed with the Phase 13 plan commit.
 2. **Do the new forms apply to `homebrew-flat-mem1-1`?**
    - Known: precedent adds measured forms to the existing profile name and documents them ("Measured homebrew integer forms") [VERIFIED: docs/homebrew-profile.md:32-47]; synthetic keeps refusing them.
    - Recommendation: gate by `homebrew_family(m)`, update that doc section, keep capability values `7` and `1543` unchanged.
+   - RESOLVED: 13-04-PLAN.md gates every new form by the precomputed `homebrew_family` flag with `forms_synthetic_refused` pinning synthetic refusal; 13-05-PLAN.md Task 1 extends "Measured homebrew integer forms" and keeps capability values 7 and 1543.
 3. **Where do vectors live?** Recommendation: new `tests/forms_api.c`; plumbing listed under Wave 0 Gaps. If the probe requires only 3-4 forms the cheaper alternative is extra named cases in `homebrew_api.c` (`HOMEBREW_REQUIRED` in `check.py`).
+   - RESOLVED: 13-04-PLAN.md creates `tests/forms_api.c` (expected values re-derivable from the committed `tools/forms_reference.py`), and 13-04-PLAN.md Task 3 (the final task of wave 4) enrolls it via `FORMS_REQUIRED` in one batched `check.py` edit followed by `--admit`.
 4. **Exact gate thresholds (A1).** Ratify in the plan.
+   - RESOLVED: 13-02-PLAN.md Decision 6 fixes, before any probe, `new_form_count_semantic` <= 10 and `new_form_count` <= 12 (no-op-class barriers counted only in the total) plus the Decision 5 hard zeros, frozen in `tools/probe_vi.py`; the gate document in 13-03 quotes this "about ten" reconciliation.
 5. **Cold-cache effect:** after the 24 MiB reset the surface advance runs cold (4.5 us here vs 3.5 us in the lens harness). Record "post-reset" and optionally a warm repeat; do not mix.
+   - RESOLVED: 13-01-PLAN.md Task 1 resets untimed before every sample and Task 3(d) labels the recorded numbers "post-reset cold cache"; no warm repeat is mixed in.
 
 ## Environment Availability
 
