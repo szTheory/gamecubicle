@@ -283,6 +283,39 @@ VECTORS = [
         mem=(0x80000000, P)),
     Vec("lwzux_last_word", "edges", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0x817FFFF0, 5: 0xC},
         mem=(0x817FFFFC, P)),
+    Vec("or_basic", "logical", "or 3,4,5", or_(3, 4, 5), {4: 0x0F0F00FF, 5: 0x00FFF000}),
+    Vec("or_ra_eq_rs", "logical", "or 4,4,5", or_(4, 4, 5), {4: 0x0F0F00FF, 5: 0x00FFF000}),
+    Vec("or_ra_eq_rb", "logical", "or 5,4,5", or_(5, 4, 5), {4: 0x0F0F00FF, 5: 0x00FFF000}),
+    Vec("or_all_same", "logical", "or 4,4,4", or_(4, 4, 4), {4: 0x0F0F00FF}),
+    Vec("or_mr", "logical", "mr 3,4", or_(3, 4, 4), {4: 0x0F0F00FF}),
+    Vec("or_rs_r0", "logical", "or 3,0,5", or_(3, 0, 5), {0: 0xFFFF0000, 5: 0x0000FFFF}),
+    Vec("andi_rs_r0", "logical", "andi. 3,0,0xf0", andi_(3, 0, 0x00F0), {0: 0xFFFFFFFF}),
+    Vec("subf_basic", "arith", "subf 3,4,5", subf(3, 4, 5), {4: 5, 5: 3}),
+    Vec("subf_ra_zero_value", "arith", "subf 3,4,5", subf(3, 4, 5), {5: 7}),
+    Vec("subf_equal", "arith", "subf 3,4,5", subf(3, 4, 5), {4: V, 5: V}),
+    Vec("subf_int_min", "arith", "subf 3,4,5", subf(3, 4, 5), {4: 0x80000000}),
+    Vec("subf_rd_eq_ra", "arith", "subf 4,4,5", subf(4, 4, 5), {4: 5, 5: 3}),
+    Vec("subf_rd_eq_rb", "arith", "subf 5,4,5", subf(5, 4, 5), {4: 5, 5: 3}),
+    Vec("subf_ra_eq_rb", "arith", "subf 3,4,4", subf(3, 4, 4), {4: V}),
+    Vec("subf_r0_operand", "arith", "subf 3,0,5", subf(3, 0, 5), {0: 2, 5: 9}),
+    Vec("andi_low_mask", "compare", "andi. 3,4,0xff", andi_(3, 4, 0x00FF), {4: 0xF0F0F0F0}),
+    Vec("andi_zero_result", "compare", "andi. 3,4,0xffff", andi_(3, 4, 0xFFFF), {4: 0xFFFF0000}),
+    Vec("andi_no_sign_extension", "compare", "andi. 3,4,0x8000", andi_(3, 4, 0x8000), {4: 0xFFFFFFFF}),
+    Vec("andi_ra_eq_rs", "compare", "andi. 4,4,0xff00", andi_(4, 4, 0xFF00), {4: V}),
+    Vec("andi_cr0_from_lt", "compare", "andi. 3,4,0xff", andi_(3, 4, 0x00FF), {4: 1}, cr=CR_LT),
+    Vec("andi_cr0_from_gt", "compare", "andi. 3,4,0xf00", andi_(3, 4, 0x0F00), {4: 0xFF}, cr=CR_GT),
+    Vec("cmpl_gt_unsigned", "compare", "cmplw 3,4", cmplw(3, 4), {3: 0xFFFFFFFF, 4: 1}),
+    Vec("cmpl_lt_unsigned", "compare", "cmplw 3,4", cmplw(3, 4), {3: 1, 4: 0xFFFFFFFF}),
+    Vec("cmpl_eq", "compare", "cmplw 3,4", cmplw(3, 4), {3: 7, 4: 7}),
+    Vec("cmpl_high_bit", "compare", "cmplw 3,4", cmplw(3, 4), {3: 0x80000000, 4: 0x7FFFFFFF}),
+    Vec("cmpl_same_reg", "compare", "cmplw 3,3", cmplw(3, 3), {3: V}),
+    Vec("cmpl_zero_operands", "compare", "cmplw 3,4", cmplw(3, 4), {}),
+    Vec("cmpl_cr0_overwrite", "compare", "cmplw 3,4", cmplw(3, 4), {3: 1, 4: 2}, cr=CR_EQ),
+    Vec("sync_noop", "barriers", "sync", SYNC, {3: V}, mem=(A, P)),
+    Vec("eieio_noop", "barriers", "eieio", EIEIO, {3: V}, mem=(A, P)),
+    Vec("dcbf_mapped", "barriers", "dcbf 4,5", dcbf(4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("dcbf_ra0", "barriers", "dcbf 0,5", dcbf(0, 5), {0: 0x7FFFFFFF, 5: A}, mem=(A, P)),
+    Vec("dcbf_unaligned", "barriers", "dcbf 4,5", dcbf(4, 5), {4: A, 5: 1}, mem=(A, P)),
 ]
 
 REFUSALS = [
@@ -307,6 +340,10 @@ REFUSALS = [
     Refusal("lwzux_misaligned", "lwzux 3,4,5", lwzux(3, 4, 5), {4: A, 5: 1}),
     Refusal("lwzux_wrap", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0xFFFFFFFF, 5: 1}),
     Refusal("lwzux_past_end", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0x817FFFFC, 5: 4}),
+    Refusal("dcbf_past_end", "dcbf 4,5", dcbf(4, 5), {4: 0x81800000}),
+    Refusal("dcbf_below_ram", "dcbf 4,5", dcbf(4, 5), {4: 0x7FFFFFFF}),
+    Refusal("dcbf_wrap", "dcbf 4,5", dcbf(4, 5), {4: 0xFFFFFFFF, 5: 1}),
+    Refusal("dcbf_ra0_unmapped", "dcbf 0,5", dcbf(0, 5), {0: A, 5: 0x81800000}),
 ]
 
 # Single-bit variants: flipping any listed IBM bit of the base word must be refused.
@@ -314,6 +351,12 @@ REFUSALS = [
 MASK_FORMS = [
     ("stbx", "stbx 3,4,5", stbx(3, 4, 5), [31]),
     ("lwzux", "lwzux 3,4,5", lwzux(3, 4, 5), [31]),
+    ("or", "or 3,4,5", or_(3, 4, 5), [31]),
+    ("subf", "subf 3,4,5", subf(3, 4, 5), [21, 31]),
+    ("cmpl", "cmplw 3,4", cmplw(3, 4), [6, 7, 8, 9, 10, 31]),
+    ("sync", "sync", SYNC, list(range(6, 21)) + [31]),
+    ("eieio", "eieio", EIEIO, list(range(6, 21)) + [31]),
+    ("dcbf", "dcbf 4,5", dcbf(4, 5), list(range(6, 11)) + [31]),
 ]
 
 # Effective-address classification rows: label, address. Expected outcome per access width is
@@ -334,6 +377,7 @@ EDGE_FORMS = [
     ("stb", "stb 3,0(4)", stb(3, 0, 4), 1),
     ("stbx", "stbx 3,4,5", stbx(3, 4, 5), 1),
     ("lwzux", "lwzux 3,4,5", lwzux(3, 4, 5), 4),
+    ("dcbf", "dcbf 4,5", dcbf(4, 5), 1),
 ]
 
 # The four time-base encodings stay refused in Phase 13 (roadmap SC4 exception); the vector
@@ -346,6 +390,50 @@ TIME_BASE = [
 ]
 
 NEIGHBORS = [
+    ("lbz", "lbz 3,0(4)", d_form(34, 3, 4, 0)),
+    ("lbzu", "lbzu 3,1(4)", d_form(35, 3, 4, 1)),
+    ("lhzu", "lhzu 3,2(4)", d_form(41, 3, 4, 2)),
+    ("lha", "lha 3,2(4)", d_form(42, 3, 4, 2)),
+    ("lhau", "lhau 3,2(4)", d_form(43, 3, 4, 2)),
+    ("stbu", "stbu 3,1(4)", d_form(39, 3, 4, 1)),
+    ("sthu", "sthu 3,2(4)", d_form(45, 3, 4, 2)),
+    ("lbzx", "lbzx 3,4,5", x_form(31, 3, 4, 5, 87)),
+    ("lhzx", "lhzx 3,4,5", x_form(31, 3, 4, 5, 279)),
+    ("lhax", "lhax 3,4,5", x_form(31, 3, 4, 5, 343)),
+    ("sthx", "sthx 3,4,5", x_form(31, 3, 4, 5, 407)),
+    ("stwx", "stwx 3,4,5", x_form(31, 3, 4, 5, 151)),
+    ("lbzux", "lbzux 3,4,5", x_form(31, 3, 4, 5, 119)),
+    ("lhzux", "lhzux 3,4,5", x_form(31, 3, 4, 5, 311)),
+    ("stwux", "stwux 3,4,5", x_form(31, 3, 4, 5, 183)),
+    ("stbux", "stbux 3,4,5", x_form(31, 3, 4, 5, 247)),
+    ("sthux", "sthux 3,4,5", x_form(31, 3, 4, 5, 439)),
+    ("lhbrx", "lhbrx 3,4,5", x_form(31, 3, 4, 5, 790)),
+    ("sthbrx", "sthbrx 3,4,5", x_form(31, 3, 4, 5, 918)),
+    ("and", "and 3,4,5", x_form(31, 4, 3, 5, 28)),
+    ("andc", "andc 3,4,5", x_form(31, 4, 3, 5, 60)),
+    ("xor", "xor 3,4,5", x_form(31, 4, 3, 5, 316)),
+    ("nor", "nor 3,4,5", x_form(31, 4, 3, 5, 124)),
+    ("extsb", "extsb 3,4", x_form(31, 4, 3, 0, 954)),
+    ("extsh", "extsh 3,4", x_form(31, 4, 3, 0, 922)),
+    ("cntlzw", "cntlzw 3,4", x_form(31, 4, 3, 0, 26)),
+    ("slw", "slw 3,4,5", x_form(31, 4, 3, 5, 24)),
+    ("srw", "srw 3,4,5", x_form(31, 4, 3, 5, 536)),
+    ("sraw", "sraw 3,4,5", x_form(31, 4, 3, 5, 792)),
+    ("srawi", "srawi 3,4,7", x_form(31, 4, 3, 7, 824)),
+    ("neg", "neg 3,4", xo_form(31, 3, 4, 0, 0, 104)),
+    ("subfc", "subfc 3,4,5", xo_form(31, 3, 4, 5, 0, 8)),
+    ("subfe", "subfe 3,4,5", xo_form(31, 3, 4, 5, 0, 136)),
+    ("addc", "addc 3,4,5", xo_form(31, 3, 4, 5, 0, 10)),
+    ("adde", "adde 3,4,5", xo_form(31, 3, 4, 5, 0, 138)),
+    ("mullw", "mullw 3,4,5", xo_form(31, 3, 4, 5, 0, 235)),
+    ("divwu", "divwu 3,4,5", xo_form(31, 3, 4, 5, 0, 459)),
+    ("cmp", "cmpw 3,4", cmp_form(31, 0, 0, 3, 4, 0)),
+    ("andis", "andis. 3,4,0xff", d_form(29, 4, 3, 0x00FF)),
+    ("xori", "xori 3,4,0xff", d_form(26, 4, 3, 0x00FF)),
+    ("mulli", "mulli 3,4,-7", d_form(7, 3, 4, -7)),
+    ("subfic", "subfic 3,4,100", d_form(8, 3, 4, 100)),
+    ("isync", "isync", x_form(19, 0, 0, 0, 150)),
+    ("icbi", "icbi 4,5", x_form(31, 0, 4, 5, 982)),
 ]
 
 # Each value below is an independently stated fact from the manuals (not a vector output):

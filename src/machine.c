@@ -126,6 +126,15 @@ static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
     }
     return mem_write16_slow(m, ea, value);
 }
+/* Address validation without a data transfer (dcbf): one mapped byte, no alignment rule. */
+static GC_NOINLINE int mem_probe_slow(gc_machine *m, uint32_t ea) {
+    (void)m; (void)ea;
+    return 1;
+}
+static int mem_probe(gc_machine *m, uint32_t ea) {
+    if (mapped(m, ea, 1)) return 0;
+    return mem_probe_slow(m, ea);
+}
 /* Byte accesses need no alignment: only the mapped window is checked. */
 static GC_NOINLINE int mem_write8_slow(gc_machine *m, uint32_t ea, uint32_t value) {
     (void)m; (void)ea; (void)value;
@@ -288,6 +297,30 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt]=value; r->gpr[ra]=address;
             break;
         }
+        if (family && (word & UINT32_C(0x7ff))==(40u << 1)) {
+            /* subf rD,rA,rB is rB-rA; the mask refuses OE and Rc (no XER, no CR1). */
+            r->gpr[rt]=r->gpr[rb]-r->gpr[ra];
+            break;
+        }
+        if (family && (word & UINT32_C(0x7ff))==(444u << 1)) {
+            /* or rA,rS,rB: the destination is the rA slot and the source the rS slot. */
+            r->gpr[ra]=r->gpr[rt] | r->gpr[rb];
+            break;
+        }
+        if (family && (word & UINT32_C(0x03e007ff))==(32u << 1)) {
+            /* cmpl: CR0 only (crfD=0), L=0, reserved bits zero; unsigned compare, SO stays zero. */
+            const uint32_t a=r->gpr[ra], b=r->gpr[rb];
+            const uint32_t condition=a < b ? 8u : (a > b ? 4u : 2u);
+            r->cr=(r->cr & UINT32_C(0x0fffffff)) | (condition << 28);
+            break;
+        }
+        /* Barriers retire as no-ops only as these exact words; every reserved bit refuses. */
+        if (family && (word==UINT32_C(0x7c0004ac) || word==UINT32_C(0x7c0006ac))) break;
+        if (family && (word & UINT32_C(0x03e007ff))==(86u << 1)) {
+            /* dcbf: no cache model; the EA must be mapped for one byte, otherwise it faults. */
+            if (mem_probe(m,base+r->gpr[rb])) return GC_MEMORY_FAULT;
+            break;
+        }
         if ((word & UINT32_C(0x7ff)) == (266u << 1)) {
             r->gpr[rt] = r->gpr[ra] + r->gpr[rb]; break;
         }
@@ -320,6 +353,15 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt] = value;
         } else if (mem_write32(m, address, r->gpr[rt])) return GC_MEMORY_FAULT;
         if (op==37) r->gpr[ra]=address;
+        break;
+    }
+    case 28: {
+        /* andi. always records CR0 (SO stays zero); the unsigned 16-bit immediate clears the
+         * high half of the result, so LT cannot occur. */
+        if (!family) return GC_UNSUPPORTED;
+        const uint32_t result=r->gpr[rt] & (word & UINT32_C(0xffff));
+        r->gpr[ra]=result;
+        r->cr=(r->cr & UINT32_C(0x0fffffff)) | ((result ? 4u : 2u) << 28);
         break;
     }
     case 38:
