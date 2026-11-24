@@ -51,6 +51,7 @@ TOOL_OUTPUT_LIMIT = 64 * 1024
 DER_PREFIX = bytes.fromhex('302a300506032b6570032100')
 SCRUBBED_NAMES = ('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH', 'CFLAGS',
                   'LDFLAGS', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET')
+SELFTEST_CASES = 24  # table length when the volume is case-insensitive (one case is skipped otherwise)
 
 
 def require(ok, reason):
@@ -203,11 +204,34 @@ def extract_toolchain(data, work, compiler_sha=None, check_version=True):
     return zig, env
 
 
+def below_root(path, root):
+    """Components of path below root, or None when path is outside it.
+
+    Decided by filesystem identity (st_dev/st_ino) of the path and its ancestors, never by comparing
+    spellings: on a case-insensitive volume a differently cased spelling of the repository is the
+    same directory but a different string. A path that does not exist yet is judged by its deepest
+    existing ancestor.
+    """
+    probe = os.path.realpath(path)
+    root_stat = os.stat(root)
+    parts = []
+    while True:
+        try:
+            if os.path.samestat(os.stat(probe), root_stat):
+                return tuple(reversed(parts))
+        except OSError:
+            pass  # not created yet: keep climbing
+        parent, name = os.path.split(probe)
+        if parent == probe:
+            return None
+        parts.append(name)
+        probe = parent
+
+
 def check_destination(dest):
     """Destination must resolve outside the repository and be new or an empty directory."""
+    require(below_root(dest, ROOT) is None, 'destination inside repository')
     path = os.path.realpath(dest)
-    root = os.path.realpath(ROOT)
-    require(path != root and not path.startswith(root + os.sep), 'destination inside repository')
     if os.path.lexists(path):
         require(os.path.isdir(path) and not os.listdir(path), 'destination not empty')
     return path
@@ -378,6 +402,16 @@ def make_sidecar(openssl, work, pem, key_id, data, name, tail='\thashed', algori
     return '\n'.join(lines).encode('ascii')
 
 
+def case_variant_of(root):
+    """A differently cased spelling of root naming the same directory, or None on a case-sensitive volume."""
+    variant = str(root).swapcase()
+    try:
+        same = variant != str(root) and os.path.samestat(os.stat(variant), os.stat(root))
+    except OSError:
+        return None
+    return variant if same else None
+
+
 def make_archive(members):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w:xz', preset=0) as archive:
@@ -466,6 +500,16 @@ def self_test(openssl_option):
             (case / 'occupied').write_bytes(b'x')
             check_destination(case)
 
+        def inside_repo_alias():
+            alias = fresh() / 'alias'
+            alias.symlink_to(ROOT, target_is_directory=True)
+            check_destination(alias / 'build' / 'producer-selftest-never-created')
+
+        variant = case_variant_of(ROOT)
+
+        def inside_repo_case_variant():
+            check_destination(Path(variant) / 'build' / 'producer-selftest-never-created')
+
         def libressl():
             stub = fresh() / 'fake-openssl'
             stub.write_text('#!/bin/sh\necho "LibreSSL 3.3.6"\n')
@@ -508,6 +552,8 @@ def self_test(openssl_option):
             ('tar_member_limit', fail + 'tar member limit', extraction(limit_members)),
             ('destination_inside_repo', fail + 'destination inside repository',
              lambda: check_destination(ROOT / 'build' / 'producer-selftest-never-created')),
+            ('destination_inside_repo_symlink_alias', fail + 'destination inside repository',
+             inside_repo_alias),
             ('destination_not_empty', fail + 'destination not empty', not_empty),
             ('non_https_url', fail + 'url scheme',
              lambda: check_url(ARCHIVE_URL.replace('https://', 'http://', 1), ARCHIVE_URL)),
@@ -515,7 +561,15 @@ def self_test(openssl_option):
              lambda: check_url(ARCHIVE_URL.replace('0.17.1', '0.17.2'), ARCHIVE_URL)),
             ('libressl_refused', fail + 'openssl', libressl),
         ]
-        require(len(cases) == 22 and len({item[0] for item in cases}) == 22, 'self-test inventory')
+        if variant is not None:
+            cases.append(('destination_inside_repo_case_variant', fail + 'destination inside repository',
+                          inside_repo_case_variant))
+        else:
+            print('PRODUCER_CASE_SKIPPED destination_inside_repo_case_variant case-sensitive volume',
+                  file=sys.stderr)
+        expected_cases = SELFTEST_CASES - (1 if variant is None else 0)
+        require(len(cases) == expected_cases and len({item[0] for item in cases}) == expected_cases,
+                'self-test inventory')
         for case, expected, action in cases:
             try:
                 action()

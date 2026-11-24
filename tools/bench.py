@@ -65,14 +65,36 @@ def check_fixture(path):
         fail('fixture identity (size or SHA-256 differs from the admitted surface fixture)')
 
 
+def below_root(path, root):
+    """Components of path below root, or None when path is outside it.
+
+    Decided by filesystem identity (st_dev/st_ino) of the path and its ancestors, never by comparing
+    spellings: on a case-insensitive volume a differently cased spelling of the repository is the
+    same directory but a different string. A path that does not exist yet is judged by its deepest
+    existing ancestor.
+    """
+    probe = os.path.realpath(path)
+    root_stat = os.stat(root)
+    parts = []
+    while True:
+        try:
+            if os.path.samestat(os.stat(probe), root_stat):
+                return tuple(reversed(parts))
+        except OSError:
+            pass  # not created yet: keep climbing
+        parent, name = os.path.split(probe)
+        if parent == probe:
+            return None
+        parts.append(name)
+        probe = parent
+
+
 def json_out_allowed(path):
-    resolved = Path(path).resolve()
-    try:
-        relative = resolved.relative_to(ROOT)
-    except ValueError:
+    relative = below_root(path, ROOT)
+    if relative is None:
         return True  # outside the repository
-    top = relative.parts[0] if relative.parts else ''
-    return len(relative.parts) >= 2 and (top == 'build' or top.startswith('build-'))
+    top = relative[0] if relative else ''
+    return len(relative) >= 2 and (top == 'build' or top.startswith('build-'))
 
 
 def validate_arguments(trees, samples, rounds, json_out):
@@ -284,6 +306,31 @@ def self_test():
         require(result.returncode == 1 and 'BENCH_FAIL: json-out' in result.stderr and not target.exists(),
                 'repository json-out was not refused: ' + result.stderr)
         cases += 1
+
+        # 5. A symlink alias of the repository is still the repository, and the permitted destinations
+        #    are exactly build/ and build-*/ below it or anything outside it.
+        alias = work / 'repository-alias'
+        alias.symlink_to(ROOT, target_is_directory=True)
+        require(not json_out_allowed(alias / 'tools' / 'x.json') and
+                not json_out_allowed(alias / 'x.json') and not json_out_allowed(ROOT / 'build'),
+                'repository alias json-out was allowed')
+        require(json_out_allowed(ROOT / 'build' / 'x.json') and json_out_allowed(ROOT / 'build-sanitizers' / 'x.json') and
+                json_out_allowed(work / 'out.json'), 'permitted json-out destination was refused')
+        cases += 1
+
+        # 6. A differently cased spelling of the repository (same directory on a case-insensitive volume)
+        #    is judged by filesystem identity, not by string prefix. Counted only where it can be built.
+        variant = str(ROOT).swapcase()
+        try:
+            same = variant != str(ROOT) and os.path.samestat(os.stat(variant), os.stat(ROOT))
+        except OSError:
+            same = False
+        if same:
+            require(not json_out_allowed(Path(variant) / 'tools' / 'x.json'),
+                    'case-variant repository json-out was allowed')
+            cases += 1
+        else:
+            print('BENCH_CASE_SKIPPED case-variant json-out (case-sensitive volume)', file=sys.stderr)
     print('BENCH_SELFTEST_PASS cases=%d' % cases)
 
 
