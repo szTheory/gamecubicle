@@ -49,9 +49,7 @@ TOTAL_LIMIT = 600 * 1024 * 1024
 COMPILER_LIMIT = 400 * 1024 * 1024
 TOOL_OUTPUT_LIMIT = 64 * 1024
 DER_PREFIX = bytes.fromhex('302a300506032b6570032100')
-SCRUBBED_NAMES = ('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH', 'CFLAGS',
-                  'LDFLAGS', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET')
-SELFTEST_CASES = 24  # table length when the volume is case-insensitive (one case is skipped otherwise)
+SELFTEST_CASES = 25  # table length when the volume is case-insensitive (one case is skipped otherwise)
 
 
 def require(ok, reason):
@@ -171,11 +169,24 @@ def load_verified(archive_path, sidecar_path, openssl, pins=None):
     return data, info
 
 
+COMPILER_ENVIRONMENT_NAMES = frozenset(('PATH', 'LC_ALL', 'HOME', 'TMPDIR',
+                                        'ZIG_GLOBAL_CACHE_DIR', 'ZIG_LOCAL_CACHE_DIR'))
+
+
 def compiler_environment(work):
-    env = {key: value for key, value in os.environ.items() if key not in SCRUBBED_NAMES}
-    env.update(ZIG_GLOBAL_CACHE_DIR=str(Path(work) / 'global'),
-               ZIG_LOCAL_CACHE_DIR=str(Path(work) / 'local'))
-    return env
+    """Allowlist environment for the pinned compiler; nothing ambient is inherited.
+
+    The compiler hash authenticates the binary, not what it reads. ZIG_LIB_DIR swaps the headers and
+    compiler-rt it uses, ZIG_LIBC and DYLD_*/LD_* change what it links or loads, and LANG/LC_* change
+    its diagnostic text, so none of them may pass through. Cache, home and temporary directories are
+    private to this run.
+    """
+    work = Path(work)
+    home, tmp = work / 'home', work / 'tmp'
+    home.mkdir(exist_ok=True)
+    tmp.mkdir(exist_ok=True)
+    return {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'HOME': str(home), 'TMPDIR': str(tmp),
+            'ZIG_GLOBAL_CACHE_DIR': str(work / 'global'), 'ZIG_LOCAL_CACHE_DIR': str(work / 'local')}
 
 
 def extract_toolchain(data, work, compiler_sha=None, check_version=True):
@@ -505,6 +516,31 @@ def self_test(openssl_option):
             alias.symlink_to(ROOT, target_is_directory=True)
             check_destination(alias / 'build' / 'producer-selftest-never-created')
 
+        def environment_allowlist():
+            planted = ('ZIG_LIB_DIR', 'ZIG_LIBC', 'ZIG_GLOBAL_CACHE_DIR', 'ZIG_LOCAL_CACHE_DIR',
+                       'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH',
+                       'LANG', 'LC_MESSAGES', 'CPATH', 'LIBRARY_PATH', 'SDKROOT', 'TMPDIR', 'HOME', 'PATH')
+            saved = {name: os.environ.get(name) for name in planted}
+            os.environ.update({name: '/ambient-must-not-pass' for name in planted})
+            case = fresh()
+            try:
+                env = compiler_environment(case)
+                code, text = run_tool(['/usr/bin/env'], case, env)
+            finally:
+                for name, value in saved.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+            require(set(env) == COMPILER_ENVIRONMENT_NAMES, 'compiler environment names')
+            require(env['PATH'] == '/usr/bin:/bin' and env['LC_ALL'] == 'C', 'compiler environment fixed values')
+            require(all(str(case) in env[name] for name in ('HOME', 'TMPDIR', 'ZIG_GLOBAL_CACHE_DIR',
+                                                            'ZIG_LOCAL_CACHE_DIR')),
+                    'compiler environment private directories')
+            # Every planted variable carries the same marker, so any leak shows up in what a child sees.
+            require(code == 0 and 'ambient-must-not-pass' not in text,
+                    'ambient variable reached the child process')
+
         variant = case_variant_of(ROOT)
 
         def inside_repo_case_variant():
@@ -560,6 +596,7 @@ def self_test(openssl_option):
             ('unpinned_url', fail + 'url not pinned',
              lambda: check_url(ARCHIVE_URL.replace('0.17.1', '0.17.2'), ARCHIVE_URL)),
             ('libressl_refused', fail + 'openssl', libressl),
+            ('compiler_environment_allowlist', 'PRODUCER_VERIFY_PASS', environment_allowlist),
         ]
         if variant is not None:
             cases.append(('destination_inside_repo_case_variant', fail + 'destination inside repository',
