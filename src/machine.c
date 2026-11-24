@@ -114,6 +114,30 @@ static int mem_write32(gc_machine *m, uint32_t ea, uint32_t value) {
     }
     return mem_write32_slow(m, ea, value);
 }
+static GC_NOINLINE int mem_write16_slow(gc_machine *m, uint32_t ea, uint32_t value) {
+    (void)m; (void)ea; (void)value;
+    return 1;
+}
+static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
+    if (!(ea & 1u) && mapped(m, ea, 2)) {
+        uint8_t *p = m->ram + (ea - m->ram_base);
+        p[0] = (uint8_t)(value >> 8); p[1] = (uint8_t)value;
+        return 0;
+    }
+    return mem_write16_slow(m, ea, value);
+}
+/* Byte accesses need no alignment: only the mapped window is checked. */
+static GC_NOINLINE int mem_write8_slow(gc_machine *m, uint32_t ea, uint32_t value) {
+    (void)m; (void)ea; (void)value;
+    return 1;
+}
+static int mem_write8(gc_machine *m, uint32_t ea, uint32_t value) {
+    if (mapped(m, ea, 1)) {
+        m->ram[ea - m->ram_base] = (uint8_t)value;
+        return 0;
+    }
+    return mem_write8_slow(m, ea, value);
+}
 static int valid_image(const uint8_t *image, size_t size) {
     return image && size && size <= GC_RAM_SIZE && !(size & 3u);
 }
@@ -250,6 +274,20 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt]=value;
             break;
         }
+        if (family && (word & UINT32_C(0x7ff))==(215u << 1)) {
+            /* stbx: reserved bit 31 must be zero; EA is (RA|0)+RB; stores rS[24:31] only. */
+            if (mem_write8(m,base+r->gpr[rb],r->gpr[rt])) return GC_MEMORY_FAULT;
+            break;
+        }
+        if (family && (word & UINT32_C(0x7ff))==(55u << 1)) {
+            /* lwzux: invalid for RA=0 or RA=RD; RA receives EA only after the load succeeded. */
+            if (!ra || ra==rt) return GC_UNSUPPORTED;
+            const uint32_t address=r->gpr[ra]+r->gpr[rb];
+            uint32_t value;
+            if (mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
+            r->gpr[rt]=value; r->gpr[ra]=address;
+            break;
+        }
         if ((word & UINT32_C(0x7ff)) == (266u << 1)) {
             r->gpr[rt] = r->gpr[ra] + r->gpr[rb]; break;
         }
@@ -282,6 +320,15 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt] = value;
         } else if (mem_write32(m, address, r->gpr[rt])) return GC_MEMORY_FAULT;
         if (op==37) r->gpr[ra]=address;
+        break;
+    }
+    case 38:
+    case 44: {
+        /* stb/sth: refuse, then EA, then access; a fault leaves every register unchanged. */
+        if (!family) return GC_UNSUPPORTED;
+        const uint32_t address = base + signed_immediate(word);
+        if (op==38 ? mem_write8(m,address,r->gpr[rt]) : mem_write16(m,address,r->gpr[rt]))
+            return GC_MEMORY_FAULT;
         break;
     }
     case 40: {

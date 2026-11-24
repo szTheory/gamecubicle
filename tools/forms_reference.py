@@ -255,6 +255,34 @@ VECTORS = [
     Vec("lhz_rd_eq_ra", "loads", "lhz 4,0(4)", lhz(4, 0, 4), {4: A}, mem=(A, H)),
     Vec("lhz_first_half", "edges", "lhz 3,0(4)", lhz(3, 0, 4), {4: 0x80000000}, mem=(0x80000000, P)),
     Vec("lhz_last_half", "edges", "lhz 3,0(4)", lhz(3, 0, 4), {4: 0x817FFFFE}, mem=(0x817FFFFC, P)),
+    Vec("sth_hi_half", "stores", "sth 3,0(4)", sth(3, 0, 4), {3: V, 4: A}, mem=(A, P)),
+    Vec("sth_low_half", "stores", "sth 3,2(4)", sth(3, 2, 4), {3: V, 4: A}, mem=(A, P)),
+    Vec("sth_disp_neg2", "stores", "sth 3,-2(4)", sth(3, -2, 4), {3: V, 4: A + 2}, mem=(A, P)),
+    Vec("sth_disp_max", "stores", "sth 3,32767(4)", sth(3, 0x7FFF, 4), {3: V, 4: A - 0x7FFF}, mem=(A, P)),
+    Vec("sth_rs_eq_ra", "stores", "sth 4,0(4)", sth(4, 0, 4), {4: A}, mem=(A, P)),
+    Vec("stb_byte0", "stores", "stb 3,0(4)", stb(3, 0, 4), {3: V, 4: A}, mem=(A, P)),
+    Vec("stb_byte1", "stores", "stb 3,1(4)", stb(3, 1, 4), {3: V, 4: A}, mem=(A, P)),
+    Vec("stb_byte2", "stores", "stb 3,2(4)", stb(3, 2, 4), {3: V, 4: A}, mem=(A, P)),
+    Vec("stb_byte3", "stores", "stb 3,3(4)", stb(3, 3, 4), {3: V, 4: A}, mem=(A, P)),
+    Vec("stb_disp_neg1", "stores", "stb 3,-1(4)", stb(3, -1, 4), {3: V, 4: A + 1}, mem=(A, P)),
+    Vec("stb_rs_eq_ra", "stores", "stb 4,0(4)", stb(4, 0, 4), {4: A}, mem=(A, P)),
+    Vec("stbx_basic", "stores", "stbx 3,4,5", stbx(3, 4, 5), {3: V, 4: A, 5: 3}, mem=(A, P)),
+    Vec("stbx_ra0", "indexed", "stbx 3,0,5", stbx(3, 0, 5), {0: 3, 3: V, 5: A}, mem=(A, P)),
+    Vec("stbx_ra_eq_rb", "indexed", "stbx 3,4,4", stbx(3, 4, 4), {3: V, 4: 0x40002000}, mem=(A, P)),
+    Vec("stbx_rs_eq_ra", "indexed", "stbx 4,4,5", stbx(4, 4, 5), {4: A - 0x10, 5: 0x10}, mem=(A, P)),
+    Vec("stbx_rs_eq_rb", "indexed", "stbx 5,4,5", stbx(5, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("lwzux_basic", "indexed", "lwzux 3,4,5", lwzux(3, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("lwzux_ra_eq_rb", "indexed", "lwzux 3,4,4", lwzux(3, 4, 4), {4: 0x40002000}, mem=(A, P)),
+    Vec("lwzux_rd_eq_rb", "indexed", "lwzux 5,4,5", lwzux(5, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("sth_last_half", "edges", "sth 3,0(4)", sth(3, 0, 4), {3: V, 4: 0x817FFFFE}, mem=(0x817FFFFC, P)),
+    Vec("stb_first_byte", "edges", "stb 3,0(4)", stb(3, 0, 4), {3: V, 4: 0x80000000}, mem=(0x80000000, P)),
+    Vec("stb_last_byte", "edges", "stb 3,0(4)", stb(3, 0, 4), {3: V, 4: 0x817FFFFF}, mem=(0x817FFFFC, P)),
+    Vec("stbx_last_byte_ra0", "edges", "stbx 3,0,5", stbx(3, 0, 5), {0: 1, 3: V, 5: 0x817FFFFF},
+        mem=(0x817FFFFC, P)),
+    Vec("lwzux_first_word", "edges", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0x7FFFFFF0, 5: 0x10},
+        mem=(0x80000000, P)),
+    Vec("lwzux_last_word", "edges", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0x817FFFF0, 5: 0xC},
+        mem=(0x817FFFFC, P)),
 ]
 
 REFUSALS = [
@@ -263,11 +291,29 @@ REFUSALS = [
     Refusal("lhz_ra0_dneg1", "lhz 3,-1(0)", lhz(3, -1, 0), {0: A}),
     Refusal("lhz_wrap", "lhz 3,1(4)", lhz(3, 1, 4), {4: 0xFFFFFFFF}),
     Refusal("lhz_odd_disp", "lhz 3,1(4)", lhz(3, 1, 4), {4: A}),
+    Refusal("sth_ra0_zero_base", "sth 3,0(0)", sth(3, 0, 0), {0: A}),
+    Refusal("sth_ra0_dmax", "sth 3,32767(0)", sth(3, 0x7FFF, 0), {0: A}),
+    Refusal("sth_ra0_dneg1", "sth 3,-1(0)", sth(3, -1, 0), {0: A}),
+    Refusal("sth_wrap", "sth 3,1(4)", sth(3, 1, 4), {4: 0xFFFFFFFF}),
+    Refusal("sth_odd_disp", "sth 3,1(4)", sth(3, 1, 4), {4: A}),
+    Refusal("stb_ra0_zero_base", "stb 3,0(0)", stb(3, 0, 0), {0: A}),
+    Refusal("stb_ra0_dmax", "stb 3,32767(0)", stb(3, 0x7FFF, 0), {0: A}),
+    Refusal("stb_ra0_dneg1", "stb 3,-1(0)", stb(3, -1, 0), {0: A}),
+    Refusal("stb_wrap", "stb 3,1(4)", stb(3, 1, 4), {4: 0xFFFFFFFF}),
+    Refusal("stbx_ra0_unmapped", "stbx 3,0,5", stbx(3, 0, 5), {0: A, 5: 0x81800000}),
+    Refusal("stbx_wrap", "stbx 3,4,5", stbx(3, 4, 5), {4: 0xFFFFFFFF, 5: 1}),
+    Refusal("lwzux_ra0", "lwzux 3,0,5", lwzux(3, 0, 5), {0: A, 5: A}),
+    Refusal("lwzux_ra_eq_rd", "lwzux 4,4,5", lwzux(4, 4, 5), {4: A - 8, 5: 8}),
+    Refusal("lwzux_misaligned", "lwzux 3,4,5", lwzux(3, 4, 5), {4: A, 5: 1}),
+    Refusal("lwzux_wrap", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0xFFFFFFFF, 5: 1}),
+    Refusal("lwzux_past_end", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0x817FFFFC, 5: 4}),
 ]
 
 # Single-bit variants: flipping any listed IBM bit of the base word must be refused.
 # POLICY bits are Rc (31), OE (21) and reserved/unsupported fields; each is named per form.
 MASK_FORMS = [
+    ("stbx", "stbx 3,4,5", stbx(3, 4, 5), [31]),
+    ("lwzux", "lwzux 3,4,5", lwzux(3, 4, 5), [31]),
 ]
 
 # Effective-address classification rows: label, address. Expected outcome per access width is
@@ -284,6 +330,10 @@ EDGE_ROWS = [
 # r3 as data and r4 as the address; indexed forms add r5 = 0), access width in bytes.
 EDGE_FORMS = [
     ("lhz", "lhz 3,0(4)", lhz(3, 0, 4), 2),
+    ("sth", "sth 3,0(4)", sth(3, 0, 4), 2),
+    ("stb", "stb 3,0(4)", stb(3, 0, 4), 1),
+    ("stbx", "stbx 3,4,5", stbx(3, 4, 5), 1),
+    ("lwzux", "lwzux 3,4,5", lwzux(3, 4, 5), 4),
 ]
 
 # The four time-base encodings stay refused in Phase 13 (roadmap SC4 exception); the vector
