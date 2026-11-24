@@ -14,6 +14,7 @@ Failures print PRODUCER_FAIL: <reason> to stderr and exit 1.
 """
 import argparse
 import base64
+import contextlib
 import hashlib
 import http.client
 import io
@@ -49,7 +50,7 @@ TOTAL_LIMIT = 600 * 1024 * 1024
 COMPILER_LIMIT = 400 * 1024 * 1024
 TOOL_OUTPUT_LIMIT = 64 * 1024
 DER_PREFIX = bytes.fromhex('302a300506032b6570032100')
-SELFTEST_CASES = 25  # table length when the volume is case-insensitive (one case is skipped otherwise)
+SELFTEST_CASES = 42  # table length when the volume is case-insensitive (one case is skipped otherwise)
 
 
 def require(ok, reason):
@@ -189,7 +190,7 @@ def compiler_environment(work):
             'ZIG_GLOBAL_CACHE_DIR': str(work / 'global'), 'ZIG_LOCAL_CACHE_DIR': str(work / 'local')}
 
 
-def extract_toolchain(data, work, compiler_sha=None, check_version=True):
+def extract_toolchain(data, work, compiler_sha=None, check_version=True, total_limit=TOTAL_LIMIT):
     """Extract from the already verified bytes only; never reopens a file."""
     compiler_sha = compiler_sha or TOOLCHAIN['compiler_sha256']
     work = Path(work)
@@ -198,7 +199,7 @@ def extract_toolchain(data, work, compiler_sha=None, check_version=True):
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as source:
         members = source.getmembers()
         require(len(members) <= MEMBER_LIMIT and
-                sum(member.size for member in members if member.isfile()) <= TOTAL_LIMIT,
+                sum(member.size for member in members if member.isfile()) <= total_limit,
                 'tar member limit')
         for member in members:
             path = PurePosixPath(member.name)
@@ -413,6 +414,40 @@ def make_sidecar(openssl, work, pem, key_id, data, name, tail='\thashed', algori
     return '\n'.join(lines).encode('ascii')
 
 
+class FakeResponse:
+    """The slice of an HTTP response that fetch() reads: geturl(), headers.get() and read()."""
+
+    def __init__(self, body, url, declared=None):
+        self.stream = io.BytesIO(body)
+        self.url = url
+        self.headers = {} if declared is None else {'Content-Length': str(declared)}
+
+    def geturl(self):
+        return self.url
+
+    def read(self, size):
+        return self.stream.read(size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        return False
+
+
+class FakeOpener:
+    """Stands in for urllib's opener so fetch() runs offline."""
+
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+
+    def open(self, request, timeout=None):
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
 def case_variant_of(root):
     """A differently cased spelling of root naming the same directory, or None on a case-sensitive volume."""
     variant = str(root).swapcase()
@@ -541,6 +576,106 @@ def self_test(openssl_option):
             require(code == 0 and 'ambient-must-not-pass' not in text,
                     'ambient variable reached the child process')
 
+        def total_size_limit():
+            # The boundary passes and one byte less refuses, so the sum is compared and compared with <=.
+            archive = make_archive([(ZIG_DIR + '/zig', 'file', KNOWN_COMPILER)])
+            try:
+                extract_toolchain(archive, fresh(), sha(KNOWN_COMPILER), False, total_limit=len(KNOWN_COMPILER))
+            except ValueError:
+                raise ValueError('total size boundary refused') from None
+            extract_toolchain(archive, fresh(), sha(KNOWN_COMPILER), False, total_limit=len(KNOWN_COMPILER) - 1)
+
+        def fake_fetch(body, url=ARCHIVE_URL, declared=None, cap=None, error=None):
+            response = None if error else FakeResponse(body, url, declared)
+            return fetch(ARCHIVE_URL, len(body) if cap is None else cap,
+                         opener=FakeOpener(response, error))
+
+        def fetch_diagnosed(expected_diag, **arguments):
+            diagnostics = io.StringIO()
+            with contextlib.redirect_stderr(diagnostics):
+                try:
+                    return fake_fetch(**arguments)
+                except ValueError:
+                    require(expected_diag in diagnostics.getvalue(), 'fetch refusal not diagnosed')
+                    raise
+
+        def fetch_roundtrip():
+            require(fake_fetch(good, declared=len(good)) == good, 'fetch body')
+            require(fake_fetch(good, url='https://ziglang.org/elsewhere') == good, 'fetch same host')
+            require(fake_fetch(good, url='https://cdn.ziglang.org/elsewhere') == good, 'fetch subdomain')
+
+        def body_over_cap():
+            data = fake_fetch(good + b'trailing bytes', declared=len(good) + 14, cap=len(good) + 1)
+            require(len(data) == len(good) + 1, 'fetch exceeded its cap')
+            check(data, valid_sidecar, pins_for(good))
+
+        def redirect_to(newurl):
+            return PinnedRedirects().redirect_request(urllib.request.Request(ARCHIVE_URL), None, 302,
+                                                      'Found', {}, newurl)
+
+        def redirect_roundtrip():
+            require(redirect_to('https://ziglang.org/elsewhere').full_url == 'https://ziglang.org/elsewhere',
+                    'redirect target')
+
+        acquire_pins = pins_for(good, compiler_sha=sha(KNOWN_COMPILER), check_version=False)
+
+        def stub_fetcher(sidecar, archive, on_archive=None):
+            calls = []
+
+            def fetcher(url, cap):
+                calls.append((url, cap))
+                if url.startswith(SIDECAR_URL):
+                    return sidecar
+                if on_archive is not None:
+                    on_archive()
+                return archive
+            fetcher.calls = calls
+            return fetcher
+
+        def acquire_roundtrip():
+            root = fresh()
+            destination = root / 'new' / 'nested'
+            fetcher = stub_fetcher(valid_sidecar, good)
+            info = acquire(destination, openssl, fetcher, acquire_pins)
+            names = [file_name, file_name + '.minisig']
+            require(sorted(os.listdir(destination)) == sorted(names), 'acquire outputs')
+            require((destination / names[0]).read_bytes() == good and
+                    (destination / names[1]).read_bytes() == valid_sidecar, 'acquire contents')
+            require(os.stat(destination / names[0]).st_mode & 0o777 == 0o600 and
+                    os.stat(destination).st_mode & 0o777 == 0o700, 'acquire modes')
+            require(info['sha256'] == sha(good) and info['compiler_sha256'] == sha(KNOWN_COMPILER), 'acquire info')
+            require(fetcher.calls == [(SIDECAR_URL + '?' + SOURCE_QUERY, SIDECAR_CAP),
+                                      (ARCHIVE_URL + '?' + SOURCE_QUERY, len(good) + 1)], 'acquire fetch caps')
+
+        def refused_acquire(sidecar, archive, on_archive=None):
+            root = fresh()
+            destination = root / 'new' / 'nested'
+
+            def action():
+                hook = None if on_archive is None else (lambda: on_archive(destination))
+                try:
+                    acquire(destination, openssl, stub_fetcher(sidecar, archive, hook), acquire_pins)
+                except (ValueError, OSError) as error:
+                    # A refused acquisition leaves neither partial files nor the directories it created.
+                    require(not os.listdir(root), 'acquire left files or directories behind')
+                    raise ValueError(describe_failure(error)) from None
+            return action
+
+        tampered = bytearray(good)
+        tampered[len(tampered) // 2] ^= 1
+        tampered_acquire = refused_acquire(valid_sidecar, bytes(tampered))
+        # A structurally valid sidecar of exactly SIDECAR_CAP bytes (the untrusted comment is unsigned padding):
+        # fetch() would have truncated anything longer, so only the cap check can refuse it.
+        padding = b'x' * (SIDECAR_CAP - len(valid_sidecar))
+        at_cap_sidecar = valid_sidecar.replace(b'untrusted comment: ', b'untrusted comment: ' + padding, 1)
+        require(len(at_cap_sidecar) == SIDECAR_CAP, 'self-test sidecar padding')
+        oversized_sidecar = refused_acquire(at_cap_sidecar, good)
+        # A stale or racing <sidecar>.partial appears after the archive was fetched: O_EXCL must refuse it
+        # and the cleanup must remove the archive .partial this run already wrote.
+        racing_partial = refused_acquire(
+            valid_sidecar, good,
+            lambda destination: (destination / (file_name + '.minisig.partial')).write_bytes(b'stale'))
+
         variant = case_variant_of(ROOT)
 
         def inside_repo_case_variant():
@@ -597,6 +732,33 @@ def self_test(openssl_option):
              lambda: check_url(ARCHIVE_URL.replace('0.17.1', '0.17.2'), ARCHIVE_URL)),
             ('libressl_refused', fail + 'openssl', libressl),
             ('compiler_environment_allowlist', 'PRODUCER_VERIFY_PASS', environment_allowlist),
+            ('wrong_compiler_sha', fail + 'compiler identity',
+             lambda: extract_toolchain(good, fresh(), '0' * 64, False)),
+            ('tar_total_size_limit', fail + 'tar member limit', total_size_limit),
+            ('fetch_offline_roundtrip', 'PRODUCER_VERIFY_PASS', fetch_roundtrip),
+            ('fetch_final_url_not_https', fail + 'url scheme',
+             lambda: fake_fetch(good, url='http://ziglang.org/elsewhere')),
+            ('fetch_final_url_off_domain', fail + 'url not pinned',
+             lambda: fake_fetch(good, url='https://mirror.example/ziglang.org')),
+            ('fetch_final_url_suffix_lookalike', fail + 'url not pinned',
+             lambda: fake_fetch(good, url='https://notziglang.org/elsewhere')),
+            ('fetch_final_url_embedded_host', fail + 'url not pinned',
+             lambda: fake_fetch(good, url='https://ziglang.org.mirror.example/elsewhere')),
+            ('fetch_network_error', fail + 'fetch unavailable',
+             lambda: fetch_diagnosed('PRODUCER_DIAG: OSError', body=b'', error=OSError('offline'))),
+            ('fetch_body_over_cap', fail + 'archive size', body_over_cap),
+            ('fetch_incomplete_body', fail + 'fetch unavailable',
+             lambda: fetch_diagnosed('PRODUCER_DIAG: incomplete body', body=good[:100],
+                                     declared=len(good), cap=len(good))),
+            ('redirect_handler_roundtrip', 'PRODUCER_VERIFY_PASS', redirect_roundtrip),
+            ('redirect_handler_off_domain', fail + 'url not pinned',
+             lambda: redirect_to('https://mirror.example/elsewhere')),
+            ('redirect_handler_downgrade', fail + 'url scheme',
+             lambda: redirect_to('http://ziglang.org/elsewhere')),
+            ('acquire_offline_roundtrip', 'PRODUCER_VERIFY_PASS', acquire_roundtrip),
+            ('acquire_oversized_sidecar', fail + 'sidecar format', oversized_sidecar),
+            ('acquire_tampered_archive_cleanup', fail + 'archive sha256', tampered_acquire),
+            ('acquire_partial_exists_refused', fail + 'io error: File exists', racing_partial),
         ]
         if variant is not None:
             cases.append(('destination_inside_repo_case_variant', fail + 'destination inside repository',
