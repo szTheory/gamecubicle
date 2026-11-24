@@ -26,7 +26,7 @@ See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 13 — Seams, benchmark and measured forms
+**Current focus:** Phase 14 — Guest time, address windows and polled VI timing (v0.5, 1 of 3 phases)
 
 ## Current Position
 
@@ -35,7 +35,7 @@ Plan: Not started
 Status: Ready to plan
 Last activity: 2026-11-23 — Phase 13 complete, transitioned to Phase 14
 
-Progress: [███░░░░░░░] 33% (0 of 3 phases)
+Progress: [███░░░░░░░] 33% (1 of 3 phases)
 
 ## Accumulated Context
 
@@ -51,6 +51,13 @@ Normal package evidence binds current sources/artifacts; actual ASan/UBSan flags
 execution qualify native/control checks. The installed host writer used normal builds.
 Post-open libc write/close failures were handled but not fault-injected.
 
+Phase 13 result (local, one macOS arm64 host): the interpreter reaches guest data through internal
+accessors and one homebrew-family predicate with byte-identical existing evidence; a local
+non-gating benchmark exists; the pinned producer was reacquired by hash and signature and compiled
+the draft VI guest (within-cut: 9 semantic + 3 no-op forms, total bound margin 0); twelve forms are
+implemented with 224 independent vectors. Time-base reads stay refused (`mfspr` XO 339 and `mftb`
+XO 371 spellings) for Phase 14 TIME-02.
+
 v0.5 decisions in force (from the synthesis and adversarial review): ticks are a
 deterministic model of retired work (K<=3), never hardware cycles; one VI deadline
 scalar, no general event queue; capabilities are static per profile with `GC_NO_FRAME`
@@ -60,9 +67,10 @@ pinned producer; FORM-02 is the fallback gate that can move scanout to the next 
 
 ## Blockers and Limits
 
-No blocker. Pre-phase checks still open: pinned-producer reacquisition (Zig is not
-installed locally), core clock/time-base ratio, VI offsets/widths and half-line
-constants against a second source, and YAGCD/libogc license status. GX/EFB, interrupts,
+No blocker. Pre-phase checks still open for Phase 14: core clock/time-base ratio, VI
+offsets/widths and half-line constants against a second source, and YAGCD/libogc license
+status. The pinned producer is cached outside the repo for replays. Phase 15 must re-probe
+if the draft guest source changes (zero margin on the total form bound). GX/EFB, interrupts,
 SI, audio, calibrated color, general ABI/libogc, retail boot, hardware/cycle accuracy,
 other hosts, hosted CI, LibFuturo adoption and playable-game compatibility remain
 unqualified. License, visibility, publication, release and physical testing remain
@@ -70,8 +78,8 @@ separate gates.
 
 ## Deferred Items
 
-No selected v0.5 requirement is deferred. If FORM-02 triggers, the scanout requirements
-move to the next milestone with the roadmap updated. [ROADMAP.md](ROADMAP.md) preserves
+No selected v0.5 requirement is deferred. FORM-02 resolved within-cut, so scanout stays in
+Phase 15. Open advisory review items IN-01..IN-06 (Phase 13) are cosmetic or tool-robustness. [ROADMAP.md](ROADMAP.md) preserves
 unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
@@ -82,8 +90,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: GSD workflow, `/gsd-plan-phase 13` (discuss first if desired).
-No user action is needed for this planning work.
+Next actor: GSD workflow, `/gsd-discuss-phase 14` then plan and execute (autonomous run continues).
+No user action is needed.
 
 ## Performance Metrics
 
