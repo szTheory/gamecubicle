@@ -66,7 +66,7 @@ Plans:
 **Requirements**: TIME-01, TIME-02, TIME-03, MMIO-01, MMIO-02, VI-01, VI-02
 **Success Criteria** (what must be TRUE):
   1. A caller can create the new profile, read u64 model ticks, the fixed ticks-per-retirement constant (K<=3) and model version through `gc_read_guest_time`, while `gc_advance`, `GC_MAX_BUDGET` and existing profiles behave as before; docs state ticks are not hardware cycles.
-  2. A guest reading the time base (`mftb`/TBL/TBU) sees closed-form model-clock values, including 32-bit wrap, identical across advance budgets of 1, 17 and 4096.
+  2. A guest reading the time base (`mftb`/TBL/TBU) sees closed-form model-clock values, including 32-bit wrap, identical across advance budgets of 1, 17 and 4096. Both spellings the pinned compiler and the ISA use (`mfspr` XO 339 with SPR 268/269, and `mftb` XO 371) must be accepted; Phase 13 pins them as refused only and defers their value semantics here.
   3. A guest reaches RAM through the cached 0x80000000 and uncached 0xC0000000 aliases and the 0xCC000000 hardware window; unmapped and misaligned/wrong-width access faults with existing fault semantics, and the flat profile still faults at 0xCC000000.
   4. `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) appear only on the new profile; synthetic 7 and homebrew 1543 capability values are unchanged.
   5. A guest can program and read back VI timing, display-configuration and XFB-address registers per a literal table cross-checked against a second independent source, and DPV/DI polling shows NTSC field and frame counts matching closed-form arithmetic (525 half-lines, 59.94 Hz anchor), split-invariant, with at most one VI deadline firing per advance call.

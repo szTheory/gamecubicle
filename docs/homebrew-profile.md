@@ -55,7 +55,7 @@ pinned producer compiled an original, unadmitted draft of the later video guest
 are placeholders. The forms are `andi.`, `stbx`, `cmpl`, `subf`, `or`, `lwzux`,
 `sync`, `eieio`, `dcbf`, `stb`, `lhz` and `sth`, and nothing else was added: carry,
 divide, XER, floating-point and every neighbouring load, store, logical, shift and
-arithmetic encoding stay refused (forty neighbouring encodings are pinned as
+arithmetic encoding stay refused (forty-four neighbouring encodings are pinned as
 refused). Each form runs only on the homebrew profile. The synthetic profile
 refuses every one of them, with every field of synthetic state unchanged and
 capability value 7 unchanged; the homebrew capability value 1543 and the public

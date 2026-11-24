@@ -60,8 +60,9 @@ any probe report or draft guest existed. The tool was not edited by 13-03. Quote
 >    from the compiled object when it fails, which is the helper-call branch); unclassified words = 0
 >    (extend the decoder table with an ISA-cited entry rather than leaving UNKNOWN).
 
-`tools/probe_vi.py` is byte-identical to its 13-02 commit; no unclassified word occurred, so no
-decoder entry was added and no frozen constant was touched.
+The frozen counting rule, cut bounds and interpreter rule table in `tools/probe_vi.py` are byte-identical to
+their 13-02 commit; a later code-review fix (WR-02) changed only the diagnostic path-reduction code. No
+unclassified word occurred, so no decoder entry was added and no frozen constant was touched.
 
 ## Threshold reconciliation
 
@@ -121,7 +122,10 @@ What each alternative reading would have produced on the same report:
 | Unwidened single bound `new_form_count` <= 10 | total 12 > 10 | over-cut |
 | Time-base counted and unwidened single bound | total 13 > 10 | over-cut |
 
-The pre-registered rule, frozen before the probe, decides. The outcome is nevertheless sensitive to both
+The pre-registered rule, frozen before the pinned probe, decides. Candor note: the rule was ratified after an
+indicative compile of the same draft with a different compiler had already shown 9 semantic plus 3 no-op forms
+and a time-base read (total 12 without it, 13 with it), as the research record's Open Question 1 shows; the
+pinned probe is the first evidence from the pinned producer, and it reproduced those counts. The outcome is nevertheless sensitive to both
 deciding choices: every alternative reading is over the cut, and the total bound has zero margin. Had an
 alternative reading been the rule, the pre-registered path would have been the Decision 8 constraint of
 13-03-PLAN.md (write the frame buffer through the uncached alias and drop the dcbf loop, sync and eieio)
