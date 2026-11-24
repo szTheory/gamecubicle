@@ -26,7 +26,7 @@ remote provisioning and physical testing retain their separate authority gates.
 
 ## Phases
 
-- [ ] **Phase 13: Seams, benchmark and measured forms** - No-behavior-change interpreter seams, a local benchmark, a real-guest producer probe and independently verified compiled forms
+- [x] **Phase 13: Seams, benchmark and measured forms** - No-behavior-change interpreter seams, a local benchmark, a real-guest producer probe and independently verified compiled forms (completed 2026-11-23)
 - [ ] **Phase 14: Guest time, address windows and polled VI timing** - Additive profile with model clock, MMIO dispatch and guest-programmed VI registers polled against closed-form timing
 - [ ] **Phase 15: XFB scanout, frame API and installed VI proof** - Field-end XFB latch, raw frame API, original double-buffering guest and installed-consumer qualification
 
@@ -42,7 +42,7 @@ remote provisioning and physical testing retain their separate authority gates.
   3. The pinned producer is reacquired through hash/signature-checked admission, compiles the real VI guest source, and a recorded probe lists the emitted instruction forms, helper calls and volatile-MMIO output before any new form is implemented.
   4. Each form the probe shows is required passes independent hand-word vectors (operands, aliasing, address edges), and unsupported variants fault while preserving faulting-instruction state.
   5. A recorded gate decision states that the probe is within the cut (about ten new forms, no FPU or compiler-runtime helpers), or that the guest source was constrained, or that scanout requirements moved to the next milestone with this roadmap updated.
-**Plans**: 5/5 plans executed (sequential waves 1-5: 13-01, 13-02, 13-03, 13-04, 13-05)
+**Plans**: 5/5 plans complete (sequential waves 1-5: 13-01, 13-02, 13-03, 13-04, 13-05)
 
 Plans:
 **Wave 1**
@@ -88,7 +88,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 13. Seams, benchmark and measured forms | 5/5 | In Progress | - |
+| 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
 | 14. Guest time, address windows and polled VI timing | 0/TBD | Not started | - |
 | 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 

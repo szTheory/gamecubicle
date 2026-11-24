@@ -1,19 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.5
-current_phase: 13
-current_phase_name: Seams, benchmark and measured forms
-status: verifying
-stopped_at: Completed 13-05-PLAN.md
-last_updated: "2026-11-24T03:51:01.684Z"
+current_phase: 14
+current_phase_name: Guest time, address windows and polled VI timing
+status: planning
+stopped_at: Phase 13 complete, ready to plan Phase 14
+last_updated: "2026-11-24T04:39:36.143Z"
 last_activity: 2026-11-23
-last_activity_desc: Phase 13 execution started
-state_head: 51d7e04d8d32139b6bc882830da64061f62e463e
+last_activity_desc: Phase 13 complete, transitioned to Phase 14
+state_head: b7c22d1047990ad6d957c84eba93bc002476eaa3
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
   completed_plans: 5
+  percent: 33
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -29,12 +30,12 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 13 (Seams, benchmark and measured forms) — EXECUTING
-Plan: 5 of 5
-Status: Phase complete — ready for verification
-Last activity: 2026-11-23 — Phase 13 execution started
+Phase: 14 — Guest time, address windows and polled VI timing
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-11-23 — Phase 13 complete, transitioned to Phase 14
 
-Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
+Progress: [███░░░░░░░] 33% (0 of 3 phases)
 
 ## Accumulated Context
 
@@ -76,7 +77,7 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 ## Session Continuity
 
 **Last session:** 2026-11-24T03:51:01.667Z
-**Stopped at:** Completed 13-05-PLAN.md
+**Stopped at:** Phase 13 complete, ready to plan Phase 14
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
