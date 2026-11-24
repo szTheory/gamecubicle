@@ -42,14 +42,14 @@ remote provisioning and physical testing retain their separate authority gates.
   3. The pinned producer is reacquired through hash/signature-checked admission, compiles the real VI guest source, and a recorded probe lists the emitted instruction forms, helper calls and volatile-MMIO output before any new form is implemented.
   4. Each form the probe shows is required passes independent hand-word vectors (operands, aliasing, address edges), and unsupported variants fault while preserving faulting-instruction state.
   5. A recorded gate decision states that the probe is within the cut (about ten new forms, no FPU or compiler-runtime helpers), or that the guest source was constrained, or that scanout requirements moved to the next milestone with this roadmap updated.
-**Plans**: 1/5 plans executed (sequential waves 1-5: 13-01, 13-02, 13-03, 13-04, 13-05)
+**Plans**: 2/5 plans executed (sequential waves 1-5: 13-01, 13-02, 13-03, 13-04, 13-05)
 
 Plans:
 **Wave 1**
 - [x] 13-01-PLAN.md — Benchmark tool and pre-seam baseline, seam commit (accessors + family predicate), equivalence evidence (SEAM-01, SEAM-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 13-02-PLAN.md — Producer admission tool and probe tool with frozen counting rule, pinned-producer reacquisition or BLOCKED record (SEAM-03)
+- [x] 13-02-PLAN.md — Producer admission tool and probe tool with frozen counting rule, pinned-producer reacquisition or BLOCKED record (SEAM-03)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 13-03-PLAN.md — Barrier-bearing draft VI guest probe and FORM-02 gate decision (SEAM-03, FORM-02)
@@ -88,7 +88,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 13. Seams, benchmark and measured forms | 1/5 | In Progress | - |
+| 13. Seams, benchmark and measured forms | 2/5 | In Progress | - |
 | 14. Guest time, address windows and polled VI timing | 0/TBD | Not started | - |
 | 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 
