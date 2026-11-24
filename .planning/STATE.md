@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 13
 current_phase_name: Seams, benchmark and measured forms
 status: executing
-stopped_at: Completed 13-02-PLAN.md
-last_updated: "2026-11-24T03:12:01.364Z"
+stopped_at: Completed 13-03-PLAN.md
+last_updated: "2026-11-24T03:19:17.581Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 execution started
-state_head: bef3d3945213026d5c9c39fbc398da45df1837f5
+state_head: 3e4b341a7ca843da4f4848b0bee7164701b3f1a1
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 5
-  completed_plans: 2
+  completed_plans: 3
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 13 (Seams, benchmark and measured forms) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-11-23 — Phase 13 execution started
 
@@ -75,8 +75,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-24T03:12:01.349Z
-**Stopped at:** Completed 13-02-PLAN.md
+**Last session:** 2026-11-24T03:19:17.565Z
+**Stopped at:** Completed 13-03-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -90,6 +90,7 @@ No user action is needed for this planning work.
 |------|----------|-------|-------|
 | Phase 13 P01 | 13 min | 3 tasks | 5 files |
 | Phase 13 P02 | 10min | 3 tasks | 2 files |
+| Phase 13 P03 | 6min | 2 tasks | 6 files |
 
 ## Decisions
 
@@ -97,3 +98,6 @@ No user action is needed for this planning work.
 - [Phase 13]: Phase 13-01 benchmark: tools/bench.py plus bench_advance.c stay outside CMake, CTest, tools/check.py and CI; nonzero exit only for harness failure or workload drift; pre-seam baseline evidence kept in gitignored build-phase13-baseline/ for 13-04 and 13-05
 - [Phase 13]: 13-02: SEAM-03 not ticked complete after tooling and acquisition; compiling the real VI guest source and recording its forms is plan 13-03
 - [Phase 13]: 13-02: cut_verdict lists elf_linked as a failed bound when a link fails without an undefined symbol; frozen thresholds and rule table unchanged
+- [Phase 13]: 13-03: FORM-02 gate within-cut under the pre-registered rule (semantic 9 of 10, total 12 of 12, zero total margin); counting the time-base read or reading about ten as one bound would each be over-cut, disclosed in 13-GATE-DECISION.md
+- [Phase 13]: 13-03: pinned Clang 22.1.8 spells the low time-base read as mfspr XO 339 SPR 268; Phase 14 TIME-02 must accept mfspr 339 and mftb 371 with TBR 268/269
+- [Phase 13]: 13-03: Phase 15 admission starts from the deciding vi_guest.c digest and must re-probe if the source changes (total bound has no margin)

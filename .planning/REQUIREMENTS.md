@@ -10,12 +10,12 @@
 
 - [ ] **SEAM-01**: Memory access and profile behavior pass through internal accessors with a RAM fast path and a distinct slow path, using one profile-family predicate; all v0.1-v0.4 native, sanitizer and installed evidence passes byte-identical with no public change.
 - [x] **SEAM-02**: A local manual benchmark times guest execution separately from reset on the admitted surface fixture and reports min/median of repeated samples; it is not a CI gate.
-- [ ] **SEAM-03**: The pinned producer is reacquired by hash/signature-checked admission and compiles the real VI guest source; the emitted instruction forms, helpers and volatile-MMIO output are recorded before any form is implemented.
+- [x] **SEAM-03**: The pinned producer is reacquired by hash/signature-checked admission and compiles the real VI guest source; the emitted instruction forms, helpers and volatile-MMIO output are recorded before any form is implemented.
 
 ### Measured compiled forms
 
 - [ ] **FORM-01**: Each form the probe shows is required (expected byte/halfword loads and stores, and any arithmetic/XER-carry forms) has independent hand-word vectors covering operands, aliasing, address edges and unsupported variants preserving faulting-instruction state.
-- [ ] **FORM-02**: If the probe exceeds the agreed cut (about ten new forms, FPU or compiler-runtime helpers), the guest source is constrained first; if still over, scanout requirements move to the next milestone with the roadmap updated.
+- [x] **FORM-02**: If the probe exceeds the agreed cut (about ten new forms, FPU or compiler-runtime helpers), the guest source is constrained first; if still over, scanout requirements move to the next milestone with the roadmap updated.
 
 ### Guest time
 
@@ -75,9 +75,9 @@
 |-------------|-------|--------|
 | SEAM-01 | Phase 13 | Pending |
 | SEAM-02 | Phase 13 | Complete |
-| SEAM-03 | Phase 13 | Pending |
+| SEAM-03 | Phase 13 | Complete |
 | FORM-01 | Phase 13 | Pending |
-| FORM-02 | Phase 13 | Pending |
+| FORM-02 | Phase 13 | Complete |
 | TIME-01 | Phase 14 | Pending |
 | TIME-02 | Phase 14 | Pending |
 | TIME-03 | Phase 14 | Pending |
