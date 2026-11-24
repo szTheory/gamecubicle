@@ -46,6 +46,79 @@ to zero. These forms are rejected by the synthetic profile. They establish only
 the measured integer subset needed by this fixture, not general PowerPC or Gekko
 compatibility.
 
+### Probed forms of the draft video guest
+
+Twelve further forms are the complete `Implement` list of the Phase 13 scanout cut
+gate decision. That decision counted the new instruction forms emitted when the
+pinned producer compiled an original, unadmitted draft of the later video guest
+(`fixtures/vi-probe`); nothing executed the draft and its video register indices
+are placeholders. The forms are `andi.`, `stbx`, `cmpl`, `subf`, `or`, `lwzux`,
+`sync`, `eieio`, `dcbf`, `stb`, `lhz` and `sth`, and nothing else was added: carry,
+divide, XER, floating-point and every neighbouring load, store, logical, shift and
+arithmetic encoding stay refused (forty neighbouring encodings are pinned as
+refused). Each form runs only on the homebrew profile. The synthetic profile
+refuses every one of them, with every field of synthetic state unchanged and
+capability value 7 unchanged; the homebrew capability value 1543 and the public
+header are unchanged too.
+
+| Form (primary/extended opcode) | Behavior | Refused or faulting variants |
+|---|---|---|
+| `lhz` (40) | Effective address `(RA\|0)` plus the sign-extended displacement; reads an aligned mapped big-endian halfword and zero-extends it into RD. RD may equal RA. | Misaligned or unmapped address faults. |
+| `stb` (38) | Same address rule; stores the low byte of RS. | Unmapped address faults; byte accesses need no alignment. |
+| `sth` (44) | Same address rule; stores the low halfword of RS. | Misaligned or unmapped address faults. |
+| `stbx` (31/215) | Address `(RA\|0)+RB`; stores the low byte of RS. | Bit 31 set is unsupported; unmapped address faults. |
+| `lwzux` (31/55) | Address `RA+RB`; aligned mapped word load. RA receives the address only after the load succeeded. | RA=0 and RA=RD are unsupported before the address is formed; bit 31 set is unsupported; misaligned or unmapped address faults. |
+| `andi.` (28) | RA gets RS ANDed with the zero-extended 16-bit immediate, and CR0 is always recorded: GT for a nonzero result, EQ for zero, LT and SO clear. Other CR fields are preserved. | None: every encoding is defined. |
+| `cmpl` (31/32) | Unsigned compare of RA with RB into CR0 (SO clear); other CR fields are preserved. `cmplw` is this form. | A nonzero crfD, L=1, the reserved bit or bit 31 is unsupported. |
+| `subf` (31/40) | RD gets RB minus RA modulo 2^32. `sub` is this form with swapped operands. | OE=1 or Rc=1 is unsupported: there is no XER and no CR1. |
+| `or` (31/444) | RA gets RS ORed with RB. `mr` is this form. | Rc=1 is unsupported. |
+| `sync` (31/598), `eieio` (31/854) | Retire as no-ops only as the exact words `0x7C0004AC` and `0x7C0006AC`. This profile has one cached window with immediate unified visibility, so no ordering effect exists to model. | Any other bit pattern is unsupported. |
+| `dcbf` (31/86) | Address `(RA\|0)+RB` must lie in one mapped byte; the instruction then retires and changes no data. There is no cache model. | Nonzero reserved fields or bit 31 are unsupported; an unmapped address faults. |
+
+These policies are project definitions, not hardware observations. Halfword
+accesses require 2-byte alignment, mirroring the existing word rule; byte accesses
+do not. The `dcbf` address check is a project choice that keeps a guest pointer
+error visible until a cache model exists. Every alignment and mapping refusal goes
+through the same internal accessor paths as the earlier word accesses. A refused
+or faulting word stops the call with the existing unsupported or memory-fault
+status, does not retire that word, leaves the PC at it and leaves every GPR, CR, LR,
+CTR and RAM byte unchanged. The stop is sticky until reset and behaves
+identically after reset. For `lwzux` the address register changes only after the
+access succeeded. No carry form was probed, so no XER carry state exists and
+`gc_registers` keeps its 136-byte layout.
+
+The time-base words are not among the twelve forms. `mfspr` (extended opcode 339)
+naming time-base register 268 or 269 and the ISA-named `mftb` (extended opcode 371)
+naming the same registers (the words `0x7C6C42A6`, `0x7C6D42A6`, `0x7C6C42E6` and
+`0x7C6D42E6`) stay refused on both profiles with all state unchanged. The pinned
+producer spelled the draft guest's low time-base read as `mfspr` 339 with register
+268 (words `0x7C0C42A6` and `0x7FCC42A6`), not as `mftb`, so Phase 14 TIME-02 must
+accept both encodings. Their values depend on the model clock that Phase 14
+TIME-02 introduces. The Phase 13 gate decision therefore records them as an
+explicit exception to Phase 13 success criterion 4 (each required form
+independently verified): in Phase 13 they are verified only as refusal plus an
+ISA-derived field classification, and their value semantics are verified in Phase 14
+TIME-02.
+
+Every other form above is covered by the `forms_api` inventory: twelve named cases
+(`forms_byte_half_loads`, `forms_byte_half_stores`, `forms_update_indexed`,
+`forms_logical`, `forms_arithmetic`, `forms_compare_record`, `forms_barriers`,
+`forms_memory_edges`, `forms_memory_refusals`, `forms_nonmemory_refusals`,
+`forms_synthetic_refused` and `forms_time_base_refused`). Instruction words and
+expected values are literals tagged with an id; the separate stdlib script
+`tools/forms_reference.py` re-derives each tag from the PowerPC pseudo-code and the
+MPC750 field layouts without sharing code with the core, and the manual command
+`python3 -I tools/forms_reference.py --check tests/forms_api.c` fails on any
+changed, missing, duplicated or unknown tag. That script is outside the canonical
+gate; the `forms_api` executable itself is a mandatory part of both canonical
+lanes. The semantics were derived from the instruction-set documents and agree
+with the emulator by test; no original hardware was observed.
+
+This is the measured subset for the probed draft guest, not general PowerPC or
+Gekko compatibility. It establishes no floating-point or paired-single, cache,
+ordering, MMU, exception, time or memory-mapped device behavior, and it does not
+establish that the later video guest will contain exactly these forms.
+
 ## Compiled software-surface fixture
 
 `fixtures/surface/fixture.elf` is the separately admitted original C loop that
@@ -196,7 +269,8 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 Generated DOL/ELF and byte-array headers stay in the build tree. Canonical checks require the original
 synthetic inventory, a separate eighteen-case container/homebrew inventory, seventeen
 compiled native cases, ten offline compiler-fixture controls, four private allocation
-cases and the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
+cases, the twelve-case `forms_api` measured-forms inventory (with its own wrong-result
+control) and the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
 so the complete strict JSON reports survive CTest output limits. Missing/duplicate/skipped/zero-check cases, wrong words,
 layout, semantic expectation, insufficient budget, missing products and
 contradictory provenance fail explicitly. Normal checks execute synthetic, DOL, original
