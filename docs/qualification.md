@@ -199,6 +199,18 @@ or emulator throughput. Inspect actual first authorized hosted timings before ad
 cache, matrix, dependency or concurrency. Versioned regression routing is validated and
 freshness-bound so a generic CMake detection no-op cannot qualify.
 
+A manual, non-gating local benchmark times guest execution separately from reset:
+`python3 tools/bench.py --tree .`, with `--rev <commit>` added to compare two source
+trees built with identical flags outside the repository. It uses only the public API,
+runs the admitted surface fixture and a tight store loop, resets before every sample
+outside the timed window, and reports the minimum and median of at least nine samples
+with nanoseconds per retired instruction. It is not a CTest case and is not referenced
+by `tools/check.py`, the build files or the workflow; it exits nonzero only for a harness
+failure or workload drift, never for a slowdown. The numbers are a local regression
+baseline measured from a cold cache after reset. They are not hardware cycles, an
+emulator speed claim, a hosted estimate or an absolute threshold, and the local
+`--rev` comparison is not a hosted base-build job.
+
 Actual local tools: Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4, configured native
 archive/symbol tools and actionlint 1.7.12 on macOS arm64. CMake 3.24 is a provisional
 feature floor, not tested minimum support. Package identity currently uses the tested
