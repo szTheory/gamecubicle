@@ -42,7 +42,7 @@ remote provisioning and physical testing retain their separate authority gates.
   3. The pinned producer is reacquired through hash/signature-checked admission, compiles the real VI guest source, and a recorded probe lists the emitted instruction forms, helper calls and volatile-MMIO output before any new form is implemented.
   4. Each form the probe shows is required passes independent hand-word vectors (operands, aliasing, address edges), and unsupported variants fault while preserving faulting-instruction state.
   5. A recorded gate decision states that the probe is within the cut (about ten new forms, no FPU or compiler-runtime helpers), or that the guest source was constrained, or that scanout requirements moved to the next milestone with this roadmap updated.
-**Plans**: 3/5 plans executed (sequential waves 1-5: 13-01, 13-02, 13-03, 13-04, 13-05)
+**Plans**: 4/5 plans executed (sequential waves 1-5: 13-01, 13-02, 13-03, 13-04, 13-05)
 
 Plans:
 **Wave 1**
@@ -55,7 +55,7 @@ Plans:
 - [x] 13-03-PLAN.md — Barrier-bearing draft VI guest probe and FORM-02 gate decision (SEAM-03, FORM-02)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 13-04-PLAN.md — Probed forms with independent hand-word vectors and committed ISA reference, memory forms first, then the single check.py enrollment and re-admission (FORM-01)
+- [x] 13-04-PLAN.md — Probed forms with independent hand-word vectors and committed ISA reference, memory forms first, then the single check.py enrollment and re-admission (FORM-01)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 13-05-PLAN.md — Forms docs, Phase 13 lessons, phase-close canonical gates and baseline comparison (FORM-01, SEAM-01)
@@ -88,7 +88,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 13. Seams, benchmark and measured forms | 3/5 | In Progress | - |
+| 13. Seams, benchmark and measured forms | 4/5 | In Progress | - |
 | 14. Guest time, address windows and polled VI timing | 0/TBD | Not started | - |
 | 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 

@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 13
 current_phase_name: Seams, benchmark and measured forms
 status: executing
-stopped_at: Completed 13-03-PLAN.md
-last_updated: "2026-11-24T03:19:17.581Z"
+stopped_at: Completed 13-04-PLAN.md
+last_updated: "2026-11-24T03:43:06.041Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 execution started
-state_head: 3e4b341a7ca843da4f4848b0bee7164701b3f1a1
+state_head: ce9d8fdcdb2e8d5c8d9e171e30d3b4c0a71c8be1
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 5
-  completed_plans: 3
+  completed_plans: 4
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 13 (Seams, benchmark and measured forms) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
 Last activity: 2026-11-23 — Phase 13 execution started
 
@@ -75,8 +75,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-24T03:19:17.565Z
-**Stopped at:** Completed 13-03-PLAN.md
+**Last session:** 2026-11-24T03:43:06.021Z
+**Stopped at:** Completed 13-04-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -91,6 +91,7 @@ No user action is needed for this planning work.
 | Phase 13 P01 | 13 min | 3 tasks | 5 files |
 | Phase 13 P02 | 10min | 3 tasks | 2 files |
 | Phase 13 P03 | 6min | 2 tasks | 6 files |
+| Phase 13 P04 | 10 min | 3 tasks | 7 files |
 
 ## Decisions
 
@@ -101,3 +102,6 @@ No user action is needed for this planning work.
 - [Phase 13]: 13-03: FORM-02 gate within-cut under the pre-registered rule (semantic 9 of 10, total 12 of 12, zero total margin); counting the time-base read or reading about ten as one bound would each be over-cut, disclosed in 13-GATE-DECISION.md
 - [Phase 13]: 13-03: pinned Clang 22.1.8 spells the low time-base read as mfspr XO 339 SPR 268; Phase 14 TIME-02 must accept mfspr 339 and mftb 371 with TBR 268/269
 - [Phase 13]: 13-03: Phase 15 admission starts from the deciding vi_guest.c digest and must re-probe if the source changes (total bound has no margin)
+- [Phase 13]: Phase 13 plan 04: exactly the Implement-line forms are implemented; the synthetic profile refuses all, unlisted neighbours stay refused, time-base words stay refused (SC4 exception)
+- [Phase 13]: Phase 13 plan 04: halfword and word accesses require natural alignment, byte accesses none; update lwzux refuses RA=0 and RA=RD and updates RA only after the load
+- [Phase 13]: Phase 13 plan 04: every tagged test literal is re-derived by tools/forms_reference.py (outside the gate); forms_api enrolled with FORMS_REQUIRED and a forms wrong-result control, original-sum re-admitted (source_sha256 only)
