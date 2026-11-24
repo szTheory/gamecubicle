@@ -92,6 +92,8 @@ def package_proof(build):
     check.validate_report(check.strict_json(homebrew.findtext("system-out", "")), check.HOMEBREW_REQUIRED)
     allocation = next(c for c in cases if c.get("name") == "allocation_api")
     check.validate_report(check.strict_json(allocation.findtext("system-out", "")), check.ALLOCATION_REQUIRED)
+    forms = next(c for c in cases if c.get("name") == "forms_api")
+    check.validate_report(check.strict_json(forms.findtext("system-out", "")), check.FORMS_REQUIRED)
     for name, controls in (("compiled_api",False),("compiled_controls",True)):
         row=next(c for c in cases if c.get("name")==name)
         check.build_compiled.validate_report(check.strict_json(row.findtext("system-out","")),controls)

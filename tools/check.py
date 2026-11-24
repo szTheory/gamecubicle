@@ -26,7 +26,7 @@ import build_compiled
 import build_surface
 
 CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
-                  "compiled_controls", "surface_api", "surface_controls"}
+                  "compiled_controls", "surface_api", "surface_controls", "forms_api"}
 PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
     "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
     "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
@@ -53,6 +53,11 @@ HOMEBREW_REQUIRED = {"dol_semantics", "profile_contract", "dol_file_bounds", "do
                      "elf_segments", "elf_metadata", "elf_entry", "homebrew_cross_format",
                      "homebrew_fault_refusal", "homebrew_campaign"}
 ALLOCATION_REQUIRED = {"alloc_constructor", "alloc_replacement", "alloc_reset_inspection", "alloc_isolation"}
+FORMS_REQUIRED = {"forms_byte_half_loads", "forms_byte_half_stores", "forms_update_indexed", "forms_logical",
+                  "forms_arithmetic", "forms_compare_record", "forms_barriers", "forms_memory_edges",
+                  "forms_memory_refusals", "forms_nonmemory_refusals", "forms_synthetic_refused",
+                  "forms_time_base_refused"}
+FORMS_WRONG_RESULT = "EXPECTED_FORMS_WRONG_RESULT observed=0x00008001 expected=0xffff8001"
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -529,6 +534,7 @@ def producer_evidence(build):
                "fixtures/compiled/link.ld", "fixtures/compiled/recipe.json", "fixtures/compiled/admission.json",
                "fixtures/compiled/oracle.json", "fixtures/compiled/fixture.elf",
                "tools/build_surface.py", "tests/surface_api.c", "tests/surface_controls.py",
+               "tests/forms_api.c",
                "fixtures/surface/surface.c", "fixtures/surface/start.s", "fixtures/surface/link.ld",
                "fixtures/surface/recipe.json", "fixtures/surface/admission.json",
                "fixtures/surface/oracle.json", "fixtures/surface/fixture.elf")
@@ -539,7 +545,7 @@ def producer_evidence(build):
                  "libgamecubicle_alloc_test.a", "allocation_api", "compiled_api",
                  "generated/compiled.elf", "generated/compiled_fixture.h", "surface_api",
                  "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
-                 "surface-api-report.json", "surface-controls-report.json")
+                 "surface-api-report.json", "surface-controls-report.json", "forms_api")
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -569,7 +575,8 @@ def producer_evidence_controls(expected):
                            ("artifacts", "native_api"), ("sources", "tools/build_surface.py"),
                            ("sources", "tests/surface_api.c"), ("sources", "tests/surface_controls.py"),
                            ("sources", "fixtures/surface/admission.json"),
-                           ("artifacts", "generated/surface.elf"), ("artifacts", "surface-controls-report.json")):
+                           ("artifacts", "generated/surface.elf"), ("artifacts", "surface-controls-report.json"),
+                           ("sources", "tests/forms_api.c"), ("artifacts", "forms_api")):
         changed = copy.deepcopy(expected)
         changed[category][name] = "0" * 64
         try: validate_producer_evidence(changed, expected)
@@ -610,18 +617,18 @@ def package_stale_control(build, expected):
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
             "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
             "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
-            "tests/surface_api.c", "tests/surface_controls.py", "fixtures/surface/surface.c",
+            "tests/surface_api.c", "tests/surface_controls.py", "tests/forms_api.c", "fixtures/surface/surface.c",
             "fixtures/surface/admission.json", "fixtures/surface/oracle.json",
             "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf")]
         probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
             "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
             "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
-            "surface-api-report.json", "surface-controls-report.json", "surface_api",
+            "surface-api-report.json", "surface-controls-report.json", "surface_api", "forms_api",
             )]
         probes += [(source/name,"missing") for name in ("fixtures/compiled/fixture.elf",
             "fixtures/surface/fixture.elf", "fixtures/surface/oracle.json", "tests/surface_api.c",
             "tests/surface_controls.py", "tools/build_surface.py")]
-        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api")]
+        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api","forms_api")]
         probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
 
         def mutate_stale(target, original):
@@ -651,7 +658,7 @@ def package_stale_control(build, expected):
             elif target.name == "fixture.elf":
                 changed = bytearray(original); changed[400] ^= 1
                 target.write_bytes(changed)
-            elif target.name in ("surface_api", "compiled_api"):
+            elif target.name in ("surface_api", "compiled_api", "forms_api"):
                 target.write_bytes(original + b"stale-artifact-probe")
             else:
                 target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
@@ -757,7 +764,7 @@ def canonical(build, sanitizers=False):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
-                      ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api")]
+                      ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api")]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
@@ -785,6 +792,8 @@ def canonical(build, sanitizers=False):
     validate_report(homebrew, HOMEBREW_REQUIRED); report_controls(homebrew, HOMEBREW_REQUIRED)
     allocation = strict_json(next(c for c in cases if c.get("name") == "allocation_api").findtext("system-out", ""))
     validate_report(allocation, ALLOCATION_REQUIRED); report_controls(allocation, ALLOCATION_REQUIRED)
+    forms = strict_json(next(c for c in cases if c.get("name") == "forms_api").findtext("system-out", ""))
+    validate_report(forms, FORMS_REQUIRED); report_controls(forms, FORMS_REQUIRED)
     compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
@@ -804,6 +813,10 @@ def canonical(build, sanitizers=False):
         negative = run_process([compiled_exe,flag],timeout=10,separate_stderr=True)
         if negative.returncode!=42 or negative.stdout or negative.stderr.strip()!=marker:
             raise ValueError("compiled semantic negative failed for unintended reason: "+flag)
+    forms_exe = build / "forms_api"
+    negative = run_process([forms_exe, "--wrong-result"], timeout=10, separate_stderr=True)
+    if negative.returncode != 42 or negative.stdout or negative.stderr.strip() != FORMS_WRONG_RESULT:
+        raise ValueError("forms wrong-result control failed for unexpected reason")
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -839,6 +852,7 @@ def canonical(build, sanitizers=False):
                "producer_build_invocations": 1, "native_cases": len(report["cases"]),
                "homebrew_cases": len(homebrew["cases"]),
                "allocation_cases": len(allocation["cases"]),
+               "forms_cases": len(forms["cases"]),
                "compiled_cases": len(compiled["cases"]), "compiled_control_cases": len(compiled_controls["cases"]),
                "surface_cases": len(surface_native["cases"]),
                "surface_control_cases": len(surface_controls["cases"]),
