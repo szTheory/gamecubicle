@@ -1,0 +1,452 @@
+/* FORM-01 vectors: independent ISA-derived checks for the measured homebrew integer forms.
+ *
+ * Every instruction word and every semantic expected value in the tables below is a literal
+ * followed by a tag comment of the form ref and an id. tools/forms_reference.py is a separate
+ * Python port of the PowerPC PEM pseudo-code and the MPC750UM field layouts; it shares no code
+ * with src/machine.c and never reads emulator output. Running it with --check re-derives every
+ * tagged literal and fails if one differs, is missing or is not defined there. Register set-up
+ * for each vector uses the already-qualified lis/ori forms; only the instruction under test is
+ * a tagged literal. Time-base words are refused-and-pinned only (roadmap SC4 exception recorded
+ * in the Phase 13 gate decision); Phase 14 TIME-02 owns their values.
+ */
+#include "gamecubicle/gamecubicle.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr, "%s:%d %s: %s\n", __FILE__, __LINE__, active, #x); return 1; } } while (0)
+#define RUN(call) do { if (call) return 1; } while (0)
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+#define ENTRY UINT32_C(0x80003100)
+#define SENTINEL UINT32_C(0xdeadbeef)
+#define CR_LT UINT32_C(0x80000000)
+#define CR_GT UINT32_C(0x40000000)
+#define CR_EQ UINT32_C(0x20000000)
+
+static unsigned checks;
+static const char *active = "forms";
+
+static void put(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+/* Homebrew machine from literal words with an optional one-word data section, or a synthetic one. */
+static int build(const uint32_t *words, size_t count, int synthetic, int with_data,
+                 uint32_t data_address, uint32_t data_word, gc_machine **out) {
+    uint8_t bytes[1024] = {0};
+    size_t size = 256 + count * 4;
+    if (!count || count > 64) return 0;
+    for (size_t i = 0; i < count; ++i) put(bytes + 256 + 4 * i, words[i]);
+    if (synthetic) return gc_create(bytes + 256, count * 4, out) == GC_OK;
+    put(bytes, 256); put(bytes + 0x48, ENTRY); put(bytes + 0x90, (uint32_t)count * 4);
+    put(bytes + 0xe0, ENTRY);
+    if (with_data) {
+        put(bytes + 0x1c, (uint32_t)size); put(bytes + 0x64, data_address); put(bytes + 0xac, 4);
+        put(bytes + size, data_word); size += 4;
+    }
+    return gc_create_homebrew(GC_CONTENT_DOL, bytes, size, out) == GC_OK;
+}
+
+struct rv { unsigned reg; uint32_t value; };
+
+static int cr_supported(uint32_t cr) { return cr == 0 || cr == CR_LT || cr == CR_GT || cr == CR_EQ; }
+
+/* Set-up program: lis/ori per register (addis with RA=0, ori), then one cmpwi on r31 (always 0)
+ * to put the requested value in CR0. These forms were qualified before Phase 13. */
+static size_t prologue(uint32_t *w, const struct rv *in, unsigned count, uint32_t cr) {
+    size_t n = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        w[n++] = UINT32_C(0x3c000000) | ((uint32_t)in[i].reg << 21) | (in[i].value >> 16);
+        w[n++] = UINT32_C(0x60000000) | ((uint32_t)in[i].reg << 21) | ((uint32_t)in[i].reg << 16) |
+                 (in[i].value & UINT32_C(0xffff));
+    }
+    if (cr == CR_LT) w[n++] = UINT32_C(0x2c1f0001);
+    else if (cr == CR_GT) w[n++] = UINT32_C(0x2c1fffff);
+    else if (cr == CR_EQ) w[n++] = UINT32_C(0x2c1f0000);
+    return n;
+}
+
+static int regs_are(gc_machine *m, const uint32_t gpr[32], uint32_t cr, uint32_t pc) {
+    gc_registers r; gc_control_registers lr; gc_count_registers ctr;
+    CHECK(gc_read_registers(m, &r) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    for (unsigned i = 0; i < 32; ++i) CHECK(r.gpr[i] == gpr[i]);
+    CHECK(r.cr == cr && r.pc == pc && lr.lr == 0 && ctr.ctr == 0);
+    return 0;
+}
+
+/* The loaded image: text words at ENTRY plus an optional data word. Everything else is zero. */
+struct image { const uint32_t *words; size_t count; int with_data; uint32_t data_address, data_word; };
+
+static int overlaps(uint32_t base, uint32_t size, uint32_t start, uint32_t length) {
+    return start < base + size && base < start + length;
+}
+
+/* RAM equals the loaded image. full scans all of RAM; otherwise only the first and last chunks and
+ * every chunk holding image bytes are compared (the chunk size is 64 KiB). */
+static int ram_is_image(gc_machine *m, const struct image *im, int full) {
+    static uint8_t actual[65536], expected[65536];
+    const uint32_t chunk = (uint32_t)sizeof(actual);
+    for (uint32_t offset = 0; offset < GC_HOMEBREW_RAM_SIZE; offset += chunk) {
+        const uint32_t base = GC_HOMEBREW_RAM_BASE + offset;
+        const int text = overlaps(base, chunk, ENTRY, (uint32_t)im->count * 4u);
+        const int data = im->with_data && overlaps(base, chunk, im->data_address, 4);
+        if (!full && offset && offset + chunk < GC_HOMEBREW_RAM_SIZE && !text && !data) continue;
+        CHECK(gc_read_memory(m, base, actual, chunk) == GC_OK);
+        memset(expected, 0, chunk);
+        for (size_t i = 0; i < im->count; ++i) {
+            const uint32_t address = ENTRY + 4u * (uint32_t)i;
+            if (address >= base && address - base < chunk) put(expected + (address - base), im->words[i]);
+        }
+        if (data && im->data_address >= base && im->data_address - base < chunk)
+            put(expected + (im->data_address - base), im->data_word);
+        CHECK(memcmp(actual, expected, chunk) == 0);
+    }
+    return 0;
+}
+
+/* Execute a refused or faulting word after its set-up: no retirement, the faulting word recorded,
+ * registers and RAM unchanged, sticky on repeat, and identical after gc_reset. */
+static int refuse(uint32_t word, const struct rv *in, unsigned count, gc_stop stop, int full) {
+    struct rv setup[6]; unsigned total = 0; int has_r3 = 0;
+    uint32_t words[16], pre[32] = {0};
+    for (unsigned i = 0; i < count; ++i) { setup[total++] = in[i]; if (in[i].reg == 3) has_r3 = 1; }
+    if (!has_r3) setup[total++] = (struct rv){3, SENTINEL};
+    const size_t n = prologue(words, setup, total, 0);
+    for (unsigned i = 0; i < total; ++i) pre[setup[i].reg] = setup[i].value;
+    words[n] = word;
+    const struct image im = {words, n + 1, 0, 0, 0};
+    const uint32_t pc = ENTRY + 4u * (uint32_t)n;
+    gc_machine *m = NULL; gc_progress p;
+    CHECK(build(words, n + 1, 0, 0, 0, 0, &m));
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(regs_are(m, pre, 0, pc) == 0 && ram_is_image(m, &im, 0) == 0);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        CHECK(gc_advance(m, pass ? 5u : 1u, &p) == GC_OK && p.retired == 0 && p.stop == stop &&
+              p.pc == pc && p.instruction == word);
+        CHECK(regs_are(m, pre, 0, pc) == 0 && ram_is_image(m, &im, full && !pass) == 0);
+    }
+    CHECK(gc_reset(m) == GC_OK);
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n && regs_are(m, pre, 0, pc) == 0);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == stop && p.pc == pc &&
+          p.instruction == word);
+    CHECK(regs_are(m, pre, 0, pc) == 0 && ram_is_image(m, &im, full) == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The same word on the synthetic profile is refused with nothing changed. */
+static int synthetic_refuse(uint32_t word) {
+    gc_machine *m = NULL; gc_progress p; gc_registers r; gc_profile_info info; uint32_t caps;
+    uint8_t ram[GC_RAM_SIZE];
+    CHECK(build(&word, 1, 1, 0, 0, 0, &m));
+    CHECK(gc_query_profile(m, &info) == GC_OK && info.id == GC_PROFILE_SYNTHETIC);
+    CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == 7u);
+    for (unsigned pass = 0; pass < 2; ++pass)
+        CHECK(gc_advance(m, pass ? 5u : 1u, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
+              p.pc == GC_RAM_BASE && p.instruction == word);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.pc == GC_RAM_BASE && r.cr == 0);
+    for (unsigned i = 0; i < 32; ++i) CHECK(r.gpr[i] == 0);
+    CHECK(gc_read_memory(m, GC_RAM_BASE, ram, sizeof(ram)) == GC_OK);
+    for (size_t i = 0; i < sizeof(ram); ++i) {
+        const uint8_t expected = i < 4 ? (uint8_t)(word >> (24 - 8 * i)) : 0;
+        CHECK(ram[i] == expected);
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+/* Data word and its neighbours: bytes within 16 either side of the word hold only the word. */
+static int data_word_is(gc_machine *m, uint32_t address, uint32_t value) {
+    uint8_t bytes[36];
+    uint32_t low = address - 16u, high = address + 20u;
+    if (low < GC_HOMEBREW_RAM_BASE) low = GC_HOMEBREW_RAM_BASE;
+    if (high > GC_HOMEBREW_RAM_BASE + GC_HOMEBREW_RAM_SIZE) high = GC_HOMEBREW_RAM_BASE + GC_HOMEBREW_RAM_SIZE;
+    CHECK(gc_read_memory(m, low, bytes, high - low) == GC_OK);
+    for (uint32_t a = low; a < high; ++a) {
+        const uint8_t expected = (a >= address && a < address + 4u) ? (uint8_t)(value >> (24 - 8 * (a - address))) : 0;
+        CHECK(bytes[a - low] == expected);
+    }
+    return 0;
+}
+
+enum { VG_LOADS, VG_STORES, VG_INDEXED, VG_EDGES, VG_LOGICAL, VG_ARITH, VG_COMPARE, VG_BARRIERS };
+
+struct vector {
+    unsigned group;
+    uint32_t word;
+    struct rv in[4]; unsigned nin;
+    uint32_t cr_in;
+    uint32_t data_address, mem_in;
+    struct rv out[3]; unsigned nout;
+    uint32_t cr_out, mem_out;
+};
+
+/* One successful instruction: set-up, check the pre-state, retire the word, check every register,
+ * CR, the data word and its neighbours. Registers without an output must not change. */
+static int run_vector(const struct vector *v) {
+    uint32_t words[16], pre[32] = {0}, post[32];
+    gc_machine *m = NULL; gc_progress p;
+    CHECK(cr_supported(v->cr_in));
+    const size_t n = prologue(words, v->in, v->nin, v->cr_in);
+    words[n] = v->word;
+    for (unsigned i = 0; i < v->nin; ++i) pre[v->in[i].reg] = v->in[i].value;
+    memcpy(post, pre, sizeof(post));
+    for (unsigned i = 0; i < v->nout; ++i) post[v->out[i].reg] = v->out[i].value;
+    CHECK(build(words, n + 1, 0, v->data_address != 0, v->data_address, v->mem_in, &m));
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(regs_are(m, pre, v->cr_in, ENTRY + 4u * (uint32_t)n) == 0);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1 && p.stop == GC_BUDGET_EXHAUSTED &&
+          p.pc == ENTRY + 4u * (uint32_t)(n + 1) && p.instruction == 0);
+    CHECK(regs_are(m, post, v->cr_out, ENTRY + 4u * (uint32_t)(n + 1)) == 0);
+    if (v->data_address) CHECK(data_word_is(m, v->data_address, v->mem_out) == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+static const struct vector vectors[] = {
+    /* lhz 3,0(4) */
+    { VG_LOADS, 0xA0640000u /* ref:lhz_zext_hi.word */,
+      { {4, 0x80004000u /* ref:lhz_zext_hi.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_zext_hi.in.cr */,
+      0x80004000u /* ref:lhz_zext_hi.mem_addr */, 0x8001ABCDu /* ref:lhz_zext_hi.in.mem */,
+      { {3, 0x00008001u /* ref:lhz_zext_hi.out.r3 */} }, 1,
+      0x00000000u /* ref:lhz_zext_hi.out.cr */, 0x8001ABCDu /* ref:lhz_zext_hi.out.mem */ },
+    /* lhz 3,2(4) */
+    { VG_LOADS, 0xA0640002u /* ref:lhz_low_half.word */,
+      { {4, 0x80004000u /* ref:lhz_low_half.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_low_half.in.cr */,
+      0x80004000u /* ref:lhz_low_half.mem_addr */, 0x8001ABCDu /* ref:lhz_low_half.in.mem */,
+      { {3, 0x0000ABCDu /* ref:lhz_low_half.out.r3 */} }, 1,
+      0x00000000u /* ref:lhz_low_half.out.cr */, 0x8001ABCDu /* ref:lhz_low_half.out.mem */ },
+    /* lhz 3,-1(4) */
+    { VG_LOADS, 0xA064FFFFu /* ref:lhz_disp_neg1.word */,
+      { {4, 0x80004001u /* ref:lhz_disp_neg1.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_disp_neg1.in.cr */,
+      0x80004000u /* ref:lhz_disp_neg1.mem_addr */, 0x8001ABCDu /* ref:lhz_disp_neg1.in.mem */,
+      { {3, 0x00008001u /* ref:lhz_disp_neg1.out.r3 */} }, 1,
+      0x00000000u /* ref:lhz_disp_neg1.out.cr */, 0x8001ABCDu /* ref:lhz_disp_neg1.out.mem */ },
+    /* lhz 3,32767(4) */
+    { VG_LOADS, 0xA0647FFFu /* ref:lhz_disp_max.word */,
+      { {4, 0x7FFFC001u /* ref:lhz_disp_max.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_disp_max.in.cr */,
+      0x80004000u /* ref:lhz_disp_max.mem_addr */, 0x8001ABCDu /* ref:lhz_disp_max.in.mem */,
+      { {3, 0x00008001u /* ref:lhz_disp_max.out.r3 */} }, 1,
+      0x00000000u /* ref:lhz_disp_max.out.cr */, 0x8001ABCDu /* ref:lhz_disp_max.out.mem */ },
+    /* lhz 4,0(4) */
+    { VG_LOADS, 0xA0840000u /* ref:lhz_rd_eq_ra.word */,
+      { {4, 0x80004000u /* ref:lhz_rd_eq_ra.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_rd_eq_ra.in.cr */,
+      0x80004000u /* ref:lhz_rd_eq_ra.mem_addr */, 0x8001ABCDu /* ref:lhz_rd_eq_ra.in.mem */,
+      { {4, 0x00008001u /* ref:lhz_rd_eq_ra.out.r4 */} }, 1,
+      0x00000000u /* ref:lhz_rd_eq_ra.out.cr */, 0x8001ABCDu /* ref:lhz_rd_eq_ra.out.mem */ },
+    /* lhz 3,0(4) */
+    { VG_EDGES, 0xA0640000u /* ref:lhz_first_half.word */,
+      { {4, 0x80000000u /* ref:lhz_first_half.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_first_half.in.cr */,
+      0x80000000u /* ref:lhz_first_half.mem_addr */, 0xA1B2C3D4u /* ref:lhz_first_half.in.mem */,
+      { {3, 0x0000A1B2u /* ref:lhz_first_half.out.r3 */} }, 1,
+      0x00000000u /* ref:lhz_first_half.out.cr */, 0xA1B2C3D4u /* ref:lhz_first_half.out.mem */ },
+    /* lhz 3,0(4) */
+    { VG_EDGES, 0xA0640000u /* ref:lhz_last_half.word */,
+      { {4, 0x817FFFFEu /* ref:lhz_last_half.in.r4 */} }, 1,
+      0x00000000u /* ref:lhz_last_half.in.cr */,
+      0x817FFFFCu /* ref:lhz_last_half.mem_addr */, 0xA1B2C3D4u /* ref:lhz_last_half.in.mem */,
+      { {3, 0x0000C3D4u /* ref:lhz_last_half.out.r3 */} }, 1,
+      0x00000000u /* ref:lhz_last_half.out.cr */, 0xA1B2C3D4u /* ref:lhz_last_half.out.mem */ },
+};
+
+static int run_group(unsigned group) {
+    for (size_t i = 0; i < COUNT(vectors); ++i)
+        if (vectors[i].group == group) RUN(run_vector(&vectors[i]));
+    return 0;
+}
+
+/* Refused or faulting single instructions. memory selects the case that owns the vector. */
+struct refusal {
+    int memory;
+    uint32_t word;
+    struct rv in[3]; unsigned nin;
+    gc_stop stop;
+};
+
+static const struct refusal refusals[] = {
+    /* lhz 3,0(0) */
+    { 1, 0xA0600000u /* ref:lhz_ra0_zero_base.word */, { {0, 0x80004000u /* ref:lhz_ra0_zero_base.in.r0 */} }, 1, GC_MEMORY_FAULT /* ref:lhz_ra0_zero_base.stop */ },
+    /* lhz 3,32767(0) */
+    { 1, 0xA0607FFFu /* ref:lhz_ra0_dmax.word */, { {0, 0x80004000u /* ref:lhz_ra0_dmax.in.r0 */} }, 1, GC_MEMORY_FAULT /* ref:lhz_ra0_dmax.stop */ },
+    /* lhz 3,-1(0) */
+    { 1, 0xA060FFFFu /* ref:lhz_ra0_dneg1.word */, { {0, 0x80004000u /* ref:lhz_ra0_dneg1.in.r0 */} }, 1, GC_MEMORY_FAULT /* ref:lhz_ra0_dneg1.stop */ },
+    /* lhz 3,1(4) */
+    { 1, 0xA0640001u /* ref:lhz_wrap.word */, { {4, 0xFFFFFFFFu /* ref:lhz_wrap.in.r4 */} }, 1, GC_MEMORY_FAULT /* ref:lhz_wrap.stop */ },
+    /* lhz 3,1(4) */
+    { 1, 0xA0640001u /* ref:lhz_odd_disp.word */, { {4, 0x80004000u /* ref:lhz_odd_disp.in.r4 */} }, 1, GC_MEMORY_FAULT /* ref:lhz_odd_disp.stop */ },
+};
+
+static int run_refusals(int memory) {
+    for (size_t i = 0; i < COUNT(refusals); ++i)
+        if (refusals[i].memory == memory)
+            RUN(refuse(refusals[i].word, refusals[i].in, refusals[i].nin, refusals[i].stop, 1));
+    return 0;
+}
+
+
+/* Effective-address classification: expected outcome by access width at each boundary address. */
+struct edge_row { uint32_t ea; gc_stop byte, half, word; };
+
+static const struct edge_row edge_rows[] = {
+    { 0x80000000u /* ref:edge_first_byte.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_first_byte.byte */, GC_BUDGET_EXHAUSTED /* ref:edge_first_byte.half */, GC_BUDGET_EXHAUSTED /* ref:edge_first_byte.word */ },
+    { 0x80004001u /* ref:edge_mid_odd1.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_mid_odd1.byte */, GC_MEMORY_FAULT /* ref:edge_mid_odd1.half */, GC_MEMORY_FAULT /* ref:edge_mid_odd1.word */ },
+    { 0x80004002u /* ref:edge_mid_odd2.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_mid_odd2.byte */, GC_BUDGET_EXHAUSTED /* ref:edge_mid_odd2.half */, GC_MEMORY_FAULT /* ref:edge_mid_odd2.word */ },
+    { 0x80004003u /* ref:edge_mid_odd3.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_mid_odd3.byte */, GC_MEMORY_FAULT /* ref:edge_mid_odd3.half */, GC_MEMORY_FAULT /* ref:edge_mid_odd3.word */ },
+    { 0x817FFFFCu /* ref:edge_last_word.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_last_word.byte */, GC_BUDGET_EXHAUSTED /* ref:edge_last_word.half */, GC_BUDGET_EXHAUSTED /* ref:edge_last_word.word */ },
+    { 0x817FFFFDu /* ref:edge_last_word_p1.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_last_word_p1.byte */, GC_MEMORY_FAULT /* ref:edge_last_word_p1.half */, GC_MEMORY_FAULT /* ref:edge_last_word_p1.word */ },
+    { 0x817FFFFEu /* ref:edge_last_half.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_last_half.byte */, GC_BUDGET_EXHAUSTED /* ref:edge_last_half.half */, GC_MEMORY_FAULT /* ref:edge_last_half.word */ },
+    { 0x817FFFFFu /* ref:edge_last_byte.ea */, GC_BUDGET_EXHAUSTED /* ref:edge_last_byte.byte */, GC_MEMORY_FAULT /* ref:edge_last_byte.half */, GC_MEMORY_FAULT /* ref:edge_last_byte.word */ },
+    { 0x81800000u /* ref:edge_past_end.ea */, GC_MEMORY_FAULT /* ref:edge_past_end.byte */, GC_MEMORY_FAULT /* ref:edge_past_end.half */, GC_MEMORY_FAULT /* ref:edge_past_end.word */ },
+    { 0x7FFFFFFFu /* ref:edge_below_ram.ea */, GC_MEMORY_FAULT /* ref:edge_below_ram.byte */, GC_MEMORY_FAULT /* ref:edge_below_ram.half */, GC_MEMORY_FAULT /* ref:edge_below_ram.word */ },
+    { 0x7FFFFFFCu /* ref:edge_below_aligned.ea */, GC_MEMORY_FAULT /* ref:edge_below_aligned.byte */, GC_MEMORY_FAULT /* ref:edge_below_aligned.half */, GC_MEMORY_FAULT /* ref:edge_below_aligned.word */ },
+    { 0x00000000u /* ref:edge_zero.ea */, GC_MEMORY_FAULT /* ref:edge_zero.byte */, GC_MEMORY_FAULT /* ref:edge_zero.half */, GC_MEMORY_FAULT /* ref:edge_zero.word */ },
+    { 0xFFFFFFFFu /* ref:edge_max_address.ea */, GC_MEMORY_FAULT /* ref:edge_max_address.byte */, GC_MEMORY_FAULT /* ref:edge_max_address.half */, GC_MEMORY_FAULT /* ref:edge_max_address.word */ },
+};
+
+enum { KIND_LOAD, KIND_STORE, KIND_TOUCH };
+struct edge_form { uint32_t word; unsigned width, kind; };
+
+static const struct edge_form edge_forms[] = {
+    /* lhz 3,0(4) */
+    { 0xA0640000u /* ref:edge_base.lhz.word */, 2, KIND_LOAD },
+};
+
+static uint32_t big_endian(const uint8_t *bytes, unsigned width) {
+    uint32_t value = 0;
+    for (unsigned i = 0; i < width; ++i) value = (value << 8) | bytes[i];
+    return value;
+}
+
+static int edge_run(const struct edge_form *f, const struct edge_row *row) {
+    const gc_stop expect = f->width == 1 ? row->byte : (f->width == 2 ? row->half : row->word);
+    const struct rv in[2] = {{3, SENTINEL}, {4, row->ea}};
+    uint32_t words[8];
+    uint8_t bytes[4]; gc_machine *m = NULL; gc_progress p; gc_registers r;
+    if (expect == GC_MEMORY_FAULT) return refuse(f->word, in, 2, GC_MEMORY_FAULT, 0);
+    CHECK(expect == GC_BUDGET_EXHAUSTED);
+    const size_t n = prologue(words, in, 2, 0);
+    words[n] = f->word;
+    CHECK(build(words, n + 1, 0, 0, 0, 0, &m));
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1 && p.stop == GC_BUDGET_EXHAUSTED &&
+          p.pc == ENTRY + 4u * (uint32_t)(n + 1) && p.instruction == 0);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.pc == p.pc);
+    CHECK(gc_read_memory(m, row->ea, bytes, f->width) == GC_OK);
+    if (f->kind == KIND_LOAD) {
+        CHECK(r.gpr[3] == big_endian(bytes, f->width));
+    } else {
+        CHECK(r.gpr[3] == SENTINEL);
+        if (f->kind == KIND_STORE) CHECK(big_endian(bytes, f->width) == (SENTINEL & (f->width == 1 ? 0xffu : 0xffffu)));
+    }
+    CHECK(r.gpr[4] == row->ea);
+    for (unsigned i = 0; i < 32; ++i) if (i != 3 && i != 4) CHECK(r.gpr[i] == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+static int run_edge_matrix(void) {
+    for (size_t row = 0; row < COUNT(edge_rows); ++row)
+        for (size_t form = 0; form < COUNT(edge_forms); ++form)
+            RUN(edge_run(&edge_forms[form], &edge_rows[row]));
+    return 0;
+}
+
+/* The four time-base encodings: mfspr XO 339 and mftb XO 371 for TBR 268 and 269. */
+static const uint32_t time_base_words[] = {
+    /* mfspr 3,268 */
+    0x7C6C42A6u /* ref:tb_mfspr_tbl.word */,
+    /* mfspr 3,269 */
+    0x7C6D42A6u /* ref:tb_mfspr_tbu.word */,
+    /* mftb 3,268 */
+    0x7C6C42E6u /* ref:tb_mftb_tbl.word */,
+    /* mftb 3,269 */
+    0x7C6D42E6u /* ref:tb_mftb_tbu.word */,
+};
+
+
+static int forms_byte_half_loads(void) { return run_group(VG_LOADS); }
+
+static int forms_memory_edges(void) {
+    RUN(run_group(VG_EDGES));
+    return run_edge_matrix();
+}
+
+static int forms_memory_refusals(void) {
+    RUN(run_refusals(1));
+    return 0;
+}
+
+
+static int forms_time_base_refused(void) {
+    for (size_t i = 0; i < COUNT(time_base_words); ++i) {
+        RUN(refuse(time_base_words[i], NULL, 0, GC_UNSUPPORTED, 1));
+        RUN(synthetic_refuse(time_base_words[i]));
+    }
+    return 0;
+}
+
+/* Every new word, including every single-bit variant, is refused on the synthetic profile. */
+static int forms_synthetic_refused(void) {
+    static uint32_t words[2048];
+    size_t n = 0;
+#define ADD(w) do { CHECK(n < COUNT(words)); words[n++] = (w); } while (0)
+    for (size_t i = 0; i < COUNT(vectors); ++i) ADD(vectors[i].word);
+    for (size_t i = 0; i < COUNT(refusals); ++i) ADD(refusals[i].word);
+    for (size_t i = 0; i < COUNT(edge_forms); ++i) ADD(edge_forms[i].word);
+    for (size_t i = 0; i < COUNT(time_base_words); ++i) ADD(time_base_words[i]);
+#undef ADD
+    for (size_t i = 0; i < n; ++i) RUN(synthetic_refuse(words[i]));
+    return 0;
+}
+
+/* Loads a known halfword and compares it with a deliberately wrong expectation (sign extension). */
+static int wrong_result(void) {
+    const uint32_t words[] = {UINT32_C(0x3c808000), UINT32_C(0x60844000), UINT32_C(0xa0640000)};
+    gc_machine *m = NULL; gc_progress p; gc_registers r;
+    active = "wrong_result";
+    CHECK(build(words, 3, 0, 1, UINT32_C(0x80004000), UINT32_C(0x8001abcd), &m));
+    CHECK(gc_advance(m, 3, &p) == GC_OK && p.retired == 3 && p.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    ++checks;
+    if (r.gpr[3] != UINT32_C(0xffff8001)) {
+        fprintf(stderr, "EXPECTED_FORMS_WRONG_RESULT observed=0x%08x expected=0x%08x\n",
+                (unsigned)r.gpr[3], (unsigned)UINT32_C(0xffff8001));
+        gc_destroy(m); return 42;
+    }
+    gc_destroy(m); return 0;
+}
+
+int main(int argc, char **argv) {
+    struct test { const char *name; int (*run)(void); } tests[] = {
+        {"forms_byte_half_loads", forms_byte_half_loads},
+        {"forms_memory_edges", forms_memory_edges},
+        {"forms_memory_refusals", forms_memory_refusals},
+        {"forms_synthetic_refused", forms_synthetic_refused},
+        {"forms_time_base_refused", forms_time_base_refused},
+    };
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
+    if (argc != 1) return 2;
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("{\"ndebug\":%s,\"cases\":[", ndebug);
+    int failed = 0;
+    for (size_t i = 0; i < COUNT(tests); ++i) {
+        active = tests[i].name; checks = 0;
+        int rc = tests[i].run();
+        if (rc || !checks) failed = 1;
+        printf("%s{\"name\":\"%s\",\"checks\":%u,\"status\":\"%s\"}",
+               i ? "," : "", active, checks, rc ? "failed" : "passed");
+    }
+    puts("]}");
+    return failed;
+}

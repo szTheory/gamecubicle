@@ -94,6 +94,19 @@ static int mem_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
     }
     return mem_read32_slow(m, ea, out);
 }
+/* Halfword accesses require natural alignment (project policy mirroring the word rule). */
+static GC_NOINLINE int mem_read16_slow(gc_machine *m, uint32_t ea, uint32_t *out) {
+    (void)m; (void)ea; (void)out;
+    return 1;
+}
+static int mem_read16(gc_machine *m, uint32_t ea, uint32_t *out) {
+    if (!(ea & 1u) && mapped(m, ea, 2)) {
+        const uint8_t *p = m->ram + (ea - m->ram_base);
+        *out = ((uint32_t)p[0] << 8) | (uint32_t)p[1];
+        return 0;
+    }
+    return mem_read16_slow(m, ea, out);
+}
 static int mem_write32(gc_machine *m, uint32_t ea, uint32_t value) {
     if (!(ea & 3u) && mapped(m, ea, 4)) {
         write_word(m->ram + (ea - m->ram_base), value);
@@ -269,6 +282,14 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt] = value;
         } else if (mem_write32(m, address, r->gpr[rt])) return GC_MEMORY_FAULT;
         if (op==37) r->gpr[ra]=address;
+        break;
+    }
+    case 40: {
+        /* lhz: zero-extended halfword; refuse, then EA, then access, then destination. */
+        if (!family) return GC_UNSUPPORTED;
+        uint32_t value;
+        if (mem_read16(m, base + signed_immediate(word), &value)) return GC_MEMORY_FAULT;
+        r->gpr[rt] = value;
         break;
     }
     case 11: {
