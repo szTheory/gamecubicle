@@ -80,7 +80,8 @@ typedef struct gc_progress {
 /* All calls are synchronous. The caller serializes access to each machine and
  * provides valid, accessible, non-overlapping host buffers. This is no sandbox.
  * create copies 4..4096 word-multiple bytes into fixed RAM at GC_RAM_BASE.
- * On error, caller output parameters and machine state are unchanged.
+ * On error, caller output parameters and machine state are unchanged (the one carve-out is
+ * gc_read_video returning GC_BUFFER_TOO_SMALL, which fills *info and writes no pixel; see below).
  * reset requires a live machine, zeroes RAM/registers, restores owned image and
  * entry PC, and clears terminal state without allocating. destroy(NULL) is safe.
  */
@@ -112,7 +113,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
  * GC_PROFILE_HOMEBREW_VI ("homebrew-vi-1", GC_HOMEBREW_VI_PROFILE) adds a model
- * clock, cached/uncached/hardware address windows and a VI register file.
+ * clock, cached/uncached/hardware address windows, a VI register file, a field-end latch
+ * of the programmed picture and the raw frame API (gc_query_video, gc_read_video).
  * gc_load_homebrew accepts both homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);
@@ -122,7 +124,7 @@ gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
- * homebrew-vi-1 adds GUEST_TIME|MMIO. Capabilities are static per profile.
+ * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO. Capabilities are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
@@ -140,7 +142,8 @@ gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
 
 /* Inspectors copy state without executing guest reads or side effects. Memory
  * ranges must be inside RAM; a zero-length read permits a NULL buffer and the
- * one-past RAM address. Invalid ranges/arguments preserve output and state.
+ * one-past RAM address. Invalid ranges/arguments preserve output and state (again with the
+ * single gc_read_video GC_BUFFER_TOO_SMALL carve-out documented at its declaration).
  * Machine lifetime ends at destroy; pointers to internal storage are never exposed.
  */
 gc_status gc_read_registers(const gc_machine *machine, gc_registers *out);
@@ -165,15 +168,43 @@ typedef struct gc_guest_time {
 } gc_guest_time;
 gc_status gc_read_guest_time(const gc_machine *machine, gc_guest_time *out);
 
-/* Raw latched-field video of homebrew-vi-1 (GC_CAP_VIDEO). Both calls validate in this order:
- * NULL machine or info returns GC_INVALID_ARGUMENT; an absent capability returns
- * GC_UNSUPPORTED_CAPABILITY before info->struct_size is read; struct_size must equal
- * sizeof(gc_video_info) or GC_INVALID_ARGUMENT is returned; no field end since create, reset or a
- * successful replacement returns GC_NO_FRAME. gc_read_video then refuses cap != 0 with a NULL buffer
- * (GC_INVALID_ARGUMENT) and cap < required_bytes (GC_BUFFER_TOO_SMALL). Both are const and never
- * advance or change the machine. GC_OK writes *info from both calls (and exactly required_bytes
- * bytes from gc_read_video); GC_BUFFER_TOO_SMALL writes *info only, so the caller can size a buffer,
- * and no pixel; every other status leaves all outputs untouched. */
+/* Raw latched-field video of homebrew-vi-1 (GC_CAP_VIDEO). A frame is one latched field, not a
+ * woven frame: at every field end the machine copies the picture the guest has programmed into a
+ * buffer it owns, and gc_read_video copies that buffer out as raw YUYV 4:2:2 (bytes Y0 Cb Y1 Cr,
+ * two samples per four bytes) with no color conversion. Weaving the two parities, converting to RGB
+ * and writing files are host policy.
+ * The latch is a field-end snapshot, not tear-accurate: guest writes after the field end never alter
+ * a latched frame. Which registers decide the picture, and every rule beyond the cited register
+ * layouts (including that the page-offset flag of the top-left base governs both fields), is
+ * project-defined and hardware-unverified.
+ *
+ * field_serial counts the fields completed since create, reset or a successful replacement, so the
+ * first latch is 1; consumers re-baseline after a reset or load. latch_tick is the model tick of
+ * the field-end boundary itself, not the clock at the call; model ticks are never hardware cycles.
+ * struct_size must equal sizeof(gc_video_info) exactly (growth is a new struct or function).
+ *
+ * Both calls validate in this order: NULL machine or info returns GC_INVALID_ARGUMENT; an absent
+ * capability returns GC_UNSUPPORTED_CAPABILITY before info->struct_size is read; a struct_size other
+ * than sizeof(gc_video_info) returns GC_INVALID_ARGUMENT; no field end since create, reset or a
+ * successful replacement returns GC_NO_FRAME. gc_read_video then refuses cap != 0 with a NULL
+ * buffer (GC_INVALID_ARGUMENT; NULL with cap 0 is legal) and cap < required_bytes
+ * (GC_BUFFER_TOO_SMALL). Both are const: they never advance or change the machine.
+ * GC_OK writes *info from both calls and exactly required_bytes bytes from gc_read_video;
+ * GC_BUFFER_TOO_SMALL writes *info only, so a caller can size its buffer, and no pixel; every other
+ * status leaves all outputs untouched.
+ *
+ * A frame the registers cannot describe (display disabled, an unsupported mode, a size outside
+ * 720 x 576, or a base or extent outside RAM) is reported with GC_OK and GC_VIDEO_BLANK, never as
+ * an error. A blank frame that failed the mode or size checks has width, height, stride_bytes and
+ * required_bytes of 0; one that failed only the address or extent check reports its geometry. The
+ * zero bytes of a blank frame are not black (black is Y 16, Cb and Cr 128): the flag, not the
+ * bytes, marks it.
+ *
+ * Non-claims of this interface:
+ * XFB scanout, not GX/EFB;
+ * no calibrated color;
+ * no hardware timing;
+ * no interrupts, SI, audio or PAL. */
 #define GC_VIDEO_BLANK UINT32_C(1)   /* flags bit: no readable picture; other flag bits are reserved, always 0 */
 #define GC_VIDEO_YUYV422 UINT32_C(1) /* format: packed bytes Y0 Cb Y1 Cr, two samples per four bytes */
 typedef struct gc_video_info {
