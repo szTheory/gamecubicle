@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 15
 current_phase_name: XFB scanout, frame API and installed VI proof
 status: executing
-stopped_at: Phase 14 complete, ready to plan Phase 15
-last_updated: "2026-11-25T14:38:57.666Z"
+stopped_at: Completed 15-01-PLAN.md
+last_updated: "2026-11-25T14:50:26.772Z"
 last_activity: 2026-11-25
 last_activity_desc: Phase 14 complete, transitioned to Phase 15
-state_head: f1f9669afc7c16d7451f8e2847f9f9c38a13e17e
+state_head: 2cff6847fabd3a9c5388c6594931245ff5fe2100
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 17
-  completed_plans: 11
+  completed_plans: 12
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -93,8 +93,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T04:26:53.625Z
-**Stopped at:** Phase 14 complete, ready to plan Phase 15
+**Last session:** 2026-11-25T14:50:26.654Z
+**Stopped at:** Completed 15-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -117,6 +117,7 @@ No user action is needed.
 | Phase 14 P04 | 25min | 3 tasks | 2 files |
 | Phase 14 P05 | 19min | 3 tasks | 8 files |
 | Phase 14 P06 | 7min | 2 tasks | 9 files |
+| Phase 15 P01 | 8 min | 3 tasks | 9 files |
 
 ## Decisions
 
@@ -151,3 +152,5 @@ No user action is needed.
 - [Phase 14]: 14-06: public docs say the time-base words are refused on the synthetic and flat profiles and implemented only on homebrew-vi-1 (capability 7687, flat 1543 and synthetic 7 unchanged); the VI register map and polled timing exist for the new profile only; scanout, frames, interrupts, SI, audio, GX and PAL stay absent
 - [Phase 14]: 14-06: three more benchmark runs at phase close read store_loop minimum 0.987-1.016 and surface minimum 1.090-1.200 (surface +15% tolerance exceeded in two of three, 3.4-5.5 microsecond window, load 12-14); verdict narrowed to the first four runs, non-gating, idle-host re-measure left open for Phase 15
 - [Phase 14]: 14-06: both canonical lanes green at phase close with normalized reports equal to the pre-phase baseline, symbols baseline plus gc_create_homebrew_ex and gc_read_guest_time, frozen files unchanged; 14-VALIDATION.md signed off with status validated
+- [Phase 15]: 15-01: the top-left base's page-offset flag and x-offset govern both parities (24-bit field, flag shifts left 5); bottom-left high bits 12:8 stored and ignored; project-defined, hardware-unverified (OQ-1, CONTEXT line 29 wins over the stale RESEARCH copy)
+- [Phase 15]: 15-01: latch buffer is the fourth owned allocation on homebrew-vi-1 only; capability 7719 is static; video_api is built in both lanes and not registered with CTest until 15-05
