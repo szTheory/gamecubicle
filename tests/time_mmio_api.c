@@ -828,6 +828,23 @@ static int window_fault_postconditions(void) {
             RUN(fault_access(GC_PROFILE_HOMEBREW_VI, addresses[i], access_forms[j].word,
                              i < 2 && access_forms[j].word == STW(3, 4, 8)));
 
+    /* Past each end of RAM, not only at it. The range check forms an offset before any pointer, so a bound
+     * that is loose by a few bytes would let a store land past the allocation: every naturally aligned
+     * address from one byte to one word past the cached and the uncached end faults for each load and store
+     * width (a byte at 1 to 4, a halfword at 2 and 4, a word at 4), and so does dcbf at 1 to 4. The last byte
+     * of the address space is a byte store and dcbf too. Nothing may retire, move or change. */
+    const uint32_t ends[] = {CACHED_BASE + RAM_BYTES, UNCACHED_BASE + RAM_BYTES};
+    for (size_t i = 0; i < COUNT(ends); ++i)
+        for (uint32_t delta = 1; delta <= 4u; ++delta) {
+            for (size_t j = 0; j < COUNT(access_forms); ++j)
+                if (!(delta & (access_forms[j].width - 1u)))
+                    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, ends[i] + delta, access_forms[j].word, 0));
+            RUN(fault_access(GC_PROFILE_HOMEBREW_VI, ends[i] + delta, DCBF(4, 6), 0));
+        }
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, UINT32_C(0xFFFFFFFF), STB(3, 4, 8), 0));
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, UINT32_C(0xFFFFFFFF), STBX(3, 4, 6), 0));
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, UINT32_C(0xFFFFFFFF), DCBF(4, 6), 0));
+
     /* Natural alignment: a word at ...2 and a halfword at ...1 inside the alias window fault. */
     for (size_t j = 0; j < COUNT(access_forms); ++j) {
         if (access_forms[j].width == 4) RUN(fault_access(GC_PROFILE_HOMEBREW_VI,
