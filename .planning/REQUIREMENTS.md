@@ -36,7 +36,7 @@
 
 ### Frame API
 
-- [ ] **FRAME-01**: `gc_query_video` and `gc_read_video` copy raw YUYV into a caller buffer; a short buffer returns `GC_BUFFER_TOO_SMALL` with required bytes and writes no pixels, no frame yet returns `GC_NO_FRAME`, and refusals preserve outputs and state.
+- [x] **FRAME-01**: `gc_query_video` and `gc_read_video` copy raw YUYV into a caller buffer; a short buffer returns `GC_BUFFER_TOO_SMALL` with required bytes and writes no pixels, no frame yet returns `GC_NO_FRAME`, and refusals preserve outputs and state.
 - [ ] **FRAME-02**: `GC_CAP_VIDEO` is set statically only for the VI profile and its documentation says XFB scanout, not GX/EFB, calibrated color or hardware timing; the core performs no color conversion.
 
 ### Original guest and consumer
@@ -86,7 +86,7 @@
 | VI-01 | Phase 14 | Complete |
 | VI-02 | Phase 14 | Complete |
 | VI-03 | Phase 15 | Pending |
-| FRAME-01 | Phase 15 | Pending |
+| FRAME-01 | Phase 15 | Complete |
 | FRAME-02 | Phase 15 | Pending |
 | GUEST-01 | Phase 15 | Pending |
 | GUEST-02 | Phase 15 | Pending |
