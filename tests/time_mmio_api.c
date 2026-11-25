@@ -1,12 +1,20 @@
-/* TIME-01, TIME-02, MMIO-01, MMIO-02 and VI-01 public-API checks for the homebrew-vi-1 profile.
+/* TIME-01, TIME-02, MMIO-01, MMIO-02, VI-01 and VI-02 public-API checks for the homebrew-vi-1 profile.
  *
  * Programs are hand-assembled words wrapped in an in-test DOL image and created through
  * gc_create_homebrew_ex; no producer, generated header or fixture is needed. The encoder
- * macros follow the PowerPC field layouts and share nothing with src/machine.c. A literal
- * that carries a spec fact is followed by a tag comment of the form ref and an id; one tag
- * per id, and a later plan re-derives every tagged value from the clock definitions and the
- * ISA with tools/time_reference.py. Ticks are model ticks of retired work, never hardware
- * cycles, and no timing accuracy is claimed.
+ * macros follow the PowerPC field layouts and share nothing with src/machine.c. Ticks are
+ * model ticks of retired work, never hardware cycles, and no timing accuracy is claimed.
+ *
+ * Independence rule: a literal that carries a spec fact is followed by a tag comment made of
+ * the word ref, a colon and an id, with one tag per id. tools/time_reference.py derives every
+ * tagged value from the NTSC broadcast standard (exact rationals), the PowerPC instruction
+ * field layouts, the documented VI register layouts and the project's polled-timing rules,
+ * never from emulator output; it shares no code with src/ and never runs the emulator. When
+ * a derived value and a literal disagree, find which one is wrong from those sources; do not
+ * edit either side to match the other. The two command lines are
+ *
+ *     python3 -I tools/time_reference.py --check tests/time_mmio_api.c
+ *     python3 -I tools/time_reference.py --self-test
  */
 #include "gamecubicle/gamecubicle.h"
 #include <stdio.h>
@@ -155,7 +163,8 @@ static int time_profile_caps(void) {
     CHECK(build_any(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &vi));
     CHECK(gc_query_profile(vi, &info) == GC_OK && info.id == GC_PROFILE_HOMEBREW_VI);
     CHECK(strcmp(info.name, "homebrew-vi-1") == 0 && strcmp(info.name, GC_HOMEBREW_VI_PROFILE) == 0);
-    CHECK(info.ram_base == UINT32_C(0x80000000) && info.ram_size == UINT32_C(0x01800000));
+    CHECK(info.ram_base == UINT32_C(0x80000000) /* ref:time_info_ram_base */ &&
+          info.ram_size == UINT32_C(0x01800000) /* ref:time_info_ram_size */);
     CHECK(gc_query_capabilities(vi, &caps) == GC_OK && caps == CAPS_VI);
     CHECK(gc_require_capabilities(vi, CAPS_VI) == GC_OK);
     CHECK(gc_require_capabilities(vi, GC_CAP_GUEST_TIME) == GC_OK);
@@ -277,7 +286,7 @@ static int time_options_contract(void) {
  * CTR down from n, so the mfspr is instruction index n + 3 and TBL = floor(K * (n + 3) / 12) =
  * (n + 3) / 4. */
 static int time_guest_time(void) {
-    const uint32_t n = 1000003u;
+    const uint32_t n = 1000003u /* ref:time_burner_n */;
     const uint32_t words[] = {
         LIS(3, n >> 16), ORI(3, 3, n & UINT32_C(0xffff)), MTCTR(3), BDNZ(0),
         MFSPR(4, 268), B(0)
@@ -462,7 +471,7 @@ static int time_base_vectors(void) {
     CHECK(MFTB(3, 269) == 0x7C6D42E6u /* ref:kat_mftb_tbu */);
 
     /* n + 3 = 1,000,006 gives TBL 250,001 through all four spellings and three destinations. */
-    const uint32_t n = 1000003u;
+    const uint32_t n = 1000003u /* ref:time_vec_n */;
     const struct { unsigned xo, number; uint32_t expected; } spellings[] = {
         {339, 268, 250001u /* ref:time_vec_mfspr_tbl */}, {339, 269, 0u /* ref:time_vec_mfspr_tbu */},
         {371, 268, 250001u /* ref:time_vec_mftb_tbl */}, {371, 269, 0u /* ref:time_vec_mftb_tbu */},
@@ -541,7 +550,7 @@ struct final_state {
 
 /* Run the burner program to exactly total retired instructions under a repeating call schedule. */
 static int run_schedule(const uint32_t *schedule, size_t length, uint64_t total, struct final_state *s) {
-    static const uint32_t n = 1000003u;
+    static const uint32_t n = 1000003u /* ref:time_split_n */;
     const uint32_t words[] = {
         LIS(3, n >> 16), ORI(3, 3, n & UINT32_C(0xffff)), MTCTR(3), BDNZ(0), MTLR(3),
         MFSPR(4, 268), MFTB(5, 268), MFSPR(6, 269), MFTB(7, 269), B(0)
@@ -577,7 +586,7 @@ static int same_state(const struct final_state *a, const struct final_state *b) 
  * n + 4 to n + 7 and then spins; schedules of 1, 17, 4096 and an irregular mix reach the same total
  * and the same closed-form state. */
 static int time_base_split(void) {
-    const uint64_t total = 1000030u; /* indices 0 to 1,000,029; the branch to self starts at 1,000,011 */
+    const uint64_t total = 1000030u /* ref:time_split_total */; /* indices 0 to 1,000,029; the branch to self starts at 1,000,011 */
     const uint32_t mix[] = {1u, 17u, 4096u, 3u, 4095u};
     const uint32_t one[] = {1u}, seventeen[] = {17u}, cap[] = {4096u};
     const struct { const uint32_t *budgets; size_t length; } schedules[] = {
@@ -1034,7 +1043,7 @@ static int mmio_width_matrix(void) {
     /* DPV and DPH read as one word: DPV in the high half, DPH in the low half (both 1 near tick 0). */
     const uint32_t position[] = {LADDR(4, VI_BASE), LWZ(3, 4, 0x2C), B(0)};
     RUN(run_straight(position, COUNT(position), GC_PROFILE_HOMEBREW_VI, &m));
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == UINT32_C(0x00010001));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == UINT32_C(0x00010001) /* ref:vi_dpv_dph_word_early */);
     gc_destroy(m);
 
     /* HTR0 (high half at 0x04, low half at 0x06) with distinct halves, so a swapped composition fails:
@@ -1048,7 +1057,7 @@ static int mmio_width_matrix(void) {
     RUN(run_straight(htr0, COUNT(htr0), GC_PROFILE_HOMEBREW_VI, &m));
     CHECK(gc_read_registers(m, &r) == GC_OK);
     CHECK(r.gpr[3] == UINT32_C(0x2B3C0155) && r.gpr[5] == 0x2B3Cu && r.gpr[6] == 0x0155u);
-    CHECK(r.gpr[9] == UINT32_C(0x7F7F01FF)); /* all ones keeps each half's mask */
+    CHECK(r.gpr[9] == UINT32_C(0x7F7F01FF) /* ref:vi_htr0_word_mask */); /* all ones keeps each half's mask */
     CHECK(r.gpr[10] == 0u);
     CHECK(r.gpr[12] == UINT32_C(0x476901AD));
     gc_destroy(m);
@@ -1060,7 +1069,7 @@ static int mmio_width_matrix(void) {
     };
     RUN(run_straight(di3, COUNT(di3), GC_PROFILE_HOMEBREW_VI, &m));
     CHECK(gc_read_registers(m, &r) == GC_OK);
-    CHECK(r.gpr[3] == UINT32_C(0x13FF03FF) && r.gpr[5] == 0u);
+    CHECK(r.gpr[3] == UINT32_C(0x13FF03FF) /* ref:vi_di3_word_mask */ && r.gpr[5] == 0u);
     gc_destroy(m);
 
     /* lwzx and lwzux reach the block like lwz; lwzux leaves the effective address in its base. */
@@ -1176,8 +1185,8 @@ static int closed_dpv3(void) {
      * previous reading (2), then at the compare and at the branch with the new reading (3). */
     const struct { uint64_t retired; unsigned index; uint32_t r3; } controls[] = {
         {20594u /* ref:vi_dpv3_ctl_load */, 2, 2u /* ref:vi_dpv3_prior_value */},
-        {20595u /* ref:vi_dpv3_ctl_compare */, 3, 3u},
-        {20596u /* ref:vi_dpv3_ctl_branch */, 4, 3u},
+        {20595u /* ref:vi_dpv3_ctl_compare */, 3, 3u /* ref:vi_dpv3_ctl_compare_value */},
+        {20596u /* ref:vi_dpv3_ctl_branch */, 4, 3u /* ref:vi_dpv3_ctl_branch_value */},
     };
     for (size_t i = 0; i < COUNT(controls); ++i) {
         uint64_t retired = 0;
@@ -1254,8 +1263,10 @@ static int closed_beam_edges(void) {
         LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8), LHZ(7, 4, 0x2C), B(0)
     };
     const struct { const uint32_t *words; uint64_t retired; uint32_t seen, dpv; } edges[] = {
-        {second, 2702703u /* ref:vi_second_field_retired */, 0x9107u, 263u /* ref:vi_dpv_second_field */},
-        {wrap, 5405403u /* ref:vi_wrap_retired */, 0x9001u, 1u /* ref:vi_dpv_after_wrap */},
+        {second, 2702703u /* ref:vi_second_field_retired */, 0x9107u /* ref:vi_second_seen */,
+         263u /* ref:vi_dpv_second_field */},
+        {wrap, 5405403u /* ref:vi_wrap_retired */, 0x9001u /* ref:vi_wrap_seen */,
+         1u /* ref:vi_dpv_after_wrap */},
     };
     gc_machine *m = NULL; gc_registers r; uint64_t retired;
     for (size_t i = 0; i < COUNT(edges); ++i) {
@@ -1355,11 +1366,13 @@ static int vi_one_deadline(void) {
     RUN(read_time(m, &t));
     CHECK(t.ticks == 61773u /* ref:vi_one_deadline_start_tick */);
     CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u);
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 0x9003u && r.gpr[5] == 0x1003u);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 0x9003u /* ref:vi_one_deadline_seen_first */ &&
+          r.gpr[5] == 0x1003u /* ref:vi_one_deadline_clear */);
     RUN(read_time(m, &t));
     CHECK(t.ticks == 61773u + 12288u);
     CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u);
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 0x9003u && r.gpr[5] == 0x9003u);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 0x9003u &&
+          r.gpr[5] == 0x9003u /* ref:vi_one_deadline_seen_second */);
     gc_destroy(m);
 
     const uint32_t sample[] = {LADDR(4, VI_BASE), ADDI(8, 0, 342), STH(8, 4, 0x06), LWZ(3, 4, 0x2C), B(-4)};
@@ -1500,7 +1513,7 @@ static int vi_latch_rules(void) {
     CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[6] == 0x0EF6u /* ref:vi_midvtr_readback */);
     RUN(leave_loop(m, &retired, 2702705u /* ref:vi_midvtr_int0_retired */, 10, 11, &r));
     RUN(advance_exact(m, &retired, retired + 1u, 4096));
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[7] == 263u);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[7] == 263u /* ref:vi_midvtr_dpv_field_start */);
     RUN(leave_loop(m, &retired, 5384811u /* ref:vi_midvtr_dpv524_retired */, 14, 15, &r));
     CHECK(r.gpr[3] == 524u /* ref:vi_midvtr_dpv_before_wrap */);
     RUN(leave_loop(m, &retired, 5395107u /* ref:vi_midvtr_wrap_retired */, 17, 18, &r));
@@ -1585,7 +1598,7 @@ static int vi_misprogramming(void) {
     };
     for (size_t i = 0; i < COUNT(targets); ++i) {
         const struct store stores[] = {{0x30, 0x1003}, {0x32, targets[i].hct}};
-        RUN(poll_vector(stores, 2, TAIL_INT0, targets[i].retired, 0x9003u));
+        RUN(poll_vector(stores, 2, TAIL_INT0, targets[i].retired, 0x9003u /* ref:vi_vct3_seen */));
     }
     const struct store latched[] = {{0x06, HLW_MIN}, {0x30, 0x1003}, {0x32, 400}};
     RUN(poll_vector(latched, 3, TAIL_INT0, 20597u /* ref:vi_hct_latched_retired */, 0x9003u));
@@ -1593,10 +1606,11 @@ static int vi_misprogramming(void) {
      * 2 x 263 + 1 = 527, tick 8108100 + 2 x 12312 = 8132724 (index 2710908; reads at index 8 + 3 i, i = 903634
      * reads at 2710910, left after 2710913 retired); the nominal 429 would select half-line 526. */
     const struct store field1[] = {{0x06, HLW_MIN}, {0x30, 0x1108}, {0x32, 400}};
-    RUN(poll_vector(field1, 3, TAIL_INT0, 2710913u /* ref:vi_hct_field1_retired */, 0x9108u));
+    RUN(poll_vector(field1, 3, TAIL_INT0, 2710913u /* ref:vi_hct_field1_retired */,
+                    0x9108u /* ref:vi_field1_seen */));
     /* The status is set by the beam whether or not the enable bit is: ENB clear, VCT 3, HCT 1 is seen at 61776. */
     const struct store disabled[] = {{0x30, 0x0003}, {0x32, 1}};
-    RUN(poll_vector(disabled, 2, TAIL_INT0, 20595u, 0x8003u));
+    RUN(poll_vector(disabled, 2, TAIL_INT0, 20595u, 0x8003u /* ref:vi_disabled_seen */));
 
     /* VCT 0 and VCT 1023 never fire within a frame (and a frame and a bit more here): the guest polls both
      * DI0 (VCT 0) and DI1 (VCT 1023) for 1400 calls, longer than a frame (16216200 / 12288 = 1320 calls), and
