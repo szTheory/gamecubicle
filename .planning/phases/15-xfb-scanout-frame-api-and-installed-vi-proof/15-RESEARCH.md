@@ -61,7 +61,7 @@ Per-half-line scanout, woven frame/RGB/PPM export, interrupt delivery and the li
 | GUEST-02 | Every raw pixel of each flipped frame vs literal independent oracle, with controls | R6: band spec, closed forms, digests, controls, mutants |
 | PKG-01 | Same two installed/relocated consumer builds run the VI fixture through the VI API | R7: `--vi` route, receipt key, evidence names |
 | PKG-02 | Canonical lanes, inventories, allocation coverage, fuzz, split invariance, cost bounds | R6, R7, R8, Validation Architecture |
-| PKG-03 | Qualification, profile docs, LibFuturo fit state exact limits and refresh gaps | R9 (and the unresolved sibling-read limit, OQ-2) |
+| PKG-03 | Qualification, profile docs, LibFuturo fit state exact limits and refresh gaps | R9 (sibling read resolved, OQ-2) |
 </phase_requirements>
 
 ## Summary
@@ -265,7 +265,7 @@ done: ;
 ### R9. PKG-03 documentation (item 9)
 
 - `include/gamecubicle/gamecubicle.h`: R4 list. `docs/homebrew-vi-profile.md`: line 14 "a sum of 7687" -> 7719 and capability list; lines 25-26 "No picture scanout, no frame API and no field-end picture latch" (false); line 245 and 266-268 ("No dependence on enable ... DCR.ENB has no effect at all", deviation 3, "Only a later scanout step is expected to be gated on ENB") and line 287 ("ENB gates nothing"): ENB now gates only the latch (the beam still free-runs); lines 289 and 301 (picture-base rows "storage only"; "semantics are a scanout question"): rewrite per R1/R2; line 316 caps literal; fourth documented deviation (live picture registers at the field wrap); new sections (e.g. "XFB latch and frame API", "Frame limits") added to `docs()` required headings with controls; verification inventory row for `video_api`/`video_reference`. `docs/qualification.md`: line 22 ("not a display, VI scanout or GX result" is still true of the PGM, keep), lines 148 (inventory row; 7687), 246, 259-269 ("VI/GX prerequisites": scanout now exists as a field-end snapshot; interrupt delivery, GX, hardware timing, color calibration remain), new inventory row and an "Installed VI qualification" paragraph. `docs/homebrew-profile.md:25` (capability 7687), "Probed forms of the draft video guest" (:53-70, add the admitted guest's actual forms), README line 148 (7687, "no scanout, frames"), install example block (add `--vi`). `docs/libfuturo-fit.md`: boundary-matrix "Raw video" row (Implemented here: field-granular raw YUYV copy-out with `gc_video_info`) plus a dated refresh note.
-- LibFuturo: no sibling location is recorded anywhere in the repo (`grep` of `docs/`, `README.md`, `.planning/*.md`, `.planning/bootstrap/`: only the dated 2026-11-10 inspection in PROJECT-SEED.md "experimental ... synthetic, NES and Atari 7800 routes, 32-bit buttons field, contiguous-content loading, caller-owned A/V ... No GameCube profile, analog input fields, independent firmware span or general sector-source/eject/swap interface") and one public web search found nothing, so the sibling was NOT read. The refresh therefore restates the dated gaps, adds the new video row, and says plainly it was not re-read (OQ-2).
+- LibFuturo: the research-time premise that no sibling observation exists was superseded; a fresh read-only read on 2026-11-25 is recorded under OQ-2 (public docs carry facts and date only).
 - Every statement keeps project-defined/hardware-unverified labels; all limits stated: no interrupts, SI, audio, DSP, GX/EFB, PAL, per-half-line scanout, color conversion/calibration, hardware timing, tear accuracy.
 
 ### R10. Pitfalls and waves (item 10): see "Common Pitfalls" and "Requirement Coverage".
@@ -452,7 +452,7 @@ Sequential waves as in Phases 13/14; every plan ends with `python3 tools/check.p
 | A4 | Pinned Clang 22.1.8 emits the same 7-form set as LLVM 21.1.8 | R5 | Re-probe may force source constraints; gate rule in R5 |
 | A5 | Prototype timings represent the final code | R8 | Final cost may differ; measure after 15-04 |
 | A6 | 32-bit DI0 word read in the guest is acceptable (project-defined two-half access) | R5 | Fall back to DPV wrap detection with `lhz` + `cmplwi` (compiled cleanly in scratch) |
-| A7 | Sibling LibFuturo cannot be refreshed (no recorded location) | R9 | PKG-03 refresh stays a dated statement |
+| A7 | Sibling LibFuturo contract can be refreshed | R9 | Superseded: refreshed read-only 2026-11-25 (OQ-2) |
 | A8 | Sanitizer-lane cost fits +8 s | R8 | Reduce fuzz size/budget-1 samples |
 
 ## Open Questions (RESOLVED)
