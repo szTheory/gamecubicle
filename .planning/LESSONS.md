@@ -312,3 +312,72 @@ was seen, not a general rule about other hosts.
   documented deviations from "everything latches at the next field start" (timing
   registers latch at the field start, the display-interrupt compare is live,
   enable gates nothing in this phase) are listed on one page.
+
+## Phase 15 XFB scanout, frame API and installed VI lessons
+
+Observations from executing this phase on one macOS arm64 host; each states what
+was seen, not a general rule about other hosts.
+
+- The research corrected a premise of the phase context about the page-offset flag.
+  The context read the flag and the x offset as per register; the register layouts
+  and the three sources (a community document, a library and an emulator source,
+  which disagree with each other) support one rule, so the top-left base's page-offset
+  flag and x offset govern both parities and the bottom-left base's high bits 12:8
+  are stored and ignored. The guest's bottom field base sits one 1,280-byte row above
+  the top one, which sets address bit 8, so no alignment of the buffers could make
+  the two readings agree. The rule is project-defined and hardware-unverified, and
+  the three sources are named in the profile document instead of being resolved.
+- New document headings and phrases had to land before the single enrollment edit.
+  `docs()` registers required headings and the six video phrases inside the admitted
+  `tools/check.py`, so a heading added by a later plan would have needed a second edit
+  and a second admission. The profile and qualification sections therefore moved into
+  the enrollment plan, and the last plan only edited text that no registered check
+  reads (README, the flat profile document, the LibFuturo note, the cost paragraph).
+- The pinned re-probe of the final guest source found four semantic and seven new
+  forms in total (`or`, `lwzux`, `lhz`, `sth`, `sync`, `eieio`, `dcbf`) against bounds
+  of ten and twelve, with zero constrained re-probes, where the Phase 13 draft had
+  filled the total bound exactly. A comment-only source edit after the first probe
+  was re-probed and gave the same product digest. A content guard that forbids a
+  library name also matches a sentence saying the library is not used.
+- Mutation findings. Twenty planted mutants of the latch and API code and four extras
+  were each detected after an unmutated control, and two equivalents survive for
+  stated reasons. Two mutants (the extent-versus-step case and the odd base with
+  valid registers) are caught only by the dedicated cases, not by the fuzz. A fuzz
+  that only compares call budgets cannot see a geometry fault that behaves the same
+  under every schedule; checking each latch against the generator's own store
+  timeline closed that gap for all 48 programs at no extra execution cost. An
+  incremental build did not rebuild after an edit made within the same second as the
+  previous output, so objects and test executables were deleted after every mutation
+  and restore; and an unanchored `build*` exclude in a scratch copy dropped
+  `tools/build_vi.py`, which made every mutant look detected. A build error is never
+  a detection.
+- A change to the package receipt key set has to be followed through every hand-built
+  receipt in the tests. `tests/surface_controls.py` builds one, and the new required
+  `vi_output` key made its case fail in the scratch rehearsal; the one-line fix is the
+  only difference between the frozen test and fixture list and the phase base revision
+  at close, because the plan listed that file as frozen.
+- A newly imported tool brings its own import chain into the isolated stale-evidence
+  copies. `tools/check.py` imports `tools/build_vi.py`, which imports the probe and
+  producer tools, so the copies had to contain them, or each probe would have failed
+  with an import error instead of the intended marker.
+- A batched edit of an admitted file was rehearsed first in a scratch copy of the
+  whole tree with its own admission, so one real admission (one line, `source_sha256`)
+  stood and nothing was admitted twice. Late findings went to files the admission
+  digest does not cover (tests, other tools, documents).
+- Cost against the budget. The 15-04 projection (+7.6 s in the sanitizer lane, +2.9 s in
+  the normal lane) was too low for the normal lane because it left out the package
+  stage (fifteen new stale-evidence probes, the VI consumer runs, two digest
+  derivations). Lane totals on the shared host moved by up to 8 s between runs of the
+  same tree, so cost was measured in interleaved pairs against an exported
+  pre-change tree, and at phase close as minima of repeated runs with the load average
+  recorded. The first three sanitizer runs gave a minimum of 21.8 s (+8.3 s over the
+  13.5 s baseline minimum, above the bound); one repeat set of three gave 20.6 s, so the
+  minimum over six is +7.1 s, and the normal lane is +4.8 s (16.2 s against 11.4 s).
+  The close runs saw a one-minute load of 4.7 to 8.7 against 10.3 to 13.4 for the
+  baseline runs, so the margin is partly host noise, not a measured property of the code.
+- The plan's verification commands assumed a shell that splits an unquoted variable
+  into words. Under zsh the frozen-file pathspec list collapsed into one name and the
+  diff passed vacuously; run under bash it found the one-line difference above. A
+  negated or quiet check that cannot see its input reports success, so run such
+  commands in the shell they were written for and confirm that a known difference
+  makes them fail.
