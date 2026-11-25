@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 14
 current_phase_name: Guest time, address windows and polled VI timing
 status: executing
-stopped_at: Phase 13 complete, ready to plan Phase 14
-last_updated: "2026-11-25T02:26:24.845Z"
-last_activity: 2026-11-23
-last_activity_desc: Phase 13 complete, transitioned to Phase 14
-state_head: be10893f1d9d5a8bbf41bfa67d0c32e06c430094
+stopped_at: Completed 14-01-PLAN.md
+last_updated: "2026-11-25T02:39:40.141Z"
+last_activity: 2026-11-24
+last_activity_desc: Phase 14 execution started
+state_head: c6a1b31f07da2d4b0cc9baad5a16bda7a180425b
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
-  completed_plans: 5
+  completed_plans: 6
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -25,14 +25,14 @@ See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 14 — Guest time, address windows and polled VI timing (v0.5, 1 of 3 phases)
+**Current focus:** Phase 14 — Guest time, address windows and polled VI timing
 
 ## Current Position
 
-Phase: 14 (Guest time, address windows and polled VI timing) — READY TO EXECUTE
-Plan: Not started
+Phase: 14 (Guest time, address windows and polled VI timing) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-11-23 — Phase 13 complete, transitioned to Phase 14
+Last activity: 2026-11-24 — Phase 14 execution started
 
 Progress: [███░░░░░░░] 33% (1 of 3 phases)
 
@@ -83,8 +83,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-24T03:51:01.667Z
-**Stopped at:** Phase 13 complete, ready to plan Phase 14
+**Last session:** 2026-11-25T02:39:40.047Z
+**Stopped at:** Completed 14-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -101,6 +101,7 @@ No user action is needed.
 | Phase 13 P03 | 6min | 2 tasks | 6 files |
 | Phase 13 P04 | 10 min | 3 tasks | 7 files |
 | Phase 13 P05 | 6min | 2 tasks | 4 files |
+| Phase 14 P01 | 10 min | 3 tasks | 5 files |
 
 ## Decisions
 
@@ -116,3 +117,7 @@ No user action is needed.
 - [Phase 13]: Phase 13 plan 04: every tagged test literal is re-derived by tools/forms_reference.py (outside the gate); forms_api enrolled with FORMS_REQUIRED and a forms wrong-result control, original-sum re-admitted (source_sha256 only)
 - [Phase 13]: 13-05: Documented only the twelve Implement-line forms; no carry, divide or XER rules exist because no such form was probed
 - [Phase 13]: 13-05: Time-base words stay refused-and-pinned on both profiles; values are Phase 14 TIME-02 (explicit exception to SC4)
+- [Phase 14]: 14-01: homebrew-vi-1 is created through gc_create_homebrew_ex and a three-row descriptor table; behavior reads m->timed and m->windows, and profile ids are compared only in option validation and the table
+- [Phase 14]: 14-01: ticks += 3 after every successful retirement on all profiles; TBL/TBU = ticks/12 via mfspr XO 339 and mftb XO 371 (TBR 268/269) decoded after the SPR8 moves; every other SPR and time-base spelling stays refused
+- [Phase 14]: 14-01: gc_read_guest_time refuses with GC_UNSUPPORTED_CAPABILITY before struct_size is read; the options form refuses flags != 0 and non-homebrew profiles before any allocation and accepts a larger struct_size
+- [Phase 14]: 14-01: time_mmio_api sanitizer compile and link lines were added with the target (RESEARCH 4.5 item 2 deviation); CTest registration waits for 14-05
