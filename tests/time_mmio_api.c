@@ -711,23 +711,6 @@ static int window_alias_matrix(void) {
     return 0;
 }
 
-/* VI-01: a halfword stored to a VI register reads back, and a fresh machine reads the reset value.
- * VTR is the first row of the register file (offset 0). */
-static int vi_register_table(void) {
-    const uint32_t stored[] = {
-        LADDR(4, VI_BASE), LIS(3, 0), ORI(3, 3, 0x0123), STH(3, 4, 0), LHZ(5, 4, 0), B(0)
-    };
-    const uint32_t fresh[] = {LADDR(4, VI_BASE), LHZ(5, 4, 0), B(0)};
-    gc_machine *m = NULL; gc_registers r;
-    RUN(run_straight(stored, COUNT(stored), GC_PROFILE_HOMEBREW_VI, &m));
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0123u);
-    gc_destroy(m);
-    RUN(run_straight(fresh, COUNT(fresh), GC_PROFILE_HOMEBREW_VI, &m));
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0F06u /* ref:vi_vtr_reset */);
-    gc_destroy(m);
-    return 0;
-}
-
 /* Everything a refused access must leave alone: registers (including CR and PC), LR, CTR and, on
  * the timed profile, the model time. */
 struct snapshot { gc_registers registers; uint32_t lr, ctr; uint64_t ticks; };
@@ -876,6 +859,234 @@ static int flat_profile_unchanged(void) {
     return 0;
 }
 
+/* VI-01: the literal register table of the 34 mapped 16-bit halves (byte offsets from 0xCC002000, project
+ * names). Per row: the stored-bit mask (a store of all ones reads back exactly the mask) and the reset
+ * value. DPV and DPH are computed: a store is ignored, they read 1 near tick 0, and the mask column is
+ * the 11-bit range of the field. The values are written from the two public sources recorded in the
+ * phase's source record, not read back from the core. */
+enum { K_RW, K_RO, K_DI };
+static const struct vi_row { const char *name; uint32_t offset; int kind; uint32_t mask, reset; } vi_rows[] = {
+    {"vtr", 0x00 /* ref:vi_vtr_off */, K_RW, 0x3FFF /* ref:vi_vtr_mask */, 0x0F06 /* ref:vi_vtr_reset */},
+    {"dcr", 0x02 /* ref:vi_dcr_off */, K_RW, 0x03FF /* ref:vi_dcr_mask */, 0 /* ref:vi_dcr_reset */},
+    {"htr0_hi", 0x04 /* ref:vi_htr0_hi_off */, K_RW, 0x7F7F /* ref:vi_htr0_hi_mask */, 0x4769 /* ref:vi_htr0_hi_reset */},
+    {"htr0_lo", 0x06 /* ref:vi_htr0_lo_off */, K_RW, 0x01FF /* ref:vi_htr0_lo_mask */, 0x01AD /* ref:vi_htr0_lo_reset */},
+    {"htr1_hi", 0x08 /* ref:vi_htr1_hi_off */, K_RW, 0x07FF /* ref:vi_htr1_hi_mask */, 0x02EA /* ref:vi_htr1_hi_reset */},
+    {"htr1_lo", 0x0A /* ref:vi_htr1_lo_off */, K_RW, 0xFFFF /* ref:vi_htr1_lo_mask */, 0x5140 /* ref:vi_htr1_lo_reset */},
+    {"vto_hi", 0x0C /* ref:vi_vto_hi_off */, K_RW, 0x03FF /* ref:vi_vto_hi_mask */, 0x0003 /* ref:vi_vto_hi_reset */},
+    {"vto_lo", 0x0E /* ref:vi_vto_lo_off */, K_RW, 0x03FF /* ref:vi_vto_lo_mask */, 0x0018 /* ref:vi_vto_lo_reset */},
+    {"vte_hi", 0x10 /* ref:vi_vte_hi_off */, K_RW, 0x03FF /* ref:vi_vte_hi_mask */, 0x0002 /* ref:vi_vte_hi_reset */},
+    {"vte_lo", 0x12 /* ref:vi_vte_lo_off */, K_RW, 0x03FF /* ref:vi_vte_lo_mask */, 0x0019 /* ref:vi_vte_lo_reset */},
+    {"bbei_hi", 0x14 /* ref:vi_bbei_hi_off */, K_RW, 0xFFFF /* ref:vi_bbei_hi_mask */, 0x410C /* ref:vi_bbei_hi_reset */},
+    {"bbei_lo", 0x16 /* ref:vi_bbei_lo_off */, K_RW, 0xFFFF /* ref:vi_bbei_lo_mask */, 0x410C /* ref:vi_bbei_lo_reset */},
+    {"bboi_hi", 0x18 /* ref:vi_bboi_hi_off */, K_RW, 0xFFFF /* ref:vi_bboi_hi_mask */, 0x40ED /* ref:vi_bboi_hi_reset */},
+    {"bboi_lo", 0x1A /* ref:vi_bboi_lo_off */, K_RW, 0xFFFF /* ref:vi_bboi_lo_mask */, 0x40ED /* ref:vi_bboi_lo_reset */},
+    {"tfbl_hi", 0x1C /* ref:vi_tfbl_hi_off */, K_RW, 0x1FFF /* ref:vi_tfbl_hi_mask */, 0 /* ref:vi_tfbl_hi_reset */},
+    {"tfbl_lo", 0x1E /* ref:vi_tfbl_lo_off */, K_RW, 0xFFFF /* ref:vi_tfbl_lo_mask */, 0 /* ref:vi_tfbl_lo_reset */},
+    {"tfbr_hi", 0x20 /* ref:vi_tfbr_hi_off */, K_RW, 0x1FFF /* ref:vi_tfbr_hi_mask */, 0 /* ref:vi_tfbr_hi_reset */},
+    {"tfbr_lo", 0x22 /* ref:vi_tfbr_lo_off */, K_RW, 0xFFFF /* ref:vi_tfbr_lo_mask */, 0 /* ref:vi_tfbr_lo_reset */},
+    {"bfbl_hi", 0x24 /* ref:vi_bfbl_hi_off */, K_RW, 0x1FFF /* ref:vi_bfbl_hi_mask */, 0 /* ref:vi_bfbl_hi_reset */},
+    {"bfbl_lo", 0x26 /* ref:vi_bfbl_lo_off */, K_RW, 0xFFFF /* ref:vi_bfbl_lo_mask */, 0 /* ref:vi_bfbl_lo_reset */},
+    {"bfbr_hi", 0x28 /* ref:vi_bfbr_hi_off */, K_RW, 0x1FFF /* ref:vi_bfbr_hi_mask */, 0 /* ref:vi_bfbr_hi_reset */},
+    {"bfbr_lo", 0x2A /* ref:vi_bfbr_lo_off */, K_RW, 0xFFFF /* ref:vi_bfbr_lo_mask */, 0 /* ref:vi_bfbr_lo_reset */},
+    {"dpv", 0x2C /* ref:vi_dpv_off */, K_RO, 0x07FF /* ref:vi_dpv_range */, 1 /* ref:vi_dpv_early */},
+    {"dph", 0x2E /* ref:vi_dph_off */, K_RO, 0x07FF /* ref:vi_dph_range */, 1 /* ref:vi_dph_early */},
+    {"di0_hi", 0x30 /* ref:vi_di0_hi_off */, K_DI, 0x13FF /* ref:vi_di0_hi_mask */, 0x1107 /* ref:vi_di0_hi_reset */},
+    {"di0_lo", 0x32 /* ref:vi_di0_lo_off */, K_RW, 0x03FF /* ref:vi_di0_lo_mask */, 0x01AE /* ref:vi_di0_lo_reset */},
+    {"di1_hi", 0x34 /* ref:vi_di1_hi_off */, K_DI, 0x13FF /* ref:vi_di1_hi_mask */, 0x1001 /* ref:vi_di1_hi_reset */},
+    {"di1_lo", 0x36 /* ref:vi_di1_lo_off */, K_RW, 0x03FF /* ref:vi_di1_lo_mask */, 1 /* ref:vi_di1_lo_reset */},
+    {"di2_hi", 0x38 /* ref:vi_di2_hi_off */, K_DI, 0x13FF /* ref:vi_di2_hi_mask */, 0 /* ref:vi_di2_hi_reset */},
+    {"di2_lo", 0x3A /* ref:vi_di2_lo_off */, K_RW, 0x03FF /* ref:vi_di2_lo_mask */, 0 /* ref:vi_di2_lo_reset */},
+    {"di3_hi", 0x3C /* ref:vi_di3_hi_off */, K_DI, 0x13FF /* ref:vi_di3_hi_mask */, 0 /* ref:vi_di3_hi_reset */},
+    {"di3_lo", 0x3E /* ref:vi_di3_lo_off */, K_RW, 0x03FF /* ref:vi_di3_lo_mask */, 0 /* ref:vi_di3_lo_reset */},
+    {"stride", 0x48 /* ref:vi_stride_off */, K_RW, 0x7FFF /* ref:vi_stride_mask */, 0x2828 /* ref:vi_stride_reset */},
+    {"hscale", 0x4A /* ref:vi_hscale_off */, K_RW, 0x11FF /* ref:vi_hscale_mask */, 0x0100 /* ref:vi_hscale_reset */},
+};
+
+/* One fresh machine per register half. The program reads the reset value, stores all ones, stores a
+ * mixed pattern and stores zero, reading back after each; every read happens before model tick 36, so
+ * DPH is still in its first column. */
+static int vi_row_probe(const struct vi_row *row) {
+    const uint32_t pattern = 0xa5a5u;
+    const uint32_t words[] = {
+        LADDR(4, VI_BASE + row->offset), ORI(7, 7, 0xFFFF), ORI(8, 8, 0xA5A5),
+        LHZ(3, 4, 0), STH(7, 4, 0), LHZ(5, 4, 0), STH(8, 4, 0), LHZ(9, 4, 0), STH(0, 4, 0), LHZ(6, 4, 0), B(0)
+    };
+    gc_machine *m = NULL; gc_registers r;
+    RUN(run_straight(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    if (row->kind == K_RO) {
+        CHECK(r.gpr[3] == row->reset && r.gpr[5] == row->reset && r.gpr[9] == row->reset && r.gpr[6] == row->reset);
+        CHECK(r.gpr[3] <= row->mask);
+    } else {
+        CHECK(r.gpr[3] == row->reset);                  /* reset value (a status bit never reads set here) */
+        CHECK(r.gpr[5] == row->mask);                   /* all ones keeps exactly the mask */
+        CHECK(r.gpr[9] == (pattern & row->mask));       /* a mixed pattern keeps its masked bits */
+        CHECK(r.gpr[6] == 0u);                          /* zero clears every stored bit */
+        if (row->kind == K_DI) CHECK(!(r.gpr[5] & 0x8000u) && !(r.gpr[9] & 0x8000u)); /* a store never sets status */
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+/* A store to one half must not disturb either neighbour (an indexing error would). */
+static int vi_row_neighbours(size_t index) {
+    const struct vi_row *row = &vi_rows[index];
+    const struct vi_row *before = index && vi_rows[index - 1].offset == row->offset - 2u ? &vi_rows[index - 1] : NULL;
+    const struct vi_row *after = index + 1 < COUNT(vi_rows) && vi_rows[index + 1].offset == row->offset + 2u ?
+                                 &vi_rows[index + 1] : NULL;
+    uint32_t words[8]; size_t n = 0;
+    gc_machine *m = NULL; gc_registers r;
+    words[n++] = LIS(4, (VI_BASE + row->offset) >> 16); words[n++] = ORI(4, 4, (VI_BASE + row->offset) & 0xffffu);
+    words[n++] = ORI(7, 7, 0xFFFF); words[n++] = STH(7, 4, 0);
+    if (before) words[n++] = LHZ(5, 4, -2);
+    if (after) words[n++] = LHZ(6, 4, 2);
+    words[n++] = B(0);
+    RUN(run_straight(words, n, GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    if (before) CHECK(r.gpr[5] == before->reset);
+    if (after) CHECK(r.gpr[6] == after->reset);
+    gc_destroy(m);
+    return 0;
+}
+
+/* A load and a store at an unmapped half each fault, on a fresh machine: nothing retires after the
+ * set-up, the word is recorded, and registers and model time are unchanged. */
+static int vi_hole_fault(uint32_t address) {
+    const uint32_t access[] = {LHZ(5, 4, 0), STH(3, 4, 0)};
+    for (size_t i = 0; i < COUNT(access); ++i) {
+        const uint32_t words[] = {LADDR(3, POISON_DATA), LADDR(4, address), access[i], B(0)};
+        gc_machine *m = NULL; gc_progress p; struct snapshot before;
+        CHECK(build_any(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+        CHECK(gc_advance(m, 4, &p) == GC_OK && p.retired == 4 && p.stop == GC_BUDGET_EXHAUSTED);
+        RUN(take_snapshot(m, 1, &before));
+        CHECK(gc_advance(m, 5, &p) == GC_OK && p.retired == 0 && p.stop == GC_MEMORY_FAULT &&
+              p.pc == ENTRY + 16u && p.instruction == access[i]);
+        RUN(snapshot_equals(m, 1, &before));
+        gc_destroy(m);
+    }
+    return 0;
+}
+
+/* VI-01: every mapped half reads its reset value and stores under its mask, DPV and DPH ignore stores,
+ * a status bit is never set by a store, every other offset of the 256-byte block faults, and reset
+ * restores the register file. */
+static int vi_register_table(void) {
+    _Static_assert(COUNT(vi_rows) == 34, "the register file is 34 halves");
+    /* First vector: a halfword stored to VTR reads back, and a fresh machine reads the reset value. */
+    const uint32_t stored[] = {
+        LADDR(4, VI_BASE), LIS(3, 0), ORI(3, 3, 0x0123), STH(3, 4, 0), LHZ(5, 4, 0), B(0)
+    };
+    const uint32_t fresh[] = {LADDR(4, VI_BASE), LHZ(5, 4, 0), B(0)};
+    gc_machine *m = NULL; gc_registers r; gc_progress p;
+    RUN(run_straight(stored, COUNT(stored), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0123u);
+    gc_destroy(m);
+    RUN(run_straight(fresh, COUNT(fresh), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == vi_rows[0].reset);
+    gc_destroy(m);
+
+    /* Reset restores the register file: read, store, read; after gc_reset the first read is the
+     * reset value again. */
+    const uint32_t twice[] = {LADDR(4, VI_BASE), LHZ(5, 4, 0), LIS(3, 0), ORI(3, 3, 0x0123), STH(3, 4, 0), LHZ(6, 4, 0), B(0)};
+    CHECK(build_any(twice, COUNT(twice), GC_PROFILE_HOMEBREW_VI, &m));
+    for (unsigned round = 0; round < 2; ++round) {
+        CHECK(gc_advance(m, (uint32_t)COUNT(twice) - 1u, &p) == GC_OK && p.retired == COUNT(twice) - 1u);
+        CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == vi_rows[0].reset && r.gpr[6] == 0x0123u);
+        CHECK(gc_reset(m) == GC_OK);
+    }
+    gc_destroy(m);
+
+    for (size_t i = 0; i < COUNT(vi_rows); ++i) {
+        RUN(vi_row_probe(&vi_rows[i]));
+        RUN(vi_row_neighbours(i));
+    }
+
+    /* Every even offset of the 256-byte block that is not a mapped half faults for loads and stores; the
+     * halves just outside the block and an odd offset fault too. */
+    for (uint32_t offset = 0; offset < 0x100u; offset += 2u) {
+        int mapped = 0;
+        for (size_t i = 0; i < COUNT(vi_rows); ++i) mapped |= vi_rows[i].offset == offset;
+        if (!mapped) RUN(vi_hole_fault(VI_BASE + offset));
+    }
+    RUN(vi_hole_fault(VI_BASE - 2u));
+    RUN(vi_hole_fault(VI_BASE + 0x100u));
+    const uint32_t holes[] = {0x40u, 0x4Cu, 0x7Eu, 0x80u, 0xFEu};
+    for (size_t i = 0; i < COUNT(holes); ++i) {
+        RUN(fault_access(GC_PROFILE_HOMEBREW_VI, VI_BASE + holes[i], LHZ(5, 4, 8), 0));
+        RUN(fault_access(GC_PROFILE_HOMEBREW_VI, VI_BASE + holes[i], STH(3, 4, 8), 0));
+    }
+    return 0;
+}
+
+/* MMIO-01: widths and alignment inside the VI block. A 32-bit access is two 16-bit halves, the lower
+ * address supplying the high 16 bits; 8-bit accesses and misaligned accesses fault; the indexed and
+ * update loads reach the block like lwz. */
+static int mmio_width_matrix(void) {
+    gc_machine *m = NULL; gc_registers r;
+
+    /* DPV and DPH read as one word: DPV in the high half, DPH in the low half (both 1 near tick 0). */
+    const uint32_t position[] = {LADDR(4, VI_BASE), LWZ(3, 4, 0x2C), B(0)};
+    RUN(run_straight(position, COUNT(position), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == UINT32_C(0x00010001));
+    gc_destroy(m);
+
+    /* HTR0 (high half at 0x04, low half at 0x06) with distinct halves, so a swapped composition fails:
+     * the word stores and reads back as written, and each half sits at its own address. */
+    const uint32_t htr0[] = {
+        LADDR(4, VI_BASE), LADDR(7, UINT32_C(0x2B3C0155)), STW(7, 4, 4), LWZ(3, 4, 4), LHZ(5, 4, 4), LHZ(6, 4, 6),
+        LADDR(8, UINT32_C(0xFFFFFFFF)), STW(8, 4, 4), LWZ(9, 4, 4),
+        STW(0, 4, 4), LWZ(10, 4, 4),
+        LADDR(11, UINT32_C(0x476901AD) /* ref:vi_htr0_word_reset */), STW(11, 4, 4), LWZ(12, 4, 4), B(0)
+    };
+    RUN(run_straight(htr0, COUNT(htr0), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    CHECK(r.gpr[3] == UINT32_C(0x2B3C0155) && r.gpr[5] == 0x2B3Cu && r.gpr[6] == 0x0155u);
+    CHECK(r.gpr[9] == UINT32_C(0x7F7F01FF)); /* all ones keeps each half's mask */
+    CHECK(r.gpr[10] == 0u);
+    CHECK(r.gpr[12] == UINT32_C(0x476901AD));
+    gc_destroy(m);
+
+    /* DI3 (high half at 0x3C, low half at 0x3E): the status bit is never set by a store. */
+    const uint32_t di3[] = {
+        LADDR(4, VI_BASE), LADDR(8, UINT32_C(0xFFFFFFFF)), STW(8, 4, 0x3C), LWZ(3, 4, 0x3C),
+        STW(0, 4, 0x3C), LWZ(5, 4, 0x3C), B(0)
+    };
+    RUN(run_straight(di3, COUNT(di3), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    CHECK(r.gpr[3] == UINT32_C(0x13FF03FF) && r.gpr[5] == 0u);
+    gc_destroy(m);
+
+    /* lwzx and lwzux reach the block like lwz; lwzux leaves the effective address in its base. */
+    const uint32_t indexed[] = {LADDR(4, VI_BASE), ORI(6, 6, 0x2C), LWZX(3, 4, 6), LWZUX(5, 4, 6), B(0)};
+    RUN(run_straight(indexed, COUNT(indexed), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    CHECK(r.gpr[3] == UINT32_C(0x00010001) && r.gpr[5] == UINT32_C(0x00010001) && r.gpr[4] == VI_BASE + 0x2Cu);
+    gc_destroy(m);
+
+    /* Words need natural alignment: 0x4A and 0x46 straddle two registers but are not word aligned, so
+     * they fault before any half is touched. No word-aligned pair in this register file has exactly one
+     * unmapped half, so a hole in only one half of a word is not reachable here; the halves are still
+     * looked up before either is accessed. */
+    const uint32_t word_faults[] = {
+        VI_BASE + 0x4Au, VI_BASE + 0x46u, UINT32_C(0xCC002002) /* ref:win_vi_misaligned_word */, VI_BASE + 0x2Eu,
+        VI_BASE + 0x4Cu, VI_BASE + 0x40u, VI_BASE + 0x7Cu, VI_BASE + 0x80u,
+    };
+    for (size_t i = 0; i < COUNT(word_faults); ++i) {
+        RUN(fault_access(GC_PROFILE_HOMEBREW_VI, word_faults[i], LWZ(5, 4, 8), 0));
+        RUN(fault_access(GC_PROFILE_HOMEBREW_VI, word_faults[i], STW(3, 4, 8), 0));
+    }
+    /* Halfwords need natural alignment too. */
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, UINT32_C(0xCC002001) /* ref:win_vi_misaligned_half */, LHZ(5, 4, 8), 0));
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, VI_BASE + 0x2Fu, STH(3, 4, 8), 0));
+    /* Byte stores fault everywhere in the window, on mapped registers and holes alike. */
+    const uint32_t byte_faults[] = {VI_BASE, VI_BASE + 0x01u, VI_BASE + 0x2Cu, VI_BASE + 0x4Au, VI_BASE + 0x40u, HW_BASE};
+    for (size_t i = 0; i < COUNT(byte_faults); ++i) {
+        RUN(fault_access(GC_PROFILE_HOMEBREW_VI, byte_faults[i], STB(3, 4, 8), 0));
+        RUN(fault_access(GC_PROFILE_HOMEBREW_VI, byte_faults[i], STBX(3, 4, 6), 0));
+    }
+    return 0;
+}
+
 /* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
  * not twice the retired count. */
 static int wrong_result(void) {
@@ -906,6 +1117,7 @@ int main(int argc, char **argv) {
         {"window_fault_postconditions", window_fault_postconditions},
         {"flat_profile_unchanged", flat_profile_unchanged},
         {"vi_register_table", vi_register_table},
+        {"mmio_width_matrix", mmio_width_matrix},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
