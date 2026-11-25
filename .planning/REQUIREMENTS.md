@@ -19,8 +19,8 @@
 
 ### Guest time
 
-- [ ] **TIME-01**: A new additive profile provides a u64 model tick count, a fixed versioned ticks-per-retirement constant (K<=3) and `gc_read_guest_time`; `gc_advance`, `GC_MAX_BUDGET` and existing profiles are unchanged.
-- [ ] **TIME-02**: Guest-readable time base (`mftb`/TBL/TBU) reads the model clock, with closed-form expected values and 32-bit wrap checks; results are identical across split advance budgets (1, 17, 4096).
+- [x] **TIME-01**: A new additive profile provides a u64 model tick count, a fixed versioned ticks-per-retirement constant (K<=3) and `gc_read_guest_time`; `gc_advance`, `GC_MAX_BUDGET` and existing profiles are unchanged.
+- [x] **TIME-02**: Guest-readable time base (`mftb`/TBL/TBU) reads the model clock, with closed-form expected values and 32-bit wrap checks; results are identical across split advance budgets (1, 17, 4096).
 - [ ] **TIME-03**: Docs and API state that ticks are not hardware cycles and carry a model version; no claim of compute margin or timing accuracy is made.
 
 ### Address windows and MMIO
@@ -30,8 +30,8 @@
 
 ### Video interface
 
-- [ ] **VI-01**: Guest-programmed VI registers (timing, display configuration, XFB addresses) read and write with a literal register table whose layout facts cite a second independent source beyond the community register document, and are re-expressed in project names and words.
-- [ ] **VI-02**: DPV/DI polling advances with model time: NTSC field and frame counts match closed-form arithmetic (525 half-lines, 59.94 Hz anchor) and are split-invariant; at most one VI deadline fires per advance call.
+- [x] **VI-01**: Guest-programmed VI registers (timing, display configuration, XFB addresses) read and write with a literal register table whose layout facts cite a second independent source beyond the community register document, and are re-expressed in project names and words.
+- [x] **VI-02**: DPV/DI polling advances with model time: NTSC field and frame counts match closed-form arithmetic (525 half-lines, 59.94 Hz anchor) and are split-invariant; at most one VI deadline fires per advance call.
 - [ ] **VI-03**: At field end the machine latches a copy of the guest-programmed XFB (project-defined latch point); guest misprogramming (zero, out-of-range, overflowing extents) yields a flagged blank frame, never an API error or host out-of-bounds access.
 
 ### Frame API
@@ -78,13 +78,13 @@
 | SEAM-03 | Phase 13 | Complete |
 | FORM-01 | Phase 13 | Complete |
 | FORM-02 | Phase 13 | Complete |
-| TIME-01 | Phase 14 | Pending |
-| TIME-02 | Phase 14 | Pending |
+| TIME-01 | Phase 14 | Complete |
+| TIME-02 | Phase 14 | Complete |
 | TIME-03 | Phase 14 | Pending |
 | MMIO-01 | Phase 14 | Pending |
 | MMIO-02 | Phase 14 | Pending |
-| VI-01 | Phase 14 | Pending |
-| VI-02 | Phase 14 | Pending |
+| VI-01 | Phase 14 | Complete |
+| VI-02 | Phase 14 | Complete |
 | VI-03 | Phase 15 | Pending |
 | FRAME-01 | Phase 15 | Pending |
 | FRAME-02 | Phase 15 | Pending |
