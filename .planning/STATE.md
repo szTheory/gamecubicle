@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 14
 current_phase_name: Guest time, address windows and polled VI timing
 status: executing
-stopped_at: Completed 14-02-PLAN.md
-last_updated: "2026-11-25T03:01:35.753Z"
+stopped_at: Completed 14-03-PLAN.md
+last_updated: "2026-11-25T03:30:40.078Z"
 last_activity: 2026-11-24
 last_activity_desc: Phase 14 execution started
-state_head: e6806484a3e6ae18e72130dccdde5d1cc7892974
+state_head: 35b9a2df0c1f841d5fec133fadc7d7f1909d80f6
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
-  completed_plans: 7
+  completed_plans: 8
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 14 (Guest time, address windows and polled VI timing) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-11-24 — Phase 14 execution started
 
@@ -83,8 +83,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T03:01:35.697Z
-**Stopped at:** Completed 14-02-PLAN.md
+**Last session:** 2026-11-25T03:30:40.018Z
+**Stopped at:** Completed 14-03-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -103,6 +103,7 @@ No user action is needed.
 | Phase 13 P05 | 6min | 2 tasks | 4 files |
 | Phase 14 P01 | 10 min | 3 tasks | 5 files |
 | Phase 14 P02 | 20 min | 3 tasks | 4 files |
+| Phase 14 P03 | 27 min | 3 tasks | 4 files |
 
 ## Decisions
 
@@ -125,3 +126,7 @@ No user action is needed.
 - [Phase 14]: 14-02: windows and the VI block are reached only through the slow-path stubs (windows flag, alignment, uncached alias, hardware window); fetch gains a miss-only helper, the RAM fast paths and gc_read_memory are unchanged; the 32-bit VI access is two 16-bit halves, lower address first, both looked up before either is accessed
 - [Phase 14]: 14-02: the 34-half VI table is in src/vi.h with a source tier per row; the eleven timing-critical rows are two-source (community document and libogc video code, retrieved 2026-11-25 UTC); DI2, DI3 and the 0x48 layout are single-source; DPV and DPH formulas are in place and read 1 until the 14-03 beam
 - [Phase 14]: 14-02: the plan atomicity vectors at 0x4A and 0x46 are not word aligned and no aligned pair has exactly one hole, so the hole-in-one-half path is unreachable and a faulting 32-bit store is unobservable through the public API; vectors pin alignment faults and 14-04 treats removal of the second lookup as an equivalent mutant
+- [Phase 14]: 14-03: the VI beam latches HLW (clamp 342..511 else 429) and the field length (clamp 1..2047 else 525) only at reset and at each field start; the five timing registers read back at once, DI0..DI3 compare live against the latched width, status is set whatever ENB says and a store can only clear it; project-defined, hardware-unverified
+- [Phase 14]: 14-03: gc_advance keeps one step() call site and cuts the run into slices ending at ceil(room/3) before the next VI deadline; vi_boundary runs once per slice with if, never while; the one-boundary-per-call property is a static assertion (3 x 4096 = 12,288 < 36 x 342 = 12,312)
+- [Phase 14]: 14-03: the beam free-runs from tick 0 with DCR.ENB = 0 at reset (disabled means scanout off, not polled time stopped); RESEARCH 4.2 off-by-one corrected (pc at the lhz after 20,594 retired, at the cmplwi after 20,595, at b . after 20,597)
+- [Phase 14]: 14-03: local benchmark against the pre-phase core: store_loop minimum 0.999-1.083 and surface minimum 1.037-1.143 of A over four runs (inside the stated tolerance); medians read 5-23 percent higher in B on a loaded host, recorded as a caveat for the phase verifier, no cause inferred
