@@ -22,6 +22,7 @@ define may appear.
 import argparse
 import re
 import sys
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 
@@ -954,6 +955,32 @@ def all_tags():
     return _CACHE[0]
 
 
+# --- known answers: independently stated facts the derivation must reproduce ----------------
+
+def known_answers():
+    answers = []
+    answers.append(("30888 ticks per line from the subcarrier", Fraction(CORE_HZ, 10**6) / LINE_RATE_MHZ == 30888))
+    answers.append(("a half-line is 429 x 36 = 15444 ticks", HALF_LINE == 429 * 36 == 15444))
+    answers.append(("a field is 525 half-lines = 8108100 ticks", FIELD == 525 * 15444 == 8_108_100))
+    answers.append(("field identity 486e6 x 1001 = 8108100 x 60000", CORE_HZ * 1001 == 8_108_100 * 60000))
+    answers.append(("a frame is 16216200 ticks", FRAME == 16_216_200))
+    answers.append(("lhz 3,0(4) is 0xA0640000", lhz(3, 0, 4) == 0xA0640000 == isa.lhz(3, 0, 4)))
+    answers.append(("mfspr 3,268 is 0x7C6C42A6", mfspr(3, 268) == 0x7C6C42A6))
+    answers.append(("DPV 525 at tick 16216199 and 1 at 16216200",
+                    dpv_nominal(16_216_199) == 525 and dpv_nominal(16_216_200) == 1))
+    answers.append(("DPV is 2 one frame and two half-lines in", dpv_nominal(16_216_200 + 30_888) == 2))
+    tags, _ = all_tags()
+    answers.append(("the DPV poll leaves after 20597 retired", tags["vi_dpv3_retired"] == 20_597))
+    answers.append(("the INT0 poll leaves after 10299 retired", tags["vi_int0_retired"] == 10_299))
+    answers.append(("the control states are 20594, 20595 and 20596",
+                    (tags["vi_dpv3_ctl_load"], tags["vi_dpv3_ctl_compare"], tags["vi_dpv3_ctl_branch"])
+                    == (20_594, 20_595, 20_596)))
+    answers.append(("INT0 re-fires one frame after its first set",
+                    tags["vi_int0_refire_tick"] == tags["vi_int0_tick"] + FRAME == 16_247_088))
+    answers.append(("the burner reads TBL 250001 at index 1000006", tags["time_burner_tbl"] == (1_000_003 + 3) // 4))
+    return answers
+
+
 # --- comparison with the C test -----------------------------------------------------------
 
 TAG = re.compile(r"(?P<lit>UINT(?:32|64)_C\(\s*(?:0[xX][0-9A-Fa-f]+|[0-9]+)\s*\)|0[xX][0-9A-Fa-f]+[uUlL]*"
@@ -1001,12 +1028,55 @@ def check_file(path):
     return 0
 
 
+def self_test(path):
+    text = Path(path).read_text()
+    problems, _, _ = check_text(text)
+    if problems:
+        print("TIME_REF_SELFTEST_FAIL baseline does not pass: " + problems[0])
+        return 1
+    answers = known_answers()
+    for reason, passed in answers:
+        if not passed:
+            print("TIME_REF_SELFTEST_FAIL known answer: " + reason)
+            return 1
+    first = TAG.search(text)
+    numeric = next(m for m in TAG.finditer(text) if not m.group("lit").startswith("GC_"))
+    literal = numeric.group("lit")
+    digits = re.search(r"[0-9A-Fa-f]+(?=[uUlL]*\)?$)", literal)
+    flipped = literal[:digits.start()] + ("%x" % (int(digits.group(0), 16) ^ 1)).zfill(len(digits.group(0))) \
+        + literal[digits.end():]
+    name = first.group("id")
+    mutations = [
+        ("TIME_REF_MISMATCH " + numeric.group("id"),
+         text[:numeric.start("lit")] + flipped + text[numeric.end("lit"):]),
+        ("TIME_REF_MISSING " + name, text.replace("ref:" + name, "ref:zz_missing", 1)),
+        ("TIME_REF_UNKNOWN zz_missing", text.replace("ref:" + name, "ref:zz_missing", 1)),
+        ("TIME_REF_MISMATCH " + name, text + "\nstatic const unsigned x = 0 " + first.group(0) + ";\n"),
+    ]
+    cases = 0
+    with tempfile.TemporaryDirectory(prefix="time-reference-selftest-") as directory:
+        for expect, mutated in mutations:
+            copy = Path(directory) / "time_mmio_api.c"
+            copy.write_text(mutated)
+            found, _, _ = check_text(copy.read_text())
+            if not any(line.startswith(expect) for line in found):
+                print("TIME_REF_SELFTEST_FAIL mutation not caught: " + expect)
+                return 1
+            cases += 1
+    print("TIME_REF_SELFTEST_PASS cases=%d known_answers=%d" % (cases, len(answers)))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", metavar="C_FILE", required=True, help="re-derive every tagged value and compare")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check", metavar="C_FILE", help="re-derive every tagged value and compare")
+    group.add_argument("--self-test", action="store_true", help="prove a changed tagged literal is caught")
     args = parser.parse_args()
     try:
-        return check_file(args.check)
+        if args.check:
+            return check_file(args.check)
+        return self_test(DEFAULT_C_FILE)
     except Exception as exc:  # the CLI boundary: any failure is one reportable line
         print("TIME_REF_ERROR %s: %s" % (type(exc).__name__, str(exc).replace("\n", " ")))
         return 1

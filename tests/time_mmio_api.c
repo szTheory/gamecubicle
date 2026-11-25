@@ -1745,6 +1745,176 @@ static int vi_split_invariance(void) {
 }
 
 
+/* ---- MMIO-01 and VI-02: the write-stream fuzz. ----
+ * A fixed seed (the seed of the Phase 13 homebrew campaign) drives xorshift32 and builds FUZZ_PROGRAMS guest programs of
+ * 64 words from pointer loads, value loads, stores of widths 1, 2 and 4, loads, indexed loads and small
+ * arithmetic. Programs of the first two modes touch only valid places (mapped VI halves and aligned RAM
+ * through both aliases) and either loop back to their first word or spin; programs of the last two modes
+ * point at anything (odd offsets, VI holes, other devices, the RAM edges, any address). Each program runs to
+ * FUZZ_RETIRED retired instructions, or to its first sticky stop, under the schedules all-1, all-17 and
+ * all-4096. There is no per-program oracle: the three runs must agree in every register, CR, PC, LR, CTR, stop,
+ * instruction, ticks, timebase and the RAM window; ticks are K per retired instruction; a stop is one of the
+ * four existing values and a sticky stop retires nothing on a repeat call. Counting the outcome classes
+ * keeps the campaign from being vacuous. The one invariant that can fail a loop is a boundary processed in a
+ * different place by a different split, which the loops read after every half-line. */
+#define FUZZ_SEED UINT32_C(0x5ec0b1e3)
+#define FUZZ_PROGRAMS 192u
+#define FUZZ_RETIRED 12288u
+#define FUZZ_WINDOW 4096u
+
+static uint32_t next_input(uint32_t *seed) {
+    uint32_t x = *seed;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *seed = x; return x;
+}
+
+struct fuzz_program { uint32_t words[64]; size_t n; uint32_t seed; char kind[16]; };
+
+static void fz_emit(struct fuzz_program *f, uint32_t word) { f->words[f->n++] = word; }
+
+static void fz_address(struct fuzz_program *f, unsigned reg, uint32_t address) {
+    fz_emit(f, LIS(reg, address >> 16));
+    fz_emit(f, ORI(reg, reg, address & UINT32_C(0xffff)));
+}
+
+/* Anywhere a wild program may point: mapped and unmapped, aligned and not. */
+static uint32_t fz_wild_address(uint32_t *seed) {
+    const uint32_t pick = next_input(seed) % 8u;
+    const uint32_t r = next_input(seed);
+    switch (pick) {
+    case 0: return VI_BASE + (r % 0x80u) * 2u;
+    case 1: return VI_BASE + r % 0x100u;
+    case 2: return UNCACHED_BASE + 0x10000u + r % FUZZ_WINDOW;
+    case 3: return CACHED_BASE + 0x10000u + r % FUZZ_WINDOW;
+    case 4: return UNCACHED_BASE + RAM_BYTES - 4u + r % 8u;
+    case 5: return HW_BASE + r % 0x10000u;
+    case 6: return CACHED_BASE - 4u + r % 8u;
+    default: return r;
+    }
+}
+
+/* A valid place: a mapped VI half (kind V) or an aligned word of RAM in the 4 KiB window (kind R). */
+static void fz_pointer(struct fuzz_program *f, unsigned reg, int clean) {
+    uint32_t *seed = &f->seed;
+    if (!clean) { f->kind[reg] = 0; fz_address(f, reg, fz_wild_address(seed)); return; }
+    const uint32_t pick = next_input(seed), r = next_input(seed);
+    if (pick & 1u) {
+        f->kind[reg] = 'V';
+        fz_address(f, reg, VI_BASE + vi_rows[r % COUNT(vi_rows)].offset);
+    } else {
+        f->kind[reg] = 'R';
+        fz_address(f, reg, ((pick & 2u) ? UNCACHED_BASE : CACHED_BASE) + 0x10000u + (r % (FUZZ_WINDOW / 4u)) * 4u);
+    }
+}
+
+/* One operation of one to three words. r4..r7 hold pointers, r8..r11 data, r12 the index, r13 and r14 arithmetic,
+ * r16..r19 load destinations. In clean programs r12 stays 0 and every access is valid for the pointer's kind. */
+static void fz_op(struct fuzz_program *f, int clean) {
+    uint32_t *seed = &f->seed;
+    const unsigned ptr = 4u + next_input(seed) % 4u;
+    const unsigned data = 8u + next_input(seed) % 4u;
+    const uint32_t pick = next_input(seed) % 6u;
+    const uint32_t a = next_input(seed), b = next_input(seed);
+    const int half_only = clean && f->kind[ptr] == 'V';
+    const uint32_t d = clean ? 0u : a % 12u - 4u;
+    switch (pick) {
+    case 0: fz_pointer(f, ptr, clean); break;
+    case 1: fz_address(f, data, a); break;
+    case 2: fz_emit(f, ADDI(data, 0, a % 4u | ((b & 1u) << 12))); break;
+    case 3: {
+        const unsigned width = half_only ? 2u : 1u << (a % 3u);
+        fz_emit(f, width == 1u ? STB(data, ptr, d) : (width == 2u ? STH(data, ptr, d) : STW(data, ptr, d)));
+        break;
+    }
+    case 4: {
+        const unsigned dest = 16u + b % 4u;
+        const unsigned form = half_only ? 0u : a % 3u;
+        fz_emit(f, form == 0u ? LHZ(dest, ptr, d) : (form == 1u ? LWZ(dest, ptr, d) : LWZX(dest, ptr, 12)));
+        break;
+    }
+    default: fz_emit(f, ADDI(13u + a % 2u, data, b % 64u)); break;
+    }
+}
+
+static void fz_build(uint32_t *seed, unsigned mode, uint32_t *words) {
+    struct fuzz_program f;
+    const int clean = mode < 2u, loop = mode % 2u == 0u;
+    memset(&f, 0, sizeof(f));
+    f.seed = *seed;
+    for (unsigned reg = 4; reg < 8; ++reg) fz_pointer(&f, reg, clean);
+    const uint32_t index = next_input(&f.seed) % 16u;
+    fz_emit(&f, ADDI(12, 0, clean ? 0u : index));
+    while (f.n + 3u <= 63u) fz_op(&f, clean);
+    while (f.n < 63u) fz_emit(&f, ORI(0, 0, 0));
+    fz_emit(&f, loop ? B(-4 * 63) : B(0));
+    memcpy(words, f.words, sizeof(f.words));
+    *seed = f.seed;
+}
+
+struct fuzz_end { struct final_state state; uint64_t retired; uint8_t window[FUZZ_WINDOW]; };
+
+/* One program on a fresh machine to FUZZ_RETIRED retired or its first sticky stop, in calls of at most budget. */
+static int fuzz_run(const uint32_t *words, uint32_t budget, struct fuzz_end *e) {
+    gc_machine *m = NULL; gc_progress p; gc_guest_time t; gc_control_registers lr; gc_count_registers ctr;
+    uint64_t retired = 0;
+    CHECK(build_ex(words, 64, GC_PROFILE_HOMEBREW_VI, &m));
+    e->state.stop = GC_BUDGET_EXHAUSTED; e->state.instruction = 0;
+    while (retired < FUZZ_RETIRED) {
+        uint32_t call = budget;
+        if (call > FUZZ_RETIRED - retired) call = (uint32_t)(FUZZ_RETIRED - retired);
+        CHECK(gc_advance(m, call, &p) == GC_OK && p.retired <= call);
+        retired += p.retired;
+        e->state.stop = p.stop; e->state.instruction = p.instruction;
+        CHECK(p.stop == GC_BUDGET_EXHAUSTED || p.stop == GC_UNSUPPORTED || p.stop == GC_MEMORY_FAULT ||
+              p.stop == GC_FETCH_FAULT);
+        if (p.stop != GC_BUDGET_EXHAUSTED) break;
+        CHECK(p.retired == call);
+    }
+    e->retired = retired;
+    CHECK(gc_read_registers(m, &e->state.registers) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    e->state.lr = lr.lr; e->state.ctr = ctr.ctr;
+    RUN(read_time(m, &t));
+    e->state.ticks = t.ticks; e->state.timebase = t.timebase;
+    CHECK(t.ticks == MODEL_K * retired && t.timebase == t.ticks / MODEL_TB_DIVISOR);
+    CHECK(gc_read_memory(m, CACHED_BASE + 0x10000u, e->window, FUZZ_WINDOW) == GC_OK);
+    if (e->state.stop != GC_BUDGET_EXHAUSTED) { /* sticky: a repeat call retires nothing and changes nothing */
+        gc_registers again; gc_guest_time later;
+        CHECK(gc_advance(m, 7, &p) == GC_OK && p.retired == 0 && p.stop == e->state.stop &&
+              p.instruction == e->state.instruction);
+        CHECK(gc_read_registers(m, &again) == GC_OK && memcmp(&again, &e->state.registers, sizeof(again)) == 0);
+        RUN(read_time(m, &later));
+        CHECK(later.ticks == t.ticks);
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+static int mmio_stream_fuzz(void) {
+    static struct fuzz_end ends[3];
+    const uint32_t budgets[3] = {1u, 17u, 4096u};
+    uint32_t seed = FUZZ_SEED;
+    unsigned faults = 0, exhausted = 0, other = 0, clean_exhausted = 0;
+    for (unsigned program = 0; program < FUZZ_PROGRAMS; ++program) {
+        uint32_t words[64];
+        fz_build(&seed, program % 4u, words);
+        for (size_t i = 0; i < COUNT(ends); ++i) RUN(fuzz_run(words, budgets[i], &ends[i]));
+        for (size_t i = 1; i < COUNT(ends); ++i) {
+            RUN(same_state(&ends[0].state, &ends[i].state));
+            CHECK(ends[0].retired == ends[i].retired);
+            CHECK(memcmp(ends[0].window, ends[i].window, FUZZ_WINDOW) == 0);
+        }
+        if (ends[0].state.stop == GC_MEMORY_FAULT) ++faults;
+        else if (ends[0].state.stop == GC_BUDGET_EXHAUSTED) { ++exhausted; if (program % 4u < 2u) ++clean_exhausted; }
+        else ++other;
+    }
+    /* Not vacuous: the campaign reaches both outcomes, and the programs that touch only valid places never fault. */
+    CHECK(faults >= 1u && exhausted >= 1u);
+    CHECK(clean_exhausted == FUZZ_PROGRAMS / 2u);
+    CHECK(faults + exhausted + other == FUZZ_PROGRAMS);
+    return 0;
+}
+
 /* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
  * not twice the retired count. */
 static int wrong_result(void) {
@@ -1780,6 +1950,7 @@ int main(int argc, char **argv) {
         {"vi_split_invariance", vi_split_invariance},
         {"vi_one_deadline", vi_one_deadline},
         {"vi_misprogramming", vi_misprogramming},
+        {"mmio_stream_fuzz", mmio_stream_fuzz},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
