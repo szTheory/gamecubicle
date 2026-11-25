@@ -535,7 +535,47 @@ def self_test():
             else:
                 raise SelfTestFailure(label + ': generated drift was accepted')
             cases += 1
+
+        # Generation inside a configured build directory needs no compile command inventory (an ordinary
+        # developer build); only --check reads the inventory.
+        configured = base / 'configured'
+        configured.mkdir()
+        (configured / 'CMakeCache.txt').write_text('')
+        result = offline(configured, True)
+        if result['vi_enrolled'] is not None or not result['generated_outputs_checked']:
+            raise SelfTestFailure('generation in a configured build did not pass')
+        try:
+            offline(configured, False)
+        except ValueError as error:
+            if 'vi compile command inventory missing' not in str(error):
+                raise SelfTestFailure('check without an inventory: wrong refusal ' + str(error)) from None
+        else:
+            raise SelfTestFailure('check without a compile command inventory was accepted')
+        cases += 2
     return cases
+
+
+def offline(build, generate):
+    """The offline operation: validate the admission and write or compare the generated outputs."""
+    receipt = build / 'vi-proof.json'
+    receipt.unlink(missing_ok=True)
+    validate()
+    paths = generated(build)
+    present = [path.exists() for path in paths]
+    if generate:
+        generation(build, create=True)
+        checked = True
+    else:
+        require(all(present) or not any(present), 'vi partial generated outputs')
+        if any(present):
+            generation(build)
+        checked = all(present)
+    build.mkdir(parents=True, exist_ok=True)
+    result = {'status': 'passed', 'mode': 'offline', 'product_sha256': PRODUCT_SHA,
+              'guest_producer_invocations': 0, 'generated_outputs_checked': checked,
+              'vi_enrolled': None if generate else enrolled(build)}
+    receipt.write_text(json.dumps(result, indent=2) + '\n')
+    return result
 
 
 def main():
@@ -564,25 +604,7 @@ def main():
     if args.self_test:
         print('VI_SELFTEST_PASS cases=%d' % self_test())
         return 0
-    receipt = build / 'vi-proof.json'
-    receipt.unlink(missing_ok=True)
-    validate()
-    paths = generated(build)
-    present = [path.exists() for path in paths]
-    if args.generate:
-        generation(build, create=True)
-        checked = True
-    else:
-        require(all(present) or not any(present), 'vi partial generated outputs')
-        if any(present):
-            generation(build)
-        checked = all(present)
-    build.mkdir(parents=True, exist_ok=True)
-    result = {'status': 'passed', 'mode': 'offline', 'product_sha256': PRODUCT_SHA,
-              'guest_producer_invocations': 0, 'generated_outputs_checked': checked,
-              'vi_enrolled': enrolled(build)}
-    receipt.write_text(json.dumps(result, indent=2) + '\n')
-    print('VI_PROOF_PASS ' + json.dumps(result, sort_keys=True))
+    print('VI_PROOF_PASS ' + json.dumps(offline(build, args.generate), sort_keys=True))
     return 0
 
 
