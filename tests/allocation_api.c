@@ -127,7 +127,9 @@ static int alloc_isolation(void) {
 #define VI_B(disp) ((UINT32_C(18)<<26)|((uint32_t)(disp)&UINT32_C(0x03fffffc)))
 #define VI_NOP VI_ORI(0,0,0)
 #define VI_COUNT(array) (sizeof(array)/sizeof((array)[0]))
-/* The time base is the model ticks over 12, so 12 x 0xFFFFFFFE ticks read TBL 0xFFFFFFFE and TBU 0. */
+/* The time base is the model ticks over 12, so 12 x 0xFFFFFFFE ticks read TBL 0xFFFFFFFE and TBU 0.
+ * The expected values in this file are hand-checked from that anchor, 3 ticks per retired instruction and
+ * the divisor 12; unlike the tagged literals of tests/time_mmio_api.c they have no script derivation. */
 #define VI_WRAP_TICKS UINT64_C(51539607528)
 _Static_assert(VI_WRAP_TICKS==12u*UINT64_C(0xFFFFFFFE),"time base wrap anchor");
 

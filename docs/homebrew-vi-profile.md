@@ -311,9 +311,17 @@ Conflicts between the sources and the choice made for each:
 
 ## Verification inventory
 
-Evidence is automated and headless, and every expected value that carries a specification fact has
-an independent derivation. All counts and numbers below were observed on the development host
-(macOS on Arm); the benchmark is a local record, not a gate.
+Evidence is automated and headless. Every tagged literal of `tests/time_mmio_api.c` has an independent
+derivation by `tools/time_reference.py`. `tests/allocation_api.c` is outside that script: its capability
+sums (7687 and 1543), the VTR reset 0x0F06, the 486,000,000 tick rate and the time-base wrap literals
+carry no tag. The wrap literals are the only checks that drive the high word of the time base to a
+nonzero value (every high-word expectation in `time_mmio_api.c` is 0), and they have no script behind
+them; they rest on hand-checked arithmetic recorded beside them in the test. The anchor is
+12 x 0xFFFFFFFE = 51,539,607,528 ticks (a compile-time assertion), each retired instruction adds 3 ticks
+and the time base is the ticks over 12, so after 14 retired instructions the ticks are 51,539,607,570 and
+the time base is 0x100000001, and after 17 they are 51,539,607,579 and 0x100000002. The capability,
+reset and rate values are also tagged and derived in `time_mmio_api.c`. All counts and numbers below were
+observed on the development host (macOS on Arm); the benchmark is a local record, not a gate.
 
 | Evidence | What it covers |
 |----------|----------------|
