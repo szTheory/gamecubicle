@@ -70,7 +70,26 @@ Plans:
   3. A guest reaches RAM through the cached 0x80000000 and uncached 0xC0000000 aliases and the 0xCC000000 hardware window; unmapped and misaligned/wrong-width access faults with existing fault semantics, and the flat profile still faults at 0xCC000000.
   4. `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) appear only on the new profile; synthetic 7 and homebrew 1543 capability values are unchanged.
   5. A guest can program and read back VI timing, display-configuration and XFB-address registers per a literal table cross-checked against a second independent source, and DPV/DI polling shows NTSC field and frame counts matching closed-form arithmetic (525 half-lines, 59.94 Hz anchor), split-invariant, with at most one VI deadline firing per advance call.
-**Plans**: TBD
+**Plans**: 6 plans (sequential waves 1-6: 14-01, 14-02, 14-03, 14-04, 14-05, 14-06)
+
+Plans:
+**Wave 1**
+- [ ] 14-01-PLAN.md — Pre-phase baseline; homebrew-vi-1 profile, gc_create_homebrew_ex, model clock, gc_read_guest_time and both time-base spellings (TIME-01, TIME-02, TIME-03, MMIO-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 14-02-PLAN.md — Cached/uncached aliases, hardware window and the literal 34-half VI register file with width/atomicity rules (MMIO-01, VI-01)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 14-03-PLAN.md — VI beam with slice-to-deadline, DPV/DI closed-form polling, one-deadline property, misprogramming; flat/synthetic differential and benchmark record (VI-02, TIME-02)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 14-04-PLAN.md — Independent tools/time_reference.py derivation, write-stream fuzz case and planted mutants (TIME-02, MMIO-01, VI-01, VI-02)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 14-05-PLAN.md — Private wrap/invariant seam, allocation inventory, docs/homebrew-vi-profile.md, one-shot enrollment with a single reviewed admission (TIME-01..03, MMIO-02, VI-01, VI-02)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 14-06-PLAN.md — Existing docs and stale prose, phase-close canonical lanes and baseline comparison, lessons and validation sign-off (TIME-03, MMIO-01, MMIO-02)
 
 ### Phase 15: XFB scanout, frame API and installed VI proof
 **Goal**: A consumer holding only the installed header and archive can run an original compiled guest that double-buffers across several frames and read every flipped frame back as raw YUYV, with limits stated exactly.
@@ -89,7 +108,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
-| 14. Guest time, address windows and polled VI timing | 0/TBD | Not started | - |
+| 14. Guest time, address windows and polled VI timing | 0/6 | Planned | - |
 | 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 
 ## Rolling Horizons
