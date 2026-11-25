@@ -192,6 +192,8 @@ struct observed {
     gc_count_registers ctr;
     int timed;
     uint64_t ticks;
+    int has_window;
+    uint8_t window[64];
 };
 
 static int observe(const gc_machine *m, struct observed *o) {
@@ -202,12 +204,15 @@ static int observe(const gc_machine *m, struct observed *o) {
     gc_guest_time t;
     memset(&t, 0, sizeof(t)); t.struct_size = (uint32_t)sizeof(t);
     if (gc_read_guest_time(m, &t) == GC_OK) { o->timed = 1; o->ticks = t.ticks; }
+    /* The 64 bytes at the start of the first picture buffer of the tracer guest (a read of RAM). */
+    o->has_window = gc_read_memory(m, UINT32_C(0x80100000), o->window, sizeof(o->window)) == GC_OK;
     return 0;
 }
 
 static int observed_equal(const struct observed *a, const struct observed *b) {
     return memcmp(&a->registers, &b->registers, sizeof(a->registers)) == 0 && a->lr.lr == b->lr.lr &&
-           a->ctr.ctr == b->ctr.ctr && a->timed == b->timed && a->ticks == b->ticks;
+           a->ctr.ctr == b->ctr.ctr && a->timed == b->timed && a->ticks == b->ticks &&
+           a->has_window == b->has_window && memcmp(a->window, b->window, sizeof(a->window)) == 0;
 }
 
 /* One refusal: both calls with the given arguments return the expected status and leave the poisoned
@@ -283,10 +288,271 @@ static int video_layout_caps(void) {
     return 0;
 }
 
+/* The caller buffer of the argument matrix: the tracer frame and 64 guard bytes. */
+#define ARG_BUF (FRAME_BYTES + 64u)
+
+/* One argument combination of gc_query_video (read 0) or gc_read_video (read 1): which arguments are NULL,
+ * the struct_size the caller set, whether a 0xa5-filled buffer is passed, the capacity and the status the
+ * fixed validation order must return. */
+struct arg_row { int read, null_machine, null_info; uint32_t size; int buffer; size_t cap; gc_status expected; };
+
+/* Run one combination against machine m, whose latched frame (if any) is frame with the bytes frame_bytes.
+ * Info is written by GC_OK (both calls) and by GC_BUFFER_TOO_SMALL (read only); every other status leaves
+ * the 0xa5 info, the 0xa5 buffer and the machine exactly as they were, and GC_BUFFER_TOO_SMALL writes no
+ * pixel. A success writes exactly required_bytes bytes and leaves the guard tail untouched. */
+static int arg_row(gc_machine *m, const struct arg_row *row, const gc_video_info *frame, const uint8_t *frame_bytes) {
+    gc_video_info info, before_info;
+    struct observed before, after;
+    uint8_t *buf = row->buffer ? malloc(ARG_BUF) : NULL;
+    CHECK(!row->buffer || buf != NULL);
+    if (buf) memset(buf, 0xa5, ARG_BUF);
+    poison_info(&info);
+    info.struct_size = row->size;
+    before_info = info;
+    RUN(observe(m, &before));
+    const gc_machine *target = row->null_machine ? NULL : m;
+    gc_video_info *info_arg = row->null_info ? NULL : &info;
+    const gc_status status = row->read ? gc_read_video(target, info_arg, buf, row->cap)
+                                       : gc_query_video(target, info_arg);
+    CHECK(status == row->expected);
+    const int writes = status == GC_OK || (row->read && status == GC_BUFFER_TOO_SMALL);
+    if (writes) CHECK(frame != NULL && memcmp(&info, frame, sizeof(info)) == 0);
+    else CHECK(memcmp(&info, &before_info, sizeof(info)) == 0);
+    if (buf) {
+        const size_t written = (row->read && status == GC_OK) ? frame->required_bytes : 0;
+        for (size_t i = 0; i < written; ++i) CHECK(buf[i] == frame_bytes[i]);
+        for (size_t i = written; i < ARG_BUF; ++i) CHECK(buf[i] == 0xa5);
+    }
+    RUN(observe(m, &after));
+    CHECK(observed_equal(&before, &after));
+    free(buf);
+    return 0;
+}
+
+/* The whole validation-order table for one machine state: with the tracer frame latched (framed) or before
+ * any field end. NULL machine or info and a wrong struct_size are invalid in both states (the wrong size
+ * before the frame state is looked at); with the right size the state decides, and before the first field
+ * end GC_NO_FRAME wins over every buffer rule, including a NULL buffer with a nonzero capacity. */
+static int arg_matrix(gc_machine *m, int framed, const gc_video_info *frame, const uint8_t *bytes) {
+    const uint32_t good = (uint32_t)sizeof(gc_video_info);
+    const uint32_t sizes[] = {0, good - 1u, good + 1u, 2u * good, UINT32_MAX};
+    for (int read = 0; read < 2; ++read) {
+        const struct arg_row nulls[] = {
+            {read, 1, 0, good, 1, 64, GC_INVALID_ARGUMENT}, {read, 0, 1, good, 1, 64, GC_INVALID_ARGUMENT},
+            {read, 1, 1, good, 1, 64, GC_INVALID_ARGUMENT}, {read, 1, 0, 0, 1, 64, GC_INVALID_ARGUMENT},
+            {read, 0, 1, 0, 0, 0, GC_INVALID_ARGUMENT},
+        };
+        for (size_t i = 0; i < COUNT(nulls); ++i) RUN(arg_row(m, &nulls[i], frame, bytes));
+        for (size_t i = 0; i < COUNT(sizes); ++i) {
+            const struct arg_row wrong = {read, 0, 0, sizes[i], 1, ARG_BUF, GC_INVALID_ARGUMENT};
+            RUN(arg_row(m, &wrong, frame, bytes));
+        }
+    }
+    if (!framed) {
+        const struct arg_row none[] = {
+            {0, 0, 0, good, 0, 0, GC_NO_FRAME}, {1, 0, 0, good, 1, ARG_BUF, GC_NO_FRAME},
+            {1, 0, 0, good, 0, 0, GC_NO_FRAME}, {1, 0, 0, good, 0, 64, GC_NO_FRAME},
+            {1, 0, 0, good, 1, 0, GC_NO_FRAME}, {1, 0, 0, good, 1, FRAME_BYTES - 1u, GC_NO_FRAME},
+        };
+        for (size_t i = 0; i < COUNT(none); ++i) RUN(arg_row(m, &none[i], frame, bytes));
+        return 0;
+    }
+    const struct arg_row ok[] = {
+        {0, 0, 0, good, 0, 0, GC_OK},
+        {1, 0, 0, good, 0, 1, GC_INVALID_ARGUMENT}, {1, 0, 0, good, 0, 64, GC_INVALID_ARGUMENT},
+        {1, 0, 0, good, 0, FRAME_BYTES, GC_INVALID_ARGUMENT}, {1, 0, 0, good, 0, ARG_BUF, GC_INVALID_ARGUMENT},
+        {1, 0, 0, good, 0, 0, GC_BUFFER_TOO_SMALL}, {1, 0, 0, good, 1, 0, GC_BUFFER_TOO_SMALL},
+        {1, 0, 0, good, 1, 1, GC_BUFFER_TOO_SMALL}, {1, 0, 0, good, 1, FRAME_BYTES - 1u, GC_BUFFER_TOO_SMALL},
+        {1, 0, 0, good, 1, FRAME_BYTES, GC_OK}, {1, 0, 0, good, 1, ARG_BUF, GC_OK},
+    };
+    for (size_t i = 0; i < COUNT(ok); ++i) RUN(arg_row(m, &ok[i], frame, bytes));
+    return 0;
+}
+
+/* FRAME-01: the fixed validation order and the refusal postconditions, over every argument combination
+ * before the first field end, with a latched frame and with a latched zero-size blank (which reads with a
+ * NULL buffer and capacity 0). */
+static int video_arg_order(void) {
+    gc_machine *m = NULL, *blank = NULL;
+    gc_video_info frame, blank_info;
+    uint64_t total = 0;
+    uint8_t *bytes = malloc(ARG_BUF);
+    CHECK(bytes != NULL);
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(arg_matrix(m, 0, NULL, NULL));
+    RUN(advance_to_next_field(m, 0, &total, &frame));
+    CHECK(frame.required_bytes == FRAME_BYTES && frame.field_serial == 1u);
+    memset(bytes, 0xa5, ARG_BUF);
+    CHECK(gc_read_video(m, &frame, bytes, FRAME_BYTES) == GC_OK);
+    RUN(arg_matrix(m, 1, &frame, bytes));
+
+    /* A display-disabled guest latches zero-size blanks: success with no buffer, and no byte is written. */
+    const uint32_t idle[] = {B(0)};
+    const uint32_t good = (uint32_t)sizeof(gc_video_info);
+    CHECK(build_ex(idle, COUNT(idle), GC_PROFILE_HOMEBREW_VI, &blank));
+    total = 0;
+    RUN(advance_to_next_field(blank, 0, &total, &blank_info));
+    CHECK(blank_info.flags == GC_VIDEO_BLANK && blank_info.format == GC_VIDEO_YUYV422);
+    CHECK(blank_info.width == 0 && blank_info.height == 0 && blank_info.stride_bytes == 0 && blank_info.required_bytes == 0);
+    const struct arg_row zero[] = {
+        {0, 0, 0, good, 0, 0, GC_OK}, {1, 0, 0, good, 0, 0, GC_OK}, {1, 0, 0, good, 1, 64, GC_OK},
+        {1, 0, 0, good, 1, 0, GC_OK}, {1, 0, 0, good, 0, 64, GC_INVALID_ARGUMENT},
+    };
+    for (size_t i = 0; i < COUNT(zero); ++i) RUN(arg_row(blank, &zero[i], &blank_info, NULL));
+
+    gc_destroy(m);
+    gc_destroy(blank);
+    free(bytes);
+    return 0;
+}
+
+/* Read the latched tracer frame (exactly FRAME_BYTES) with its info. */
+static int read_frame(gc_machine *m, gc_video_info *info, uint8_t *bytes) {
+    poison_info(info);
+    CHECK(gc_read_video(m, info, bytes, FRAME_BYTES) == GC_OK);
+    return 0;
+}
+
+/* Advance to the next field serial, then read that frame and check both calls agree. */
+static int next_frame(gc_machine *m, uint64_t previous, uint64_t *total, gc_video_info *info, uint8_t *bytes) {
+    gc_video_info again;
+    RUN(advance_to_next_field(m, previous, total, info));
+    RUN(read_frame(m, &again, bytes));
+    CHECK(memcmp(info, &again, sizeof(again)) == 0);
+    return 0;
+}
+
+/* The frame is unchanged: same info and same bytes through both calls, read twice. */
+static int frame_is(gc_machine *m, const gc_video_info *want, const uint8_t *want_bytes, uint8_t *scratch) {
+    gc_video_info info;
+    poison_info(&info);
+    CHECK(gc_query_video(m, &info) == GC_OK && memcmp(&info, want, sizeof(info)) == 0);
+    for (int twice = 0; twice < 2; ++twice) {
+        RUN(read_frame(m, &info, scratch));
+        CHECK(memcmp(&info, want, sizeof(info)) == 0 && memcmp(scratch, want_bytes, FRAME_BYTES) == 0);
+    }
+    return 0;
+}
+
+/* Both machines advance by the same budgets; a also queries and reads after every call, b never does. */
+static int peer_advance(gc_machine *a, gc_machine *b, unsigned calls, uint32_t budget, uint8_t *scratch) {
+    gc_progress p;
+    gc_video_info info;
+    for (unsigned i = 0; i < calls; ++i) {
+        CHECK(gc_advance(a, budget, &p) == GC_OK && p.retired == budget);
+        CHECK(gc_advance(b, budget, &p) == GC_OK && p.retired == budget);
+        poison_info(&info);
+        const gc_status status = gc_query_video(a, &info);
+        if (status == GC_OK) RUN(read_frame(a, &info, scratch));
+        else CHECK(status == GC_NO_FRAME);
+    }
+    return 0;
+}
+
+/* FRAME-01: reset and a successful replacement clear the frame and restart the serial at 1; a failed
+ * replacement keeps the frame, the serial and the run; reading twice gives the same bytes; two machines
+ * latch independently; and querying or reading never changes a later run. */
+static int video_lifecycle(void) {
+    gc_machine *m = NULL, *fresh = NULL, *a = NULL, *b = NULL, *other = NULL;
+    gc_video_info first, second, third, info, other_info;
+    uint64_t total = 0;
+    uint8_t *first_bytes = malloc(FRAME_BYTES), *second_bytes = malloc(FRAME_BYTES);
+    uint8_t *bytes = malloc(FRAME_BYTES), *scratch = malloc(FRAME_BYTES), *scratch_b = malloc(FRAME_BYTES);
+    struct observed before, after, pristine;
+    uint8_t image[1024];
+    uint32_t variant[COUNT(tracer_words)];
+    CHECK(first_bytes && second_bytes && bytes && scratch && scratch_b);
+    const size_t image_size = dol_image(tracer_words, COUNT(tracer_words), image);
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &fresh));
+    RUN(observe(fresh, &pristine));
+
+    RUN(next_frame(m, 0, &total, &first, first_bytes));
+    CHECK(first.field_serial == 1u && first.parity == 0);
+    RUN(next_frame(m, 1, &total, &second, second_bytes));
+    CHECK(second.field_serial == 2u && second.parity == 1u);
+    RUN(frame_is(m, &second, second_bytes, scratch));
+
+    /* A failed replacement of any kind keeps the frame, its serial and the machine, and the run goes on. */
+    uint8_t junk[16] = {0};
+    RUN(observe(m, &before));
+    CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, junk, sizeof(junk)) == GC_MALFORMED_CONTENT);
+    CHECK(gc_load_homebrew(m, GC_CONTENT_ELF, image, image_size) == GC_MALFORMED_CONTENT);
+    CHECK(gc_load_homebrew(m, (gc_content_format)7, image, image_size) == GC_UNSUPPORTED_CONTENT);
+    CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, NULL, 0) == GC_INVALID_ARGUMENT);
+    RUN(observe(m, &after));
+    CHECK(observed_equal(&before, &after));
+    RUN(frame_is(m, &second, second_bytes, scratch));
+    RUN(next_frame(m, 2, &total, &third, bytes));
+    CHECK(third.field_serial == 3u && third.parity == 0 && memcmp(bytes, first_bytes, FRAME_BYTES) == 0);
+
+    /* gc_reset clears the frame; the replayed run is the first run again, byte for byte. */
+    CHECK(gc_reset(m) == GC_OK);
+    poison_info(&info);
+    CHECK(gc_query_video(m, &info) == GC_NO_FRAME);
+    CHECK(gc_read_video(m, &info, bytes, FRAME_BYTES) == GC_NO_FRAME);
+    RUN(observe(m, &after));
+    CHECK(observed_equal(&pristine, &after));
+    total = 0;
+    RUN(next_frame(m, 0, &total, &info, bytes));
+    CHECK(memcmp(&info, &first, sizeof(info)) == 0 && memcmp(bytes, first_bytes, FRAME_BYTES) == 0);
+
+    /* A successful replacement clears the frame too, and the new program's frames replace the old ones. */
+    RUN(next_frame(m, 1, &total, &info, bytes));
+    CHECK(info.field_serial == 2u);
+    memcpy(variant, tracer_words, sizeof(variant));
+    variant[15] = LIS(11, 0x2090);
+    variant[16] = ORI(11, 11, 0x2090);
+    uint8_t other_image[1024];
+    const size_t other_size = dol_image(variant, COUNT(variant), other_image);
+    CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, other_image, other_size) == GC_OK);
+    poison_info(&info);
+    CHECK(gc_query_video(m, &info) == GC_NO_FRAME && gc_read_video(m, &info, bytes, FRAME_BYTES) == GC_NO_FRAME);
+    total = 0;
+    RUN(next_frame(m, 0, &total, &info, bytes));
+    CHECK(info.field_serial == 1u && info.parity == 0 && info.latch_tick == first.latch_tick);
+    CHECK(info.required_bytes == first.required_bytes && info.width == first.width && info.height == first.height);
+    for (size_t i = 0; i < ROW_BYTES; ++i) CHECK(bytes[i] == ((i & 1u) ? 0x90 : 0x20));
+    for (size_t i = ROW_BYTES; i < FRAME_BYTES; ++i) CHECK(bytes[i] == 0);
+
+    /* The API never changes a later run: a queries and reads after every call, b is never queried, and the
+     * two end in the same state with the same frame, across calls of 4096, 17 and 1 retired instructions. */
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &a));
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &b));
+    RUN(peer_advance(a, b, 1000, 4096, scratch));
+    RUN(peer_advance(a, b, 300, 17, scratch));
+    RUN(peer_advance(a, b, 200, 1, scratch));
+    RUN(peer_advance(a, b, 450, 4096, scratch));
+    RUN(observe(a, &before));
+    RUN(observe(b, &after));
+    CHECK(observed_equal(&before, &after));
+    RUN(read_frame(a, &info, scratch));
+    RUN(read_frame(b, &second, scratch_b));
+    CHECK(memcmp(&info, &second, sizeof(info)) == 0 && memcmp(scratch, scratch_b, FRAME_BYTES) == 0);
+    CHECK(info.field_serial == 2u && info.parity == 1u);
+
+    /* Two machines latch independently: a display-disabled peer latches a zero-size blank at its own pace
+     * and its destruction leaves the frame of the other readable. */
+    const uint32_t idle[] = {B(0)};
+    CHECK(build_ex(idle, COUNT(idle), GC_PROFILE_HOMEBREW_VI, &other));
+    total = 0;
+    RUN(advance_to_next_field(other, 0, &total, &other_info));
+    CHECK(other_info.flags == GC_VIDEO_BLANK && other_info.field_serial == 1u);
+    RUN(frame_is(a, &info, scratch, scratch_b));
+    gc_destroy(other);
+    RUN(frame_is(a, &info, scratch, scratch_b));
+
+    gc_destroy(m); gc_destroy(fresh); gc_destroy(a); gc_destroy(b);
+    free(first_bytes); free(second_bytes); free(bytes); free(scratch); free(scratch_b);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"video_geometry", video_geometry},
         {"video_layout_caps", video_layout_caps},
+        {"video_arg_order", video_arg_order},
+        {"video_lifecycle", video_lifecycle},
     };
     (void)argv;
     if (argc != 1) return 2;
