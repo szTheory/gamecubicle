@@ -221,3 +221,94 @@ was seen, not a general rule about other hosts or producers.
   tree: normal 9.3 s (native and control stage 4.6 s, package stage 4.1 s) and
   sanitizer 8.2 s (native stage 7.7 s), well under the 34.5 s plan estimate. No
   cause is inferred from one run, and no hosted timing exists.
+
+## Phase 14 guest time, windows and polled VI lessons
+
+Observations from executing this phase on one macOS arm64 host; each states what
+was seen, not a general rule about other hosts.
+
+- A new build target must join the sanitizer compile and link lists in the same
+  commit that adds it. The sanitizer lane of `tools/check.py` rejects any compile
+  command without the sanitizer flags even when the target is not yet registered
+  with CTest, so deferring those lines to the enrollment plan would have turned
+  that lane red from the first plan on. After editing `CMakeLists.txt` an existing
+  build directory also needed an explicit `cmake -S . -B build` before building
+  the new target; the canonical gate reconfigures by itself.
+- Extending an already enrolled exact-set inventory turns the canonical gate red
+  until the set changes. `ALLOCATION_REQUIRED` is an exact set of case names, so
+  four new `allocation_api` cases and the edit of that set belong in one plan, and
+  because `tools/check.py` is admitted by digest (`fixtures/original-sum.json`), the
+  window from the first `tools/check.py` edit to the single reviewed `--admit` is
+  red by construction. Inside that window the edited functions were called
+  directly (`validate_private_build`, `docs`, `docs_controls`,
+  `time_reference_stage`) and no canonical run was started; the admission diff was
+  one line (`source_sha256`), equal to the digest of the committed file.
+- Hand-derived closed-form vectors need a step-by-step re-simulation. The
+  research's DPV poll state at 20,594 retired was one instruction off: after
+  20,594 the pc is at the `lhz` (r3 = 2), after 20,595 at the `cmplwi`, after 20,596
+  at the `blt` and after 20,597 at `b .`. An independent instruction-level model
+  over its own beam (`tools/time_reference.py`, no shared code, stdlib only)
+  reproduced every corrected count (166 vectors, 258 tags) and no tagged C literal
+  needed correction. The model and the emulator share the stated project rules, so
+  the agreement shows the code follows those rules, not that the rules match
+  hardware.
+- Reading two 16-bit halves of a pair (DPV then DPH) with two loads straddles a
+  half-line boundary when the boundary falls between them; one word load gives one
+  consistent beam sample. A deadline visibility test written `>` instead of `>=`
+  does not fail an assertion, it makes no call return (zero room, no progress), so
+  every mutation harness needs a wall-clock timeout and counts that outcome as
+  detected.
+- The allocation and time-wrap evidence needed a private seam, and the seam must
+  not leak: `gc_test_` symbols are checked by prefix in the normal archive, the
+  public header and the private archive in both lanes. A seam that re-bases the beam
+  must refuse a tick it cannot re-base (`UINT64_MAX`), and its consistency check
+  must return 0 for an untimed machine so it cannot pass vacuously.
+- Mutation findings worth keeping: a mutant that survives may be a misplaced edit
+  (the first failed-replacement mutant sat after an early return and was a no-op),
+  so run the unmutated tree through the same harness first and re-read the edit
+  before calling a survivor equivalent; a guard defended twice (an alignment check
+  and the odd-offset lookup of the VI half) is visible only to a mutant that
+  removes both; among the allocation cases, the half-line width clamp, the
+  field-length clamp and the half-line count reset were detected only by the seeded
+  MMIO store stream. Two
+  plan vectors for 32-bit window atomicity were not word aligned, and no aligned
+  pair has exactly one mapped half, so a faulting 32-bit store is unobservable
+  through the public API and the atomicity is documented as not tested. Removal of
+  the second lookup is the one equivalent mutant of that kind; five others
+  (`ceil` versus `floor` in the slice end, `while` versus `if`, `<=` versus `<`, a
+  boundary skipped on an exact budget end, pre- and post-blanking halves swapped)
+  are equivalent for stated reasons, each unobservable through the public API.
+- Benchmark verdict, with its caveat. Four local `tools/bench.py` comparisons
+  against the pre-phase core met the stated tolerance on the minimum (`store_loop`
+  0.999 to 1.083, `surface` 1.037 to 1.143) while medians read 5% to 23% higher.
+  Three more at phase close (load average 12 to 14) gave `store_loop` 0.987 to
+  1.016 and `surface` 1.090 to 1.200, so the `surface` +15% tolerance was exceeded
+  in two of the three. The `surface` window is only 3.4 to 5.5 microseconds, a few
+  hundred nanoseconds move its ratio by several percent, and the minimum of one
+  tree moved by up to 50% between invocations. The `store_loop` reopen
+  condition (+20%) was never near. No cause is inferred; the tool does not run a
+  `homebrew-vi-1` machine and is non-gating. An idle-host re-measurement with a
+  longer `surface` window is still open and is worth doing before Phase 15 adds
+  scanout work to the same loop.
+- A local variable named `time` assigned inside a long function shadows the `time`
+  module for the whole function (it is local from the top), which would have broken
+  an earlier `time.perf_counter()` call in `canonical()`. Name enrollment locals
+  `time_report` and `time_case`.
+- The CTest timeout of a sanitizer-heavy test should come from the largest observed
+  sanitizer runtime on the loaded host, not from a quiet-host figure: the
+  `time_mmio_api` sanitizer runs took 3.8 to 5.8 s while the normal run took 0.9 s,
+  so the timeout is 24 s (four times the largest observation).
+- Dated sources carry two dates when the session crosses midnight UTC: the register
+  sources were read at the end of 2026-11-24 local time, which is 2026-11-25 UTC,
+  and the public document gives both rather than picking one.
+- Comment-only edits of digest-bound files (`tests/forms_api.c`, the three older
+  public documents) change their producer-evidence digests, so the stale-prose fixes
+  of the last plan had to land before the closing canonical runs; the pure-Python
+  reference check and an exact diff-hunk range check (header lines only) showed that
+  no vector, tag or assertion moved (224 vectors, 651 tags).
+- Public statements stay bounded to the evidence: model ticks are never hardware
+  cycles, `model_version` names the tick mapping, every behavior that no cited
+  source fixes is labeled project-defined and hardware-unverified, and the three
+  documented deviations from "everything latches at the next field start" (timing
+  registers latch at the field start, the display-interrupt compare is live,
+  enable gates nothing in this phase) are listed on one page.
