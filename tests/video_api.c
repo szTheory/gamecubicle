@@ -98,7 +98,8 @@ static void poison_info(gc_video_info *info) {
  * packed sample bytes 0x10 0x80 0x10 0x80, then idles. */
 static const uint32_t tracer_words[] = {
     LADDR(4, 0xCC002000),
-    ADDI(5, 0, 0x0010), ADDI(6, 0, 0x0000), ADDI(7, 0, 0x0500), ADDI(8, 0, 0x2850), ADDI(9, 0, 0x0001),
+    ADDI(5, 0, 0x0010), ADDI(6, 0, 0x0000), ADDI(7, 0, 0x0500 /* ref:vid_tracer_bottom_lo */),
+    ADDI(8, 0, 0x2850 /* ref:vid_tracer_stride */), ADDI(9, 0, 0x0001),
     STH(5, 4, 0x1C), STH(6, 4, 0x1E), STH(5, 4, 0x24), STH(7, 4, 0x26), STH(8, 4, 0x48), STH(9, 4, 0x02),
     LADDR(10, 0x800FFFFC), LADDR(11, 0x10801080), ADDI(12, 0, 320), MTCTR(12),
     STWU(11, 10, 4), BDNZ(-4), B(0),
@@ -179,8 +180,8 @@ static int video_geometry(void) {
 }
 
 /* Per-profile capability sums of the three profiles; only the windowed profile gains the video bit. */
-#define CAPS_SYNTHETIC 7u
-#define CAPS_FLAT 1543u
+#define CAPS_SYNTHETIC 7u /* ref:vid_caps_synthetic */
+#define CAPS_FLAT 1543u /* ref:vid_caps_flat */
 #define CAPS_VI 7719u /* ref:vid_caps_vi */
 
 /* What a caller can observe of a machine without advancing it: registers, CTR, LR and, where the
@@ -240,9 +241,10 @@ static int video_layout_caps(void) {
     _Static_assert(sizeof(gc_video_info) == 48 /* ref:vid_struct_size */, "public video-info layout changed");
     _Static_assert(offsetof(gc_video_info, field_serial) == 32 /* ref:vid_off_serial */ &&
                    offsetof(gc_video_info, latch_tick) == 40 /* ref:vid_off_tick */, "public video-info offsets changed");
-    _Static_assert(GC_UNSUPPORTED_CONTENT == 5 && GC_BUFFER_TOO_SMALL == 6 /* ref:vid_status_too_small */ &&
+    _Static_assert(GC_UNSUPPORTED_CONTENT == 5 /* ref:vid_status_unsupported */ && GC_BUFFER_TOO_SMALL == 6 /* ref:vid_status_too_small */ &&
                    GC_NO_FRAME == 7 /* ref:vid_status_no_frame */, "public status values changed");
-    _Static_assert(GC_CAP_VIDEO == 32 && GC_VIDEO_BLANK == 1 && GC_VIDEO_YUYV422 == 1, "public video constants changed");
+    _Static_assert(GC_CAP_VIDEO == 32 /* ref:vid_cap_video */ && GC_VIDEO_BLANK == 1 /* ref:vid_flag_blank */ &&
+                   GC_VIDEO_YUYV422 == 1 /* ref:vid_format_yuyv */, "public video constants changed");
     gc_machine *vi = NULL, *flat = NULL, *syn = NULL;
     uint32_t caps = 0;
     const uint32_t idle[] = {B(0)};
