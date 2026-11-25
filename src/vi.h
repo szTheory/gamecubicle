@@ -21,14 +21,29 @@
  * facts are kept, no source text. In the row comments "A+B" means both sources confirm the row,
  * "A only" or "B only" means one does. Every reset value is project-defined and makes no claim
  * about any firmware or console state. The beam fields (half_line, frame_half_line, next_tick
- * and the rest) are declared here with their tick-0 values; the polled beam that advances them
- * is a later plan. */
+ * and the rest) hold the polled beam: vi_boundary advances them once per half-line. */
 #define GC_VI_BASE UINT32_C(0xCC002000)
 #define GC_VI_SPAN 0x80u
-/* One sample period is 486 MHz / 13.5 MHz = 36 ticks; a nominal half-line is 429 of them. */
+/* One sample period is 486 MHz / 13.5 MHz = 36 ticks; a nominal half-line is 429 of them and a
+ * field is 525 half-lines. A guest-programmed half-line width is used only inside [HLW_MIN, HLW_MAX]
+ * (HLW_MAX is the largest value the 9-bit field holds, HLW_MIN the smallest width whose half-line is
+ * longer than one advance call can run), a guest-programmed field length only inside [1, FIELD_MAX]
+ * (the largest that keeps the line counter inside its 11 bits); anything else latches the nominal value
+ * (project-defined fallbacks). */
 #define GC_VI_SAMPLE_TICKS 36u
 #define GC_VI_HLW_NOMINAL 429u
+#define GC_VI_HLW_MIN 342u
+#define GC_VI_HLW_MAX 511u
 #define GC_VI_FIELD_NOMINAL 525u
+#define GC_VI_FIELD_MAX 2047u
+/* At most one half-line boundary can fall inside one advance call: a call runs at most K x
+ * GC_MAX_BUDGET ticks and the shortest permitted half-line is longer. */
+_Static_assert((uint64_t)GC_TICKS_PER_RETIRED * GC_MAX_BUDGET < (uint64_t)GC_VI_SAMPLE_TICKS * GC_VI_HLW_MIN,
+               "at most one VI half-line boundary can fall inside one advance call");
+/* The NTSC field rate anchor as an integer identity: 486 MHz x 1001 / 60000 ticks per field. */
+_Static_assert((uint64_t)GC_TICKS_PER_SECOND * 1001u ==
+               (uint64_t)GC_VI_SAMPLE_TICKS * GC_VI_HLW_NOMINAL * GC_VI_FIELD_NOMINAL * 60000u,
+               "the nominal field is 486 MHz x 1001 / 60000 ticks (59.94 Hz)");
 
 /* Row kinds. A hole faults on every access; READ_ONLY registers are computed on read and
  * ignore stores; DI_HIGH registers carry the display-interrupt status in bit 15. */
@@ -91,14 +106,58 @@ typedef struct gc_vi {
     uint64_t line_tick;         /* tick of the start of the current line */
 } gc_vi;
 
-/* Register file and beam at their tick-0 state. */
+/* Latch the timing registers into the beam: the half-line width from the low half of HTR0 and the
+ * field length from VTR and the VTO (first field) or VTE (second field) halves of the current parity.
+ * Called at reset and at every field start only, so a store to a timing register (VTR, VTO, VTE, HTR0,
+ * HTR1) reads back at once but takes effect for timing at the next field start (project-defined
+ * deviation, hardware-unverified). HTR0 high and HTR1 have no consumer yet. Out-of-range values latch
+ * the nominal ones, so no guest programming gives a zero or unbounded interval or divides anything. */
+static inline void vi_latch(gc_vi *v) {
+    const uint32_t hlw = v->r[0x06 >> 1] & 0x1ffu;
+    v->hlw = (hlw >= GC_VI_HLW_MIN && hlw <= GC_VI_HLW_MAX) ? hlw : GC_VI_HLW_NOMINAL;
+    v->ticks_per_half_line = GC_VI_SAMPLE_TICKS * v->hlw;
+    const uint32_t vtr = v->r[0x00 >> 1];
+    const uint32_t equalization = vtr & 15u, active = (vtr >> 4) & 1023u;
+    const uint32_t pre = v->r[(v->parity ? 0x12 : 0x0e) >> 1], post = v->r[(v->parity ? 0x10 : 0x0c) >> 1];
+    const uint32_t sum = 3u * equalization + pre + 2u * active + post; /* masked halves: at most 4137 */
+    v->field_len = (sum >= 1u && sum <= GC_VI_FIELD_MAX) ? sum : GC_VI_FIELD_NOMINAL;
+}
+
+/* Register file and beam at their tick-0 state: first field, half-line 0, the reset registers latched. */
 static inline void vi_reset(gc_vi *v) {
     *v = (gc_vi){{0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (size_t i = 0; i < sizeof(v->r) / sizeof(v->r[0]); ++i) v->r[i] = gc_vi_table[i].reset;
-    v->hlw = GC_VI_HLW_NOMINAL;
-    v->field_len = GC_VI_FIELD_NOMINAL;
-    v->ticks_per_half_line = GC_VI_SAMPLE_TICKS * GC_VI_HLW_NOMINAL;
+    vi_latch(v);
     v->next_tick = v->ticks_per_half_line;
+}
+
+/* Process the half-line boundary at v->next_tick, exactly once per call; the caller guarantees that
+ * the model clock has reached it and that no second boundary can be due (at most one per advance call,
+ * see the static assertion above). The boundary uses its own tick, never the up-to-two-ticks-later
+ * clock. A field boundary flips the parity, restarts the half-line count, restarts the frame count on
+ * the first field and latches the timing registers (a later plan latches the picture base here). The
+ * four display-interrupt compares are evaluated on entering a half-line against the live VCT and HCT
+ * and the latched width (project-defined: the display-interrupt registers are not timing registers),
+ * set the status whatever ENB says, and are not evaluated at tick 0. The next boundary is strictly
+ * later than the clock: the interval is at least GC_VI_SAMPLE_TICKS x GC_VI_HLW_MIN. */
+static inline void vi_boundary(gc_vi *v) {
+    const uint64_t at = v->next_tick;
+    ++v->half_line;
+    ++v->frame_half_line;
+    if (v->half_line == v->field_len) {
+        v->parity ^= 1u;
+        v->half_line = 0;
+        ++v->fields;
+        if (!v->parity) v->frame_half_line = 0;
+        vi_latch(v);
+    }
+    if (!(v->frame_half_line & 1u)) v->line_tick = at;
+    for (unsigned k = 0; k < 4; ++k) {
+        const uint32_t vct = v->r[(0x30u + 4u * k) >> 1] & 0x3ffu, hct = v->r[(0x32u + 4u * k) >> 1] & 0x3ffu;
+        if (vct >= 1u && v->frame_half_line == 2u * (vct - 1u) + (hct > v->hlw ? 1u : 0u))
+            v->int_status |= (uint8_t)(1u << k);
+    }
+    v->next_tick = at + v->ticks_per_half_line;
 }
 
 /* The row for a block offset, or NULL for an odd offset, an offset past the block or a hole. */

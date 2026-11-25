@@ -49,6 +49,9 @@ static const char *active = "time";
 #define STW(rs, ra, d) OP_D(36, rs, ra, d)
 #define STWU(rs, ra, d) OP_D(37, rs, ra, d)
 #define CMPWI(ra, imm) OP_D(11, 0, ra, imm)
+#define ADDI(rt, ra, imm) OP_D(14, rt, ra, imm)
+#define ANDI_(ra, rs, imm) OP_D(28, rs, ra, imm)
+#define CMPLWI(ra, imm) OP_D(10, 0, ra, imm)
 #define X31(xo, rt, ra, rb) ((UINT32_C(31) << 26) | ((uint32_t)(rt) << 21) | ((uint32_t)(ra) << 16) | \
                              ((uint32_t)(rb) << 11) | ((uint32_t)(xo) << 1))
 #define LWZX(rt, ra, rb) X31(23, rt, ra, rb)
@@ -61,6 +64,9 @@ static const char *active = "time";
 #define BC(bo, bi, disp) ((UINT32_C(16) << 26) | ((uint32_t)(bo) << 21) | ((uint32_t)(bi) << 16) | \
                           ((uint32_t)(disp) & UINT32_C(0xfffc)))
 #define BDNZ(disp) BC(16, 0, disp)
+#define BLT(disp) BC(12, 0, disp)
+#define BGE(disp) BC(4, 0, disp)
+#define BEQ(disp) BC(12, 2, disp)
 #define B(disp) ((UINT32_C(18) << 26) | ((uint32_t)(disp) & UINT32_C(0x03fffffc)))
 #define XFX(xo, rt, spr) ((UINT32_C(31) << 26) | ((uint32_t)(rt) << 21) | \
                           (((uint32_t)(spr) & 31u) << 16) | (((uint32_t)(spr) >> 5) << 11) | \
@@ -1087,6 +1093,108 @@ static int mmio_width_matrix(void) {
     return 0;
 }
 
+/* ---- VI-02: the polled beam. ----
+ * Every expectation below is a closed form in model ticks, hand-derived from the clock definitions: a
+ * half-line is 429 sample periods of 36 ticks, a field 525 half-lines, a frame two fields, and
+ * instruction index i (the retired count before it) starts at tick 3 i. A poll loop reads the device at
+ * the start of an instruction, so it sees an event at tick T on its first read whose index is at least
+ * T / 3; the retired count at which the loop is left is the exit count pinned in each vector. The
+ * exact-count method: to observe a pinned count N every call's budget is min(cap, N - retired), so the
+ * last call is short and a schedule of whole calls cannot overshoot; a fresh machine advanced exactly
+ * N - 1 stands one instruction before the exit. */
+#define HALF_LINE_TICKS 15444u /* ref:vi_half_line_ticks */
+#define FIELD_TICKS 8108100u /* ref:vi_field_ticks */
+#define FRAME_TICKS 16216200u /* ref:vi_frame_ticks */
+#define FIELD_RETIRED (FIELD_TICKS / MODEL_K)
+_Static_assert(HALF_LINE_TICKS * 525u == FIELD_TICKS && 2u * FIELD_TICKS == FRAME_TICKS,
+               "half-line, field and frame lengths are one identity");
+
+/* Advance by the exact-count method until the retired count is target, in calls of at most cap. */
+static int advance_exact(gc_machine *m, uint64_t *retired, uint64_t target, uint32_t cap) {
+    gc_progress p;
+    while (*retired < target) {
+        const uint64_t left = target - *retired;
+        const uint32_t budget = left < cap ? (uint32_t)left : cap;
+        CHECK(gc_advance(m, budget, &p) == GC_OK && p.retired == budget && p.stop == GC_BUDGET_EXHAUSTED);
+        *retired += budget;
+    }
+    return 0;
+}
+
+/* The state after exactly retired instructions: the pc is the instruction at index pc_index of the
+ * program and model time is K ticks per retired instruction. */
+static int at_count(gc_machine *m, uint64_t retired, unsigned pc_index, gc_registers *r) {
+    gc_guest_time t;
+    CHECK(gc_read_registers(m, r) == GC_OK);
+    CHECK(r->pc == ENTRY + 4u * pc_index);
+    RUN(read_time(m, &t));
+    CHECK(t.ticks == MODEL_K * retired);
+    return 0;
+}
+
+/* A polling guest left at exactly n retired: a fresh machine run by the exact-count method to n - 1
+ * stands at control_index (the loop's last branch), one more instruction reaches exit_index. The
+ * machine at exit is returned for the caller's register checks. */
+static int run_poll(const uint32_t *words, size_t count, uint64_t n, unsigned control_index, unsigned exit_index,
+                    gc_machine **out) {
+    gc_machine *m = NULL; gc_registers r; uint64_t retired = 0;
+    CHECK(build_ex(words, count, GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(advance_exact(m, &retired, n - 1u, 4096));
+    RUN(at_count(m, retired, control_index, &r));
+    RUN(advance_exact(m, &retired, n, 4096));
+    RUN(at_count(m, retired, exit_index, &r));
+    *out = m;
+    return 0;
+}
+
+/* The tracer vector: a guest polls DPV until it reads 3. DPV is 1 for ticks [0, 30888), 2 until 61776
+ * and 3 from there, so the first read of 3 is the first poll iteration whose index 2 + 3 i is at least
+ * 61776 / 3 = 20592, i = 6864 (index 20594, tick 61782); the loop is left after 2 + 3 (6864 + 1) = 20597
+ * retired, at the final branch to self, with r3 = 3. */
+static int closed_dpv3(void) {
+    CHECK(LIS(4, 0xCC00) == 0x3C80CC00u /* ref:kat_lis_4_cc00 */);
+    CHECK(ORI(4, 4, 0x2000) == 0x60842000u /* ref:kat_ori_4_4_2000 */);
+    CHECK(LHZ(3, 4, 0x2C) == 0xA064002Cu /* ref:kat_lhz_3_2c_4 */);
+    CHECK(CMPLWI(3, 3) == 0x28030003u /* ref:kat_cmplwi_3_3 */);
+    CHECK(BLT(-8) == 0x4180FFF8u /* ref:kat_blt_m8 */);
+    CHECK(B(0) == 0x48000000u /* ref:kat_b_self */);
+    const uint32_t poll[] = {LADDR(4, VI_BASE), LHZ(3, 4, 0x2C), CMPLWI(3, 3), BLT(-8), B(0)};
+    gc_machine *m = NULL; gc_registers r;
+    RUN(run_poll(poll, COUNT(poll), 20597u /* ref:vi_dpv3_retired */, 4, 5, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 3u /* ref:vi_dpv3_value */);
+    gc_destroy(m);
+
+    /* Off-by-one controls from fresh machines advanced exactly: the loop is at its first load with the
+     * previous reading (2), then at the compare and at the branch with the new reading (3). */
+    const struct { uint64_t retired; unsigned index; uint32_t r3; } controls[] = {
+        {20594u /* ref:vi_dpv3_ctl_load */, 2, 2u /* ref:vi_dpv3_prior_value */},
+        {20595u /* ref:vi_dpv3_ctl_compare */, 3, 3u},
+        {20596u /* ref:vi_dpv3_ctl_branch */, 4, 3u},
+    };
+    for (size_t i = 0; i < COUNT(controls); ++i) {
+        uint64_t retired = 0;
+        CHECK(build_ex(poll, COUNT(poll), GC_PROFILE_HOMEBREW_VI, &m));
+        RUN(advance_exact(m, &retired, controls[i].retired, 4096));
+        RUN(at_count(m, retired, controls[i].index, &r));
+        CHECK(r.gpr[3] == controls[i].r3);
+        gc_destroy(m);
+    }
+
+    /* The poll holds no VI store and the display-control register reads 0 (ENB clear) at reset: the beam
+     * counts model time with ENB = 0 (project-defined, hardware-unverified). */
+    const uint32_t dcr[] = {LADDR(4, VI_BASE), LHZ(5, 4, 0x02), B(0)};
+    RUN(run_straight(dcr, COUNT(dcr), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0u /* ref:vi_enb_reset_zero */);
+    gc_destroy(m);
+    return 0;
+}
+
+/* VI-02: DPV and the display-interrupt status follow model time. */
+static int vi_timing_closed_form(void) {
+    RUN(closed_dpv3());
+    return 0;
+}
+
 /* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
  * not twice the retired count. */
 static int wrong_result(void) {
@@ -1118,6 +1226,7 @@ int main(int argc, char **argv) {
         {"flat_profile_unchanged", flat_profile_unchanged},
         {"vi_register_table", vi_register_table},
         {"mmio_width_matrix", mmio_width_matrix},
+        {"vi_timing_closed_form", vi_timing_closed_form},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;

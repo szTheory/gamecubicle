@@ -560,20 +560,34 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     if (!m || !out || budget > GC_MAX_BUDGET) return GC_INVALID_ARGUMENT;
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
     if (!budget) { *out = progress; return GC_OK; }
+    /* One loop, one step() call site: the outer loop only cuts the run into slices that end at the
+     * instruction whose end tick reaches the next VI deadline (the untimed profiles run one slice of
+     * the whole budget). An instruction observes the device as of the ticks accumulated before it, so
+     * a boundary at tick T is seen by every instruction that starts at tick T or later; the boundary
+     * is processed after the slice that reached it, at most once per call (see src/vi.h). */
     while (progress.retired < budget && m->terminal == GC_BUDGET_EXHAUSTED) {
-        if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
-        uint32_t pc = m->registers.pc;
-        uint32_t word;
-        if ((pc & 3u) || !mapped(m,pc, 4)) {
-            if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
-        } else word = read_word(m->ram + (pc - m->ram_base));
-        gc_stop result = step(m, word);
-        if (result != GC_BUDGET_EXHAUSTED) {
-            m->terminal = result; m->fault_instruction = word; break;
+        uint32_t end = budget;
+        if (m->timed) {
+            const uint64_t room = m->vi.next_tick - m->ticks; /* always at least 1 */
+            if (room < (uint64_t)(budget - progress.retired) * GC_TICKS_PER_RETIRED)
+                end = progress.retired + (uint32_t)((room + GC_TICKS_PER_RETIRED - 1u) / GC_TICKS_PER_RETIRED);
         }
-        ++progress.retired;
-        m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
-        if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
+        while (progress.retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
+            if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
+            uint32_t pc = m->registers.pc;
+            uint32_t word;
+            if ((pc & 3u) || !mapped(m,pc, 4)) {
+                if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
+            } else word = read_word(m->ram + (pc - m->ram_base));
+            gc_stop result = step(m, word);
+            if (result != GC_BUDGET_EXHAUSTED) {
+                m->terminal = result; m->fault_instruction = word; break;
+            }
+            ++progress.retired;
+            m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
+            if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
+        }
+        if (m->timed && m->ticks >= m->vi.next_tick) vi_boundary(&m->vi);
     }
     progress.pc = m->registers.pc;
     progress.stop = m->terminal;
