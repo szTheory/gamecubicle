@@ -542,13 +542,15 @@ def derive_words(d):
 
 
 def derive_constants(d):
-    # Capability sums: the flat profile's 1543 plus the two new static bits.
-    synthetic, flat, guest_time, mmio = 7, 1543, 2048, 4096
-    require(guest_time & flat == 0 and mmio & flat == 0 and guest_time != mmio, "capability bits overlap")
+    # Capability sums: the flat profile's 1543 plus the three new static bits (the video bit joins in the
+    # frame-API phase).
+    synthetic, flat, guest_time, mmio, video = 7, 1543, 2048, 4096, 32
+    require(guest_time & flat == 0 and mmio & flat == 0 and video & flat == 0 and
+            guest_time != mmio and video not in (guest_time, mmio), "capability bits overlap")
     d.add("time_caps_synthetic", synthetic)
     d.add("time_caps_flat", flat)
-    d.add("time_caps_vi", flat | guest_time | mmio)
-    require(flat | guest_time | mmio == 7687, "the VI profile capability sum is not 7687")
+    d.add("time_caps_vi", flat | guest_time | mmio | video)
+    require(flat | guest_time | mmio | video == 7719, "the VI profile capability sum is not 7719")
     d.add("time_cap_guest_time", guest_time)
     d.add("time_cap_mmio", mmio)
     d.add("time_ticks_per_retired", K)

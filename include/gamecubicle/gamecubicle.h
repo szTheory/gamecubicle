@@ -17,7 +17,9 @@ extern "C" {
 typedef struct gc_machine gc_machine;
 typedef enum gc_status {
     GC_OK, GC_INVALID_ARGUMENT, GC_OUT_OF_MEMORY, GC_UNSUPPORTED_CAPABILITY,
-    GC_MALFORMED_CONTENT, GC_UNSUPPORTED_CONTENT
+    GC_MALFORMED_CONTENT, GC_UNSUPPORTED_CONTENT,
+    GC_BUFFER_TOO_SMALL, /* 6: gc_read_video only; the buffer cannot hold the latched frame */
+    GC_NO_FRAME          /* 7: gc_query_video/gc_read_video before the first field end */
 } gc_status;
 #define GC_HOMEBREW_PROFILE "homebrew-flat-mem1-1"
 #define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
@@ -162,6 +164,32 @@ typedef struct gc_guest_time {
     uint64_t timebase;
 } gc_guest_time;
 gc_status gc_read_guest_time(const gc_machine *machine, gc_guest_time *out);
+
+/* Raw latched-field video of homebrew-vi-1 (GC_CAP_VIDEO). Both calls validate in this order:
+ * NULL machine or info returns GC_INVALID_ARGUMENT; an absent capability returns
+ * GC_UNSUPPORTED_CAPABILITY before info->struct_size is read; struct_size must equal
+ * sizeof(gc_video_info) or GC_INVALID_ARGUMENT is returned; no field end since create, reset or a
+ * successful replacement returns GC_NO_FRAME. gc_read_video then refuses cap != 0 with a NULL buffer
+ * (GC_INVALID_ARGUMENT) and cap < required_bytes (GC_BUFFER_TOO_SMALL). Both are const and never
+ * advance or change the machine. GC_OK writes *info from both calls (and exactly required_bytes
+ * bytes from gc_read_video); GC_BUFFER_TOO_SMALL writes *info only, so the caller can size a buffer,
+ * and no pixel; every other status leaves all outputs untouched. */
+#define GC_VIDEO_BLANK UINT32_C(1)   /* flags bit: no readable picture; other flag bits are reserved, always 0 */
+#define GC_VIDEO_YUYV422 UINT32_C(1) /* format: packed bytes Y0 Cb Y1 Cr, two samples per four bytes */
+typedef struct gc_video_info {
+    uint32_t struct_size;    /* set by the caller to sizeof(gc_video_info) */
+    uint32_t flags;
+    uint32_t format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride_bytes;   /* packed row, width * 2; 0 for a zero-size blank */
+    uint32_t required_bytes; /* stride_bytes * height */
+    uint32_t parity;         /* 0 for the first field of a frame, 1 for the second */
+    uint64_t field_serial;
+    uint64_t latch_tick;
+} gc_video_info;
+gc_status gc_query_video(const gc_machine *machine, gc_video_info *info);
+gc_status gc_read_video(const gc_machine *machine, gc_video_info *info, void *buf, size_t cap);
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 
 #ifdef __cplusplus

@@ -32,7 +32,7 @@
 #define MODEL_TB_DIVISOR 12u /* ref:time_timebase_divisor */
 #define CAPS_SYNTHETIC 7u /* ref:time_caps_synthetic */
 #define CAPS_FLAT 1543u /* ref:time_caps_flat */
-#define CAPS_VI 7687u /* ref:time_caps_vi */
+#define CAPS_VI 7719u /* ref:time_caps_vi */
 
 /* The address map of the windowed profile (project-defined, hardware-unverified): the cached and
  * uncached windows alias the same 24 MiB of RAM, and the hardware window holds only the VI block. */
@@ -169,10 +169,10 @@ static int time_profile_caps(void) {
     CHECK(gc_require_capabilities(vi, CAPS_VI) == GC_OK);
     CHECK(gc_require_capabilities(vi, GC_CAP_GUEST_TIME) == GC_OK);
     CHECK(gc_require_capabilities(vi, GC_CAP_MMIO) == GC_OK);
-    CHECK(gc_require_capabilities(vi, GC_CAP_VIDEO) == GC_UNSUPPORTED_CAPABILITY);
+    CHECK(gc_require_capabilities(vi, GC_CAP_VIDEO) == GC_OK);
     CHECK(gc_require_capabilities(vi, GC_CAP_BOOT) == GC_UNSUPPORTED_CAPABILITY);
     CHECK(gc_require_capabilities(vi, UINT32_C(0x80000000)) == GC_UNSUPPORTED_CAPABILITY);
-    CHECK(gc_require_capabilities(vi, CAPS_VI | GC_CAP_VIDEO) == GC_UNSUPPORTED_CAPABILITY);
+    CHECK(gc_require_capabilities(vi, CAPS_VI | UINT32_C(0x80000000)) == GC_UNSUPPORTED_CAPABILITY);
 
     CHECK(build_any(words, COUNT(words), GC_PROFILE_HOMEBREW, &flat));
     CHECK(gc_query_profile(flat, &info) == GC_OK && info.id == GC_PROFILE_HOMEBREW);

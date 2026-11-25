@@ -166,19 +166,22 @@ static int alloc_ex_constructor(void) {
     CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
     const gc_profile_id profiles[]={GC_PROFILE_HOMEBREW,GC_PROFILE_HOMEBREW_VI};
     for(unsigned pi=0;pi<2;++pi) {
-        const gc_profile_id profile=profiles[pi];const uint32_t caps=pi?7687u:1543u;
+        const gc_profile_id profile=profiles[pi];const uint32_t caps=pi?7719u:1543u;
         gc_machine *sentinel=NULL;struct state before;
         CHECK(ex_create(profile,GC_CONTENT_DOL,original_dol_bytes,396,&sentinel)==GC_OK && vi_info(sentinel,profile,caps)==0);
-        size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==3 && capture(sentinel,&before)==0);
+        /* Owned allocations per constructor: payload, machine and RAM, plus the field-end latch buffer on the
+         * video profile only (attempt 4, whose failure must free RAM, payload and machine). */
+        const unsigned attempts=pi?4u:3u;
+        size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==attempts && capture(sentinel,&before)==0);
         for(unsigned f=0;f<2;++f) {
             gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t size;const uint8_t *bytes=fixture_bytes(format,&size);
-            for(unsigned index=1;index<=3;++index) {
+            for(unsigned index=1;index<=attempts;++index) {
                 gc_machine *out=sentinel;CHECK(gc_test_alloc_fail_at(index));
                 CHECK(ex_create(profile,format,bytes,size,&out)==GC_OUT_OF_MEMORY && out==sentinel);
                 CHECK(gc_test_alloc_attempts()==index && gc_test_alloc_outstanding()==baseline && unchanged(sentinel,&before)==0);
             }
-            gc_machine *out=NULL;CHECK(gc_test_alloc_fail_at(4));
-            CHECK(ex_create(profile,format,bytes,size,&out)==GC_OK && gc_test_alloc_attempts()==3 && gc_test_alloc_outstanding()==baseline+3);
+            gc_machine *out=NULL;CHECK(gc_test_alloc_fail_at(attempts+1));
+            CHECK(ex_create(profile,format,bytes,size,&out)==GC_OK && gc_test_alloc_attempts()==attempts && gc_test_alloc_outstanding()==baseline+attempts);
             CHECK(vi_info(out,profile,caps)==0);
             gc_destroy(out);CHECK(gc_test_alloc_outstanding()==baseline);
             /* Argument errors are found before the first allocation attempt, with failure at attempt 1 armed. */
@@ -215,12 +218,12 @@ static int alloc_ex_lifecycle(void) {
     CHECK(first_size && second_size);
     gc_machine *m=NULL;gc_registers r;gc_progress p;uint8_t word[4];uint64_t ticks,timebase;
     CHECK(ex_create(GC_PROFILE_HOMEBREW_VI,GC_CONTENT_DOL,first,first_size,&m)==GC_OK);
-    const size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==3);
+    const size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==4); /* payload, machine, RAM and the latch buffer */
     /* Reset, inspection, time reads, MMIO stores and advance never attempt an allocation. */
     CHECK(gc_test_alloc_fail_at(1));
     CHECK(gc_reset(m)==GC_OK && gc_read_registers(m,&r)==GC_OK && r.pc==VI_ENTRY);
     CHECK(gc_read_memory(m,VI_ENTRY,word,4)==GC_OK && vi_word(word)==store_read[0]);
-    CHECK(vi_info(m,GC_PROFILE_HOMEBREW_VI,7687u)==0 && gc_require_capabilities(m,7687u)==GC_OK);
+    CHECK(vi_info(m,GC_PROFILE_HOMEBREW_VI,7719u)==0 && gc_require_capabilities(m,7719u)==GC_OK);
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
     CHECK(gc_advance(m,4,&p)==GC_OK && p.retired==4 && p.stop==GC_BUDGET_EXHAUSTED && p.pc==VI_ENTRY+16); /* the VTR store retired */
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==12 && timebase==1);
@@ -228,7 +231,7 @@ static int alloc_ex_lifecycle(void) {
     /* A failed replacement preserves profile, capabilities, ticks, registers, RAM and the VI state. */
     struct state before;CHECK(capture(m,&before)==0);
     CHECK(gc_load_homebrew(m,GC_CONTENT_DOL,second,second_size)==GC_OUT_OF_MEMORY && gc_test_alloc_attempts()==1);
-    CHECK(gc_test_alloc_outstanding()==baseline && unchanged(m,&before)==0 && vi_info(m,GC_PROFILE_HOMEBREW_VI,7687u)==0);
+    CHECK(gc_test_alloc_outstanding()==baseline && unchanged(m,&before)==0 && vi_info(m,GC_PROFILE_HOMEBREW_VI,7719u)==0);
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==12 && timebase==1);
     CHECK(gc_read_registers(m,&r)==GC_OK && r.pc==VI_ENTRY+16 && r.gpr[5]==0x0123u);
     free(before.memory);
@@ -237,7 +240,7 @@ static int alloc_ex_lifecycle(void) {
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==18 && timebase==1);
     /* A successful replacement keeps the profile, restarts the clock and restores the VI reset values. */
     CHECK(gc_load_homebrew(m,GC_CONTENT_DOL,second,second_size)==GC_OK && gc_test_alloc_outstanding()==baseline);
-    CHECK(vi_info(m,GC_PROFILE_HOMEBREW_VI,7687u)==0 && guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
+    CHECK(vi_info(m,GC_PROFILE_HOMEBREW_VI,7719u)==0 && guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
     CHECK(gc_advance(m,3,&p)==GC_OK && p.retired==3 && gc_read_registers(m,&r)==GC_OK && r.gpr[3]==UINT32_C(0x0F06));
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==9 && timebase==0);
     gc_destroy(m);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));

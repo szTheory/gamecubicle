@@ -131,17 +131,74 @@ static inline void vi_reset(gc_vi *v) {
     v->next_tick = v->ticks_per_half_line;
 }
 
+/* Largest picture the field-end latch can hold: 720 x 576 samples of 2 bytes (packed YUYV 4:2:2).
+ * The width and height bounds in vi_scan_geometry below keep every reported picture inside it. */
+#define GC_VIDEO_LATCH_BYTES (720u * 576u * 2u)
+
+/* The picture of one field as the registers describe it, with no pointer in it. blank is set when
+ * the field has no readable picture; width, height, stride_bytes and required_bytes are all 0 for a
+ * mode or bounds failure and describe the picture for an address or extent failure. base is the
+ * physical byte offset of the first row and step the byte distance between source rows; both are
+ * meaningful only when blank is 0. */
+typedef struct gc_vi_scan {
+    uint32_t blank, width, height, stride_bytes, required_bytes, base, step;
+} gc_vi_scan;
+
+/* Decode the picture registers of one parity into a scan description (project-defined,
+ * hardware-unverified; the register layouts follow the two public sources named above, and every
+ * rule below that goes beyond them is this project's own choice). The first failing tier decides:
+ *   1 mode: display disabled (DCR bit 0 clear), non-interlace (bit 2), 3D (bit 3), nonzero format
+ *     (bits 9:8), horizontal scaling enabled (HSR bit 12) or a nonzero x offset in the top-left base
+ *     high half (bits 11:8). DCR bit 1 (reset) and bits 7:4 (latch enables) are ignored.
+ *   2 bounds: width is the picture words per line (stride register bits 14:8) times 16 samples and
+ *     must be 1..720; height is the active lines per field (VTR bits 13:4) and must be 1..576.
+ *   3 address and extent: an odd base address, or a base or extent outside the RAM, gives a blank
+ *     frame that still reports its geometry.
+ * The base is 24 bits wide: bits 23:16 from the high half and 15:0 from the low half of the left base
+ * of the parity (top for parity 0, bottom for parity 1). The page-offset flag (bit 12 of the TOP-left
+ * high half) governs BOTH parities and shifts the base left by 5; the bottom-left high bits 12:8 are
+ * stored and ignored. This single rule is project-defined: the two sources differ on which register
+ * carries the flag, and the library that ran on hardware writes the flag only in the top-left
+ * register. The source row step is the stride register bits 7:0 in units of 32 bytes (inferred from the
+ * 0x2828 reset value; source tier B only). Every quantity is a masked field and the extent is formed
+ * in uint64_t before it is compared with the RAM size, so no guest value can overflow or wrap. */
+static inline void vi_scan_geometry(const gc_vi *v, unsigned parity, uint32_t ram_size, gc_vi_scan *out) {
+    *out = (gc_vi_scan){1u, 0, 0, 0, 0, 0, 0};
+    const uint32_t dcr = v->r[0x02 >> 1], hsr = v->r[0x4A >> 1], top_high = v->r[0x1C >> 1];
+    if (!(dcr & 1u) || (dcr & 4u) || (dcr & 8u) || (dcr & 0x300u) || (hsr & 0x1000u) || (top_high & 0x0F00u))
+        return;
+    const uint32_t picture = v->r[0x48 >> 1];
+    const uint32_t width = ((picture >> 8) & 0x7Fu) * 16u, height = (v->r[0x00 >> 1] >> 4) & 0x3FFu;
+    if (width == 0 || width > 720u || height == 0 || height > 576u) return;
+    out->width = width;
+    out->height = height;
+    out->stride_bytes = width * 2u;
+    out->required_bytes = out->stride_bytes * height;
+    const uint32_t high = v->r[(parity ? 0x24u : 0x1Cu) >> 1] & 0xFFu, low = v->r[(parity ? 0x26u : 0x1Eu) >> 1];
+    const uint32_t field = (high << 16) | low;
+    const uint32_t base = (top_high & 0x1000u) ? field << 5 : field;
+    const uint32_t step = (picture & 0xFFu) * 32u;
+    const uint64_t extent = (uint64_t)(height - 1u) * step + out->stride_bytes;
+    if ((base & 1u) || base > ram_size || extent > (uint64_t)ram_size - base) return;
+    out->blank = 0;
+    out->base = base;
+    out->step = step;
+}
+
 /* Process the half-line boundary at v->next_tick, exactly once per call; the caller guarantees that
  * the model clock has reached it and that no second boundary can be due (at most one per advance call,
  * see the static assertion above). The boundary uses its own tick, never the up-to-two-ticks-later
  * clock. A field boundary flips the parity, restarts the half-line count, restarts the frame count on
- * the first field and latches the timing registers (a later plan latches the picture base here). The
+ * the first field and latches the timing registers; it returns 1 exactly then and 0 for a plain
+ * half-line, and the caller latches the picture after a return of 1, using the parity from before the
+ * call and the boundary tick it read before the call (this function has no RAM access). The
  * four display-interrupt compares are evaluated on entering a half-line against the live VCT and HCT
  * and the latched width (project-defined: the display-interrupt registers are not timing registers),
  * set the status whatever ENB says, and are not evaluated at tick 0. The next boundary is strictly
  * later than the clock: the interval is at least GC_VI_SAMPLE_TICKS x GC_VI_HLW_MIN. */
-static inline void vi_boundary(gc_vi *v) {
+static inline int vi_boundary(gc_vi *v) {
     const uint64_t at = v->next_tick;
+    int field_ended = 0;
     ++v->half_line;
     ++v->frame_half_line;
     if (v->half_line == v->field_len) {
@@ -150,6 +207,7 @@ static inline void vi_boundary(gc_vi *v) {
         ++v->fields;
         if (!v->parity) v->frame_half_line = 0;
         vi_latch(v);
+        field_ended = 1;
     }
     if (!(v->frame_half_line & 1u)) v->line_tick = at;
     for (unsigned k = 0; k < 4; ++k) {
@@ -158,6 +216,7 @@ static inline void vi_boundary(gc_vi *v) {
             v->int_status |= (uint8_t)(1u << k);
     }
     v->next_tick = at + v->ticks_per_half_line;
+    return field_ended;
 }
 
 /* The row for a block offset, or NULL for an odd offset, an offset past the block or a hole. */

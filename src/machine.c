@@ -52,7 +52,18 @@ struct gc_machine {
     uint8_t timed, windows;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
     gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
+    /* Field-end latch (profiles with GC_CAP_VIDEO only; NULL and zero elsewhere, the machine is calloc'd).
+     * video holds the latched bytes, video_info their description and video_valid is 0 from create, reset
+     * and a successful replacement until the next field end. */
+    uint8_t *video;
+    gc_video_info video_info;
+    uint8_t video_valid;
 };
+_Static_assert(sizeof(gc_video_info) == 48 && offsetof(gc_video_info, field_serial) == 32 &&
+               offsetof(gc_video_info, latch_tick) == 40, "public gc_video_info layout changed");
+_Static_assert(GC_UNSUPPORTED_CONTENT == 5 && GC_BUFFER_TOO_SMALL == 6 && GC_NO_FRAME == 7 && GC_CAP_VIDEO == 32,
+               "public status and capability values changed");
+_Static_assert(GC_VIDEO_LATCH_BYTES == 720u * 576u * 2u, "latch buffer size changed");
 
 /* Check offsets before any pointer formation. The mapped window never wraps. */
 static int mapped(const gc_machine *m,uint32_t address, size_t size) {
@@ -96,7 +107,7 @@ typedef struct gc_profile_desc {
 static const gc_profile_desc profile_desc[] = {
     {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0},
     {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0},
-    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO, 1, 1, 1},
+    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1},
 };
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
@@ -265,6 +276,7 @@ gc_status gc_reset(gc_machine *m) {
     m->fault_instruction = 0;
     m->ticks = 0;
     vi_reset(&m->vi);
+    m->video_valid = 0; /* only the flag: no allocation, no pointer swap */
     return GC_OK;
 }
 #ifdef GC_TEST_ALLOCATIONS
@@ -302,7 +314,7 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
 }
 void gc_destroy(gc_machine *m) {
     if (!m) return;
-    if (homebrew_family(m)) { gc_owned_free(m->ram); gc_owned_free(m->plan.payload); }
+    if (homebrew_family(m)) { gc_owned_free(m->ram); gc_owned_free(m->plan.payload); gc_owned_free(m->video); }
     gc_owned_free(m);
 }
 gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
@@ -335,9 +347,13 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
     if (status!=GC_OK) return status;
     gc_machine *m=gc_owned_calloc(1,sizeof(*m));
     if (!m) { gc_owned_free(plan.payload); return GC_OUT_OF_MEMORY; }
+    const gc_profile_desc *row=&profile_desc[profile];
     m->ram=gc_owned_malloc(GC_HOMEBREW_RAM_SIZE);
     if (!m->ram) { gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
-    const gc_profile_desc *row=&profile_desc[profile];
+    if (row->caps & GC_CAP_VIDEO) { /* the fourth attempt: the latch buffer, never read beyond the bytes written */
+        m->video=gc_owned_malloc(GC_VIDEO_LATCH_BYTES);
+        if (!m->video) { gc_owned_free(m->ram); gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
+    }
     m->profile=profile; m->timed=row->timed; m->windows=row->windows;
     m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
@@ -583,6 +599,23 @@ static gc_stop step(gc_machine *m, uint32_t word) {
     r->pc = next;
     return GC_BUDGET_EXHAUSTED; /* Successful instruction, caller counts retirement. */
 }
+/* Latch the picture of the field that just ended (parity is the pre-flip parity, at the boundary's own
+ * tick). The registers are read live here (project-defined: a fourth deviation beside the timing
+ * registers' next-field-start rule). A blank frame stores the flag and its geometry only; the bytes of
+ * a flagged blank are synthesized by gc_read_video, so the buffer is never read beyond what was
+ * written. The helper proved base + extent <= ram_size in uint64_t, so the copy cannot leave the RAM.
+ * field-end snapshot, not tear-accurate: a later guest write never alters a latched frame. */
+static GC_NOINLINE void video_latch(gc_machine *m, unsigned parity, uint64_t at) {
+    gc_vi_scan scan;
+    vi_scan_geometry(&m->vi, parity, m->ram_size, &scan);
+    m->video_info = (gc_video_info){(uint32_t)sizeof(gc_video_info), scan.blank ? GC_VIDEO_BLANK : 0u,
+        GC_VIDEO_YUYV422, scan.width, scan.height, scan.stride_bytes, scan.required_bytes, parity, m->vi.fields, at};
+    if (!scan.blank)
+        for (uint32_t row = 0; row < scan.height; ++row)
+            memcpy(m->video + (size_t)row * scan.stride_bytes,
+                   m->ram + scan.base + (uint64_t)row * scan.step, scan.stride_bytes);
+    m->video_valid = 1;
+}
 gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     if (!m || !out || budget > GC_MAX_BUDGET) return GC_INVALID_ARGUMENT;
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
@@ -614,7 +647,14 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
             m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
             if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
         }
-        if (m->timed && m->ticks >= m->vi.next_tick) vi_boundary(&m->vi);
+        if (m->timed && m->ticks >= m->vi.next_tick) {
+            /* The boundary tick and the parity of the field that is ending are read before the call (the
+             * parity flips and next_tick advances inside); the latch runs in this call, before the
+             * guest's next instruction, and only when a field ended. */
+            const uint64_t at = m->vi.next_tick;
+            const unsigned parity = m->vi.parity;
+            if (vi_boundary(&m->vi) && m->video) video_latch(m, parity, at);
+        }
     }
     progress.pc = m->registers.pc;
     progress.stop = m->terminal;
@@ -644,6 +684,37 @@ gc_status gc_read_guest_time(const gc_machine *m, gc_guest_time *out) {
     if (out->struct_size<sizeof(gc_guest_time)) return GC_INVALID_ARGUMENT;
     *out=(gc_guest_time){(uint32_t)sizeof(gc_guest_time),GC_TICKS_PER_SECOND,GC_TICKS_PER_RETIRED,
         GC_TIME_MODEL_VERSION,m->ticks,m->ticks / GC_TICKS_PER_TIMEBASE};
+    return GC_OK;
+}
+/* Refusal order shared by both video calls: NULL arguments, the capability (before info->struct_size is
+ * read, so an uninitialised output is never inspected), the exact caller-set size, then no frame. */
+static gc_status video_gate(const gc_machine *m, const gc_video_info *info) {
+    if (!m || !info) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_VIDEO);
+    if (status!=GC_OK) return status;
+    if (info->struct_size!=sizeof(gc_video_info)) return GC_INVALID_ARGUMENT;
+    return m->video_valid ? GC_OK : GC_NO_FRAME;
+}
+gc_status gc_query_video(const gc_machine *m, gc_video_info *info) {
+    gc_status status=video_gate(m,info);
+    if (status!=GC_OK) return status;
+    *info=m->video_info;
+    return GC_OK;
+}
+/* After the shared gate: cap != 0 with a NULL buffer is invalid (a NULL buffer with cap 0 is legal), a
+ * buffer smaller than required_bytes writes only *info (the one status that does) and no pixel, otherwise
+ * *info and exactly required_bytes bytes are written. The copy is skipped when required_bytes is 0. */
+gc_status gc_read_video(const gc_machine *m, gc_video_info *info, void *buf, size_t cap) {
+    gc_status status=video_gate(m,info);
+    if (status!=GC_OK) return status;
+    if (cap!=0 && !buf) return GC_INVALID_ARGUMENT;
+    const uint32_t need=m->video_info.required_bytes;
+    *info=m->video_info;
+    if (cap<need) return GC_BUFFER_TOO_SMALL;
+    if (need) {
+        if (m->video_info.flags & GC_VIDEO_BLANK) memset(buf,0,need);
+        else memcpy(buf,m->video,need);
+    }
     return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {
