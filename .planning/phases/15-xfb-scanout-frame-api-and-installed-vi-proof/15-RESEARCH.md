@@ -455,13 +455,13 @@ Sequential waves as in Phases 13/14; every plan ends with `python3 tools/check.p
 | A7 | Sibling LibFuturo cannot be refreshed (no recorded location) | R9 | PKG-03 refresh stays a dated statement |
 | A8 | Sanitizer-lane cost fits +8 s | R8 | Reduce fuzz size/budget-1 samples |
 
-## Open Questions (RESOLVED/OPEN)
+## Open Questions (RESOLVED)
 
 1. **OQ-1 POFF/X-offset governing register - RESOLVED (recommendation; planner must acknowledge).** Top governs both; all 24 bits used; evidence R1. Deviates from the literal CONTEXT sentence; revert cost is two lines.
-2. **OQ-2 LibFuturo input-contract refresh - OPEN.** No recorded sibling location, no public source found. Default: restate the dated 2026-11-10 gaps, add the video row, state "not re-read"; if the owner supplies a location (read-only), refresh then. No user action needed to proceed.
+2. **OQ-2 LibFuturo input-contract refresh - RESOLVED.** The repository already records a later read-only sibling observation (`.planning/research/v0.5-INPUT-ADOPTER.md`, 2026-11-23, sibling HEAD 4177a43, working tree dirty): `lf_input` is a struct_size plus 32-bit button mask, video formats GRAY8/RGB24/INDEX8 (no YUYV), audio S16 interleaved, no analog axes, four-port identity, disconnect or rumble output. PKG-03 cites that observation with its date and HEAD, adds the YUYV video-format gap, and states that the sibling was not re-read for Phase 15 (no sibling location is recorded; a current re-read needs the owner to supply it and is not required to proceed).
 3. **OQ-3 Retained PGM - RESOLVED.** None: hashed `vi_output` receipt entry only; PGM export stays host policy.
-4. **OQ-4 Idle-host benchmark - OPEN (runtime).** Record load; A/A first; non-gating.
-5. **OQ-5 Pinned compile equals indicative - OPEN until 15-03.** Gate rule in R5.
+4. **OQ-4 Idle-host benchmark - RESOLVED (plan rule).** Record host load before and after, run A/A first, repeat runs, never gate; plans 15-01 and 15-04 encode it.
+5. **OQ-5 Pinned compile equals indicative - RESOLVED (hard gate).** Plan 15-03 Task 1 re-probes with the pinned producer; form-subset assertion, constrain-source-first, then a recorded gate decision and stop.
 6. **OQ-6 Frame count - RESOLVED.** Four frames (A, B, A, B) so each buffer is repainted; cost is dominated by budget 1 (about 0.15 s).
 7. **OQ-7 NO_FRAME before the buffer rule - RESOLVED (CONTEXT order).** Consequence stated in R4 and pinned by a test.
 8. **OQ-8 Admission tool - RESOLVED.** New `tools/build_vi.py` importing `build_surface` read-only; `--self-test` instead of a second CTest.
