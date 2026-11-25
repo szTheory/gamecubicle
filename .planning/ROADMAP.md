@@ -70,14 +70,14 @@ Plans:
   3. A guest reaches RAM through the cached 0x80000000 and uncached 0xC0000000 aliases and the 0xCC000000 hardware window; unmapped and misaligned/wrong-width access faults with existing fault semantics, and the flat profile still faults at 0xCC000000.
   4. `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) appear only on the new profile; synthetic 7 and homebrew 1543 capability values are unchanged.
   5. A guest can program and read back VI timing, display-configuration and XFB-address registers per a literal table cross-checked against a second independent source, and DPV/DI polling shows NTSC field and frame counts matching closed-form arithmetic (525 half-lines, 59.94 Hz anchor), split-invariant, with at most one VI deadline firing per advance call.
-**Plans**: 1/6 plans executed (sequential waves 1-6: 14-01, 14-02, 14-03, 14-04, 14-05, 14-06)
+**Plans**: 2/6 plans executed (sequential waves 1-6: 14-01, 14-02, 14-03, 14-04, 14-05, 14-06)
 
 Plans:
 **Wave 1**
 - [x] 14-01-PLAN.md — Pre-phase baseline; homebrew-vi-1 profile, gc_create_homebrew_ex, model clock, gc_read_guest_time and both time-base spellings (TIME-01, TIME-02, TIME-03, MMIO-02)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 14-02-PLAN.md — Cached/uncached aliases, hardware window and the literal 34-half VI register file with width/atomicity rules (MMIO-01, VI-01)
+- [x] 14-02-PLAN.md — Cached/uncached aliases, hardware window and the literal 34-half VI register file with width/atomicity rules (MMIO-01, VI-01)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 14-03-PLAN.md — VI beam with slice-to-deadline, DPV/DI closed-form polling, one-deadline property, misprogramming; flat/synthetic differential and benchmark record (VI-02, TIME-02)
@@ -108,7 +108,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
-| 14. Guest time, address windows and polled VI timing | 1/6 | In Progress | - |
+| 14. Guest time, address windows and polled VI timing | 2/6 | In Progress | - |
 | 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 
 ## Rolling Horizons

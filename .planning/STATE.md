@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 14
 current_phase_name: Guest time, address windows and polled VI timing
 status: executing
-stopped_at: Completed 14-01-PLAN.md
-last_updated: "2026-11-25T02:39:40.141Z"
+stopped_at: Completed 14-02-PLAN.md
+last_updated: "2026-11-25T03:01:35.753Z"
 last_activity: 2026-11-24
 last_activity_desc: Phase 14 execution started
-state_head: c6a1b31f07da2d4b0cc9baad5a16bda7a180425b
+state_head: e6806484a3e6ae18e72130dccdde5d1cc7892974
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
-  completed_plans: 6
+  completed_plans: 7
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 14 (Guest time, address windows and polled VI timing) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
 Last activity: 2026-11-24 — Phase 14 execution started
 
@@ -83,8 +83,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T02:39:40.047Z
-**Stopped at:** Completed 14-01-PLAN.md
+**Last session:** 2026-11-25T03:01:35.697Z
+**Stopped at:** Completed 14-02-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -102,6 +102,7 @@ No user action is needed.
 | Phase 13 P04 | 10 min | 3 tasks | 7 files |
 | Phase 13 P05 | 6min | 2 tasks | 4 files |
 | Phase 14 P01 | 10 min | 3 tasks | 5 files |
+| Phase 14 P02 | 20 min | 3 tasks | 4 files |
 
 ## Decisions
 
@@ -121,3 +122,6 @@ No user action is needed.
 - [Phase 14]: 14-01: ticks += 3 after every successful retirement on all profiles; TBL/TBU = ticks/12 via mfspr XO 339 and mftb XO 371 (TBR 268/269) decoded after the SPR8 moves; every other SPR and time-base spelling stays refused
 - [Phase 14]: 14-01: gc_read_guest_time refuses with GC_UNSUPPORTED_CAPABILITY before struct_size is read; the options form refuses flags != 0 and non-homebrew profiles before any allocation and accepts a larger struct_size
 - [Phase 14]: 14-01: time_mmio_api sanitizer compile and link lines were added with the target (RESEARCH 4.5 item 2 deviation); CTest registration waits for 14-05
+- [Phase 14]: 14-02: windows and the VI block are reached only through the slow-path stubs (windows flag, alignment, uncached alias, hardware window); fetch gains a miss-only helper, the RAM fast paths and gc_read_memory are unchanged; the 32-bit VI access is two 16-bit halves, lower address first, both looked up before either is accessed
+- [Phase 14]: 14-02: the 34-half VI table is in src/vi.h with a source tier per row; the eleven timing-critical rows are two-source (community document and libogc video code, retrieved 2026-11-25 UTC); DI2, DI3 and the 0x48 layout are single-source; DPV and DPH formulas are in place and read 1 until the 14-03 beam
+- [Phase 14]: 14-02: the plan atomicity vectors at 0x4A and 0x46 are not word aligned and no aligned pair has exactly one hole, so the hole-in-one-half path is unreachable and a faulting 32-bit store is unobservable through the public API; vectors pin alignment faults and 14-04 treats removal of the second lookup as an equivalent mutant
