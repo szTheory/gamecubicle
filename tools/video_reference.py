@@ -444,6 +444,16 @@ def derive_constants(d):
     d.add("vid_max_bytes", MAX_WIDTH * MAX_HEIGHT * SAMPLE_BYTES)
     d.vec(1)
 
+    # The facts the write-stream fuzz model states for itself: the picture bound, the RAM size and the range of a
+    # latched field length (outside 1 to 2047 half-lines the field is the nominal 525).
+    require(MAX_WIDTH * SAMPLE_BYTES * MAX_HEIGHT == 829_440, "the bound is the 829,440-byte maximum picture")
+    d.add("vid_max_width", MAX_WIDTH)
+    d.add("vid_max_height", MAX_HEIGHT)
+    d.add("vid_ram_bytes", RAM_BYTES)
+    d.add("vid_field_max_half_lines", tr.FIELD_MAX)
+    d.add("vid_field_half_lines", tr.FIELD_HALF_LINES)
+    d.vec(1)
+
 
 def guest_idle(oracle):
     """The idle loop of the startup file: the entry plus the instructions before the `idle:` label."""

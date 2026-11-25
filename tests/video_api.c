@@ -563,7 +563,8 @@ static int video_lifecycle(void) {
 enum { KIND_ZERO, KIND_GEOMETRY, KIND_VALID };            /* zero-size blank, blank with geometry, valid */
 enum { SET_LOW, SET_POFF, SET_EDGE, SET_EXACT, SET_MAX, SET_MAX_END, SET_FLIP, SET_TEAR };
 
-struct blob { uint32_t phys, size, seed; };               /* a data section at a physical address */
+struct blob { uint32_t phys, size, seed; const uint8_t *data; };  /* a data section at a physical address: the pattern of
+                                                                       seed, or the bytes of data when it is set */
 struct blob_set { const struct blob *blobs; size_t count; };
 struct expect { unsigned kind; uint32_t required, source; };
 struct scene {
@@ -574,21 +575,21 @@ struct scene {
     struct expect top, bottom;
 };
 
-static const struct blob blobs_low[] = {{UINT32_C(0x00100000), 0x8000u, 0u}};
-static const struct blob blobs_poff[] = {{UINT32_C(0x00100000), 0x8000u, 0u},
-                                         {UINT32_C(0x01000000), 0x4000u, UINT32_C(0x5bd1e995)},
-                                         {UINT32_C(0x00FFE000), 0x2000u, UINT32_C(0x2468ace1)}};
-static const struct blob blobs_edge[] = {{UINT32_C(0x017FF000), 0x1000u, 0u}};
-static const struct blob blobs_exact[] = {{UINT32_C(0x0176A000), 614400u, 0u}};
-static const struct blob blobs_max[] = {{UINT32_C(0x00100000), 829440u, 0u}};
-static const struct blob blobs_max_end[] = {{UINT32_C(0x01735800), 829440u, UINT32_C(0x1b873593)}};
-static const struct blob blobs_flip[] = {{UINT32_C(0x00100000), 0x4000u, 0u},
-                                         {UINT32_C(0x00104000), 0x4000u, UINT32_C(0x5bd1e995)},
-                                         {UINT32_C(0x00108000), 0x4000u, UINT32_C(0x2468ace1)}};
+static const struct blob blobs_low[] = {{UINT32_C(0x00100000), 0x8000u, 0u, NULL}};
+static const struct blob blobs_poff[] = {{UINT32_C(0x00100000), 0x8000u, 0u, NULL},
+                                         {UINT32_C(0x01000000), 0x4000u, UINT32_C(0x5bd1e995), NULL},
+                                         {UINT32_C(0x00FFE000), 0x2000u, UINT32_C(0x2468ace1), NULL}};
+static const struct blob blobs_edge[] = {{UINT32_C(0x017FF000), 0x1000u, 0u, NULL}};
+static const struct blob blobs_exact[] = {{UINT32_C(0x0176A000), 614400u, 0u, NULL}};
+static const struct blob blobs_max[] = {{UINT32_C(0x00100000), 829440u, 0u, NULL}};
+static const struct blob blobs_max_end[] = {{UINT32_C(0x01735800), 829440u, UINT32_C(0x1b873593), NULL}};
+static const struct blob blobs_flip[] = {{UINT32_C(0x00100000), 0x4000u, 0u, NULL},
+                                         {UINT32_C(0x00104000), 0x4000u, UINT32_C(0x5bd1e995), NULL},
+                                         {UINT32_C(0x00108000), 0x4000u, UINT32_C(0x2468ace1), NULL}};
 /* Two whole buffers for the tearing control: buffer A at 0x00100000 and buffer B at 0x00108000, each 32,768 bytes of
  * its own pattern, so a field read from one differs from the same field read from the other. */
-static const struct blob blobs_tear[] = {{UINT32_C(0x00100000), 0x8000u, 0u},
-                                         {UINT32_C(0x00108000), 0x8000u, UINT32_C(0x5bd1e995)}};
+static const struct blob blobs_tear[] = {{UINT32_C(0x00100000), 0x8000u, 0u, NULL},
+                                         {UINT32_C(0x00108000), 0x8000u, UINT32_C(0x5bd1e995), NULL}};
 static const struct blob_set blob_sets[] = {
     {blobs_low, COUNT(blobs_low)}, {blobs_poff, COUNT(blobs_poff)}, {blobs_edge, COUNT(blobs_edge)},
     {blobs_exact, COUNT(blobs_exact)}, {blobs_max, COUNT(blobs_max)}, {blobs_max_end, COUNT(blobs_max_end)},
@@ -603,7 +604,8 @@ static uint8_t pattern_byte(uint32_t index, uint32_t seed) {
 static uint8_t model_byte(const struct blob_set *set, uint32_t phys) {
     for (size_t i = 0; i < set->count; ++i)
         if (phys >= set->blobs[i].phys && phys - set->blobs[i].phys < set->blobs[i].size)
-            return pattern_byte(phys - set->blobs[i].phys, set->blobs[i].seed);
+            return set->blobs[i].data ? set->blobs[i].data[phys - set->blobs[i].phys]
+                                      : pattern_byte(phys - set->blobs[i].phys, set->blobs[i].seed);
     return 0;
 }
 
@@ -622,7 +624,7 @@ static size_t dol_with_data(const uint32_t *words, size_t count, const struct bl
         put(bytes + 0x1c + 4 * k, (uint32_t)end);
         put(bytes + 0x64 + 4 * k, GC_HOMEBREW_RAM_BASE + b->phys);
         put(bytes + 0xac + 4 * k, b->size);
-        for (uint32_t i = 0; i < b->size; ++i) bytes[end + i] = pattern_byte(i, b->seed);
+        for (uint32_t i = 0; i < b->size; ++i) bytes[end + i] = b->data ? b->data[i] : pattern_byte(i, b->seed);
         end += b->size;
     }
     return end;
@@ -1532,6 +1534,475 @@ static int video_controls(void) {
     return 0;
 }
 
+/* ---- MMIO/VI write-stream fuzz ------------------------------------------------------------------------
+ *
+ * Streamed hostile programming of the picture and timing registers, through the public API only. One fixed
+ * interpreter (lis, ori, addi, lhz, lwz, cmplw, bc, add, mtctr, bdnz, sth and b, all implemented forms) walks a
+ * list of records in a data section: a 16-bit register offset, a 16-bit value and a delay count, so the seeds
+ * vary data only. A record retires 10 instructions plus its delay, and its store is instruction number
+ * (instructions before the record) + delay + 8, which lets the generator place a store at an exact retired
+ * index. The generator is a fixed-seed xorshift32; every value is drawn from pools of boundary values (display
+ * enable, non-interlace, 3D and format bits; active lines 0, 1, 240, 576, 577, 1023; picture words per line 0, 1,
+ * 40, 45, 46, 127; source step 0, 1, 80, 255; horizontal scale bit 12; base halves with the page-offset flag on
+ * and off, x offset 0 and 1, addresses at and past the RAM end and odd addresses; blanking halves that give
+ * fields of a few half-lines) or is any 16-bit value. The pixels come from a closed-form pattern in data sections
+ * the bases point at. The writes include the four right-hand base halves and some storage-only registers, which
+ * must change nothing.
+ *
+ * Every program runs under budgets 4096 and 17 and the first FUZZ_SHADOWED programs also under budget 1. After
+ * every call the status is GC_OK or GC_NO_FRAME (no frame before the first field end), required_bytes is at
+ * most 829,440 and equals stride_bytes x height, the serial never skips or decreases, and a blank frame reads as
+ * zeros. The per-latch hash (info and the FNV-1a-64 of the bytes) must be equal under every schedule. The
+ * budget-1 run also shadows every retired register store: when the program counter reported by the previous
+ * call is the store word, that store retires in the next one-instruction call and its offset and value are read
+ * from the registers. It checks each latch against its own writing of the geometry rule, the pattern at the
+ * computed address and the latch tick (a field is three times the equalization half-lines plus the pre- and
+ * post-blanking half-lines of its parity plus twice the active lines, and 525 outside 1 to 2047). The other
+ * programs prove the invariants and the schedule equality only.
+ *
+ * Reach. The first field is always nominal (timing registers apply at a field start), so every program idles
+ * 2.7 million instructions first. A latch reads the live active-lines register and the next field starts at the
+ * same boundary with it as its length, so a tall frame is always followed by a long field: tall programs
+ * (every sixth) latch once, at the first field end, with stores placed around that end; the others shorten the
+ * fields to a few half-lines and stream records through many latches. The ASan and UBSan lane is the
+ * out-of-bounds oracle, and the non-vacuity gates fail the case when a class of frame never occurred. */
+#define FUZZ_SEED UINT32_C(0x2f6e2b1d)
+#define FUZZ_PROGRAMS 48u
+#define FUZZ_SHADOWED 8u
+#define FUZZ_TALL_EVERY 6u
+#define FUZZ_MAX_RECORDS 120u
+#define FUZZ_REC_BYTES 1024u
+#define FUZZ_MAX_LATCHES 96u
+#define FUZZ_RAM_BYTES UINT32_C(25165824) /* ref:vid_ram_bytes */
+#define FUZZ_MAX_WIDTH 720u /* ref:vid_max_width */
+#define FUZZ_MAX_HEIGHT 576u /* ref:vid_max_height */
+#define FUZZ_FIELD_MAX 2047u /* ref:vid_field_max_half_lines */
+#define FUZZ_FIELD_NOMINAL 525u /* ref:vid_field_half_lines */
+#define FUZZ_TALL_HEIGHT 100u
+
+#define LHZ(rt, ra, d) OP_D(40, rt, ra, d)
+#define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
+#define ADD(rt, ra, rb) ((UINT32_C(31) << 26) | ((uint32_t)(rt) << 21) | ((uint32_t)(ra) << 16) | \
+                         ((uint32_t)(rb) << 11) | (UINT32_C(266) << 1))
+#define CMPLW(ra, rb) ((UINT32_C(31) << 26) | ((uint32_t)(ra) << 16) | ((uint32_t)(rb) << 11) | (UINT32_C(32) << 1))
+#define BEQ(disp) BC(12, 2, disp)
+#define FZ_REC_ADDR UINT32_C(0x80008000)
+#define FZ_INIT_WORDS 6u                                   /* instructions before the first record */
+#define FZ_STH_ADDR (ENTRY + 4u * 14u)                     /* the store word of the interpreter */
+
+/* r4 the VI block, r5 the record pointer, r10 the end mark 0xFFFF; r6 offset, r7 value, r8 delay, r9 address. */
+static const uint32_t fz_text[] = {
+    LADDR(4, VI_BASE), LADDR(5, FZ_REC_ADDR), ADDI(10, 0, 0), ORI(10, 10, 0xffff),                 /* words 0 to 5 */
+    LHZ(6, 5, 0), LHZ(7, 5, 2), LWZ(8, 5, 4), CMPLW(6, 10), BEQ(28),                               /* 6 to 10 */
+    ADD(9, 4, 6), MTCTR(8), BDNZ(0), STH(7, 9, 0), ADDI(5, 5, 8), B(-40),                          /* 11 to 16 */
+    B(0),                                                                                          /* 17: idle */
+};
+
+struct fz_prog {
+    uint8_t records[FUZZ_REC_BYTES];                       /* big-endian: offset, value, delay; offset 0xFFFF ends */
+    uint64_t at[FUZZ_MAX_RECORDS];                         /* the retired index of each record's store */
+    unsigned count, tall, valid_pct, overflow, top_pair, bottom_pair;
+    uint64_t index, last, limit;                           /* before the next record; the last store; the run length */
+    uint32_t seed;
+};
+
+static struct fz_prog fz_prog;
+static uint8_t fz_text_bytes[4u * COUNT(fz_text)];
+static struct blob fz_blobs[5] = {
+    {UINT32_C(0x00008000), FUZZ_REC_BYTES, 0u, fz_prog.records},
+    {UINT32_C(0x00100000), 0x80000u, UINT32_C(0x1b873593), NULL},
+    {UINT32_C(0x01000000), 0x40000u, UINT32_C(0x5bd1e995), NULL},
+    {UINT32_C(0x017F0000), 0x10000u, UINT32_C(0x2468ace1), NULL},
+    {UINT32_C(0x00003100), (uint32_t)sizeof(fz_text_bytes), 0u, fz_text_bytes},
+};
+static const struct blob_set fz_build_set = {fz_blobs, 4}, fz_model_set = {fz_blobs, 5};
+static uint8_t fz_image[1u << 20];
+static size_t fz_image_size;
+static uint32_t fz_rec_offset;
+
+static uint32_t fz_next(uint32_t *s) {
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *s = x;
+    return x;
+}
+static uint32_t fz_below(struct fz_prog *p, uint32_t n) { return fz_next(&p->seed) % n; }
+
+/* Base halves: the top-left high half carries the page-offset flag and the x offset, the others only address bits. */
+struct fz_base { uint16_t hi, lo; };
+static const struct fz_base fz_bases[] = {
+    {0x0010, 0x0000}, {0x0010, 0x0500}, {0x0010, 0x2000}, {0x0010, 0x0001}, {0x0017, 0xF800}, {0x0000, 0x3100},
+    {0x0000, 0x8000}, {0x00FF, 0xFFFE}, {0x1008, 0x0000}, {0x1008, 0x0100}, {0x100B, 0xF800}, {0x100B, 0x9AC0},
+    {0x100B, 0xFF80}, {0x100C, 0x0000}, {0x100C, 0x0001}, {0x10FF, 0xFFFF}, {0x1008, 0x8000},
+};
+static const unsigned fz_good_bases[] = {0, 1, 2, 4, 8, 9, 11, 12, 0, 8};
+
+static void fz_emit(struct fz_prog *p, unsigned offset, unsigned value, uint64_t delay) {
+    if (p->count >= FUZZ_MAX_RECORDS) { p->overflow = 1; return; }
+    uint8_t *r = p->records + 8u * p->count;
+    r[0] = (uint8_t)(offset >> 8); r[1] = (uint8_t)offset; r[2] = (uint8_t)(value >> 8); r[3] = (uint8_t)value;
+    put(r + 4, (uint32_t)delay);
+    p->last = p->at[p->count++] = p->index + delay + 8u;
+    p->index += 10u + delay;
+}
+
+/* A store that retires as instruction number store_index, or as early as the record format allows. */
+static void fz_emit_at(struct fz_prog *p, unsigned offset, unsigned value, uint64_t store_index) {
+    fz_emit(p, offset, value, store_index >= p->index + 9u ? store_index - 8u - p->index : 1u);
+}
+
+static unsigned fz_choose(struct fz_prog *p, const uint16_t *good, unsigned ngood, const uint16_t *bad, unsigned nbad) {
+    const uint32_t r = fz_next(&p->seed);
+    if (r % 32u == 0u) return (r >> 8) & 0xffffu;                   /* any 16-bit value */
+    return (r >> 5) % 100u < p->valid_pct ? good[(r >> 12) % ngood] : bad[(r >> 12) % nbad];
+}
+
+static unsigned fz_pair(struct fz_prog *p) {
+    return fz_below(p, 100u) < p->valid_pct ? fz_good_bases[fz_below(p, COUNT(fz_good_bases))] : fz_below(p, COUNT(fz_bases));
+}
+
+/* A picture register half: display control, horizontal scale, stride, the four left halves and the right halves. */
+static unsigned fz_picture_half(struct fz_prog *p, unsigned offset) {
+    static const uint16_t dcr_good[] = {0x0001, 0x0003, 0x00F1, 0x00F3, 0x0001};
+    static const uint16_t dcr_bad[] = {0x0000, 0x0002, 0x0004, 0x0005, 0x0008, 0x0009, 0x0100, 0x0101, 0x0201, 0x0301, 0x03FF, 0xFFFF};
+    static const uint16_t hsr_good[] = {0x0100, 0x0100, 0x0101, 0x01FF};
+    static const uint16_t hsr_bad[] = {0x0000, 0x1100, 0x11FF, 0x1000, 0xFFFF};
+    static const uint16_t words_good[] = {1, 8, 20, 40, 40, 45, 45};
+    static const uint16_t words_bad[] = {0, 46, 47, 64, 127};
+    static const uint16_t step_good[] = {0, 1, 2, 40, 45, 80};
+    static const uint16_t step_bad[] = {0x28, 0xFF, 0x7F, 0x80, 0x81};
+    unsigned value;
+    switch (offset) {
+    case 0x02: return fz_choose(p, dcr_good, COUNT(dcr_good), dcr_bad, COUNT(dcr_bad));
+    case 0x4A: return fz_choose(p, hsr_good, COUNT(hsr_good), hsr_bad, COUNT(hsr_bad));
+    case 0x48:
+        value = fz_choose(p, words_good, COUNT(words_good), words_bad, COUNT(words_bad)) << 8;
+        value |= fz_choose(p, step_good, COUNT(step_good), step_bad, COUNT(step_bad)) & 0xffu;
+        return fz_below(p, 16u) == 0 ? value | 0x8000u : value;
+    case 0x1C: case 0x1E:
+        if (fz_below(p, 4u) == 0) p->top_pair = fz_pair(p);
+        value = offset == 0x1C ? fz_bases[p->top_pair].hi : fz_bases[p->top_pair].lo;
+        if (offset == 0x1C && fz_below(p, 100u) >= p->valid_pct && fz_below(p, 2u) == 0) value |= fz_below(p, 16u) << 8;
+        return value;
+    case 0x24: case 0x26:
+        if (fz_below(p, 4u) == 0) p->bottom_pair = fz_pair(p);
+        return offset == 0x24 ? ((fz_bases[p->bottom_pair].hi & 0xffu) | (fz_below(p, 32u) << 8)) : fz_bases[p->bottom_pair].lo;
+    default: return fz_next(&p->seed) & 0xffffu;                    /* the four right-hand halves */
+    }
+}
+
+/* A timing register half: the vertical timing register (lines and equalization) or one blanking half. */
+static unsigned fz_timing_half(struct fz_prog *p, unsigned offset, int tall_lines) {
+    static const uint16_t blanking[] = {0, 0, 1, 1, 1, 2, 3};
+    static const uint16_t boundary[] = {0x03FF, 0x0400, 0xFFFF, 0x0000};
+    static const uint16_t lines_short[] = {1, 1, 1, 2, 2, 0, 3};
+    static const uint16_t lines_tall[] = {100, 240, 576, 577, 1023, 241};
+    static const uint16_t equalization[] = {0, 0, 0, 0, 0, 1, 1, 2};
+    if (offset == 0x00) {
+        const unsigned lines = tall_lines ? lines_tall[fz_below(p, COUNT(lines_tall))] : lines_short[fz_below(p, COUNT(lines_short))];
+        const unsigned value = (lines << 4) | equalization[fz_below(p, COUNT(equalization))];
+        return fz_below(p, 24u) == 0 ? value | 0xC000u : value;
+    }
+    return fz_below(p, 24u) == 0 ? boundary[fz_below(p, COUNT(boundary))] : blanking[fz_below(p, COUNT(blanking))];
+}
+
+/* One register store drawn from every kind the stream writes. */
+static void fz_random_store(struct fz_prog *p, uint64_t delay, int allow_tall) {
+    static const uint8_t offsets[] = {0x00, 0x00, 0x02, 0x02, 0x48, 0x48, 0x4A, 0x1C, 0x1C, 0x1E, 0x1E, 0x24, 0x24, 0x26, 0x26,
+                                      0x20, 0x22, 0x28, 0x2A, 0x0C, 0x0E, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A, 0x04, 0x08, 0x0A};
+    const unsigned offset = offsets[fz_below(p, COUNT(offsets))];
+    unsigned value;
+    if (offset == 0x00 || offset == 0x0C || offset == 0x0E || offset == 0x10 || offset == 0x12)
+        value = fz_timing_half(p, offset, allow_tall && fz_below(p, 24u) == 0);
+    else if (offset == 0x14 || offset == 0x16 || offset == 0x18 || offset == 0x1A || offset == 0x04 || offset == 0x08 || offset == 0x0A)
+        value = fz_next(&p->seed) & 0xffffu;                                /* storage only: must change nothing */
+    else value = fz_picture_half(p, offset);
+    fz_emit(p, offset, value, delay);
+}
+
+static uint64_t fz_delay(struct fz_prog *p) {
+    const uint32_t kind = fz_below(p, 20u);
+    if (kind < 3u) return 1u + fz_below(p, 6u);                              /* a burst */
+    if (kind < 6u) return 7u + fz_below(p, 194u);
+    if (kind < 11u) return 200u + fz_below(p, 4949u);
+    return 5148u + fz_below(p, 6853u);                                       /* up to about two half-lines */
+}
+
+/* Program k: the prelude writes the twelve registers the geometry and the timing read, so the shadow knows them all
+ * before the first latch; then two or three stores around the first field end (from eight instructions before it
+ * to four after it, at least eleven apart); then, for the short programs, a record stream through many latches. */
+static void fz_generate(unsigned k, struct fz_prog *p) {
+    static const uint8_t prelude[] = {0x00, 0x0C, 0x0E, 0x10, 0x12, 0x02, 0x48, 0x4A, 0x1C, 0x1E, 0x24, 0x26};
+    static const uint8_t around[] = {0x1C, 0x1E, 0x24, 0x26, 0x48, 0x02, 0x4A, 0x00, 0x1E, 0x26};
+    static const uint16_t tall_lines[] = {240, 100, 576, 240, 300, 577, 576, 150};
+    static const uint16_t nominal[] = {0x0003, 0x0018, 0x0002, 0x0019};     /* blanking halves of a 525-half-line field */
+    const unsigned cycle = k / FUZZ_TALL_EVERY;
+    unsigned lines = 0;
+    memset(p, 0, sizeof(*p));
+    p->seed = FUZZ_SEED + (k + 1u) * UINT32_C(0x9E3779B9);
+    for (unsigned i = 0; i < 4; ++i) fz_next(&p->seed);
+    p->index = FZ_INIT_WORDS;
+    p->tall = k % FUZZ_TALL_EVERY == 0u;
+    p->valid_pct = 90u;
+    p->top_pair = p->bottom_pair = fz_good_bases[fz_below(p, COUNT(fz_good_bases))];
+    if (p->tall) {
+        lines = tall_lines[cycle % COUNT(tall_lines)];
+        if (lines >= 500u) p->top_pair = p->bottom_pair = cycle % 2u ? 0u : 11u;   /* 720 x 576 low in RAM, or at its end */
+        else if (cycle % 2u) p->top_pair = p->bottom_pair = 8u;                    /* the page-offset path */
+    }
+    for (unsigned i = 0; i < COUNT(prelude); ++i) {
+        const unsigned offset = prelude[i];
+        const uint64_t delay = 1u + fz_below(p, 5u);
+        if (p->tall) {
+            const unsigned value = offset == 0x00 ? (lines << 4) | 6u : offset == 0x0C ? nominal[0] : offset == 0x0E ? nominal[1]
+                                 : offset == 0x10 ? nominal[2] : offset == 0x12 ? nominal[3] : offset == 0x02 ? 0x0001u
+                                 : offset == 0x48 ? (lines >= 500u ? 0x2D2Du : 0x2828u) : offset == 0x4A ? 0x0100u
+                                 : offset == 0x1C ? fz_bases[p->top_pair].hi : offset == 0x1E ? fz_bases[p->top_pair].lo
+                                 : offset == 0x24 ? (fz_bases[p->bottom_pair].hi & 0xffu) : fz_bases[p->bottom_pair].lo;
+            fz_emit(p, offset, value, delay);
+        } else if (offset == 0x00) {
+            fz_emit(p, offset, fz_timing_half(p, offset, 0), delay);
+        } else if (offset == 0x0C || offset == 0x0E || offset == 0x10 || offset == 0x12) {
+            fz_emit(p, offset, fz_timing_half(p, offset, 0), delay);
+        } else {
+            fz_emit(p, offset, fz_picture_half(p, offset), delay);
+        }
+    }
+    p->valid_pct = p->tall ? 88u : 60u;
+    uint64_t store = FIELD_RETIRED - 8u + fz_below(p, 13u);
+    const unsigned stores = 2u + fz_below(p, 2u);
+    for (unsigned i = 0; i < stores; ++i) {
+        const unsigned offset = around[fz_below(p, COUNT(around))];
+        const unsigned value = offset == 0x00 ? fz_timing_half(p, 0x00, p->tall && fz_below(p, 2u) == 0) : fz_picture_half(p, offset);
+        fz_emit_at(p, offset, value, store);
+        store = p->last + 1u + fz_below(p, 6u);
+    }
+    if (p->tall) {
+        p->limit = p->last + 64u;
+    } else {
+        p->valid_pct = 85u;
+        const unsigned records = 40u + fz_below(p, 25u);
+        for (unsigned i = 0; i < records; ++i) fz_random_store(p, fz_delay(p), 1);
+        p->limit = p->last + 4u * HALF_RETIRED;
+    }
+    if (p->count < FUZZ_MAX_RECORDS) { p->records[8u * p->count] = 0xff; p->records[8u * p->count + 1u] = 0xff; }
+}
+
+/* ---- The test's own model of the registers: shadow, geometry rule and field length ---- */
+
+struct fz_geo { unsigned tier; uint32_t width, height, stride, required, base, step; };   /* tier 0 valid, 1 mode, 2 bounds, 3 address */
+
+static struct fz_geo fz_geometry(const uint16_t *r, unsigned parity) {
+    struct fz_geo g = {1u, 0, 0, 0, 0, 0, 0};
+    const uint32_t dcr = r[0x02 >> 1], hsr = r[0x4A >> 1], picture = r[0x48 >> 1], top_high = r[0x1C >> 1];
+    if ((dcr & 0x1u) == 0u || (dcr & 0x4u) != 0u || (dcr & 0x8u) != 0u || ((dcr >> 8) & 0x3u) != 0u ||
+        (hsr & 0x1000u) != 0u || ((top_high >> 8) & 0xFu) != 0u)
+        return g;
+    g.tier = 2u;
+    const uint32_t words = (picture >> 8) & 0x7Fu, lines = (r[0x00 >> 1] >> 4) & 0x3FFu;
+    if (words == 0u || words * 16u > FUZZ_MAX_WIDTH || lines == 0u || lines > FUZZ_MAX_HEIGHT) return g;
+    g.width = words * 16u; g.height = lines; g.stride = g.width * 2u; g.required = g.stride * g.height;
+    g.tier = 3u;
+    const uint32_t high = r[(parity ? 0x24u : 0x1Cu) >> 1] & 0xFFu, low = r[(parity ? 0x26u : 0x1Eu) >> 1];
+    const uint64_t field = ((uint64_t)high << 16) | low;
+    const uint64_t base = (top_high & 0x1000u) ? field << 5 : field;
+    const uint64_t step = (uint64_t)(picture & 0xFFu) * 32u;
+    const uint64_t last_row = (uint64_t)(g.height - 1u) * step;
+    if ((base & 1u) != 0u || base > FUZZ_RAM_BYTES || last_row + g.stride > FUZZ_RAM_BYTES - base) return g;
+    g.tier = 0u; g.base = (uint32_t)base; g.step = (uint32_t)step;
+    return g;
+}
+
+/* Half-lines of the field of the given parity, from the timing registers latched at its start. */
+static uint32_t fz_field_len(const uint16_t *r, unsigned parity) {
+    const uint32_t vtr = r[0x00 >> 1], equalization = vtr & 0xFu, lines = (vtr >> 4) & 0x3FFu;
+    const uint32_t post = r[(parity ? 0x10u : 0x0Cu) >> 1] & 0x3FFu, pre = r[(parity ? 0x12u : 0x0Eu) >> 1] & 0x3FFu;
+    const uint32_t length = 3u * equalization + pre + 2u * lines + post;
+    return length >= 1u && length <= FUZZ_FIELD_MAX ? length : FUZZ_FIELD_NOMINAL;
+}
+
+struct fz_log { unsigned count; uint64_t hash[FUZZ_MAX_LATCHES]; };
+struct fz_counts {
+    unsigned latches, nonblank, blank_geometry, blank_zero, too_small, tall, max_frame, multi;      /* every program, by info */
+    unsigned s_latches, s_nonblank, s_blank_geometry, s_blank_zero, s_poff, s_tall;                /* shadowed, by the rule */
+};
+struct fz_ctx {
+    gc_machine *m;
+    uint16_t now[0x40], before[0x40];                      /* shadow at this latch and at the previous one, by offset / 2 */
+    uint8_t known[0x40];
+    uint64_t prev_tick;
+    int shadowed, probe;
+    struct fz_counts *c;
+    struct fz_log *log;
+    uint8_t *buf;
+};
+
+static int fz_all(const uint8_t *p, uint8_t value, size_t n) {
+    for (size_t i = 0; i < n; ++i) if (p[i] != value) return 0;
+    return 1;
+}
+
+static int fz_shadow(struct fz_ctx *x, const gc_video_info *info, unsigned parity) {
+    static const uint8_t needed[] = {0x00, 0x0C, 0x0E, 0x10, 0x12, 0x02, 0x48, 0x4A, 0x1C, 0x1E, 0x24, 0x26};
+    for (size_t i = 0; i < COUNT(needed); ++i) CHECK(x->known[needed[i] >> 1]);
+    const struct fz_geo g = fz_geometry(x->now, parity);
+    const uint64_t want_tick = info->field_serial == 1u
+        ? FIELD_TICKS : x->prev_tick + (uint64_t)fz_field_len(x->before, parity) * HALF_TICKS;
+    CHECK(info->latch_tick == want_tick);
+    CHECK(info->flags == (g.tier == 0u ? 0u : GC_VIDEO_BLANK));
+    CHECK(info->width == g.width && info->height == g.height && info->stride_bytes == g.stride);
+    CHECK(info->required_bytes == g.required);
+    ++x->c->s_latches;
+    if (g.tier == 0u) {
+        for (uint32_t row = 0; row < g.height; ++row)
+            for (uint32_t col = 0; col < g.stride; ++col)
+                CHECK(x->buf[row * g.stride + col] == model_byte(&fz_model_set, g.base + row * g.step + col));
+        ++x->c->s_nonblank;
+        if (x->now[0x1C >> 1] & 0x1000u) ++x->c->s_poff;
+        if (g.height >= FUZZ_TALL_HEIGHT) ++x->c->s_tall;
+    } else if (g.tier == 3u) {
+        ++x->c->s_blank_geometry;
+    } else {
+        ++x->c->s_blank_zero;
+    }
+    return 0;
+}
+
+/* One latch: the serial just advanced by one. */
+static int fz_latch(struct fz_ctx *x, const gc_video_info *info) {
+    gc_video_info again, small;
+    const unsigned parity = (unsigned)((info->field_serial - 1u) % 2u);
+    const size_t need = info->required_bytes;
+    CHECK(info->struct_size == sizeof(*info) && info->format == GC_VIDEO_YUYV422 && info->parity == parity);
+    CHECK(info->flags == 0u || info->flags == GC_VIDEO_BLANK);
+    if (x->probe) {
+        struct fz_counts *c = x->c;
+        ++c->latches;
+        if (info->flags == GC_VIDEO_BLANK) { if (need) ++c->blank_geometry; else ++c->blank_zero; }
+        else {
+            ++c->nonblank;
+            if (info->height >= FUZZ_TALL_HEIGHT) ++c->tall;
+            if (info->required_bytes == MAX_FRAME) ++c->max_frame;
+        }
+        if (need) {                                        /* one byte short: the description comes back, no pixel is written */
+            memset(x->buf, 0xa5, need + 64u);
+            poison_info(&small);
+            CHECK(gc_read_video(x->m, &small, x->buf, need - 1u) == GC_BUFFER_TOO_SMALL && memcmp(&small, info, sizeof(small)) == 0);
+            CHECK(fz_all(x->buf, 0xa5, need + 64u));
+            ++c->too_small;
+        }
+    }
+    memset(x->buf, 0xa5, need + 64u);
+    poison_info(&again);
+    CHECK(gc_read_video(x->m, &again, need ? x->buf : NULL, need) == GC_OK && memcmp(&again, info, sizeof(again)) == 0);
+    CHECK(fz_all(x->buf + need, 0xa5, 64u));
+    if (info->flags == GC_VIDEO_BLANK) CHECK(fz_all(x->buf, 0, need));
+    CHECK(x->log->count < FUZZ_MAX_LATCHES);
+    x->log->hash[x->log->count++] = latch_hash(info, fnv_bytes(FNV_BASIS, x->buf, need));
+    if (x->shadowed) RUN(fz_shadow(x, info, parity));
+    memcpy(x->before, x->now, sizeof(x->now));
+    x->prev_tick = info->latch_tick;
+    return 0;
+}
+
+static int fz_image_build(void) {
+    for (size_t i = 0; i < COUNT(fz_text); ++i) put(fz_text_bytes + 4u * i, fz_text[i]);
+    fz_image_size = dol_with_data(fz_text, COUNT(fz_text), &fz_build_set, fz_image, sizeof(fz_image));
+    CHECK(fz_image_size != 0);
+    fz_rec_offset = (uint32_t)fz_image[0x1c] << 24 | (uint32_t)fz_image[0x1d] << 16 | (uint32_t)fz_image[0x1e] << 8 | fz_image[0x1f];
+    CHECK(fz_rec_offset + FUZZ_REC_BYTES <= fz_image_size);
+    return 0;
+}
+
+/* One program under one call budget: advance to its run length, query after every call. */
+static int fz_run(const struct fz_prog *p, unsigned budget, struct fz_log *log, struct fz_counts *c, uint8_t *buf) {
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_VI, GC_CONTENT_DOL};
+    struct fz_ctx x;
+    gc_progress pr;
+    gc_video_info info;
+    uint64_t total = 0, seen = 0;
+    uint32_t pc = ENTRY;
+    unsigned record = 0;
+    memset(&x, 0, sizeof(x));
+    x.shadowed = budget == 1u; x.probe = budget == 4096u; x.c = c; x.log = log; x.buf = buf;
+    log->count = 0;
+    memcpy(fz_image + fz_rec_offset, p->records, FUZZ_REC_BYTES);
+    CHECK(gc_create_homebrew_ex(&options, fz_image, fz_image_size, &x.m) == GC_OK);
+    while (total < p->limit) {
+        uint32_t n = budget, offset = 0, value = 0;
+        int store = 0;
+        if (n > p->limit - total) n = (uint32_t)(p->limit - total);
+        if (x.shadowed && pc == FZ_STH_ADDR) {              /* the store word: it retires in this one-instruction call */
+            gc_registers regs;
+            CHECK(gc_read_registers(x.m, &regs) == GC_OK);
+            store = 1; offset = regs.gpr[9] - VI_BASE; value = regs.gpr[7] & 0xffffu;
+        }
+        CHECK(gc_advance(x.m, n, &pr) == GC_OK && pr.retired == n && pr.stop == GC_BUDGET_EXHAUSTED);
+        pc = pr.pc;
+        total += n;
+        if (store) {                                        /* the interpreter did what the generator wrote, when it wrote it */
+            CHECK(record < p->count && total == p->at[record]);
+            CHECK(offset == (uint32_t)(p->records[8u * record] << 8 | p->records[8u * record + 1u]));
+            CHECK(value == (uint32_t)(p->records[8u * record + 2u] << 8 | p->records[8u * record + 3u]));
+            ++record;
+            CHECK(offset < 0x80u && (offset & 1u) == 0u);
+            x.now[offset >> 1] = (uint16_t)value; x.known[offset >> 1] = 1u;
+        }
+        poison_info(&info);
+        const gc_status status = gc_query_video(x.m, &info);
+        if (status == GC_NO_FRAME) { CHECK(seen == 0); continue; }
+        CHECK(status == GC_OK);
+        CHECK(info.required_bytes <= MAX_FRAME && (uint64_t)info.stride_bytes * info.height == info.required_bytes);
+        CHECK(info.field_serial == seen || info.field_serial == seen + 1u);
+        if (info.field_serial == seen) continue;
+        seen = info.field_serial;
+        RUN(fz_latch(&x, &info));
+    }
+    if (x.shadowed) CHECK(record == p->count);
+    gc_destroy(x.m);
+    return 0;
+}
+
+static int video_stream_fuzz(void) {
+    static struct fz_log logs[3];
+    struct fz_counts c;
+    uint8_t *buf = malloc(MAX_FRAME + 64u);
+    memset(&c, 0, sizeof(c));
+    CHECK(buf != NULL);
+    RUN(fz_image_build());
+    for (unsigned k = 0; k < FUZZ_PROGRAMS; ++k) {
+        fz_generate(k, &fz_prog);
+        CHECK(!fz_prog.overflow);
+        const unsigned runs = k < FUZZ_SHADOWED ? 3u : 2u;
+        static const unsigned budgets[3] = {4096u, 17u, 1u};
+        for (unsigned r = 0; r < runs; ++r) {
+            if (fz_run(&fz_prog, budgets[r], &logs[r], &c, buf)) {
+                fprintf(stderr, "fuzz program %u, budget %u\n", k, budgets[r]);
+                return 1;
+            }
+        }
+        CHECK(logs[0].count >= 1u);
+        if (logs[0].count > 1u) ++c.multi;
+        for (unsigned r = 1; r < runs; ++r) {
+            CHECK(logs[r].count == logs[0].count);
+            for (unsigned i = 0; i < logs[0].count; ++i) CHECK(logs[r].hash[i] == logs[0].hash[i]);
+        }
+    }
+#ifdef VIDEO_FUZZ_COUNTS
+    fprintf(stderr, "fuzz counts: latches %u nonblank %u blank_geometry %u blank_zero %u too_small %u tall %u max_frame %u multi %u"
+            " | shadowed latches %u nonblank %u blank_geometry %u blank_zero %u poff %u tall %u\n", c.latches, c.nonblank,
+            c.blank_geometry, c.blank_zero, c.too_small, c.tall, c.max_frame, c.multi, c.s_latches, c.s_nonblank,
+            c.s_blank_geometry, c.s_blank_zero, c.s_poff, c.s_tall);
+#endif
+    /* Non-vacuity: every class of frame the invariants are about occurred, in the programs of every schedule. */
+    CHECK(c.latches > FUZZ_PROGRAMS && c.multi > 0u);
+    CHECK(c.nonblank > 0u && c.blank_geometry > 0u && c.blank_zero > 0u && c.too_small > 0u && c.tall > 0u && c.max_frame > 0u);
+    CHECK(c.s_latches > FUZZ_SHADOWED && c.s_nonblank > 0u && c.s_blank_geometry > 0u && c.s_blank_zero > 0u);
+    CHECK(c.s_poff > 0u && c.s_tall > 0u);
+    free(buf);
+    return 0;
+}
+
 /* The three failing-control modes of the harness: each plants one wrong expectation against the real run, prints
  * one line on stderr (nothing on stdout) and returns 42 when the planted wrong value is detected. */
 static int control_mode(unsigned which) {
@@ -1577,6 +2048,7 @@ int main(int argc, char **argv) {
         {"video_guest_oracle", video_guest_oracle},
         {"video_split_invariance", video_split_invariance},
         {"video_controls", video_controls},
+        {"video_stream_fuzz", video_stream_fuzz},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return control_mode(0);
     if (argc == 2 && strcmp(argv[1], "--wrong-buffer") == 0) return control_mode(1);
