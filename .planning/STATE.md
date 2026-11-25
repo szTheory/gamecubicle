@@ -1,19 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.5
-current_phase: 14
-current_phase_name: Guest time, address windows and polled VI timing
-status: verifying
-stopped_at: Completed 14-06-PLAN.md
-last_updated: "2026-11-25T04:26:53.691Z"
-last_activity: 2026-11-24
-last_activity_desc: Phase 14 execution started
-state_head: f076d70d92d782bcc9227cbe9de11c84d8e018f6
+current_phase: 15
+current_phase_name: XFB scanout, frame API and installed VI proof
+status: planning
+stopped_at: Phase 14 complete, ready to plan Phase 15
+last_updated: "2026-11-25T06:06:22.810Z"
+last_activity: 2026-11-25
+last_activity_desc: Phase 14 complete, transitioned to Phase 15
+state_head: 3b68d47cae57a42703028a263106428e28c41784
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 11
   completed_plans: 11
+  percent: 67
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -29,12 +30,12 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 14 (Guest time, address windows and polled VI timing) — EXECUTING
-Plan: 6 of 6
-Status: Phase complete — ready for verification
-Last activity: 2026-11-24 — Phase 14 execution started
+Phase: 15 — XFB scanout, frame API and installed VI proof
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-11-25 — Phase 14 complete, transitioned to Phase 15
 
-Progress: [███░░░░░░░] 33% (1 of 3 phases)
+Progress: [███████░░░] 67% (1 of 3 phases)
 
 ## Accumulated Context
 
@@ -56,6 +57,16 @@ non-gating benchmark exists; the pinned producer was reacquired by hash and sign
 the draft VI guest (within-cut: 9 semantic + 3 no-op forms, total bound margin 0); twelve forms are
 implemented with 224 independent vectors. Time-base reads stay refused (`mfspr` XO 339 and `mftb`
 XO 371 spellings) for Phase 14 TIME-02.
+
+Phase 14 result (local, one macOS arm64 host): third profile `homebrew-vi-1` with model clock
+(`ticks += 3` per retired instruction, time base = ticks/12, both time-base spellings), cached and
+uncached RAM aliases, a 34-half VI register file in a private header, and an eager slice-to-deadline
+beam whose DPV/DI polling matches closed-form NTSC arithmetic (30,888 ticks per line, 8,108,100 per
+field), all derived independently by `tools/time_reference.py` (174 vectors, 268 tags). 16 time cases, 8
+allocation cases, 31/31 security threats closed. Project-defined deviations (K arbitrary, coherent
+aliases, DI compared live, DCR ENB=0 with a free-running beam, HLW/field clamps) are documented.
+Open advisory: local benchmark of the short surface workload read above +15% in some runs under
+host load; re-measure on an idle host before Phase 15 adds scanout work to the loop.
 
 v0.5 decisions in force (from the synthesis and adversarial review): ticks are a
 deterministic model of retired work (K<=3), never hardware cycles; one VI deadline
@@ -84,12 +95,12 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 ## Session Continuity
 
 **Last session:** 2026-11-25T04:26:53.625Z
-**Stopped at:** Completed 14-06-PLAN.md
+**Stopped at:** Phase 14 complete, ready to plan Phase 15
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: GSD workflow, `/gsd-discuss-phase 14` then plan and execute (autonomous run continues).
+Next actor: GSD workflow — `/gsd-autonomous --from 15` after `/clear` (Phase 15 discuss, plan, execute, then milestone lifecycle).
 No user action is needed.
 
 ## Performance Metrics

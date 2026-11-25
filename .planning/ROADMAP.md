@@ -15,19 +15,19 @@ Evidence: [v0.4 audit](milestones/v0.4-MILESTONE-AUDIT.md),
 
 ## Current Position
 
-v0.5 "Guest time, MMIO and VI scanout" is active at Phase 13 (not started). Selection
-basis: [v0.5 synthesis](research/v0.5-SYNTHESIS.md) and
+v0.5 "Guest time, MMIO and VI scanout" is active; Phases 13 and 14 are complete and verified
+locally, Phase 15 (XFB scanout, frame API, installed VI proof) is next. Selection basis:
+[v0.5 synthesis](research/v0.5-SYNTHESIS.md) and
 [adversarial review](research/v0.5-ADVERSARIAL.md), adopted under AUTONOMY.md.
-Phase 13 holds the scanout fallback gate (FORM-02): if the producer probe of the real
-guest source exceeds the agreed cut and constraining the source does not fix it,
-scanout requirements move to the next milestone and this roadmap is updated.
+The Phase 13 scanout gate (FORM-02) resolved within-cut with zero margin on the total form
+bound, so scanout stays in Phase 15; Phase 15 must re-probe if the draft guest source changes.
 No later milestone is initialized. License, visibility, publication, release,
 remote provisioning and physical testing retain their separate authority gates.
 
 ## Phases
 
 - [x] **Phase 13: Seams, benchmark and measured forms** - No-behavior-change interpreter seams, a local benchmark, a real-guest producer probe and independently verified compiled forms (completed 2026-11-23)
-- [ ] **Phase 14: Guest time, address windows and polled VI timing** - Additive profile with model clock, MMIO dispatch and guest-programmed VI registers polled against closed-form timing
+- [x] **Phase 14: Guest time, address windows and polled VI timing** - Additive profile with model clock, MMIO dispatch and guest-programmed VI registers polled against closed-form timing (completed 2026-11-25)
 - [ ] **Phase 15: XFB scanout, frame API and installed VI proof** - Field-end XFB latch, raw frame API, original double-buffering guest and installed-consumer qualification
 
 ## Phase Details
@@ -70,7 +70,7 @@ Plans:
   3. A guest reaches RAM through the cached 0x80000000 and uncached 0xC0000000 aliases and the 0xCC000000 hardware window; unmapped and misaligned/wrong-width access faults with existing fault semantics, and the flat profile still faults at 0xCC000000.
   4. `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) appear only on the new profile; synthetic 7 and homebrew 1543 capability values are unchanged.
   5. A guest can program and read back VI timing, display-configuration and XFB-address registers per a literal table cross-checked against a second independent source, and DPV/DI polling shows NTSC field and frame counts matching closed-form arithmetic (525 half-lines, 59.94 Hz anchor), split-invariant, with at most one VI deadline firing per advance call.
-**Plans**: 6/6 plans executed (sequential waves 1-6: 14-01, 14-02, 14-03, 14-04, 14-05, 14-06)
+**Plans**: 6/6 plans complete (sequential waves 1-6: 14-01, 14-02, 14-03, 14-04, 14-05, 14-06)
 
 Plans:
 **Wave 1**
@@ -108,7 +108,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
-| 14. Guest time, address windows and polled VI timing | 6/6 | In Progress | - |
+| 14. Guest time, address windows and polled VI timing | 6/6 | Complete    | 2026-11-25 |
 | 15. XFB scanout, frame API and installed VI proof | 0/TBD | Not started | - |
 
 ## Rolling Horizons
