@@ -205,11 +205,56 @@ remain; no speculative cache, matrix, runtime dependency or concurrency was adde
 Billing/session totals are unavailable. Keep distinct coverage while reducing duplicate
 campaigns, not by inferring savings from noisy wall time.
 
+## v0.5 — Guest time, MMIO and VI scanout
+
+**Shipped:** 2026-11-25 (local checkpoint, not a release)
+**Phases:** 3 | **Plans:** 17
+
+### What Was Built
+Interpreter memory/profile seams with a local benchmark; a probe-validated twelve-form
+compiled instruction set; an additive `homebrew-vi-1` profile with a model clock, address
+windows, a 34-half VI register file and polled DI/DPV timing; a field-end XFB latch exposed
+as raw YUYV through `gc_query_video`/`gc_read_video`; an original pinned-compiler guest that
+double-buffers four frames, matched byte for byte to an independent literal oracle by native
+tests and by the same two installed/relocated consumer builds.
+
+### What Worked
+The pre-phase synthesis plus adversarial review settled the one-way API names, so phase
+discussion only needed one new adversarial pass on struct layout, latch placement and register
+rules; that pass caught an unimplementable latch placement and several footguns before code.
+Tracer-first plans, a reference tool that derives every test literal without emulator bytes,
+planted-mutant batches and an oracle committed before the product kept evidence honest. A
+fresh read-only sibling check replaced a narrowed requirement.
+
+### What Was Inefficient
+Phase verification fingerprints cover shared files, so later phases and a documentation
+cleanup made earlier reports stale three times; regeneration cost several verifier runs.
+Plan checking took three iterations over documentary gaps. The sanitizer-lane cost margin
+against +8 s was thin on a loaded shared host.
+
+### Patterns Established
+Settle one-way public contracts at milestone synthesis, then record them with reversibility in
+phase context. Rehearse an admitted batched edit in a scratch copy before the single
+admission. Measure lane cost as minima of repeated, load-recorded runs against an exported
+pre-change tree. Carry a receipt-key change through every hand-built test receipt. Keep
+public documents free of sibling commits, paths and checkout state.
+
+### Key Lessons
+Do bookkeeping and wording cleanups before final verification, or re-attest with a
+delta review rather than a full re-run. Pin validation order and info-write carve-outs in a
+public header before writing tests. Latch placement must respect which module owns the memory
+and which parity the boundary has already flipped.
+
+### Cost Observations
+- Model mix: mostly sonnet executors/reviewers, opus planner, haiku plan checker.
+- Local lane totals about 17 s normal and 21 s sanitizer at close (host load varied 4 to 13).
+- Notable: one extra admission for the review fix; no new dependency, matrix or consumer build.
+
 ## Cross-milestone trends
 
-All four milestones benefited from early executable tracers, independent semantic oracles,
+All five milestones benefited from early executable tracers, independent semantic oracles,
 actual installed consumption, exact negative controls and local cost receipts. They
 exposed archive-summary parsing and path-fingerprint bookkeeping limits: verify and
 reconcile rather than trusting generated counts. No broad quality/speed trend or hosted
-savings is established from four local milestones. Hardware correctness remains distinct
+savings is established from five local milestones. Hardware correctness remains distinct
 from deterministic execution and agreement between implementations.
