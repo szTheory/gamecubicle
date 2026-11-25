@@ -112,6 +112,57 @@ two call budgets and the eight budget-1 programs of the plan stay. The levers if
 estimates taken from the case timings above (not measured): fewer fuzz programs (48 to 36 saves about 0.5 s under the
 sanitizers), fewer budget-1 programs (8 to 4), and the budget-1 run of the guest in `video_split_invariance`.
 
+## Plan 15-05: enrolled lane cost (measured 2026-11-25, local, non-gating)
+
+**What was compared.** The pre-enrollment tree (commit `a395107`, exported to a scratch directory outside the repository
+with its own normal and sanitizer builds) against the enrolled tree, alternating base normal, enrolled normal, base
+sanitizer, enrolled sanitizer, three rounds per series, so both sides of a pair saw the same host load. The number is
+`timings.total_seconds` of each `check-report.json`. The one-minute load average was 9 to 12 throughout (a shared
+development computer), and the base lane itself moved between 11.3 and 19.0 s across series, so only paired differences
+are used. Every one of the 36 lane runs exited 0.
+
+| Series | State of the enrolled tree | Lane | Base totals (s) | Enrolled totals (s) | Paired deltas (s) | Mean | Min against min |
+|--------|----------------------------|------|-----------------|---------------------|-------------------|-----:|----------------:|
+| 1 | enrollment and admission (`b1e840a`) | normal | 11.44, 11.35, 11.52 | 25.15, 22.55, 17.81 | +13.71, +11.20, +6.29 | +10.4 | +6.46 |
+| 1 | same | sanitizers | 15.27, 14.99, 14.26 | 24.56, 25.35, 21.73 | +9.29, +10.36, +7.47 | +9.0 | +7.47 |
+| 2 | plus the split-invariance lever (`871f772`) | normal | 11.63, 11.71, 13.04 | 21.55, 19.29, 20.63 | +9.92, +7.58, +7.59 | +8.4 | +7.66 |
+| 2 | same | sanitizers | 16.76, 19.04, 16.61 | 24.26, 24.01, 21.97 | +7.50, +4.97, +5.36 | +5.9 | +5.36 |
+| 3 | plus the lazy `probe_vi` import (`0c7b01b`) | normal | 14.20, 16.98, 13.92 | 19.64, 22.10, 17.97 | +5.44, +5.12, +4.05 | +4.9 | +4.05 |
+| 3 | same | sanitizers | 16.56, 15.64, 15.39 | 28.54, 24.67, 21.98 | +11.98, +9.03, +6.59 | +9.2 | +6.59 |
+
+Three further enrolled-only runs taken before series 1 gave normal 19.34, 20.17 and 22.52 s and sanitizers 23.87, 24.54 and
+25.76 s, against the plan-boundary baseline minima of 11.38 and 13.50 s. Series 1 measured the budget as exceeded in both
+lanes on the mean, so the levers below were applied.
+
+**Where the added time is.** Series 3, stage totals, enrolled against base: sanitizer lane native and control stage 19.3 to
+24.7 s against 13.8 to 15.0 s, preparation 2.2 to 2.5 s against 0.8 to 1.1 s (the video reference stage is 1.3 to 1.5 s: its
+`--check`, `--self-test` and two control runs); normal lane native and control stage 7.9 to 9.4 s against 6.8 to 8.1 s and
+package stage 7.2 to 9.0 s against 4.9 to 6.8 s. `video_api` itself took 1.75 to 2.01 s in the normal lane and 4.97 to
+6.12 s under ASan and UBSan in these runs. The package stage grows by the fifteen new actual stale-evidence probes (each a
+fresh interpreter importing `tools/check.py`), the VI consumer runs and two digest derivations of 0.25 s each.
+
+**Levers applied by this plan.**
+
+1. The documented lever of the guest's budget-1 schedule in `video_split_invariance`, extended to every long program: budget 1
+   runs through the first two fields of the guest, tracer, late-write and live-flip programs (and in full for the one-half-line
+   program); budgets 17, 4096 and the mix still run every program in full and are compared over the latches both saw. The
+   check count of the case went from 116,023,567 to 55,809,450. The split-dependent planted mutants (no slice to the
+   deadline, no latch when a call ends exactly on the boundary, a budget-dependent boundary tick) and the unmutated control
+   were re-run on the changed test: all three are still detected by `video_split_invariance` (and by `video_latch_timing`
+   or `video_stream_fuzz`), the control passes.
+2. Not in the documented list: `tools/build_vi.py` loads `tools/probe_vi.py` (which pulls in the producer tool and its
+   network modules) on first use instead of at import, so importing `tools/check.py` costs 0.03 s instead of 0.055 s in every
+   package-staleness probe and every other process. No behavior change (`--check` and `--self-test`, 20 cases, pass).
+
+**Result.** Against the +8 s local budget: the normal lane is inside it in series 3 (+4.1 to +5.4 s); the sanitizer lane,
+over the six pairs measured after lever 1 (series 2 and 3), ranges from +5.0 to +12.0 s with median +7.1 s and mean +7.6 s
+(the two largest pairs, +12.0 and +9.0 s, were taken while one-minute load stood at 10.4 to 12.0 and the base lane was itself
+slow). The total of every enrolled lane stays near 20 to 28 s, far below the 60 s ceiling. The budget is met on the median and
+mean of the pairs and not on the worst pair, and the host noise is as large as the remaining levers. Levers not applied and
+left for plan 15-06's own measurement if it is needed: fewer fuzz programs (48 to 36, about 0.5 s under the sanitizers) and
+fewer budget-1 fuzz programs (8 to 4); each changes the non-vacuity classes of `video_stream_fuzz` and would need the mutant
+batch re-run.
+
 ## Caveats
 
 - The host was a shared, loaded computer; Phase 14 saw the minimum move by up to 50% between invocations and this phase
