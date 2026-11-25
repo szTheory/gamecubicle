@@ -79,9 +79,13 @@ static uint32_t signed_immediate(uint32_t word) {
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
 static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
-/* One row per profile, indexed by gc_profile_id. Profile ids are compared only in the
- * constructor option validation and in this table; behavior reads the descriptor flags
- * copied into the machine (timed, windows), so a new profile cannot be missed at a site. */
+/* One row per profile, indexed by gc_profile_id. The timed and windows columns are copied into the
+ * machine and are the only per-profile flags that behavior reads (time-base decode, the alias and
+ * hardware windows, the VI beam). The family column is read only by the constructor option
+ * validation; the decode forms read homebrew_family(), which compares the profile id with the
+ * synthetic profile. That id is also compared where the synthetic profile differs in storage or
+ * completion: gc_destroy, gc_reset, gc_load, gc_load_homebrew and the two completion-pc tests in
+ * gc_advance. A new profile needs a row here and a decision at each of those sites. */
 typedef struct gc_profile_desc {
     const char *name;
     uint32_t caps;
