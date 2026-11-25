@@ -1,0 +1,341 @@
+{
+  "schema": 1,
+  "profile": "homebrew-vi-1",
+  "source_sha256": {
+    "vi_guest.c": "351fa74aa8ddec0bab9564dbbba3d8710d0a22b550ccc62a94fb8379584bf31e",
+    "start.s": "0c8467c195f1d593821961ad09d0011f4f2a846064de35a5ccd3d33a93ee3b85",
+    "link.ld": "b9805ee6e2c9daea19d37f72a9def82c95d49243fc56a0272f9afd1cd2932516"
+  },
+  "recipe_sha256": "4fe66d44b6e85dd00e8127d9cbdd131a3c2699e2adea85745164b72a9681c31c",
+  "oracle_sha256": "b567f7edc021dca09ffc69c6128f0123148c4a55307887a2025b7b738aa38799",
+  "toolchain": {
+    "release": "0.17.1",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "archive_size": 54001240,
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+  },
+  "recipe": {
+    "schema": 1,
+    "argv": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "vi.elf",
+      "start.s",
+      "vi_guest.c"
+    ],
+    "environment": {
+      "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+      "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+    },
+    "libraries": []
+  },
+  "rights": {
+    "source": "Original project-authored freestanding C source; local validation only.",
+    "startup_linker": "Original project-authored startup and linker script; no SDK, CRT or third-party homebrew library.",
+    "producer": "Official Zig 0.17.1 development tool only; Zig MIT and bundled LLVM/Clang/LLD Apache-2.0 WITH LLVM-exception; no tool redistribution.",
+    "producer_authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "linked_inputs": "Only start.s and vi_guest.c; no runtime, libraries, external assets or undefined symbols.",
+    "generated_output": "Exact compiler output admitted for local checks; not a license or redistribution grant.",
+    "oracle": "Literal independent band specification; not generated from emulator execution or compiler output.",
+    "assets": "No external assets are linked or embedded.",
+    "redistribution": "No project license, publication or redistribution permission is selected."
+  },
+  "implemented_forms": {
+    "source": "fixtures/vi-probe/probe-report.json",
+    "sha256": "2cae72ac45c42a9c6671de8ebb9b0607f27a4f9636fc47451f35f6507aa4e238",
+    "new_forms": [
+      "28",
+      "31/215.rc0",
+      "31/32.rc0.crfnz0.l0",
+      "31/40.oe0.rc0",
+      "31/444.rc0",
+      "31/55.rc0",
+      "31/598.rc0",
+      "31/854.rc0",
+      "31/86.rc0",
+      "38",
+      "40",
+      "44"
+    ]
+  },
+  "probe": {
+    "barriers": {
+      "dcbf": 1,
+      "eieio": 1,
+      "isync": 0,
+      "sync": 4
+    },
+    "bounds": {
+      "new_form_count_max": 12,
+      "new_form_count_semantic_max": 10
+    },
+    "cut_failed_bounds": [],
+    "cut_verdict": "within-cut",
+    "elf_linked": true,
+    "forms": [
+      {
+        "key": "10.crfnz0.res0.l0",
+        "name": "cmpli",
+        "count": 12,
+        "class": "existing"
+      },
+      {
+        "key": "11.crfnz0.res0.l0",
+        "name": "cmpi",
+        "count": 1,
+        "class": "existing"
+      },
+      {
+        "key": "14",
+        "name": "addi",
+        "count": 63,
+        "class": "existing"
+      },
+      {
+        "key": "15",
+        "name": "addis",
+        "count": 13,
+        "class": "existing"
+      },
+      {
+        "key": "16.bo12.aa0.lk0",
+        "name": "bc",
+        "count": 13,
+        "class": "existing"
+      },
+      {
+        "key": "16.bo16.aa0.lk0",
+        "name": "bc",
+        "count": 3,
+        "class": "existing"
+      },
+      {
+        "key": "18.aa0.lk0",
+        "name": "b",
+        "count": 3,
+        "class": "existing"
+      },
+      {
+        "key": "18.aa0.lk1",
+        "name": "bl",
+        "count": 25,
+        "class": "existing"
+      },
+      {
+        "key": "19/16.lk0.bo20",
+        "name": "bclr",
+        "count": 7,
+        "class": "existing"
+      },
+      {
+        "key": "21.rc0",
+        "name": "rlwinm",
+        "count": 1,
+        "class": "existing"
+      },
+      {
+        "key": "24",
+        "name": "ori",
+        "count": 5,
+        "class": "existing"
+      },
+      {
+        "key": "31/339.rc0.spr8",
+        "name": "mfspr(8)",
+        "count": 2,
+        "class": "existing"
+      },
+      {
+        "key": "31/444.rc0",
+        "name": "or",
+        "count": 26,
+        "class": "new"
+      },
+      {
+        "key": "31/467.rc0.spr8",
+        "name": "mtspr(8)",
+        "count": 2,
+        "class": "existing"
+      },
+      {
+        "key": "31/467.rc0.spr9",
+        "name": "mtspr(9)",
+        "count": 3,
+        "class": "existing"
+      },
+      {
+        "key": "31/55.rc0",
+        "name": "lwzux",
+        "count": 1,
+        "class": "new"
+      },
+      {
+        "key": "31/598.rc0",
+        "name": "sync",
+        "count": 4,
+        "class": "no-op-class"
+      },
+      {
+        "key": "31/854.rc0",
+        "name": "eieio",
+        "count": 1,
+        "class": "no-op-class"
+      },
+      {
+        "key": "31/86.rc0",
+        "name": "dcbf",
+        "count": 1,
+        "class": "no-op-class"
+      },
+      {
+        "key": "32",
+        "name": "lwz",
+        "count": 19,
+        "class": "existing"
+      },
+      {
+        "key": "36",
+        "name": "stw",
+        "count": 17,
+        "class": "existing"
+      },
+      {
+        "key": "37",
+        "name": "stwu",
+        "count": 3,
+        "class": "existing"
+      },
+      {
+        "key": "40",
+        "name": "lhz",
+        "count": 3,
+        "class": "new"
+      },
+      {
+        "key": "44",
+        "name": "sth",
+        "count": 9,
+        "class": "new"
+      }
+    ],
+    "fpu_opcodes": [],
+    "loader_compatible": true,
+    "memory_width_forms": {
+      "8": {
+        "load": 0,
+        "store": 0
+      },
+      "16": {
+        "load": 3,
+        "store": 9
+      },
+      "32": {
+        "load": 20,
+        "store": 20
+      }
+    },
+    "new_form_count": 7,
+    "new_form_count_semantic": 4,
+    "new_forms": [
+      "31/444.rc0",
+      "31/55.rc0",
+      "31/598.rc0",
+      "31/854.rc0",
+      "31/86.rc0",
+      "40",
+      "44"
+    ],
+    "text_words": 237,
+    "time_base_words": [],
+    "unclassified": [],
+    "undefined_symbols": []
+  },
+  "gate": {
+    "verdict": "pass",
+    "rule": "new forms are a subset of the twelve implemented forms recorded by the Phase 13 probe, semantic count <= 10, total <= 12, no FPU, undefined symbol, unclassified or time-base word, linked and loader compatible"
+  },
+  "product": {
+    "name": "fixture.elf",
+    "size": 2128,
+    "sha256": "9ba84ed82410217629c6e373bffc56f66d301d764b049f8b7ec0e9339f930bfe",
+    "entry": 2147496192,
+    "segments": [
+      [
+        1,
+        212,
+        2147496192,
+        2147496192,
+        948,
+        948,
+        5,
+        4
+      ],
+      [
+        1,
+        1160,
+        2147500032,
+        2147500032,
+        128,
+        128,
+        6,
+        4
+      ],
+      [
+        1,
+        1288,
+        2147516416,
+        2147516416,
+        0,
+        32,
+        6,
+        4
+      ],
+      [
+        1,
+        1312,
+        2148532224,
+        2148532224,
+        0,
+        614400,
+        6,
+        32
+      ],
+      [
+        1,
+        1312,
+        2164260864,
+        2164260864,
+        0,
+        614400,
+        6,
+        32
+      ]
+    ]
+  }
+}

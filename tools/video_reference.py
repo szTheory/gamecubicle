@@ -18,6 +18,7 @@ define may appear.
     python3 -I tools/video_reference.py --self-test
 """
 import argparse
+import json
 import re
 import struct
 import sys
@@ -35,6 +36,10 @@ DEFAULT_C_FILE = Path(__file__).resolve().parents[1] / "tests" / "video_api.c"
 RAM_BYTES = tr.RAM_BYTES                                    # 24 MiB of main memory
 MAX_WIDTH, MAX_HEIGHT = 720, 576                            # the supported picture bound
 SAMPLE_BYTES = 2                                            # packed YUYV: two bytes per sample
+ORACLE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "vi" / "oracle.json"
+FNV_BASIS = 0xCBF29CE484222325                              # FNV-1a 64-bit, the standard offset basis
+FNV_PRIME = 0x100000001B3                                   # and the standard prime
+MASK64 = (1 << 64) - 1
 
 
 def require(condition, message):
@@ -286,6 +291,90 @@ def field_half_lines_raw(equ, acv, pre, post):
     return 3 * equ + pre + 2 * acv + post
 
 
+# --- the compiled guest's literal band specification (fixtures/vi/oracle.json) ----------------------
+
+def fnv1a64(data, state=FNV_BASIS):
+    """Standard FNV-1a, 64 bits: xor the byte, then multiply by the prime, modulo 2**64."""
+    for byte in data:
+        state = ((state ^ byte) * FNV_PRIME) & MASK64
+    return state
+
+
+def load_oracle(path=ORACLE_PATH):
+    """The oracle as strict JSON: duplicate keys and non-finite numbers are refused."""
+    def pairs(rows):
+        result = {}
+        for key, value in rows:
+            require(key not in result, "oracle duplicate key " + key)
+            result[key] = value
+        return result
+
+    def nonfinite(text):
+        raise ValueError("oracle non-finite number " + text)
+
+    return json.loads(Path(path).read_text(), object_pairs_hook=pairs, parse_constant=nonfinite)
+
+
+def band_samples(oracle, frame, parity, band):
+    """The four bytes (Y0, Cb, Y1, Cr) of one band of one field: the source-level band formula."""
+    luma = oracle["base_luma"][band] + oracle["luma_frame_step"] * (frame - 1) + oracle["luma_parity_step"] * parity
+    cb = oracle["cb_start"] + oracle["cb_frame_step"] * (frame - 1)
+    cr = oracle["cr_start"] + oracle["cr_frame_step"] * (frame - 1)
+    require(16 <= luma <= 235 and 16 <= cb <= 240 and 16 <= cr <= 240, "band sample outside the legal range")
+    return luma, cb, luma, cr
+
+
+def serial_frame_parity(serial):
+    """Serial s (1-based) shows frame (s + 1) div 2 with parity (s - 1) mod 2."""
+    return (serial + 1) // 2, (serial - 1) % 2
+
+
+def field_digests(oracle):
+    """Re-derive the 32 palette words and the eight latched fields from the literal band formula.
+
+    The palette words of the oracle must equal the words re-derived from the formula; each field is
+    built row by row (a row is one band's four bytes repeated across the width); the FNV-1a-64 is taken
+    per field and over the concatenation of all fields, with the standard basis and prime. Nothing
+    here reads emulator bytes."""
+    width, height, stride = oracle["width"], oracle["height"], oracle["stride_bytes"]
+    bands, rows_per_band, frames = oracle["bands"], oracle["rows_per_band"], oracle["frames"]
+    require(stride == width * SAMPLE_BYTES and bands * rows_per_band == height, "oracle geometry is inconsistent")
+    require(oracle["fields"] == 2 * frames and len(oracle["palette_words"]) == frames * 2 * bands,
+            "oracle field and palette counts are inconsistent")
+    require(len(oracle["base_luma"]) == bands and oracle["group_bytes"] == ["Y0", "Cb", "Y1", "Cr"],
+            "oracle band list or byte order is inconsistent")
+    words = []
+    for frame in range(1, frames + 1):
+        for parity in range(2):
+            for band in range(bands):
+                y0, cb, y1, cr = band_samples(oracle, frame, parity, band)
+                words.append(y0 << 24 | cb << 16 | y1 << 8 | cr)
+    require(words == oracle["palette_words"], "oracle palette words differ from the band formula")
+    fields, digests, state = [], [], FNV_BASIS
+    for serial in range(1, oracle["fields"] + 1):
+        frame, parity = serial_frame_parity(serial)
+        field = bytearray()
+        for band in range(bands):
+            row = bytes(band_samples(oracle, frame, parity, band)) * (width // 2)
+            require(len(row) == stride, "a row is one stride")
+            field += row * rows_per_band
+        require(len(field) == stride * height, "a field is stride x height bytes")
+        fields.append(bytes(field))
+        digests.append(fnv1a64(field))
+        state = fnv1a64(field, state)
+    total = sum(len(field) for field in fields)
+    return {"fields": fields, "digests": digests, "total_digest": state, "total_bytes": total, "palette": words}
+
+
+_ORACLE_CACHE = []
+
+
+def guest_fields():
+    if not _ORACLE_CACHE:
+        _ORACLE_CACHE.append(field_digests(load_oracle()))
+    return _ORACLE_CACHE[0]
+
+
 # --- the derived tags ---------------------------------------------------------------------------
 
 class Derived:
@@ -408,6 +497,22 @@ def known_answers():
     answers.append(("100 active lines make a field of 245 half-lines, 3783780 ticks, 1261260 retired",
                     field_half_lines(100, 1) == 245 and 245 * 15_444 == 3_783_780 and 3_783_780 // 3 == 1_261_260))
     answers.append(("a one-half-line field is 15444 ticks = 5148 retired", tr.HALF_LINE == 15_444 and 15_444 // 3 == 5_148))
+
+    answers.append(("FNV-1a-64 of the empty input is the offset basis 0xcbf29ce484222325",
+                    fnv1a64(b"") == 0xCBF29CE484222325))
+    answers.append(("FNV-1a-64 of 'a' is 0xaf63dc4c8601ec8c", fnv1a64(b"a") == 0xAF63DC4C8601EC8C))
+    answers.append(("FNV-1a-64 of 'foobar' is 0x85944171f73967e8", fnv1a64(b"foobar") == 0x85944171F73967E8))
+    guest = guest_fields()
+    answers.append(("the oracle gives eight fields of 307200 bytes, 2457600 bytes in total",
+                    len(guest["fields"]) == 8 and all(len(f) == 307_200 for f in guest["fields"])
+                    and guest["total_bytes"] == 2_457_600))
+    answers.append(("serial 3 is frame 2, parity 0; serial 8 is frame 4, parity 1",
+                    serial_frame_parity(3) == (2, 0) and serial_frame_parity(8) == (4, 1)))
+    answers.append(("serial 3 starts with Y 18, Cb 112, Y 18, Cr 144 and serial 1 starts with Y 16, Cb 96, Cr 160",
+                    guest["fields"][2][:4] == bytes([18, 112, 18, 144]) and guest["fields"][0][:4] == bytes([16, 96, 16, 160])))
+    answers.append(("byte 76800 of serial 1 is the first byte of row 60, band 1 (Y 80); the byte before it ends row 59 (Cr 160)",
+                    guest["fields"][0][76_800] == 80 and guest["fields"][0][76_799] == 160
+                    and guest["fields"][0][76_796] == 16))
 
     # The page-offset vectors P1-P6 as raw register halves written by hand (not composed from fields).
     def raw(top_hi, top_lo, bottom_hi, bottom_lo):
