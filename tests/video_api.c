@@ -1326,7 +1326,8 @@ static int video_guest_oracle(void) {
  *
  * One hash per latch over (serial, parity, flags, format, geometry, latch tick, FNV-1a-64 of the latched
  * bytes). The guest and four hand programs run for a fixed number of retired instructions under four call
- * schedules, querying after every call; the logs must be identical. */
+ * schedules, querying after every call; the logs must be identical (the one-instruction schedule covers the first
+ * two fields of the long programs, see schedule_limit). */
 enum { PROG_GUEST, PROG_TRACER, PROG_LATE, PROG_FLIP, PROG_HALF, PROG_COUNT };
 static const char *const program_names[PROG_COUNT] = {"guest", "tracer", "late_write", "live_flip", "half_line"};
 static const uint32_t schedules[4][5] = {{1}, {17}, {4096}, {1, 17, 4096, 3, 4095}};
@@ -1379,12 +1380,20 @@ static uint64_t latch_hash(const gc_video_info *i, uint64_t digest) {
     return h;
 }
 
+/* The one-instruction schedule costs one call per retired instruction, so the long programs run it only through
+ * their first two fields; the one-half-line program, and every program under the three other schedules, run to
+ * the full limit. The logs are compared over the latches both runs saw. */
+static uint64_t schedule_limit(unsigned prog, unsigned schedule) {
+    const uint64_t prefix = 2u * FIELD_RETIRED + 1000u;
+    return schedule == 0 && prog != PROG_HALF && prefix < program_limit(prog) ? prefix : program_limit(prog);
+}
+
 static int log_run(unsigned prog, unsigned schedule, uint8_t *buf, struct latch_log *log) {
     gc_machine *m = NULL;
     gc_progress p;
     gc_video_info info, again;
     uint64_t total = 0, seen = 0;
-    const uint64_t limit = program_limit(prog);
+    const uint64_t limit = schedule_limit(prog, schedule);
     unsigned step = 0;
     CHECK(make_program(prog, &m));
     log->count = 0;
@@ -1426,11 +1435,13 @@ static int video_split_invariance(void) {
                 return 1;
             }
         }
-        CHECK(logs[0].count == program_latches(prog));
+        CHECK(logs[0].count == (prog == PROG_HALF ? program_latches(prog) : 2u));
         for (unsigned schedule = 1; schedule < 4; ++schedule) {
-            CHECK(logs[schedule].count == logs[0].count);
+            CHECK(logs[schedule].count == program_latches(prog));
             for (unsigned k = 0; k < logs[0].count; ++k) CHECK(logs[schedule].hash[k] == logs[0].hash[k]);
         }
+        for (unsigned schedule = 2; schedule < 4; ++schedule)               /* the full-length schedules agree fully */
+            for (unsigned k = 0; k < logs[1].count; ++k) CHECK(logs[schedule].hash[k] == logs[1].hash[k]);
         if (prog == PROG_GUEST)                                              /* and the bytes are the oracle's */
             for (unsigned k = 0; k < GUEST_FIELDS; ++k) CHECK(logs[2].digest[k] == GUEST_FNV[k]);
     }
