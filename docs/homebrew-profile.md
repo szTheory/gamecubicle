@@ -53,8 +53,8 @@ compatibility.
 
 ### Probed forms of the draft video guest
 
-Twelve further forms are the complete `Implement` list of the Phase 13 scanout cut
-gate decision. That decision counted the new instruction forms emitted when the
+Twelve further forms are the complete `Implement` list of the scanout cut gate
+decision (probe report `fixtures/vi-probe/probe-report.json`). That decision counted the new instruction forms emitted when the
 pinned producer compiled an original, unadmitted draft of the later video guest
 (`fixtures/vi-probe`); nothing executed the draft and its video register indices
 are placeholders. The forms are `andi.`, `stbx`, `cmpl`, `subf`, `or`, `lwzux`,
@@ -102,11 +102,11 @@ spelled the draft guest's low time-base read as `mfspr` 339 with register 268
 both encodings. Both are implemented only on the separate `homebrew-vi-1` profile,
 where they read the low or high word of a model time base (model ticks of retired
 work, never hardware cycles); see [that profile](homebrew-vi-profile.md). Their
-values depend on that model clock, so the Phase 13 gate decision recorded them as an
-explicit exception to Phase 13 success criterion 4 (each required form
-independently verified): in Phase 13 they were verified only as refusal plus an
-ISA-derived field classification, and their value semantics were verified in Phase 14
-TIME-02, on `homebrew-vi-1` only (`tests/time_mmio_api.c`).
+values depend on that model clock, so the gate decision recorded them as an
+explicit exception to the rule that each required form is independently verified when
+it is first admitted: at the scanout cut they were verified only as refusal plus an
+ISA-derived field classification, and their value semantics are verified on
+`homebrew-vi-1` only (`tests/time_mmio_api.c`).
 
 Every other form above is covered by the `forms_api` inventory: twelve named cases
 (`forms_byte_half_loads`, `forms_byte_half_stores`, `forms_update_indexed`,

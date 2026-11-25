@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Independent derivation behind every tagged literal in tests/video_api.c.
 
-This script derives the Phase 15 expected values of the homebrew-vi-1 field-end latch and raw frame
+This script derives the expected values of the homebrew-vi-1 field-end latch and raw frame
 API from facts that exist outside the emulator: the NTSC broadcast standard (exact rationals, taken
 read-only from tools/time_reference.py), the PowerPC instruction field layouts, the documented VI
-register layouts and the project's stated geometry and latch rules (CONTEXT [Latch semantics]). It
+register layouts and the project's stated geometry and latch rules (docs/homebrew-vi-profile.md). It
 shares no code with src/, never reads build output and never runs the emulator. Time is the model
 clock only: every retired instruction advances 3 model ticks, never hardware cycles. The geometry
 rules here (tier order mode, bounds, extent; the top-left page-offset flag governing both parities;
@@ -82,7 +82,7 @@ def base_halves(base_field, poff=0, xoff=0):
     return {"poff": poff, "hofs": xoff, "addr_hi": base_field >> 16}, {"addr_lo": base_field & 0xFFFF}
 
 
-# --- the pinned geometry rule (CONTEXT [Latch semantics], RESEARCH R1 and R2) ------------------
+# --- the pinned geometry rule (docs/homebrew-vi-profile.md, latch and frame geometry) ----------
 
 def geometry(regs, parity, ram_size=RAM_BYTES):
     """Decode one parity of the picture registers. tier is 0 (valid), 1 (mode), 2 (bounds) or

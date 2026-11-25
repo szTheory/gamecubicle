@@ -46,12 +46,12 @@ def require(condition, message):
 CORE_HZ = 486_000_000                       # 3 x the 162 MHz bus clock
 BUS_HZ = 162_000_000
 SAMPLE_HZ = 13_500_000                      # Rec. 601 luma sampling
-SUBCARRIER_MHZ = Fraction(315, 88)          # [ASSUMED A2] 3.579545... MHz, checked against the decimal below
+SUBCARRIER_MHZ = Fraction(315, 88)          # 3.579545... MHz, checked against the decimal below
 LINE_RATE_MHZ = 2 * SUBCARRIER_MHZ / 455    # line rate = 2 x subcarrier / 455
 
 
 def anchors():
-    """Return the exact timing anchors and assert every identity the plan states."""
+    """Return the exact timing anchors and assert every identity the model relies on."""
     require(int(SUBCARRIER_MHZ * 10**6 + Fraction(1, 2)) == 3_579_545,
             "315/88 MHz does not round to the cited 3.579545 MHz")
     require(LINE_RATE_MHZ == Fraction(9, 572), "line rate is not 9/572 MHz")

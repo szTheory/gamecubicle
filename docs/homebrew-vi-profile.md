@@ -130,7 +130,7 @@ Widths in the hardware window (project-defined, hardware-unverified):
   first, supplying the high 16 bits of the word, then the next half. Composition is pinned both
   ways by the width vectors (a word read of a register pair equals the two half reads in that
   order; a word store of HTR0 sets its high and low halves), and a mutant that swaps the halves is
-  detected. No register in this phase has a side effect that depends on the order, so the order
+  detected. No register in this profile has a side effect that depends on the order, so the order
   is stated as the contract that a future order-sensitive device must keep.
 - The implementation looks up both halves of a 32-bit access before touching either, so a fault
   leaves no partial effect. With the present register file no word-aligned access has exactly one
@@ -154,10 +154,10 @@ table or macro name was copied.
 |--------|------|-------|-------|------|---------|-------------|
 | 0x00 | VTR | 16 | 0x0F06 | 0x3FFF | equalization half-lines (3:0), active lines per field (13:4); timing register; the active-lines field is also read live by the field-end latch as the picture height | two-source |
 | 0x02 | DCR | 16 | 0x0000 | 0x03FF | enable (0), reset (1, no effect), non-interlace (2), 3D (3), latch enables (7:4), video format (9:8); stored; enable, non-interlace, 3D and a nonzero format make the latch blank, reset and the latch enables are ignored | two-source |
-| 0x04 | HTR0 high | 16 | 0x4769 | 0x7F7F | burst start (14:8), burst end (6:0); timing register, no consumer in this phase | two-source |
+| 0x04 | HTR0 high | 16 | 0x4769 | 0x7F7F | burst start (14:8), burst end (6:0); timing register, no consumer in this profile | two-source |
 | 0x06 | HTR0 low | 16 | 0x01AD | 0x01FF | half-line width in sample periods (8:0); timing register, effective range 342 to 511, else 429 | two-source |
-| 0x08 | HTR1 high | 16 | 0x02EA | 0x07FF | blank start (10:1), top bit of blank end (0); timing register, no consumer in this phase | two-source |
-| 0x0A | HTR1 low | 16 | 0x5140 | 0xFFFF | rest of blank end (15:7), sync width (6:0); timing register, no consumer in this phase | two-source |
+| 0x08 | HTR1 high | 16 | 0x02EA | 0x07FF | blank start (10:1), top bit of blank end (0); timing register, no consumer in this profile | two-source |
+| 0x0A | HTR1 low | 16 | 0x5140 | 0xFFFF | rest of blank end (15:7), sync width (6:0); timing register, no consumer in this profile | two-source |
 | 0x0C | VTO high | 16 | 0x0003 | 0x03FF | first-field post-blanking half-lines (9:0); timing register | two-source |
 | 0x0E | VTO low | 16 | 0x0018 | 0x03FF | first-field pre-blanking half-lines (9:0); timing register | two-source |
 | 0x10 | VTE high | 16 | 0x0002 | 0x03FF | second-field post-blanking half-lines (9:0); timing register | two-source |
@@ -240,7 +240,7 @@ The beam keeps one scalar deadline (the next half-line boundary) and a few count
   VTR, VTO, VTE, HTR0 and HTR1 read back at once but take effect for timing at the next field start.
   The beam consumes the equalization and active-line fields of VTR, the pre- and post-blanking halves of
   VTO (first field) or VTE (second field) and the half-line width of HTR0 low; HTR0 high and HTR1 have
-  no consumer in this phase. A store in the middle of a field changes the next field, not the current one.
+  no consumer in this profile. A store in the middle of a field changes the next field, not the current one.
 - **Clamps.** A latched half-line width outside 342 to 511 becomes 429; a latched field length
   (3 x equalization + pre + 2 x active lines + post) outside 1 to 2047 becomes 525. No guest
   programming gives a zero or unbounded interval, a division by a guest value or an out-of-range line

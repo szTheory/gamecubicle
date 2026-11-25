@@ -1,19 +1,21 @@
 /* VI-03, FRAME-01 and FRAME-02 public-API checks for the field-end latch and the raw frame API of the
  * homebrew-vi-1 profile.
  *
- * Programs are hand-assembled words wrapped in an in-test DOL image and created through
- * gc_create_homebrew_ex; no producer, generated header or fixture is needed. The encoder macros
- * follow the PowerPC field layouts and share nothing with src/machine.c. Ticks are model ticks of
- * retired work, never hardware cycles; the latch is a field-end snapshot, not tear-accurate, and no
- * timing accuracy, color calibration or GX/EFB behavior is claimed.
+ * Most programs are hand-assembled words wrapped in an in-test DOL image and created through
+ * gc_create_homebrew_ex; the video_guest_oracle case instead runs the original compiled guest from
+ * the generated vi_fixture.h header, which is built offline from the admitted product without
+ * invoking the producer. The encoder macros follow the PowerPC field layouts and share nothing with
+ * src/machine.c. Ticks are model ticks of retired work, never hardware cycles; the latch is a
+ * field-end snapshot, not tear-accurate, and no timing accuracy, color calibration or GX/EFB
+ * behavior is claimed.
  *
  * Independence rule: a literal that carries a spec fact is followed by a tag comment made of the
- * word ref, a colon and an id, with one tag per id. tools/video_reference.py (added by a later plan of
- * this phase) derives every tagged value from the NTSC broadcast standard (exact rationals), the
- * PowerPC instruction field layouts, the documented VI register layouts and the project's polled-timing
- * and geometry rules, never from emulator output; it shares no code with src/ and never runs the
- * emulator. When a derived value and a literal disagree, find which one is wrong from those sources;
- * do not edit either side to match the other. The two command lines are
+ * word ref, a colon and an id, with one tag per id. tools/video_reference.py derives every tagged
+ * value from the NTSC broadcast standard (exact rationals), the PowerPC instruction field layouts,
+ * the documented VI register layouts and the project's polled-timing and geometry rules, never from
+ * emulator output; it shares no code with src/ and never runs the emulator. When a derived value
+ * and a literal disagree, find which one is wrong from those sources; do not edit either side to
+ * match the other. The two command lines are
  *
  *     python3 -I tools/video_reference.py --check tests/video_api.c
  *     python3 -I tools/video_reference.py --self-test

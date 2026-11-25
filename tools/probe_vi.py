@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Probe the instruction forms the pinned producer emits for the draft VI guest source.
 
-Local development tool; not referenced by tools/check.py, CMakeLists.txt or CI. The guest source,
-startup and linker script live under fixtures/vi-probe as UNADMITTED probe input (admission is a
-later phase). The compile uses the pinned argv of the admitted surface recipe unchanged apart
-from file names, through the pinned producer authenticated by tools/producer.py.
+Local development tool; tools/build_vi.py imports its counting rule and ELF parsing read-only, and
+CI does not run its compile modes. The guest source, startup and linker script live under
+fixtures/vi-probe as unadmitted probe input; the admitted guest is under fixtures/vi. The compile
+uses the pinned argv of the admitted surface recipe unchanged apart from file names, through the
+pinned producer authenticated by tools/producer.py.
 
 The counting rule and the cut thresholds below are frozen module constants (Decisions 1-7 of
-plan 13-02, fixed before any probe report exists):
+the probe design, fixed before any probe report exists):
 
   * INTERPRETER_AT_PHASE_START: acceptance conditions of step() at the phase-start revision for
     the homebrew profile. A word is NEW when it refuses it.
