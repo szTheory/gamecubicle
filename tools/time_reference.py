@@ -921,6 +921,63 @@ def derive_programs(d):
     d.add("vi_middi0_retired", program.leave(12))
     d.vec(3)
 
+    # Equalization is a four-bit field: VTR 0x004F (equalization 15, active 4) makes the second field
+    # 3 x 15 + 25 + 2 x 4 + 2 = 80 half-lines, so INT1 (frame half-line 0) is set at the wrap 80 half-lines
+    # after the field start. A three-bit field would give 3 x 7 + 25 + 8 + 2 = 56 half-lines.
+    retired, r3 = poll_exit([(0x00, 0x004F)], TAIL_INT1)
+    require(FIELD + 80 * HALF_LINE == 9_343_620 and K * (retired - 3) >= 9_343_620 > K * (retired - 6),
+            "the equalization 15 wrap is at 80 half-lines past the field start")
+    d.add("vi_eq15_wrap_retired", retired)
+    d.add("vi_eq15_seen", r3)
+    d.vec(2)
+
+    # The four statuses are independent. DI0 (VCT 2, HCT 1), DI1 (VCT 3, HCT 430), DI2 (VCT 4, HCT 430) and
+    # DI3 (VCT 5, HCT 1) target frame half-lines 2, 5, 7 and 8 (the compare is 2 x (VCT - 1) plus one when
+    # HCT is above the width 429); the two HCT values alternate so no register can borrow its neighbour's. The guest polls DI2 and then DI3, reads DI0, DI1 and DI2 (all set), clears
+    # DI2 only with a store of bit 15 clear and reads all four; stores VTR (its reset value) and DI0 low and
+    # reads all four again; polls DPV for 264 (the second field has started, so the statuses were held across
+    # a field start) and reads all four a last time. Only the cleared status may change, and only by its store.
+    iso = laddr(4, VI_BASE) + [
+        addi(5, 0, 0x1002), sth(5, 0x30, 4), addi(6, 0, 1), sth(6, 0x32, 4),
+        addi(5, 0, 0x1003), sth(5, 0x34, 4), addi(7, 0, 430), sth(7, 0x36, 4),
+        addi(5, 0, 0x1004), sth(5, 0x38, 4), sth(7, 0x3A, 4),
+        addi(5, 0, 0x1005), sth(5, 0x3C, 4), sth(6, 0x3E, 4),
+        lhz(3, 0x38, 4), andi_(0, 3, 0x8000), beq(-8),
+        lhz(8, 0x3C, 4), andi_(0, 8, 0x8000), beq(-8),
+        lhz(9, 0x30, 4), lhz(10, 0x34, 4), lhz(11, 0x38, 4),
+        addi(12, 0, 0x1004), sth(12, 0x38, 4),
+        lhz(13, 0x30, 4), lhz(14, 0x34, 4), lhz(15, 0x38, 4), lhz(16, 0x3C, 4),
+        addi(17, 0, 0x0F06), sth(17, 0x00, 4), sth(6, 0x32, 4),
+        lhz(18, 0x30, 4), lhz(19, 0x34, 4), lhz(20, 0x38, 4), lhz(21, 0x3C, 4),
+        lhz(3, 0x2C, 4), cmplwi(3, 264), blt(-8),
+        lhz(22, 0x30, 4), lhz(23, 0x34, 4), lhz(24, 0x38, 4), lhz(25, 0x3C, 4),
+        b(0)]
+    require(len(iso) == 46, "the status isolation guest is 46 words")
+    program = Program(iso)
+    d.add("vi_iso_di2_retired", program.leave(19))
+    require(program.cpu.r[3] == 0x9004, "DI2 is seen set when its poll leaves")
+    d.add("vi_iso_di3_retired", program.leave(22))
+    d.add("vi_iso_di3_seen", program.cpu.r[8])
+    program.at(program.cpu.retired + 16)
+    require(program.cpu.pc == 38, "the reads and stores before the DPV poll are 16 instructions")
+    r = program.cpu.r
+    set0, set1, set2, set3 = r[9], r[10], r[11], program.cpu.r[8]
+    require((set0, set1, set2, set3) == (0x9002, 0x9003, 0x9004, 0x9005), "all four statuses are set together")
+    require((r[13], r[14], r[15], r[16]) == (0x9002, 0x9003, 0x1004, 0x9005), "only DI2 is cleared by its store")
+    require((r[18], r[19], r[20], r[21]) == (0x9002, 0x9003, 0x1004, 0x9005),
+            "a store to VTR or DI0 low changes no status")
+    d.add("vi_iso_di0_set", set0)
+    d.add("vi_iso_di1_set", set1)
+    d.add("vi_iso_di2_set", set2)
+    d.add("vi_iso_di2_cleared", r[15])
+    d.add("vi_iso_dpv_retired", program.leave(41))
+    program.at(program.cpu.retired + 4)
+    require(program.cpu.pc == 45, "the last four reads end the program")
+    r = program.cpu.r
+    require((r[22], r[23], r[24], r[25]) == (0x9002, 0x9003, 0x1004, 0x9005),
+            "the statuses are held across the field start")
+    d.vec(6)
+
     # One frame of the recording guest: two detections, each stores TBL and clears its status.
     table = CACHED_BASE + 0x10000
     split = laddr(4, VI_BASE) + laddr(9, table) + [

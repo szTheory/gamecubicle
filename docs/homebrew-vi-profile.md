@@ -248,7 +248,11 @@ The beam keeps one scalar deadline (the next half-line boundary) and a few count
 Worked polled vectors (derived independently, see Verification inventory): a guest polling DPV
 for a value of at least 3 leaves its loop after exactly 20,597 retired instructions; a guest polling
 the DI0 status bit programmed for VCT 2, HCT 1 leaves after 10,299, reads the bit set at tick 30,888
-exactly, clears it with a store and sees it set again at tick 16,247,088 (5,415,701 retired).
+exactly, clears it with a store and sees it set again at tick 16,247,088 (5,415,701 retired). The four
+statuses are checked as independent: a guest that programs DI0 to DI3 for frame half-lines 2, 5, 7 and 8
+leaves a poll of DI2 after 36,040 retired instructions and a poll of DI3 after 41,188, clears one status
+with its own store, stores to VTR and to DI0 low, and still reads the other three set, also after the start
+of the second field.
 
 ## Project-defined choices and conflicts
 
@@ -315,7 +319,7 @@ an independent derivation. All counts and numbers below were observed on the dev
 |----------|----------------|
 | `time_mmio_api`, sixteen named cases | `time_profile_caps`, `time_options_contract`, `time_guest_time`, `time_base_vectors`, `time_base_refusals`, `time_base_split`, `window_alias_matrix`, `window_fault_postconditions`, `mmio_width_matrix`, `flat_profile_unchanged`, `vi_register_table`, `vi_timing_closed_form`, `vi_split_invariance`, `vi_one_deadline`, `vi_misprogramming`, `mmio_stream_fuzz`; exact inventory, strict JSON, `--wrong-result` control (exit 42, empty stdout, marker `EXPECTED_TIME_WRONG_RESULT observed=3000 expected=2000`) |
 | `allocation_api`, four added cases | `alloc_ex_constructor` (both homebrew profiles, both formats, failure at allocation 1 to 3, argument errors with zero attempts), `alloc_ex_lifecycle` (reset, inspection, time reads, MMIO stores and advance allocate nothing; a failed replacement keeps profile, capabilities, ticks and VI state), `private_time_wrap` (TBL 0xFFFFFFFE, 0xFFFFFFFF, 0, 1 with TBU 0 then 1 at indexes 0, 4, 8 and 12, and the retry sequence), `private_vi_stream` (more than 10,000 seeded MMIO stores and random advance budgets with the beam invariants checked after every call) |
-| `tools/time_reference.py --check` | re-derives every tagged literal of `tests/time_mmio_api.c` from exact NTSC rationals, the PowerPC field layouts and an instruction-level model of each guest over its own beam, without reading the source or running the emulator; 166 vectors and 258 tags at the time of writing |
+| `tools/time_reference.py --check` | re-derives every tagged literal of `tests/time_mmio_api.c` from exact NTSC rationals, the PowerPC field layouts and an instruction-level model of each guest over its own beam, without reading the source or running the emulator; 174 vectors and 268 tags at the time of writing |
 | `tools/time_reference.py --self-test` | four cases (the pristine file passes; a flipped literal, a renamed tag, reported both missing and unknown, and a duplicated tag are each caught) and fourteen known answers prove the derivation can fail |
 | planted mutants | fifteen one-time mutants (K 2 and 4, time-base divisor 8 and 16, skipped and duplicated boundary, a strict instead of inclusive visibility test, a flipped HCT half, a lost alias write, swapped 32-bit halves, DPV without the 1, an accepted byte store and misaligned half, time added on a fault, a weakened half-line width clamp) were each detected on scratch copies; the unmutated tree passed the same harness |
 | equivalent mutants | not detectable through the public API, each with its reason: `ceil` replaced by `floor` in the slice end (every boundary offset divides evenly by K), a `while` instead of an `if` for the boundary (a second boundary cannot be due), `room <=` for `<`, a boundary skipped when the slice ends exactly on the budget (it runs first in the next call), pre- and post-blanking halves swapped in the field-length sum (only their sum is used), and removal of the second lookup of a 32-bit access (see Address windows) |

@@ -1296,11 +1296,67 @@ static int closed_beam_edges(void) {
     return 0;
 }
 
+/* The four display-interrupt statuses are independent. DI0 (VCT 2, HCT 1), DI1 (VCT 3, HCT 430), DI2 (VCT 4,
+ * HCT 430) and DI3 (VCT 5, HCT 1) target frame half-lines 2, 5, 7 and 8 (2 (VCT - 1), plus 1 when HCT is above
+ * the width 429), ticks 30888, 77220, 108108 and 123552, indexes 10296, 25740, 36036 and 41184; the HCT values
+ * alternate so that no register can borrow the one two places away. The guest polls DI2, reading at index
+ * 16 + 3 i: i = 12007 reads at 36037 (tick 108111; i = 12006 reads at 36034, tick 108102, too early), and the
+ * loop is left after 36037 + 3 = 36040 retired. It then polls DI3, reading at index 36040 + 3 j: j = 1715 reads
+ * at 41185 (tick 123555; j = 1714 reads at 41182, tick 123546), left after 41188 retired. By then DI0, DI1 and
+ * DI2 have been held set across half-line boundaries. It reads those three, clears DI2 only with a store of
+ * bit 15 clear, reads all four, stores VTR (with its own reset value) and DI0 low (unchanged) and reads all
+ * four again: the sixteen instructions from index 22 end at index 38, after 41204 retired. Only DI2 changed,
+ * and only by its own store. It then polls DPV for 264, reading at index 41204 + 3 k: the DPV change is at
+ * frame half-line 526, tick 8123544 (index 2707848), k = 888882 reads at 2707850, left after 2707853 retired;
+ * the four reads that follow see the statuses held across the field start, with DI2 still clear. A status index that aliases two registers, a clear or a store that reaches
+ * another status, and a field start that drops a status each change one of these readings. */
+static int closed_di_isolation(void) {
+    const uint32_t set0 = 0x9002u /* ref:vi_iso_di0_set */, set1 = 0x9003u /* ref:vi_iso_di1_set */;
+    const uint32_t set2 = 0x9004u /* ref:vi_iso_di2_set */, set3 = 0x9005u /* ref:vi_iso_di3_seen */;
+    const uint32_t clear2 = 0x1004u /* ref:vi_iso_di2_cleared */;
+    const uint32_t program[] = {
+        LADDR(4, VI_BASE),
+        ADDI(5, 0, 0x1002), STH(5, 4, 0x30), ADDI(6, 0, 1), STH(6, 4, 0x32),
+        ADDI(5, 0, 0x1003), STH(5, 4, 0x34), ADDI(7, 0, 430), STH(7, 4, 0x36),
+        ADDI(5, 0, 0x1004), STH(5, 4, 0x38), STH(7, 4, 0x3A),
+        ADDI(5, 0, 0x1005), STH(5, 4, 0x3C), STH(6, 4, 0x3E),
+        /* 16 */ LHZ(3, 4, 0x38), ANDI_(0, 3, 0x8000), BEQ(-8),
+        /* 19 */ LHZ(8, 4, 0x3C), ANDI_(0, 8, 0x8000), BEQ(-8),
+        /* 22 */ LHZ(9, 4, 0x30), LHZ(10, 4, 0x34), LHZ(11, 4, 0x38),
+        ADDI(12, 0, 0x1004), STH(12, 4, 0x38),
+        LHZ(13, 4, 0x30), LHZ(14, 4, 0x34), LHZ(15, 4, 0x38), LHZ(16, 4, 0x3C),
+        ADDI(17, 0, 0x0F06), STH(17, 4, 0x00), STH(6, 4, 0x32),
+        LHZ(18, 4, 0x30), LHZ(19, 4, 0x34), LHZ(20, 4, 0x38), LHZ(21, 4, 0x3C),
+        /* 38 */ LHZ(3, 4, 0x2C), CMPLWI(3, 264), BLT(-8),
+        /* 41 */ LHZ(22, 4, 0x30), LHZ(23, 4, 0x34), LHZ(24, 4, 0x38), LHZ(25, 4, 0x3C),
+        B(0)
+    };
+    _Static_assert(COUNT(program) == 46, "the status isolation guest is 46 words");
+    gc_machine *m = NULL; gc_registers r; uint64_t retired = 0;
+    CHECK(build_ex(program, COUNT(program), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(leave_loop(m, &retired, 36040u /* ref:vi_iso_di2_retired */, 18, 19, &r));
+    CHECK(r.gpr[3] == set2);
+    RUN(leave_loop(m, &retired, 41188u /* ref:vi_iso_di3_retired */, 21, 22, &r));
+    CHECK(r.gpr[8] == set3);
+    RUN(advance_exact(m, &retired, retired + 16u, 4096));
+    RUN(at_count(m, retired, 38, &r));
+    CHECK(r.gpr[9] == set0 && r.gpr[10] == set1 && r.gpr[11] == set2);
+    CHECK(r.gpr[13] == set0 && r.gpr[14] == set1 && r.gpr[15] == clear2 && r.gpr[16] == set3);
+    CHECK(r.gpr[18] == set0 && r.gpr[19] == set1 && r.gpr[20] == clear2 && r.gpr[21] == set3);
+    RUN(leave_loop(m, &retired, 2707853u /* ref:vi_iso_dpv_retired */, 40, 41, &r));
+    RUN(advance_exact(m, &retired, retired + 4u, 4096));
+    RUN(at_count(m, retired, 45, &r));
+    CHECK(r.gpr[22] == set0 && r.gpr[23] == set1 && r.gpr[24] == clear2 && r.gpr[25] == set3);
+    gc_destroy(m);
+    return 0;
+}
+
 /* VI-02: DPV and the display-interrupt status follow model time. */
 static int vi_timing_closed_form(void) {
     RUN(closed_dpv3());
     RUN(closed_int0());
     RUN(closed_beam_edges());
+    RUN(closed_di_isolation());
     return 0;
 }
 
@@ -1584,6 +1640,14 @@ static int vi_misprogramming(void) {
     RUN(field_boundary(longest, COUNT(longest), 13240661u /* ref:vi_field2047_retired */,
                        2573u /* ref:vi_field2047_calls */, 2600u));
     RUN(field_boundary(over, COUNT(over), 5405405u /* ref:vi_field2048_retired */, HLW429_CALLS, CALL_BOUND));
+
+    /* Equalization is a four-bit field: VTR 0x004F (equalization 15, active 4) makes the second field 3 x 15 +
+     * 25 + 2 x 4 + 2 = 80 half-lines, so the wrap is at 8108100 + 80 x 15444 = 9343620 (index 3114540; the poll
+     * reads at index 4 + 3 i, i = 1038179 reads at 3114541, tick 9343623), left after 3114544 retired. A field
+     * latched from a three-bit equalization (7) would be 56 half-lines and wrap at 8972964. */
+    const struct store equalization[] = {{0x00, 0x004F}};
+    RUN(poll_vector(equalization, 1, TAIL_INT1, 3114544u /* ref:vi_eq15_wrap_retired */,
+                    0x9001u /* ref:vi_eq15_seen */));
 
     /* The interrupt compare: VCT 3 and HCT 0, 429, 430 and 1023. The target is frame half-line 2 x 2 +
      * (HCT > 429): half-line 4, tick 61776 (index 20592, left after 20595 retired) for HCT 0 and 429, half-line
