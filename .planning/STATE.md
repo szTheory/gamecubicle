@@ -1,21 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.5
-current_phase: 15
-current_plan: Not started
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 15 complete — all phases complete
-last_updated: "2026-11-25T17:22:18.430Z"
+last_updated: "2026-11-25T17:55:56.990Z"
 last_activity: 2026-11-25
-last_activity_desc: Phase 15 complete
-state_head: abd9e48f313372cb2110b7c8b89f99cd217bb94c
+last_activity_desc: Milestone v0.5 completed and archived
+state_head: 9b1df9a8e27578f47008d58db1f46530ab0e751e
 progress:
   total_phases: 3
   completed_phases: 3
   total_plans: 17
   completed_plans: 17
-  percent: 100
 milestone_name: Guest time, MMIO and VI scanout
+current_phase: 15
 ---
 
 # Project State
@@ -30,13 +28,10 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 15
-Current Plan: Not started
-Total Plans in Phase: 6
-Status: All phases complete
-Last activity: 2026-11-25 — Phase 15 complete
-
-Progress: [██████████] 100% (1 of 3 phases)
+Phase: Milestone v0.5 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-11-25 — Milestone v0.5 completed and archived
 
 ## Accumulated Context
 
@@ -174,3 +169,7 @@ No user action is needed.
 - [Phase 15]: 15-06: public docs state capability 7719, the field-end XFB snapshot and raw frame API and every remaining limit; docs/libfuturo-fit.md records the dated 2026-11-25 LibFuturo facts (no YUYV, analog, four-port identity, disconnect or rumble contract; adoption unqualified) with no sibling locator
 - [Phase 15]: 15-06: phase close cost minima over six runs per lane: normal 16.17 s (+4.79 s over the 11.38 s baseline minimum), sanitizers 20.65 s (+7.14 s over 13.50 s) after one repeat set (the first set alone read +8.31 s); close load 4.7 to 8.7 against baseline 10.3 to 13.4; fuzz-size levers unapplied
 - [Phase 15]: 15-06: the frozen-file gate exits 1 for one documented added line in tests/surface_controls.py (the vi_output key of its hand-built receipt, 15-05); everything else frozen equals the base revision; 15-VALIDATION.md signed off with that exception and the cost caveats stated
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone

@@ -10,47 +10,29 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-Four milestones are complete locally through v0.4. The portable C17 machine runs
-its synthetic integer route, original DOL/static ELF assembly, the admitted
-compiled caller/callee, and an original compiler-built software surface through
-`homebrew-flat-mem1-1`. The exact 1,080-byte surface ELF uses a real runtime-palette
-loop to produce 6,144 bytes in 1,629 retirements. Baseline and alternate images,
-zero/partial progress, five measured ordinary integer forms and additive CTR
-inspection have independent native evidence.
+Five milestones are complete locally through v0.5. The portable C17 machine runs its
+synthetic integer route, original DOL/static ELF assembly, the admitted compiled
+caller/callee, an original compiler-built software surface through `homebrew-flat-mem1-1`,
+and now an additive `homebrew-vi-1` profile: a versioned model clock (3 ticks per retired
+instruction, time base at one twelfth), cached/uncached/hardware address windows, a
+34-half VI register file with polled DPV/DI timing that follows closed-form NTSC arithmetic,
+and a field-end XFB latch exposed as a raw YUYV frame through `gc_query_video` and
+`gc_read_video` (capability sum 7719; flat 1543 and synthetic 7 are unchanged). An original
+pinned-compiler guest programs VI, double-buffers four frames over eight latched fields
+driven by DI/DPV polling, and the same two installed/relocated consumer builds read every
+field through the public header and archive and match an independent literal oracle byte
+for byte (2,457,600 bytes). Normal and actual ASan/UBSan checks, third-profile allocation
+failure, a VI write-stream fuzz seam with planted mutants, split invariance and security
+verification (33 of 33 threats closed) pass with no open finding or human UAT.
 
-Full RAM/GPR/CR/PC/LR/CTR continuation, refusals, owned reset/replacement images,
-terminal behavior and peer isolation pass under normal and actual ASan/UBSan
-checks. The same two installed/relocated consumer builds now prove five routes
-and export an independently checked, receipt-bound direct-Y PGM through the
-public header/archive. No runtime dependency or extra build lane was added.
-Code, security, coverage, goal and cross-phase integration checks have no open
-finding, selected requirement, human UAT or verification override.
-
-This establishes software pixels in guest RAM and a host visualization, not
-GX/EFB/VI, timed scanout, calibrated color or playable software. The installed
-writer used the normal archive; post-open libc write/close failures were not
-fault-injected. Historical explicit producer replay byte-matched the admitted
-guest; current checks remain offline. General ABI/libogc/retail/hardware/cycles,
-other hosts and hosted CI remain unqualified. No license, visibility, release or
-publication is selected. GSD milestone labels are local planning checkpoints.
-
-## Current Milestone: v0.5 Guest time, MMIO and VI scanout
-
-**Goal:** Give the deterministic machine its first guest-visible device path: a
-versioned guest-time model, an address-window/MMIO seam and a guest-programmed Video
-Interface whose scanned-out XFB is read back as a raw frame by an installed consumer.
-
-**Target features:**
-- No-behavior-change interpreter seams, a local baseline benchmark and measured compiled
-  byte/halfword/arithmetic forms found by probing the real fixture source with the pinned producer.
-- A new additive profile with address windows, MMIO dispatch, model guest ticks and
-  polled VI timing (DPV/DI); the flat profile and v0.1-v0.4 evidence stay unchanged.
-- Field-end XFB latch and a pull-based raw YUYV frame API, plus an original compiled guest
-  that double-buffers and flips frames, consumed through the two existing installed builds.
-
-Scope cuts, fallback and verification list: [v0.5 synthesis](research/v0.5-SYNTHESIS.md)
-and [adversarial review](research/v0.5-ADVERSARIAL.md). SI input (v0.6) and GX
-clear/EFB copy (v0.7) stay on the rolling roadmap; v0.5 does not authorize them.
+This establishes a guest-visible time/MMIO/VI path and raw frame readback, not hardware
+timing: ticks are a deterministic model of retired work, and the latch point, geometry
+rules and reset values are project-defined and hardware-unverified. No interrupts, SI,
+audio, GX/EFB, PAL, calibrated color, general ABI/libogc, retail boot, cycle accuracy,
+other hosts or hosted CI are established. LibFuturo (read read-only 2026-11-25) has no YUYV
+video format, analog axes, four-port identity or rumble output, so adoption stays
+unqualified. No license, visibility, release or publication is selected. GSD milestone
+labels are local planning checkpoints.
 
 ## Core Value
 
@@ -60,6 +42,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 ## Requirements
 
 ### Validated
+
+- Verified guest-time model, address windows, MMIO seam, literal VI register table, polled DI/DPV timing, field-end XFB latch, raw YUYV frame API, original compiled double-buffering guest with independent byte-exact oracle, installed/relocated consumer proof, allocation/fuzz/split-invariance evidence and qualification of limits — v0.5 Phases 13-15.
 
 - Verified exact installed/relocated surface consumption, full independent raw/PGM
   bytes, no-overwrite errors, strict post-generation receipts and current offline
@@ -90,10 +74,9 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-Selected for v0.5 (IDs assigned in REQUIREMENTS.md): seams and benchmark, measured
-compiled forms, guest time, address windows/MMIO, VI timing, XFB frame readback,
-original compiled VI guest, installed-consumer proof and qualification. A future
-milestone and publication/physical qualification retain their separate gates.
+No milestone is selected. Rolling candidates are SI standard-pad input and rumble output
+(v0.6) and GX clear with EFB-to-XFB copy (v0.7); see ROADMAP.md rolling horizons.
+Publication, license and physical qualification retain their separate gates.
 
 ### Out of Scope
 
@@ -166,6 +149,9 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | General measured homebrew forms and additive CTR inspector | Support actual compiled output while preserving existing layouts, profiles and capabilities | Good — literal instruction edges and complete state/failure checks |
 | Fixed exclusive host PGM export and post-generation receipt | Preserve caller files, compare independent bytes and avoid a freshness cycle | Good — both installed consumers and semantic/output/receipt negatives |
 | Invalidate receipts and retained artifacts before imports or canonical checks | Early harness failures must not leave stale success evidence | Good — isolated missing-validator and earliest-guard regressions |
+| v0.5 additive `homebrew-vi-1` profile with a model clock, MMIO seam and VI beam; flat profile unchanged | VI needs time and a device window; ticks stay a labeled model, never hardware cycles | Good — closed-form NTSC polling, split invariance, legacy evidence byte-identical |
+| Field-end XFB snapshot as a raw YUYV frame API (size-prefixed, pull-based, no color conversion, one `GC_BUFFER_TOO_SMALL` info write) | Smallest honest scanout; conversion and weaving are host policy | Good — independent literal oracle, installed consumer, project-defined latch labeled hardware-unverified |
+| Top-left page-offset flag governs both XFB parities | Hardware-run library behavior over the community document; recorded conflict | Good — divergent cases pinned by hand vectors; project-defined |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -178,4 +164,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-24 after Phase 13.*
+*Last updated: 2026-11-25 after v0.5 milestone.*
