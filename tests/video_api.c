@@ -1552,13 +1552,16 @@ static int video_controls(void) {
  * Every program runs under budgets 4096 and 17 and the first FUZZ_SHADOWED programs also under budget 1. After
  * every call the status is GC_OK or GC_NO_FRAME (no frame before the first field end), required_bytes is at
  * most 829,440 and equals stride_bytes x height, the serial never skips or decreases, and a blank frame reads as
- * zeros. The per-latch hash (info and the FNV-1a-64 of the bytes) must be equal under every schedule. The
- * budget-1 run also shadows every retired register store: when the program counter reported by the previous
- * call is the store word, that store retires in the next one-instruction call and its offset and value are read
- * from the registers. It checks each latch against its own writing of the geometry rule, the pattern at the
- * computed address and the latch tick (a field is three times the equalization half-lines plus the pre- and
- * post-blanking half-lines of its parity plus twice the active lines, and 525 outside 1 to 2047). The other
- * programs prove the invariants and the schedule equality only.
+ * zeros. The per-latch hash (info and the FNV-1a-64 of the bytes) must be equal under every schedule. Every latch
+ * of the budget-4096 run and of the budget-1 run is also checked against the program's own timeline: the generator
+ * knows the retired index of every store it wrote, so the registers at a latch are the stores up to instruction
+ * number tick / 3, the latch tick is the chain of field lengths (three times the equalization half-lines plus the
+ * pre- and post-blanking half-lines of that parity plus twice the active lines, and 525 outside 1 to 2047), and the
+ * test's own writing of the geometry rule and the pattern give the info and every byte. The budget-1 run also
+ * shadows every retired register store: when the program counter reported by the previous call is the store word,
+ * that store retires in the next one-instruction call and its offset, value and retired index are read from the
+ * registers and the call count, and the registers seen must equal the timeline's at every latch, which proves the
+ * timeline against the machine's own retirement.
  *
  * Reach. The first field is always nominal (timing registers apply at a field start), so every program idles
  * 2.7 million instructions first. A latch reads the live active-lines register and the next field starts at the
@@ -1579,6 +1582,7 @@ static int video_controls(void) {
 #define FUZZ_FIELD_MAX 2047u /* ref:vid_field_max_half_lines */
 #define FUZZ_FIELD_NOMINAL 525u /* ref:vid_field_half_lines */
 #define FUZZ_TALL_HEIGHT 100u
+#define FUZZ_TICKS_PER_RETIRED UINT32_C(3) /* ref:vid_ticks_per_retired */
 
 #define LHZ(rt, ra, d) OP_D(40, rt, ra, d)
 #define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
@@ -1824,12 +1828,14 @@ static uint32_t fz_field_len(const uint16_t *r, unsigned parity) {
 struct fz_log { unsigned count; uint64_t hash[FUZZ_MAX_LATCHES]; };
 struct fz_counts {
     unsigned latches, nonblank, blank_geometry, blank_zero, too_small, tall, max_frame, multi;      /* every program, by info */
-    unsigned s_latches, s_nonblank, s_blank_geometry, s_blank_zero, s_poff, s_tall;                /* shadowed, by the rule */
+    unsigned modeled, m_poff;                                                                      /* every program, by the timeline */
+    unsigned s_latches, s_nonblank, s_blank_geometry, s_blank_zero, s_poff, s_tall;                /* shadowed, by the registers */
 };
 struct fz_ctx {
     gc_machine *m;
-    uint16_t now[0x40], before[0x40];                      /* shadow at this latch and at the previous one, by offset / 2 */
-    uint8_t known[0x40];
+    const struct fz_prog *prog;
+    uint16_t now[0x40];                                    /* the registers as the budget-1 shadow saw them, by offset / 2 */
+    uint16_t before[0x40];                                 /* the timeline's registers at the previous latch */
     uint64_t prev_tick;
     int shadowed, probe;
     struct fz_counts *c;
@@ -1842,29 +1848,52 @@ static int fz_all(const uint8_t *p, uint8_t value, size_t n) {
     return 1;
 }
 
-static int fz_shadow(struct fz_ctx *x, const gc_video_info *info, unsigned parity) {
-    static const uint8_t needed[] = {0x00, 0x0C, 0x0E, 0x10, 0x12, 0x02, 0x48, 0x4A, 0x1C, 0x1E, 0x24, 0x26};
-    for (size_t i = 0; i < COUNT(needed); ++i) CHECK(x->known[needed[i] >> 1]);
-    const struct fz_geo g = fz_geometry(x->now, parity);
+/* The registers a program has written by the retired instruction number index, from the records the generator wrote:
+ * the timeline of the stores, which the budget-1 shadow checks against the machine's own retirement. */
+static void fz_state_at(const struct fz_prog *p, uint64_t index, uint16_t *state) {
+    memset(state, 0, 0x40u * sizeof(state[0]));
+    for (unsigned i = 0; i < p->count && p->at[i] <= index; ++i)
+        state[(p->records[8u * i] << 8 | p->records[8u * i + 1u]) >> 1] = (uint16_t)(p->records[8u * i + 2u] << 8 | p->records[8u * i + 3u]);
+}
+
+/* A latch against the timeline: the latch tick is the chain of field lengths, the boundary is instruction number
+ * tick / 3 and every store up to and including it is in the latch, the info is what the geometry rule gives for
+ * those registers and the bytes are the pattern at the computed address. When the budget-1 shadow ran, the registers
+ * it saw retire must be exactly those of the timeline. */
+static int fz_expect(struct fz_ctx *x, const gc_video_info *info, unsigned parity) {
+    uint16_t now[0x40];
     const uint64_t want_tick = info->field_serial == 1u
         ? FIELD_TICKS : x->prev_tick + (uint64_t)fz_field_len(x->before, parity) * HALF_TICKS;
     CHECK(info->latch_tick == want_tick);
+    fz_state_at(x->prog, want_tick / FUZZ_TICKS_PER_RETIRED, now);
+    if (x->shadowed) CHECK(memcmp(now, x->now, sizeof(now)) == 0);
+    const struct fz_geo g = fz_geometry(now, parity);
     CHECK(info->flags == (g.tier == 0u ? 0u : GC_VIDEO_BLANK));
     CHECK(info->width == g.width && info->height == g.height && info->stride_bytes == g.stride);
     CHECK(info->required_bytes == g.required);
-    ++x->c->s_latches;
-    if (g.tier == 0u) {
+    if (g.tier == 0u)
         for (uint32_t row = 0; row < g.height; ++row)
             for (uint32_t col = 0; col < g.stride; ++col)
                 CHECK(x->buf[row * g.stride + col] == model_byte(&fz_model_set, g.base + row * g.step + col));
-        ++x->c->s_nonblank;
-        if (x->now[0x1C >> 1] & 0x1000u) ++x->c->s_poff;
-        if (g.height >= FUZZ_TALL_HEIGHT) ++x->c->s_tall;
-    } else if (g.tier == 3u) {
-        ++x->c->s_blank_geometry;
-    } else {
-        ++x->c->s_blank_zero;
+    const int poff = g.tier == 0u && (now[0x1C >> 1] & 0x1000u) != 0u;
+    if (x->probe) {
+        ++x->c->modeled;
+        if (poff) ++x->c->m_poff;
     }
+    if (x->shadowed) {
+        ++x->c->s_latches;
+        if (g.tier == 0u) {
+            ++x->c->s_nonblank;
+            if (poff) ++x->c->s_poff;
+            if (g.height >= FUZZ_TALL_HEIGHT) ++x->c->s_tall;
+        } else if (g.tier == 3u) {
+            ++x->c->s_blank_geometry;
+        } else {
+            ++x->c->s_blank_zero;
+        }
+    }
+    memcpy(x->before, now, sizeof(now));
+    x->prev_tick = want_tick;
     return 0;
 }
 
@@ -1899,9 +1928,7 @@ static int fz_latch(struct fz_ctx *x, const gc_video_info *info) {
     if (info->flags == GC_VIDEO_BLANK) CHECK(fz_all(x->buf, 0, need));
     CHECK(x->log->count < FUZZ_MAX_LATCHES);
     x->log->hash[x->log->count++] = latch_hash(info, fnv_bytes(FNV_BASIS, x->buf, need));
-    if (x->shadowed) RUN(fz_shadow(x, info, parity));
-    memcpy(x->before, x->now, sizeof(x->now));
-    x->prev_tick = info->latch_tick;
+    if (x->probe || x->shadowed) RUN(fz_expect(x, info, parity));
     return 0;
 }
 
@@ -1924,7 +1951,7 @@ static int fz_run(const struct fz_prog *p, unsigned budget, struct fz_log *log, 
     uint32_t pc = ENTRY;
     unsigned record = 0;
     memset(&x, 0, sizeof(x));
-    x.shadowed = budget == 1u; x.probe = budget == 4096u; x.c = c; x.log = log; x.buf = buf;
+    x.shadowed = budget == 1u; x.probe = budget == 4096u; x.prog = p; x.c = c; x.log = log; x.buf = buf;
     log->count = 0;
     memcpy(fz_image + fz_rec_offset, p->records, FUZZ_REC_BYTES);
     CHECK(gc_create_homebrew_ex(&options, fz_image, fz_image_size, &x.m) == GC_OK);
@@ -1946,7 +1973,7 @@ static int fz_run(const struct fz_prog *p, unsigned budget, struct fz_log *log, 
             CHECK(value == (uint32_t)(p->records[8u * record + 2u] << 8 | p->records[8u * record + 3u]));
             ++record;
             CHECK(offset < 0x80u && (offset & 1u) == 0u);
-            x.now[offset >> 1] = (uint16_t)value; x.known[offset >> 1] = 1u;
+            x.now[offset >> 1] = (uint16_t)value;
         }
         poison_info(&info);
         const gc_status status = gc_query_video(x.m, &info);
@@ -1990,12 +2017,12 @@ static int video_stream_fuzz(void) {
     }
 #ifdef VIDEO_FUZZ_COUNTS
     fprintf(stderr, "fuzz counts: latches %u nonblank %u blank_geometry %u blank_zero %u too_small %u tall %u max_frame %u multi %u"
-            " | shadowed latches %u nonblank %u blank_geometry %u blank_zero %u poff %u tall %u\n", c.latches, c.nonblank,
-            c.blank_geometry, c.blank_zero, c.too_small, c.tall, c.max_frame, c.multi, c.s_latches, c.s_nonblank,
+            " modeled %u poff %u | shadowed latches %u nonblank %u blank_geometry %u blank_zero %u poff %u tall %u\n", c.latches, c.nonblank,
+            c.blank_geometry, c.blank_zero, c.too_small, c.tall, c.max_frame, c.multi, c.modeled, c.m_poff, c.s_latches, c.s_nonblank,
             c.s_blank_geometry, c.s_blank_zero, c.s_poff, c.s_tall);
 #endif
     /* Non-vacuity: every class of frame the invariants are about occurred, in the programs of every schedule. */
-    CHECK(c.latches > FUZZ_PROGRAMS && c.multi > 0u);
+    CHECK(c.latches > FUZZ_PROGRAMS && c.multi > 0u && c.modeled == c.latches && c.m_poff > 0u);
     CHECK(c.nonblank > 0u && c.blank_geometry > 0u && c.blank_zero > 0u && c.too_small > 0u && c.tall > 0u && c.max_frame > 0u);
     CHECK(c.s_latches > FUZZ_SHADOWED && c.s_nonblank > 0u && c.s_blank_geometry > 0u && c.s_blank_zero > 0u);
     CHECK(c.s_poff > 0u && c.s_tall > 0u);

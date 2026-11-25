@@ -452,6 +452,7 @@ def derive_constants(d):
     d.add("vid_ram_bytes", RAM_BYTES)
     d.add("vid_field_max_half_lines", tr.FIELD_MAX)
     d.add("vid_field_half_lines", tr.FIELD_HALF_LINES)
+    d.add("vid_ticks_per_retired", tr.K)
     d.vec(1)
 
 
