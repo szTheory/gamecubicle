@@ -143,8 +143,7 @@ def latch_at(serial):
 
 ZERO, GEOM, VALID = 0, 1, 2          # zero-size blank, blank with geometry, valid picture
 REG_ORDER = [0x00, 0x02, 0x4A, 0x48, 0x1C, 0x1E, 0x24, 0x26]   # vtr, dcr, hsr, stride, top hi/lo, bottom hi/lo
-LOW, HIGH, TOP24, EDGE_LO, EXACT, MAX, MAX_END = (0x00100000, 0x01000000, 0x00FFE000, 0x017FF000,
-                                                  0x0176A000, 0x00100000, RAM_BYTES - 829_440)
+LOW, HIGH, TOP24, EXACT, MAX_END = (0x00100000, 0x01000000, 0x00FFE000, 0x0176A000, RAM_BYTES - 829_440)
 BOTTOM_LOW = LOW + 0x800                                            # the bottom field of the small scenes
 
 
@@ -168,7 +167,6 @@ def scene_regs(acv=4, wpl=2, std=2, dcr=None, hsr_enb=0, top=(LOW, 0, 0), bottom
 
 
 FAR = (0xFFFFFF << 5, 1, 0)                                        # field 0xFFFFFF with the flag: 0x1FFFFFE0
-MIB = 1 << 20
 # (group, name, blob set, parities, scene_regs keywords, intended kind per parity)
 SCENES = [
     ("bm", "valid_control", "LOW", 2, {}, (VALID, VALID)),

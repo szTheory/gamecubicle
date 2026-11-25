@@ -19,7 +19,8 @@ typedef enum gc_status {
     GC_OK, GC_INVALID_ARGUMENT, GC_OUT_OF_MEMORY, GC_UNSUPPORTED_CAPABILITY,
     GC_MALFORMED_CONTENT, GC_UNSUPPORTED_CONTENT,
     GC_BUFFER_TOO_SMALL, /* 6: gc_read_video only; the buffer cannot hold the latched frame */
-    GC_NO_FRAME          /* 7: gc_query_video/gc_read_video before the first field end */
+    GC_NO_FRAME          /* 7: gc_query_video/gc_read_video with no field end since create, reset or a
+                          * successful image replacement */
 } gc_status;
 #define GC_HOMEBREW_PROFILE "homebrew-flat-mem1-1"
 #define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
