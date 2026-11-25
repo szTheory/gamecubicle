@@ -45,6 +45,17 @@ static const char *active = "time";
 #define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
 #define LHZ(rt, ra, d) OP_D(40, rt, ra, d)
 #define STH(rs, ra, d) OP_D(44, rs, ra, d)
+#define STB(rs, ra, d) OP_D(38, rs, ra, d)
+#define STW(rs, ra, d) OP_D(36, rs, ra, d)
+#define STWU(rs, ra, d) OP_D(37, rs, ra, d)
+#define CMPWI(ra, imm) OP_D(11, 0, ra, imm)
+#define X31(xo, rt, ra, rb) ((UINT32_C(31) << 26) | ((uint32_t)(rt) << 21) | ((uint32_t)(ra) << 16) | \
+                             ((uint32_t)(rb) << 11) | ((uint32_t)(xo) << 1))
+#define LWZX(rt, ra, rb) X31(23, rt, ra, rb)
+#define LWZUX(rt, ra, rb) X31(55, rt, ra, rb)
+#define STBX(rs, ra, rb) X31(215, rs, ra, rb)
+#define DCBF(ra, rb) X31(86, 0, ra, rb)
+#define BLR UINT32_C(0x4e800020)
 /* Load a 32-bit constant: two words (lis, ori), usable inside a word-array initializer. */
 #define LADDR(rt, a) LIS(rt, (a) >> 16), ORI(rt, rt, (a) & UINT32_C(0xffff))
 #define BC(bo, bi, disp) ((UINT32_C(16) << 26) | ((uint32_t)(bo) << 21) | ((uint32_t)(bi) << 16) | \
@@ -591,18 +602,111 @@ static int run_straight(const uint32_t *words, size_t count, gc_profile_id profi
     return 0;
 }
 
-/* MMIO-01: the uncached window is a coherent alias of the cached RAM. A halfword stored through
- * 0xC0010000 is visible through 0x80010000, to the guest and to the inspector, in the same run. */
-static int window_alias_matrix(void) {
-    const uint32_t offset = 0x10000u;
+/* One alias round trip: a store of the given width through store_base + offset, then a load
+ * through load_base (lhz for halfwords, lwz for words, and for a byte store the aligned word that
+ * holds it, since no byte load is implemented). The loaded value, the inspector view of the stored
+ * bytes and the untouched bytes on both sides must all match. */
+static int alias_roundtrip(unsigned width, uint32_t offset, uint32_t store_base, uint32_t load_base) {
+    const uint32_t pattern = UINT32_C(0xa1b2c3d4);
+    const uint32_t load_offset = width == 1 ? offset & ~UINT32_C(3) : offset;
+    const uint32_t value = width == 4 ? pattern : (width == 2 ? pattern & UINT32_C(0xffff) : pattern & 0xffu);
     const uint32_t words[] = {
-        LADDR(4, UNCACHED_BASE + offset), LIS(3, 0), ORI(3, 3, 0xBEEF), STH(3, 4, 0),
-        LADDR(5, CACHED_BASE + offset), LHZ(6, 5, 0), B(0)
+        LADDR(4, store_base + offset), LADDR(3, pattern),
+        width == 4 ? STW(3, 4, 0) : (width == 2 ? STH(3, 4, 0) : STB(3, 4, 0)),
+        LADDR(5, load_base + load_offset), width == 2 ? LHZ(6, 5, 0) : LWZ(6, 5, 0), B(0)
     };
-    gc_machine *m = NULL; gc_registers r; uint8_t bytes[2];
+    const uint32_t first = offset > 4u ? offset - 4u : 0u;
+    const uint32_t end = offset + width + 4u < RAM_BYTES ? offset + width + 4u : RAM_BYTES;
+    uint8_t seen[16];
+    gc_machine *m = NULL; gc_registers r;
     RUN(run_straight(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
-    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[6] == 0xBEEFu);
-    CHECK(gc_read_memory(m, CACHED_BASE + offset, bytes, 2) == GC_OK && bytes[0] == 0xBE && bytes[1] == 0xEF);
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    CHECK(r.gpr[6] == (width == 1 ? value << (8u * (3u - (offset & 3u))) : value));
+    CHECK(end - first <= sizeof(seen));
+    CHECK(gc_read_memory(m, CACHED_BASE + first, seen, end - first) == GC_OK);
+    for (uint32_t at = first; at < end; ++at) {
+        const uint32_t k = at - offset; /* wraps for bytes before the access, which are then >= width */
+        const uint8_t want = at >= offset && k < width ? (uint8_t)(value >> (8u * (width - 1u - k))) : 0u;
+        CHECK(seen[at - first] == want);
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+/* MMIO-01: the uncached window is a coherent alias of the cached RAM, for stores of widths 1, 2
+ * and 4 at both ends and in the middle of RAM, in both directions, and for the indexed and
+ * update loads, dcbf, instruction fetch and the inspector. */
+static int window_alias_matrix(void) {
+    /* Known answers: the access encoders reproduce words pinned independently in other tests. */
+    CHECK(STB(3, 4, 0) == 0x98640000u /* ref:kat_stb_3_0_4 */);
+    CHECK(STH(3, 4, 0) == 0xB0640000u /* ref:kat_sth_3_0_4 */);
+    CHECK(STW(3, 5, 0) == 0x90650000u /* ref:kat_stw_3_0_5 */);
+    CHECK(LWZ(4, 5, 0) == 0x80850000u /* ref:kat_lwz_4_0_5 */);
+    CHECK(STBX(3, 4, 5) == 0x7C6429AEu /* ref:kat_stbx_3_4_5 */);
+    CHECK(LWZUX(3, 4, 5) == 0x7C64286Eu /* ref:kat_lwzux_3_4_5 */);
+    CHECK(DCBF(4, 5) == 0x7C0428ACu /* ref:kat_dcbf_4_5 */);
+    CHECK(BLR == 0x4E800020u /* ref:kat_blr */);
+
+    /* Store through one window, load through the other, both directions; the physical offsets are
+     * the first words, a mid-RAM block and the last word, half and byte of the 24 MiB. */
+    const uint32_t offsets[] = {0u, 4u, 0x10000u, RAM_BYTES - 4u, RAM_BYTES - 2u, RAM_BYTES - 1u};
+    const unsigned widths[] = {1u, 2u, 4u};
+    for (size_t i = 0; i < COUNT(offsets); ++i)
+        for (size_t j = 0; j < COUNT(widths); ++j) {
+            if (offsets[i] % widths[j]) continue;
+            RUN(alias_roundtrip(widths[j], offsets[i], UNCACHED_BASE, CACHED_BASE));
+            RUN(alias_roundtrip(widths[j], offsets[i], CACHED_BASE, UNCACHED_BASE));
+        }
+
+    /* lwzx and lwzux reach the alias; lwzux updates its base register to the effective address. */
+    const uint32_t indexed[] = {
+        LADDR(4, CACHED_BASE + 0x10000u), LADDR(3, UINT32_C(0x01234567)), STW(3, 4, 0),
+        LADDR(9, UNCACHED_BASE + 0x10000u - 0x10u), ORI(10, 10, 0x10), LWZX(7, 9, 10), LWZUX(8, 9, 10), B(0)
+    };
+    gc_machine *m = NULL; gc_registers r;
+    RUN(run_straight(indexed, COUNT(indexed), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK);
+    CHECK(r.gpr[7] == UINT32_C(0x01234567) && r.gpr[8] == UINT32_C(0x01234567));
+    CHECK(r.gpr[9] == UNCACHED_BASE + 0x10000u && r.gpr[10] == 0x10u);
+    gc_destroy(m);
+
+    /* dcbf accepts uncached-alias RAM. */
+    const uint32_t flush[] = {LADDR(4, UNCACHED_BASE + 0x10000u), DCBF(0, 4), B(0)};
+    RUN(run_straight(flush, COUNT(flush), GC_PROFILE_HOMEBREW_VI, &m));
+    gc_destroy(m);
+
+    /* Instruction fetch from the uncached alias: blr to 0xC0003110 runs the branch-to-self there,
+     * and the program counter stays in the alias while retirement continues. */
+    const uint32_t jump[] = {LADDR(3, UNCACHED_BASE + (ENTRY - CACHED_BASE) + 0x10u), MTLR(3), BLR, B(0)};
+    gc_progress p;
+    CHECK(build_any(jump, COUNT(jump), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_advance(m, 4, &p) == GC_OK && p.retired == 4 && p.stop == GC_BUDGET_EXHAUSTED &&
+          p.pc == UINT32_C(0xC0003110) /* ref:win_alias_fetch_pc */);
+    CHECK(gc_advance(m, 10, &p) == GC_OK && p.retired == 10 && p.stop == GC_BUDGET_EXHAUSTED &&
+          p.pc == UINT32_C(0xC0003110) && p.instruction == 0);
+    gc_destroy(m);
+
+    /* The inspector accepts only the cached window: the uncached alias and the hardware window are
+     * refused with the caller buffer untouched, and neither the model time nor the VI state moves. */
+    const uint32_t store_vtr[] = {
+        LADDR(4, VI_BASE), LIS(3, 0), ORI(3, 3, 0x0123), STH(3, 4, 0), LHZ(5, 4, 0), B(0)
+    };
+    const uint32_t refused[] = {UNCACHED_BASE, UNCACHED_BASE + 0x10000u, VI_BASE};
+    uint8_t buffer[4]; gc_guest_time before, after;
+    CHECK(build_any(store_vtr, COUNT(store_vtr), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_advance(m, 5, &p) == GC_OK && p.retired == 5);
+    RUN(read_time(m, &before));
+    for (size_t i = 0; i < COUNT(refused); ++i) {
+        memset(buffer, 0x5a, sizeof(buffer));
+        CHECK(gc_read_memory(m, refused[i], buffer, sizeof(buffer)) == GC_INVALID_ARGUMENT);
+        for (size_t k = 0; k < sizeof(buffer); ++k) CHECK(buffer[k] == 0x5a);
+    }
+    RUN(read_time(m, &after));
+    CHECK(memcmp(&before, &after, sizeof(before)) == 0);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0123u);
+    RUN(read_time(m, &after));
+    CHECK(after.ticks == before.ticks + MODEL_K);
     gc_destroy(m);
     return 0;
 }
@@ -620,6 +724,154 @@ static int vi_register_table(void) {
     gc_destroy(m);
     RUN(run_straight(fresh, COUNT(fresh), GC_PROFILE_HOMEBREW_VI, &m));
     CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0F06u /* ref:vi_vtr_reset */);
+    gc_destroy(m);
+    return 0;
+}
+
+/* Everything a refused access must leave alone: registers (including CR and PC), LR, CTR and, on
+ * the timed profile, the model time. */
+struct snapshot { gc_registers registers; uint32_t lr, ctr; uint64_t ticks; };
+
+static int take_snapshot(gc_machine *m, int timed, struct snapshot *s) {
+    gc_control_registers lr; gc_count_registers ctr; gc_guest_time t;
+    CHECK(gc_read_registers(m, &s->registers) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    s->lr = lr.lr; s->ctr = ctr.ctr; s->ticks = 0;
+    if (timed) { RUN(read_time(m, &t)); s->ticks = t.ticks; }
+    return 0;
+}
+
+static int snapshot_equals(gc_machine *m, int timed, const struct snapshot *want) {
+    struct snapshot now;
+    RUN(take_snapshot(m, timed, &now));
+    CHECK(memcmp(&now.registers, &want->registers, sizeof(now.registers)) == 0);
+    CHECK(now.lr == want->lr && now.ctr == want->ctr && now.ticks == want->ticks);
+    return 0;
+}
+
+/* The load and store forms a data fault is injected into: r3 holds the data, r4 the base (eight below
+ * the target address), r5 the load destination and r6 the index (8), so every form addresses the target
+ * and the update forms would visibly change r4. Byte loads are not implemented, so width 1 is stores only. */
+static const struct access_form { uint32_t word; unsigned width; } access_forms[] = {
+    {LWZ(5, 4, 8), 4}, {LWZX(5, 4, 6), 4}, {LWZUX(5, 4, 6), 4}, {LHZ(5, 4, 8), 2},
+    {STW(3, 4, 8), 4}, {STWU(3, 4, 8), 4}, {STH(3, 4, 8), 2}, {STB(3, 4, 8), 1}, {STBX(3, 4, 6), 1},
+};
+
+#define POISON_DATA UINT32_C(0xdeadbeef)
+#define POISON_DEST UINT32_C(0x0badf00d)
+
+/* A word that must fault, run after a ten-instruction set-up that makes the data, base, destination and
+ * index registers, CR, LR and CTR nonzero: nothing retires, the stop and word are recorded, everything in the snapshot and the touched
+ * RAM are unchanged, the fault is sticky, and the same holds after gc_reset (model time back at 0). */
+static int fault_access(gc_profile_id profile, uint32_t address, uint32_t word, int full_ram) {
+    const uint32_t words[] = {
+        LADDR(3, POISON_DATA), LADDR(4, address - 8u), LADDR(5, POISON_DEST), ORI(6, 6, 8),
+        MTLR(3), MTCTR(4), CMPWI(3, 0), word
+    };
+    const size_t setup = COUNT(words) - 1u;
+    const uint32_t pc = ENTRY + 4u * (uint32_t)setup;
+    const int timed = profile == GC_PROFILE_HOMEBREW_VI;
+    gc_machine *m = NULL; gc_progress p; struct snapshot before; gc_guest_time t;
+    CHECK(build_any(words, COUNT(words), profile, &m));
+    for (unsigned round = 0; round < 2; ++round) {
+        CHECK(gc_advance(m, (uint32_t)setup, &p) == GC_OK && p.retired == setup && p.stop == GC_BUDGET_EXHAUSTED);
+        if (!round) {
+            RUN(take_snapshot(m, timed, &before));
+            CHECK(before.registers.cr != 0 && before.lr != 0 && before.ctr != 0 && before.registers.pc == pc);
+            CHECK(!timed || before.ticks == MODEL_K * setup);
+        }
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            CHECK(gc_advance(m, pass ? 5u : 1u, &p) == GC_OK && p.retired == 0 && p.stop == GC_MEMORY_FAULT &&
+                  p.pc == pc && p.instruction == word);
+            RUN(snapshot_equals(m, timed, &before));
+            RUN(ram_is_image(m, words, COUNT(words), full_ram && !pass && !round));
+        }
+        CHECK(gc_reset(m) == GC_OK);
+        if (timed) { RUN(read_time(m, &t)); CHECK(t.ticks == 0); }
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+/* An instruction fetch from the target (reached by blr) ends in GC_FETCH_FAULT with instruction 0 and
+ * the program counter at the target; nothing else changes, the stop is sticky and clears only on reset. */
+static int fetch_fault(gc_profile_id profile, uint32_t target) {
+    const uint32_t words[] = {LADDR(3, target), MTLR(3), BLR};
+    const int timed = profile == GC_PROFILE_HOMEBREW_VI;
+    gc_machine *m = NULL; gc_progress p; struct snapshot before;
+    CHECK(build_any(words, COUNT(words), profile, &m));
+    for (unsigned round = 0; round < 2; ++round) {
+        CHECK(gc_advance(m, 4, &p) == GC_OK && p.retired == 4 && p.stop == GC_BUDGET_EXHAUSTED && p.pc == target);
+        if (!round) RUN(take_snapshot(m, timed, &before));
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            CHECK(gc_advance(m, pass ? 5u : 1u, &p) == GC_OK && p.retired == 0 && p.stop == GC_FETCH_FAULT &&
+                  p.pc == target && p.instruction == 0);
+            RUN(snapshot_equals(m, timed, &before));
+            RUN(ram_is_image(m, words, COUNT(words), 0));
+        }
+        CHECK(gc_reset(m) == GC_OK);
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+/* MMIO-01: every unmapped, out-of-window, device-less and misaligned edge faults with full
+ * postconditions, on every load and store form, and the faults are sticky until reset. */
+static int window_fault_postconditions(void) {
+    const uint32_t addresses[] = {
+        UINT32_C(0x81800000) /* ref:win_fault_cached_end */, UINT32_C(0xC1800000) /* ref:win_fault_uncached_end */,
+        UINT32_C(0x7FFFFFFC) /* ref:win_fault_below_cached */, UINT32_C(0xBFFFFFFC) /* ref:win_fault_below_uncached */,
+        UINT32_C(0xCBFFFFFC) /* ref:win_fault_below_hw */, UINT32_C(0xCC010000) /* ref:win_fault_hw_end */,
+        UINT32_C(0xCC000000) /* ref:win_fault_cp_block */, UINT32_C(0xCC006400) /* ref:win_fault_si_block */,
+    };
+    for (size_t i = 0; i < COUNT(addresses); ++i)
+        for (size_t j = 0; j < COUNT(access_forms); ++j)
+            RUN(fault_access(GC_PROFILE_HOMEBREW_VI, addresses[i], access_forms[j].word,
+                             i < 2 && access_forms[j].word == STW(3, 4, 8)));
+
+    /* Natural alignment: a word at ...2 and a halfword at ...1 inside the alias window fault. */
+    for (size_t j = 0; j < COUNT(access_forms); ++j) {
+        if (access_forms[j].width == 4) RUN(fault_access(GC_PROFILE_HOMEBREW_VI,
+                                                         UINT32_C(0xC0000002) /* ref:win_misaligned_word */,
+                                                         access_forms[j].word, 0));
+        if (access_forms[j].width == 2) RUN(fault_access(GC_PROFILE_HOMEBREW_VI,
+                                                         UINT32_C(0xC0000001) /* ref:win_misaligned_half */,
+                                                         access_forms[j].word, 0));
+    }
+
+    /* dcbf is not a device access: the hardware window faults. */
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, VI_BASE, DCBF(4, 6), 0));
+    RUN(fault_access(GC_PROFILE_HOMEBREW_VI, UNCACHED_BASE + RAM_BYTES, DCBF(4, 6), 0));
+
+    /* Fetch outside RAM and from the hardware window faults with instruction 0. */
+    RUN(fetch_fault(GC_PROFILE_HOMEBREW_VI, VI_BASE));
+    RUN(fetch_fault(GC_PROFILE_HOMEBREW_VI, CACHED_BASE + RAM_BYTES));
+    RUN(fetch_fault(GC_PROFILE_HOMEBREW_VI, UNCACHED_BASE + RAM_BYTES));
+    return 0;
+}
+
+/* The flat profile keeps its old map: the uncached and hardware windows fault for data and fetch,
+ * the program at 0x80003100 still runs, and nothing the new profile added is visible. */
+static int flat_profile_unchanged(void) {
+    const uint32_t addresses[] = {UNCACHED_BASE, UNCACHED_BASE + 0x10000u, HW_BASE, VI_BASE};
+    for (size_t i = 0; i < COUNT(addresses); ++i)
+        for (size_t j = 0; j < COUNT(access_forms); ++j)
+            RUN(fault_access(GC_PROFILE_HOMEBREW, addresses[i], access_forms[j].word, 0));
+    RUN(fetch_fault(GC_PROFILE_HOMEBREW, UNCACHED_BASE + (ENTRY - CACHED_BASE) + 0x10u));
+    RUN(fetch_fault(GC_PROFILE_HOMEBREW, VI_BASE));
+
+    /* A cached-window program still runs: lhz of its own first word. */
+    const uint32_t words[] = {LADDR(4, ENTRY), LHZ(5, 4, 0), B(0)};
+    gc_machine *m = NULL; gc_registers r; uint32_t caps; gc_guest_time out, copy;
+    RUN(run_straight(words, COUNT(words), GC_PROFILE_HOMEBREW, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == (words[0] >> 16) && r.gpr[4] == ENTRY);
+    CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == CAPS_FLAT);
+    poison(&out, (uint32_t)sizeof(out)); copy = out;
+    CHECK(gc_read_guest_time(m, &out) == GC_UNSUPPORTED_CAPABILITY && memcmp(&out, &copy, sizeof(out)) == 0);
+    gc_destroy(m);
+
+    CHECK(build_any(words, COUNT(words), GC_PROFILE_SYNTHETIC, &m));
+    CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == CAPS_SYNTHETIC);
     gc_destroy(m);
     return 0;
 }
@@ -651,6 +903,8 @@ int main(int argc, char **argv) {
         {"time_base_refusals", time_base_refusals},
         {"time_base_split", time_base_split},
         {"window_alias_matrix", window_alias_matrix},
+        {"window_fault_postconditions", window_fault_postconditions},
+        {"flat_profile_unchanged", flat_profile_unchanged},
         {"vi_register_table", vi_register_table},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();

@@ -109,6 +109,23 @@ static int alias_offset(uint32_t ea, uint32_t size, uint32_t *off) {
     *off = o;
     return 1;
 }
+/* A 32-bit access inside the hardware window (ea is word aligned): two 16-bit halves, the lower
+ * address first and supplying the high 16 bits. Both halves are looked up before either is
+ * accessed, so a hole in either half faults with no partial effect. The order and the 32-bit form
+ * itself are project-defined (hardware-unverified); no register here depends on the order yet. */
+static int hw_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
+    const uint32_t off = ea - GC_VI_BASE;
+    uint32_t high, low;
+    if (off >= GC_VI_SPAN || !vi_lookup(off) || !vi_lookup(off + 2u)) return 1;
+    if (vi_read16(&m->vi, off, m->ticks, &high) || vi_read16(&m->vi, off + 2u, m->ticks, &low)) return 1;
+    *out = (high << 16) | low;
+    return 0;
+}
+static int hw_write32(gc_machine *m, uint32_t ea, uint32_t value) {
+    const uint32_t off = ea - GC_VI_BASE;
+    if (off >= GC_VI_SPAN || !vi_lookup(off) || !vi_lookup(off + 2u)) return 1;
+    return vi_write16(&m->vi, off, value >> 16) || vi_write16(&m->vi, off + 2u, value);
+}
 /* Guest data accesses. The fast path is the aligned RAM window test; every other
  * address takes a separate non-inlined path: refusal on profiles without windows,
  * otherwise the uncached alias, then the video-interface block.
@@ -116,11 +133,23 @@ static int alias_offset(uint32_t ea, uint32_t size, uint32_t *off) {
  * any destination, address-update register or PC changes. Instruction fetch and
  * the gc_read_memory inspector deliberately do not use these accessors. */
 static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out) {
-    (void)m; (void)ea; (void)out;
+    uint32_t off;
+    if (!m->windows || (ea & 3u)) return 1;
+    if (alias_offset(ea, 4, &off)) {
+        *out = read_word(m->ram + off);
+        return 0;
+    }
+    if (ea - GC_HW_BASE < GC_HW_SPAN) return hw_read32(m, ea, out);
     return 1;
 }
 static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t value) {
-    (void)m; (void)ea; (void)value;
+    uint32_t off;
+    if (!m->windows || (ea & 3u)) return 1;
+    if (alias_offset(ea, 4, &off)) {
+        write_word(m->ram + off, value);
+        return 0;
+    }
+    if (ea - GC_HW_BASE < GC_HW_SPAN) return hw_write32(m, ea, value);
     return 1;
 }
 static int mem_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
@@ -180,8 +209,9 @@ static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
 }
 /* Address validation without a data transfer (dcbf): one mapped byte, no alignment rule. */
 static GC_NOINLINE int mem_probe_slow(gc_machine *m, uint32_t ea) {
-    (void)m; (void)ea;
-    return 1;
+    uint32_t off;
+    /* dcbf is not a device access: the uncached alias is accepted, the hardware window faults. */
+    return !(m->windows && alias_offset(ea, 1, &off));
 }
 static int mem_probe(gc_machine *m, uint32_t ea) {
     if (mapped(m, ea, 1)) return 0;
@@ -189,8 +219,11 @@ static int mem_probe(gc_machine *m, uint32_t ea) {
 }
 /* Byte accesses need no alignment: only the mapped window is checked. */
 static GC_NOINLINE int mem_write8_slow(gc_machine *m, uint32_t ea, uint32_t value) {
-    (void)m; (void)ea; (void)value;
-    return 1;
+    uint32_t off;
+    /* Alias RAM only: a byte access to the video-interface block faults (16-bit registers). */
+    if (!m->windows || !alias_offset(ea, 1, &off)) return 1;
+    m->ram[off] = (uint8_t)value;
+    return 0;
 }
 static int mem_write8(gc_machine *m, uint32_t ea, uint32_t value) {
     if (mapped(m, ea, 1)) {
@@ -198,6 +231,15 @@ static int mem_write8(gc_machine *m, uint32_t ea, uint32_t value) {
         return 0;
     }
     return mem_write8_slow(m, ea, value);
+}
+/* Instruction fetch that missed the cached RAM test: only the uncached alias of RAM is fetchable,
+ * and only on the windowed profile and word aligned. Returns nonzero (word untouched) otherwise;
+ * the caller then records the fetch fault with instruction 0. The hardware window never fetches. */
+static GC_NOINLINE int fetch_slow(const gc_machine *m, uint32_t pc, uint32_t *word) {
+    uint32_t off;
+    if (!m->windows || (pc & 3u) || !alias_offset(pc, 4, &off)) return 1;
+    *word = read_word(m->ram + off);
+    return 0;
 }
 static int valid_image(const uint8_t *image, size_t size) {
     return image && size && size <= GC_RAM_SIZE && !(size & 3u);
@@ -521,8 +563,10 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     while (progress.retired < budget && m->terminal == GC_BUDGET_EXHAUSTED) {
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
         uint32_t pc = m->registers.pc;
-        if ((pc & 3u) || !mapped(m,pc, 4)) { m->terminal = GC_FETCH_FAULT; break; }
-        uint32_t word = read_word(m->ram + (pc - m->ram_base));
+        uint32_t word;
+        if ((pc & 3u) || !mapped(m,pc, 4)) {
+            if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
+        } else word = read_word(m->ram + (pc - m->ram_base));
         gc_stop result = step(m, word);
         if (result != GC_BUDGET_EXHAUSTED) {
             m->terminal = result; m->fault_instruction = word; break;
