@@ -3,7 +3,7 @@
 ## Scope and result
 
 The current local evidence establishes four existing machine routes plus one
-installed surface-output route:
+installed surface-output route and one installed raw-video route:
 
 - `synthetic-integer-1`: original literal integer guest, mailbox 15/15, 28 retired
   instructions and its synthetic completion PC.
@@ -20,29 +20,34 @@ installed surface-output route:
   consumers. Each checks the complete guest surface and exports an independently
   validated raw P5 PGM. This host file is a direct Y-code visualization from guest
   RAM, not a display, VI scanout or GX result.
+- The exact admitted `homebrew-vi-1` guest ELF (2,128 bytes) also runs through those
+  installed consumers. Each reads all eight latched fields through `gc_read_video` and
+  compares 2,457,600 raw YUYV bytes with its own literal band specification. These are
+  field-end snapshots copied from guest RAM, not a display, GX or timing result (see
+  Installed VI qualification).
 
 The project-assembled homebrew reaches an ordinary idle loop after32steps; a 64-instruction caller budget
 retires 64 and reports exhaustion, not console/OS exit. Flat 24 MiB startup, zero
 GPR/CR/LR, entry, subset, bounds and refusal/reset behavior are project contracts in
 [the profile](homebrew-profile.md), not retail startup or hardware qualification.
-A separate third profile, `homebrew-vi-1`, has native-only evidence (no installed
-consumer route); see the guest-time row of the evidence inventory and
-[its document](homebrew-vi-profile.md).
+A separate third profile, `homebrew-vi-1`, has native evidence and one installed
+consumer route (`--vi`); see the guest-time and video rows of the evidence inventory, the
+Installed VI qualification section and [its document](homebrew-vi-profile.md).
 
 A copied two-file standalone C consumer uses only installed public declarations and
-the imported normal archive. It executes all four machine routes and the separate
-surface output route before and after relocation, with the old prefix absent, literal
+the imported normal archive. It executes all four machine routes, the separate
+surface output route and the raw VI route before and after relocation, with the old prefix absent, literal
 independent results, copied-input ownership and repeated reset. Actual compiled-header and imported-archive paths are inside the selected prefix
 and their hashes match the tested producer artifacts. Ambient conflict cannot replace
 explicit discovery; deliberate wrong-prefix selection fails specifically for identity.
 Exported metadata contains no producer or former-prefix paths.
 
-Caller-owned DOL/original-ELF/compiled-ELF/surface-ELF copies live outside producer,
+Caller-owned DOL/original-ELF/compiled-ELF/surface-ELF/VI-ELF copies live outside producer,
 consumer and install trees. Actual copied hashes match admitted generated products
 before each positive prefix run, and inputs are excluded from installation. The
 demonstration reader accepts at most512bytes for legacy modes and1024bytes for
-`--compiled path`. The separate `--surface` route requires exactly1080 bytes; these
-limits differ from the core's32 MiB input cap. The original no-argument synthetic
+`--compiled path`. The separate `--surface` route requires exactly1080 bytes and the
+`--vi` route exactly 2128 bytes; these limits differ from the core's32 MiB input cap. The original no-argument synthetic
 consumer mode also remains checked.
 
 ## Reproduction
@@ -54,10 +59,12 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 
 Both commands first run the stdlib-only `tools/forms_reference.py` derivation of the
 `forms_api` expected values (a fraction of a second; the counts and duration are
-recorded in the receipt as `forms_reference`). The normal command builds producer targets once, runs native/harness controls, then
+recorded in the receipt as `forms_reference`), and the independent derivations of the
+time and video expected values in the same way. The normal command builds producer targets once, runs native/harness controls, then
 installs that tested normal artifact and builds two fresh independent consumers. Both
-prefixes run synthetic/DOL/original-ELF/compiled-ELF and the admitted surface ELF, with
-complete PGM output checked independently. Missing-path, wrong-format and exact reader-boundary
+prefixes run synthetic/DOL/original-ELF/compiled-ELF, the admitted surface ELF with
+complete PGM output checked independently, and the admitted VI guest ELF with a hashed
+raw-frame result. Missing-path, wrong-format and exact reader-boundary
 controls reuse the initial executable; they add no build. The instrumented command
 executes actual normal/private ASan/UBSan evidence and verifies installation refusal.
 No manual UAT is needed for these selected machine-observable outcomes.
@@ -69,6 +76,7 @@ python3 tools/build_dol.py --build-dir build --generate
 python3 tools/build_dol.py --build-dir build --check
 python3 tools/build_compiled.py --build-dir build --check
 python3 tools/build_surface.py --build-dir build --check
+python3 tools/build_vi.py --build-dir build --check
 ```
 
 Offline compiled regression copies/checks exact admitted bytes and never downloads or
@@ -138,6 +146,57 @@ not fault-injected by the current local checks; successful full-byte output and
 actual open/refusal paths are checked. This limitation does not imply that an
 injected write or close failure was observed.
 
+## Installed VI qualification
+
+The same two installed and relocated consumer builds run `--vi` on the exact admitted
+[VI guest ELF](../fixtures/vi/fixture.elf), 2,128 bytes, through the installed header and
+archive only. There is no third build, matrix, cache or dependency. Before each positive
+run the package verifier re-asserts the copied caller file, the installed archive and the
+compiled public-header identities. The consumer reads the file with an exact-size reader
+(it reads at most one byte past the size, so a longer file is detected without trusting a
+file length), creates a `homebrew-vi-1` machine through `gc_create_homebrew_ex`, requires
+capability 7719 and a first query of `GC_NO_FRAME`, then advances in 4096-instruction calls
+and queries after every call.
+
+For each of the eight fields it requires the next serial, parity (serial - 1) mod 2, latch
+tick 8,108,100 x serial, no flags, YUYV, 640 x 240 and 307,200 required bytes, reads the field
+through `gc_read_video` and compares all 307,200 bytes with its own literal band
+specification: four 60-row bands, luma rising two per frame and one per parity, chroma
+stepping 16 per frame. That specification is original application content and is not
+derived from what the core returns. The consumer folds the bytes into FNV-1a-64, so all
+2,457,600 bytes of serials 1 to 8 are compared and hashed. After serial 8 it reads the
+guest's mailbox words through the memory API and runs three interface controls on the
+latched frame: a capacity one byte short returns `GC_BUFFER_TOO_SMALL` with the info and no
+pixel written, a capacity of 0 with a NULL buffer returns `GC_BUFFER_TOO_SMALL` and
+`required_bytes` 307,200, and a `struct_size` of 47 returns `GC_INVALID_ARGUMENT`. The pass
+line is `CONSUMER_PASS route=VI profile=homebrew-vi-1 fields=8 frames=4 bytes=2457600
+fnv1a64=<16 hex digits>`. The package verifier compares the digest with the one the
+independent reference derives from the literal oracle, requires the initial and relocated
+runs to print the same line and records a `vi_output` entry (field count, byte count and digest) in the package receipt.
+The route writes no file: PGM or RGB export is host policy.
+
+Controls on the initial consumer: a missing argument, a missing file and a DOL padded to
+the exact size exit 2 with `reason=argument`, `reason=open` and `reason=load`; the reader
+accepts exactly 2128 bytes and refuses 0, 2127 and 2129 with `reason=size`; a same-size copy
+whose first palette byte is changed (found through the ELF program headers) exits 1 with
+`CONSUMER_VI_RESULT_FAIL reason=raw serial=1 offset=0 observed=17 expected=16`; a changed
+copy of the caller file is refused by the identity check before any run. The legacy routes,
+their output lines and their goldens are unchanged.
+
+The qualified statement is narrow: the eight fields of this admitted guest read as raw
+YUYV through the installed interface and equal a literal specification. The limits are the
+profile's, each on one line here:
+
+- field-end snapshot, not tear-accurate
+- no color conversion
+- XFB scanout, not GX/EFB
+- no calibrated color
+- no hardware timing
+- no interrupts, SI, audio or PAL
+
+Every latch, geometry and blank rule is project-defined and hardware-unverified, and the
+route is not a display, GX, color or timing result. See [the profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).
+
 ## Evidence inventory
 
 | Boundary | Observed automated evidence |
@@ -145,12 +204,13 @@ injected write or close failure was observed.
 | Synthetic machine | Exact original semantic, unsupported-form, lifecycle, bounds, isolation and generated-input inventory; legacy capability value 7 retained |
 | DOL/static ELF | Required semantic/header/range/overlap/entry/metadata and cross-format ownership/refusal/reset cases; homebrew capability value 1543 |
 | Measured integer forms | `forms_api`: twelve named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control and ASan/UBSan execution. 224 ISA-derived vectors cover the twelve probed forms (operands, aliasing, base register zero, condition-register and RAM edges, refused and faulting variants with full-state preservation, synthetic-profile refusal, forty-four neighbouring forms pinned as refused). The four time-base encodings are pinned as refused on the synthetic and flat profiles and are implemented only on `homebrew-vi-1` (see the guest-time row below). A stdlib script, `tools/forms_reference.py`, re-derives every tagged expected value from the instruction-set pseudo-code, and `tools/check.py` runs it before the build in both canonical lanes with changed-literal, dropped-tag, absent-script and zero-vector controls, so a literal edited together with the emulator fails the gate. These are project policies for the probed draft guest, not hardware observations or general PowerPC compatibility |
-| Guest time, address windows and polled VI (`homebrew-vi-1`) | `time_mmio_api`: sixteen named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control (exit 42 with an exact marker) and ASan/UBSan execution. They cover the profile and options contract, `gc_read_guest_time`, time-base reads through `mfspr` 339 and `mftb` 371 (identical across call budgets 1, 17, 4096 and irregular mixes), refusals, alias and fault postconditions, the access-width matrix, the unchanged flat profile, the 34-half VI register table, closed-form polled vectors (a line-counter poll leaves after exactly 20,597 retired instructions and an interrupt-status poll after 10,299), one boundary per call, guest misprogramming fallbacks, split invariance and a seeded MMIO stream fuzz: 192 short programs (12,288 retired instructions each, so register-file access and the first half-line boundaries but no field start) and six long clean-loop programs that run past the first field start with randomly programmed timing registers, all under call budgets 1, 17 and 4096 with a non-vacuity gate on interrupt statuses set and timing changed. The stdlib script `tools/time_reference.py` re-derives every tagged literal (174 vectors, 268 tags) from exact NTSC rationals, the PowerPC and VI field layouts and an instruction-level model of each guest over its own beam, before the build in both lanes, with a self-test (four mutation classes, fourteen known answers) and canonical changed-literal and dropped-tag controls. `allocation_api` has four more cases (eight in total): the new constructor's allocation failures, its lifecycle, the 32-bit time-base low-word wrap through a private test seam and a seeded MMIO store stream with the beam invariants checked after every call. Capability value 7687 for `homebrew-vi-1`; the synthetic 7 and flat 1543 are unchanged, and the normal archive exports exactly two new symbols and no private seam. Ticks are model ticks of retired work, never hardware cycles. Every timing, interrupt-status, alias and width rule that no cited source fixes is project-defined and hardware-unverified; 32-bit window atomicity is not claimed as tested. See [the profile document](homebrew-vi-profile.md) |
+| Guest time, address windows and polled VI (`homebrew-vi-1`) | `time_mmio_api`: sixteen named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control (exit 42 with an exact marker) and ASan/UBSan execution. They cover the profile and options contract, `gc_read_guest_time`, time-base reads through `mfspr` 339 and `mftb` 371 (identical across call budgets 1, 17, 4096 and irregular mixes), refusals, alias and fault postconditions, the access-width matrix, the unchanged flat profile, the 34-half VI register table, closed-form polled vectors (a line-counter poll leaves after exactly 20,597 retired instructions and an interrupt-status poll after 10,299), one boundary per call, guest misprogramming fallbacks, split invariance and a seeded MMIO stream fuzz: 192 short programs (12,288 retired instructions each, so register-file access and the first half-line boundaries but no field start) and six long clean-loop programs that run past the first field start with randomly programmed timing registers, all under call budgets 1, 17 and 4096 with a non-vacuity gate on interrupt statuses set and timing changed. The stdlib script `tools/time_reference.py` re-derives every tagged literal (174 vectors, 268 tags) from exact NTSC rationals, the PowerPC and VI field layouts and an instruction-level model of each guest over its own beam, before the build in both lanes, with a self-test (four mutation classes, fourteen known answers) and canonical changed-literal and dropped-tag controls. `allocation_api` has four more cases (eight in total): the new constructor's allocation failures, its lifecycle, the 32-bit time-base low-word wrap through a private test seam and a seeded MMIO store stream with the beam invariants checked after every call. Capability value 7719 for `homebrew-vi-1` (the guest-time and MMIO capabilities plus `GC_CAP_VIDEO`, 32); the synthetic 7 and flat 1543 are unchanged, and the normal archive exports exactly two new symbols and no private seam. Ticks are model ticks of retired work, never hardware cycles. Every timing, interrupt-status, alias and width rule that no cited source fixes is project-defined and hardware-unverified; 32-bit window atomicity is not claimed as tested. See [the profile document](homebrew-vi-profile.md) |
+| Field-end latch and raw frame API (`homebrew-vi-1`) | `video_api`: twelve named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, three failing-control modes (exit 42, one exact stderr marker, empty stdout) and ASan/UBSan execution. They cover the 48-byte layout and capability 7719, the fixed validation order and poison-filled refusals, the lifecycle, 26 hostile blank scenes, the page-offset vectors, the exact-extent edges at the RAM end, latch timing (serials at exactly 2,702,700 x serial retired), an original compiled guest whose eight fields (2,457,600 bytes) equal a literal band specification and a seeded write-stream fuzz of 48 programs and 308 latches checked against each program's own store timeline. `tools/video_reference.py` re-derives every tagged literal (84 vectors, 223 tags) without emulator bytes and has its own self-test, and `tools/build_vi.py --check` verifies the admitted guest product offline without invoking the producer. Twenty planted mutants and four extras were each detected; two equivalents are recorded. A frame is a field-end snapshot of an XFB, with no color conversion; every rule is project-defined and hardware-unverified. See [the profile document](homebrew-vi-profile.md) |
 | Untrusted containers | Fixed caps and explicit accept/refuse matrices plus 64 fixed-seed cases per format, at most 512 bytes and 16 retired instructions per admitted campaign case |
 | Allocation lifecycle | Every constructor ownership site and replacement allocation failed deterministically for both formats; full RAM/register/profile/caps/terminal/future-reset preservation, cleanup and zero-allocation reset/inspection |
 | Memory/UB | Actual ASan/UBSan compile/link/run of both normal and private actual-source variants and all native executables |
 | Harness and oracles | Exact active reports; wrong words/maps/results, insufficient work, missing output, contradictory admission, missing/skipped/duplicate/zero-check and malformed evidence refuse |
-| Installed adoption | Initial and relocated consumers for four legacy routes plus the exact surface route; actual archive/compiled-header/caller-file identities, complete PGM oracle, conflict/wrong-prefix/path checks and specific input/output controls |
+| Installed adoption | Initial and relocated consumers for four legacy routes plus the exact surface route and the exact VI route (all 2,457,600 field bytes against a literal specification, a hashed `vi_output` receipt, reader bounds, a wrong-container refusal, a first-palette-byte mutation and an identity mutation); actual archive/compiled-header/caller-file identities, complete PGM oracle, conflict/wrong-prefix/path checks and specific input/output controls |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
 | CI preparation | Existing single-job canonical commands, local actionlint; hosted execution/timing unavailable |
@@ -177,7 +237,8 @@ publication or software-release channel is selected by this evidence.
 
 Original C/startup/linker sources, development producer distribution and bundled
 component notices, actual linked inputs and generated bytes have separate rights
-records in [compiled admission](../fixtures/compiled/admission.json). Only original
+records in [compiled admission](../fixtures/compiled/admission.json) and, for the VI guest,
+[VI admission](../fixtures/vi/admission.json). Only original
 inputs are linked, without CRT/libc/libogc/compiler runtime. The producer stays outside
 the runtime and installed package. No project redistribution/publication grant follows.
 
@@ -185,7 +246,7 @@ the runtime and installed package. No project redistribution/publication grant f
 
 Each successful canonical run emits `check-report.json` with monotonic preparation,
 configure/build, native/control, package and total durations plus build counts. Normal
-package receipts identify the exact tested archive/header and all four caller fixture products,
+package receipts identify the exact tested archive/header and all five caller fixture products,
 plus the PGM only after its post-package validation.
 Per-run numerical observations are retained there and in execution summaries; changing
 a prose timing table does not trigger a self-invalidating source/hash/retest cycle.
@@ -243,11 +304,12 @@ acceptance and repeatable results do not establish ordinary homebrew or game com
 The ELF address-pair policy and DOL overlap policy are explicit project choices.
 
 No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
-Gekko FPU/paired-single/MMU/cache, GX, VI scanout or frames, interrupt delivery, PAL,
+Gekko FPU/paired-single/MMU/cache, GX, tear-accurate or hardware-timed VI scanout,
+color calibration, interrupt delivery, PAL,
 DSP/ARAM/audio, SI, DI, EXI/cards, snapshots,
 durable persistence, physical controllers or game qualification is claimed. The
-polled VI register file and model clock of `homebrew-vi-1` are project-defined and
-hardware-unverified. Native
+polled VI register file, model clock and field-end frame latch of `homebrew-vi-1` are
+project-defined and hardware-unverified. Native
 embedding is not a security sandbox: accessible buffers and per-instance serialized
 calls are caller obligations. Exhaustive fuzzing and descendant-process cleanup are
 not established. LibFuturo adoption remains unqualified.
@@ -258,14 +320,17 @@ persistence routes remain future work requiring their own selected scope and evi
 
 ## VI/GX prerequisites
 
-Treat the retained PGM as software-produced guest RAM. A VI register map and polled
-timing now exist for `homebrew-vi-1` only ([its document](homebrew-vi-profile.md)); the
-flat and synthetic profiles have none. Scanout, frames, interrupt delivery and GX remain
-absent. Timed video still requires address/stride/format rules, guest-time scanout
-scheduling, memory-visibility evidence and independent scanout checks. Hardware
-rendering also requires independently checked GX command parsing/state behavior and
-pixel-format evidence. A host PGM, a software surface or the polled register file does
-not satisfy either boundary. DSP/ARAM,
+Treat the retained PGM as software-produced guest RAM. A VI register map, polled
+timing and a field-end snapshot of the programmed external frame buffer, read out as raw
+YUYV through `gc_query_video` and `gc_read_video`, now exist for `homebrew-vi-1` only
+([its document](homebrew-vi-profile.md)); the flat and synthetic profiles have none.
+Interrupt delivery, GX, hardware timing, color calibration and any tear-accurate or
+per-half-line scanout remain absent. Timed video still requires hardware evidence for
+the picture-register rules, guest-time scanout scheduling, memory-visibility evidence
+and independent scanout checks. Hardware rendering also requires independently checked
+GX command parsing/state behavior and pixel-format evidence. A host PGM, a software
+surface, the polled register file or a field-end snapshot does not satisfy either
+boundary. DSP/ARAM,
 SI input, and retail firmware/disc boot remain separate selected machine boundaries.
 
 ## Sources
