@@ -32,7 +32,7 @@
 
 - [x] **VI-01**: Guest-programmed VI registers (timing, display configuration, XFB addresses) read and write with a literal register table whose layout facts cite a second independent source beyond the community register document, and are re-expressed in project names and words.
 - [x] **VI-02**: DPV/DI polling advances with model time: NTSC field and frame counts match closed-form arithmetic (525 half-lines, 59.94 Hz anchor) and are split-invariant; at most one VI deadline fires per advance call.
-- [ ] **VI-03**: At field end the machine latches a copy of the guest-programmed XFB (project-defined latch point); guest misprogramming (zero, out-of-range, overflowing extents) yields a flagged blank frame, never an API error or host out-of-bounds access.
+- [x] **VI-03**: At field end the machine latches a copy of the guest-programmed XFB (project-defined latch point); guest misprogramming (zero, out-of-range, overflowing extents) yields a flagged blank frame, never an API error or host out-of-bounds access.
 
 ### Frame API
 
@@ -85,7 +85,7 @@
 | MMIO-02 | Phase 14 | Complete |
 | VI-01 | Phase 14 | Complete |
 | VI-02 | Phase 14 | Complete |
-| VI-03 | Phase 15 | Pending |
+| VI-03 | Phase 15 | Complete |
 | FRAME-01 | Phase 15 | Complete |
 | FRAME-02 | Phase 15 | Pending |
 | GUEST-01 | Phase 15 | Complete |
