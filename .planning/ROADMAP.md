@@ -28,7 +28,7 @@ remote provisioning and physical testing retain their separate authority gates.
 
 - [x] **Phase 13: Seams, benchmark and measured forms** - No-behavior-change interpreter seams, a local benchmark, a real-guest producer probe and independently verified compiled forms (completed 2026-11-23)
 - [x] **Phase 14: Guest time, address windows and polled VI timing** - Additive profile with model clock, MMIO dispatch and guest-programmed VI registers polled against closed-form timing (completed 2026-11-25)
-- [ ] **Phase 15: XFB scanout, frame API and installed VI proof** - Field-end XFB latch, raw frame API, original double-buffering guest and installed-consumer qualification
+- [x] **Phase 15: XFB scanout, frame API and installed VI proof** - Field-end XFB latch, raw frame API, original double-buffering guest and installed-consumer qualification (completed 2026-11-25)
 
 ## Phase Details
 
@@ -101,7 +101,7 @@ Plans:
   3. An original freestanding C guest (admitted with source, recipe, producer, product and independent oracle ancestry; no libogc, SDK or protected content) programs VI and flips between two buffers across at least three frames driven by DI/DPV polling, and native tests match every raw pixel of each flipped frame to a literal independent oracle, with tearing/wrong-buffer and wrong-expected-byte controls failing as expected.
   4. The same two installed/relocated consumer builds run the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes, with legacy routes and goldens unchanged.
   5. Canonical offline normal and actual ASan/UBSan checks pass with named inventories, third-profile allocation-failure coverage, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest, within +8 s native cost and under 60 s total locally; qualification, profile docs and the LibFuturo fit note state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration).
-**Plans**: 6/6 plans executed (sequential waves 1-6: 15-01, 15-02, 15-03, 15-04, 15-05, 15-06)
+**Plans**: 6/6 plans complete (sequential waves 1-6: 15-01, 15-02, 15-03, 15-04, 15-05, 15-06)
 
 Plans:
 **Wave 1**
@@ -128,7 +128,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
 | 14. Guest time, address windows and polled VI timing | 6/6 | Complete    | 2026-11-25 |
-| 15. XFB scanout, frame API and installed VI proof | 6/6 | In Progress | - |
+| 15. XFB scanout, frame API and installed VI proof | 6/6 | Complete    | 2026-11-25 |
 
 ## Rolling Horizons
 

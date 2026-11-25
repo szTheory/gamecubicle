@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v0.5
 current_phase: 15
-current_phase_name: XFB scanout, frame API and installed VI proof
-current_plan: 6
-status: executing
-stopped_at: Completed 15-06-PLAN.md
-last_updated: "2026-11-25T16:54:17.583Z"
+current_plan: Not started
+status: completed
+stopped_at: Phase 15 complete — all phases complete
+last_updated: "2026-11-25T17:22:18.430Z"
 last_activity: 2026-11-25
-last_activity_desc: Phase 14 complete, transitioned to Phase 15
-state_head: ee63518598b6887c2d565e403fe4b6b3c8972710
+last_activity_desc: Phase 15 complete
+state_head: abd9e48f313372cb2110b7c8b89f99cd217bb94c
 progress:
   total_phases: 3
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 17
   completed_plans: 17
+  percent: 100
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,13 +30,13 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 15 (XFB scanout, frame API and installed VI proof) — EXECUTING
-Current Plan: 6
+Phase: 15
+Current Plan: Not started
 Total Plans in Phase: 6
-Status: All six plans complete (15-01 to 15-06); phase review and verification are next. Open for the reviewer: one documented line of tests/surface_controls.py differs from the phase base revision, and the sanitizer-lane cost passes the minima rule only after the repeat set (+7.14 s, +8 s bound)
-Last activity: 2026-11-25 — Completed 15-06-PLAN.md
+Status: All phases complete
+Last activity: 2026-11-25 — Phase 15 complete
 
-Progress: [███████░░░] 67% (1 of 3 phases)
+Progress: [██████████] 100% (1 of 3 phases)
 
 ## Accumulated Context
 
@@ -96,7 +96,7 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 ## Session Continuity
 
 **Last session:** 2026-11-25T16:54:17.470Z
-**Stopped at:** Completed 15-06-PLAN.md
+**Stopped at:** Phase 15 complete — all phases complete
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
