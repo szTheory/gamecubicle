@@ -114,13 +114,15 @@ if(BUILD_TESTING)
     DEPENDS tools/build_vi.py fixtures/vi/fixture.elf fixtures/vi/admission.json
       fixtures/vi/vi_guest.c fixtures/vi/start.s fixtures/vi/link.ld
       fixtures/vi/recipe.json fixtures/vi/oracle.json VERBATIM)
-  # Built by both canonical lanes but deliberately not registered with CTest until the plan that enrolls it
-  # in tools/check.py (the canonical gate compares the CTest inventory exactly).
   add_executable(video_api tests/video_api.c "${GUEST_DIR}/vi_fixture.h")
   target_include_directories(video_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(video_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(video_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(video_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME video_api COMMAND video_api)
+  # About 2 s normally (1.90 to 1.99 s) and 6.1 to 6.5 s under ASan/UBSan on a loaded shared host (one macOS
+  # arm64 machine); the timeout is four times the largest sanitizer runtime observed and never below 20 s.
+  set_tests_properties(video_api PROPERTIES TIMEOUT 26)
   add_executable(homebrew_api tests/homebrew_api.c "${GUEST_DIR}/original_dol.h" "${GUEST_DIR}/original_elf.h")
   target_include_directories(homebrew_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(homebrew_api PRIVATE GameCubicle::gamecubicle)

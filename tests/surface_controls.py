@@ -431,6 +431,7 @@ def surface_output_receipt_controls(build):
             "producer_builds": 0, "consumer_builds": 2,
             "surface_output": {"path": "installed-surface.pgm", "size": len(expected),
                                "sha256": check.digest(expected)},
+            "vi_output": {"fields": 8, "bytes": 2457600, "fnv1a64": check.expected_vi_digest()},
         }
         check.validate_package_receipt(receipt, isolated)
         cases = 1

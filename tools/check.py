@@ -20,13 +20,15 @@ import time
 import xml.etree.ElementTree as ET
 import shutil
 import shlex
+import importlib.util
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_dol
 import build_compiled
 import build_surface
+import build_vi
 
 CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
-                  "compiled_controls", "surface_api", "surface_controls", "forms_api", "time_mmio_api"}
+                  "compiled_controls", "surface_api", "surface_controls", "forms_api", "time_mmio_api", "video_api"}
 PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
     "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
     "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
@@ -37,7 +39,10 @@ PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity"
     "initial_surface", "relocated_surface", "surface_fixture_identity", "surface_output_identity",
     "surface_input_refused", "surface_reader_bounds", "surface_wrong_result_refused",
     "surface_output_error_refused", "surface_existing_output_preserved",
-    "surface_fixture_identity_refused"}
+    "surface_fixture_identity_refused",
+    "vi_native_inventory", "vi_offline_generation", "initial_vi", "relocated_vi", "vi_fixture_identity",
+    "vi_output_identity", "vi_input_refused", "vi_reader_bounds", "vi_wrong_result_refused",
+    "vi_fixture_identity_refused"}
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +77,18 @@ TIME_REFERENCE = ROOT / "tools/time_reference.py"
 TIME_REFERENCE_C_FILE = ROOT / "tests/time_mmio_api.c"
 TIME_REFERENCE_CHECK = re.compile(r"TIME_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)")
 TIME_REFERENCE_SELF_TEST = re.compile(r"TIME_REF_SELFTEST_PASS cases=([1-9][0-9]*) known_answers=([1-9][0-9]*)")
+VIDEO_REQUIRED = {"video_layout_caps", "video_arg_order", "video_lifecycle", "video_geometry",
+                  "video_blank_matrix", "video_poff_rule", "video_extent_edges", "video_latch_timing",
+                  "video_guest_oracle", "video_split_invariance", "video_controls", "video_stream_fuzz"}
+VIDEO_WRONG_RESULT = "EXPECTED_VIDEO_WRONG_RESULT observed=307200 expected=307201"
+VIDEO_WRONG_BUFFER = "EXPECTED_VIDEO_WRONG_BUFFER serial=3 offset=0 observed=18 expected=16"
+VIDEO_WRONG_BYTE = "EXPECTED_VIDEO_WRONG_BYTE serial=1 offset=76800 observed=80 expected=81"
+VIDEO_REFERENCE = ROOT / "tools/video_reference.py"
+VIDEO_REFERENCE_C_FILE = ROOT / "tests/video_api.c"
+VIDEO_REFERENCE_CHECK = re.compile(r"VID_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)")
+VIDEO_REFERENCE_SELF_TEST = re.compile(r"VID_REF_SELFTEST_PASS cases=([1-9][0-9]*) known_answers=([1-9][0-9]*)")
+VIDEO_PHRASES = ("field-end snapshot, not tear-accurate", "no color conversion", "XFB scanout, not GX/EFB",
+                 "no calibrated color", "no hardware timing", "no interrupts, SI, audio or PAL")
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -185,6 +202,7 @@ def docs(root=ROOT):
                 "docs/libfuturo-fit.md": {"Current decision", "Boundary matrix", "Qualification gate"}}
     required["docs/qualification.md"] = {"Scope and result", "Reproduction", "Evidence inventory",
                                          "Installed surface qualification", "Surface error and fault limits",
+                                         "Installed VI qualification",
                                          "Local cost and CI", "Limits and next scope", "VI/GX prerequisites", "Sources"}
     required["README.md"].add("Export the admitted surface PGM")
     required["docs/homebrew-profile.md"] = {"Scope", "Initial state", "Native API and ownership",
@@ -192,7 +210,8 @@ def docs(root=ROOT):
         "Private allocation evidence", "Surface fixture provenance", "Installed surface output contract",
         "VI and GX prerequisites", "Edge dispositions", "Qualification limits and sources"}
     required["docs/homebrew-vi-profile.md"] = {"Scope and non-claims", "Guest time model", "Address windows",
-        "VI register table", "Polled timing", "Project-defined choices and conflicts", "Verification inventory", "Sources"}
+        "VI register table", "Polled timing", "XFB latch and frame API", "Frame limits",
+        "Project-defined choices and conflicts", "Verification inventory", "Sources"}
     for name, headings in required.items():
         text = (Path(root) / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
@@ -204,6 +223,12 @@ def docs(root=ROOT):
         text = (Path(root) / name).read_text()
         if not all(phrase in text for phrase in TIME_PHRASES):
             raise ValueError("missing documented boundary in " + name)
+    # FRAME-02 wording: the two contract phrases and the four non-claim phrases of the frame API stay in the
+    # public header, the profile document and the qualification document, each on one line.
+    for name in ("include/gamecubicle/gamecubicle.h", "docs/homebrew-vi-profile.md", "docs/qualification.md"):
+        text = (Path(root) / name).read_text()
+        if not all(phrase in text for phrase in VIDEO_PHRASES):
+            raise ValueError("missing documented boundary in " + name)
     # Section checks prove document inventory only. Internal review checks claim accuracy.
 
 
@@ -213,8 +238,9 @@ def docs_controls():
         "docs/homebrew-profile.md": {"Surface fixture provenance", "Installed surface output contract",
                                      "VI and GX prerequisites"},
         "docs/qualification.md": {"Installed surface qualification", "Surface error and fault limits",
-                                  "VI/GX prerequisites"},
-        "docs/homebrew-vi-profile.md": {"Guest time model", "Polled timing"},
+                                  "VI/GX prerequisites", "Installed VI qualification"},
+        "docs/homebrew-vi-profile.md": {"Guest time model", "Polled timing", "XFB latch and frame API",
+                                        "Frame limits"},
     }
     header = "include/gamecubicle/gamecubicle.h"
     all_docs = {"README.md", "docs/synthetic-profile.md", "docs/libfuturo-fit.md",
@@ -255,6 +281,18 @@ def docs_controls():
             checks += 1
         else:
             raise ValueError("missing TIME-03 phrase accepted: " + header)
+        target.write_text(original)
+        if not all(phrase in original for phrase in VIDEO_PHRASES):
+            raise ValueError("documentation control needs the FRAME-02 phrases in the public header")
+        target.write_text(original.replace(VIDEO_PHRASES[0], "field-end snapshot"))
+        try:
+            docs(temporary)
+        except ValueError as error:
+            if str(error) != "missing documented boundary in " + header:
+                raise ValueError("documentation control rejected for wrong reason: " + str(error))
+            checks += 1
+        else:
+            raise ValueError("missing FRAME-02 phrase accepted: " + header)
         target.write_text(original)
     return checks
 
@@ -457,6 +495,95 @@ def time_reference_stage():
             "self_test_cases": cases, "self_test_known_answers": known_answers}
 
 
+def run_video_reference(arguments, script=None):
+    script = VIDEO_REFERENCE if script is None else script
+    return run_process([sys.executable, "-I", script] + [str(item) for item in arguments],
+                       timeout=30, separate_stderr=True)
+
+
+def validate_video_reference(result, pattern):
+    # Exit 0, an empty stderr and exactly one line that is the nonzero pass inventory; anything else
+    # (a mismatch, a missing script, a pass over zero vectors) is not evidence.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        reason = (lines[0] if lines else (result.stderr or "").strip() or "no output")[:200]
+        raise ValueError("independent video derivation did not pass: " + reason)
+    return tuple(int(value) for value in match.groups())
+
+
+def video_reference_controls():
+    # Validator-only controls first: none of these may be accepted as a passing derivation.
+    passing = subprocess.CompletedProcess([], 0, "VID_REF_PASS vectors=1 tags=1\n", "")
+    validate_video_reference(passing, VIDEO_REFERENCE_CHECK)
+    for bad in (subprocess.CompletedProcess([], 0, "VID_REF_PASS vectors=0 tags=0\n", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "VID_REF_PASS vectors=1 tags=1\n", "warning"),
+                subprocess.CompletedProcess([], 1, "VID_REF_PASS vectors=1 tags=1\n", ""),
+                subprocess.CompletedProcess([], 0, "VID_REF_PASS vectors=1 tags=1\nextra\n", ""),
+                subprocess.CompletedProcess([], 0, "VID_REF_SELFTEST_PASS cases=1 known_answers=1\n", "")):
+        try: validate_video_reference(bad, VIDEO_REFERENCE_CHECK)
+        except ValueError: continue
+        raise ValueError("video derivation validator accepted a non-pass result")
+    # Real runs against a changed literal, a dropped tag and an absent script must fail for their own reasons.
+    text = VIDEO_REFERENCE_C_FILE.read_text()
+    flipped, count = re.subn(r"(0[xX][0-9A-Fa-f]*)([0-9A-Fa-f])(\)?[uU]?\s*/\*\s*ref:)",
+                             lambda m: m[1] + "%x" % (int(m[2], 16) ^ 1) + m[3], text, count=1)
+    dropped = text.replace("/* ref:", "/* xref:", 1)
+    if count != 1 or dropped == text:
+        raise ValueError("video derivation control could not build a mutation of tests/video_api.c")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-video-reference-controls-") as directory:
+        mutated = Path(directory) / "video_api.c"
+        for marker, changed in (("VID_REF_MISMATCH", flipped), ("VID_REF_MISSING", dropped)):
+            mutated.write_text(changed)
+            result = run_video_reference(["--check", mutated])
+            if result.returncode != 1 or not result.stdout.startswith(marker):
+                raise ValueError("video derivation control failed for unexpected reason: " + marker)
+            try: validate_video_reference(result, VIDEO_REFERENCE_CHECK)
+            except ValueError: continue
+            raise ValueError("changed video literal accepted: " + marker)
+        absent = run_video_reference(["--check", VIDEO_REFERENCE_C_FILE], Path(directory) / "absent.py")
+        try: validate_video_reference(absent, VIDEO_REFERENCE_CHECK)
+        except ValueError: return
+        raise ValueError("missing video derivation script accepted")
+
+
+def video_reference_stage():
+    # Python-only and independent of the build: re-derive every tagged tests/video_api.c literal from the
+    # register layouts, the pinned geometry rule, the NTSC anchors and the literal oracle, prove the derivation's
+    # own mutation controls, then prove this stage refuses failures.
+    vectors, tags = validate_video_reference(
+        run_video_reference(["--check", VIDEO_REFERENCE_C_FILE]), VIDEO_REFERENCE_CHECK)
+    cases, known_answers = validate_video_reference(
+        run_video_reference(["--self-test"]), VIDEO_REFERENCE_SELF_TEST)
+    video_reference_controls()
+    return {"check_vectors": vectors, "check_tags": tags,
+            "self_test_cases": cases, "self_test_known_answers": known_answers}
+
+
+_VI_DIGEST = []
+
+
+def expected_vi_digest():
+    # The FNV-1a-64 over the 2,457,600 bytes of the eight latched fields, derived by the independent video
+    # reference from the literal oracle (never from emulator bytes). The reference is imported read-only by
+    # path: no bytecode is written for it and the interpreter flag is restored afterwards.
+    if not _VI_DIGEST:
+        saved = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec = importlib.util.spec_from_file_location("video_reference_expected", VIDEO_REFERENCE)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            derived = module.field_digests(module.load_oracle())
+        finally:
+            sys.dont_write_bytecode = saved
+        if derived["total_bytes"] != 2457600 or len(derived["fields"]) != 8:
+            raise ValueError("independent video derivation changed shape")
+        _VI_DIGEST.append("%016x" % derived["total_digest"])
+    return _VI_DIGEST[0]
+
+
 def fixture():
     return b"".join(struct.pack(">I", w) for w in WORDS)
 
@@ -598,7 +725,8 @@ def regression_controls():
 def package_fixture_products():
     return {**strict_json(build_dol.ADMISSION.read_text())["products"],
             "compiled.elf": build_compiled.PRODUCT_SHA,
-            "surface.elf": build_surface.PRODUCT_SHA}
+            "surface.elf": build_surface.PRODUCT_SHA,
+            "vi.elf": build_vi.PRODUCT_SHA}
 
 
 SURFACE_PGM_HEADER = b"P5\n64 48\n255\n"
@@ -643,7 +771,7 @@ def read_surface_pgm(path):
 
 
 def validate_package_receipt(package,build):
-    keys={"status","evidence","archive_sha256","header_sha256","fixture_sha256","producer_builds","consumer_builds","surface_output"}
+    keys={"status","evidence","archive_sha256","header_sha256","fixture_sha256","producer_builds","consumer_builds","surface_output","vi_output"}
     if (type(package) is not dict or set(package)!=keys or package["status"]!="passed" or type(package["evidence"]) is not list
         or any(type(name) is not str for name in package["evidence"]) or len(package["evidence"])!=len(PACKAGE_REQUIRED)
         or set(package["evidence"])!=PACKAGE_REQUIRED or type(package["producer_builds"]) is not int or package["producer_builds"]!=0
@@ -662,6 +790,11 @@ def validate_package_receipt(package,build):
     retained=read_surface_pgm(build/output["path"])
     if output["sha256"]!=digest(expected_surface_pgm()) or output["sha256"]!=digest(retained):
         raise ValueError("surface output receipt identity mismatch")
+    vi=package["vi_output"]
+    if (type(vi) is not dict or set(vi)!={"fields","bytes","fnv1a64"} or type(vi["fields"]) is not int or vi["fields"]!=8
+        or type(vi["bytes"]) is not int or vi["bytes"]!=2457600 or type(vi["fnv1a64"]) is not str
+        or vi["fnv1a64"]!=expected_vi_digest()):
+        raise ValueError("VI output receipt malformed or not equal to the independent derivation")
 
 
 def package_receipt_controls(package,build):
@@ -685,6 +818,11 @@ def package_receipt_controls(package,build):
     for field,value in (("path","../installed-surface.pgm"),("size",True),("size",SURFACE_PGM_SIZE-1),
                         ("sha256","0"*64)):
         x=copy.deepcopy(package);x["surface_output"][field]=value;bad.append(x)
+    for field,value in (("fields",7),("fields",True),("bytes",2457599),("bytes",False),("fnv1a64","0"*16),
+                        ("fnv1a64",expected_vi_digest().upper()),("fnv1a64",0)):
+        x=copy.deepcopy(package);x["vi_output"][field]=value;bad.append(x)
+    x=copy.deepcopy(package);x["vi_output"]["extra"]=1;bad.append(x)
+    x=copy.deepcopy(package);x["vi_output"].pop("fnv1a64");bad.append(x)
     for sample in bad:
         try:validate_package_receipt(sample,build)
         except ValueError:continue
@@ -710,7 +848,11 @@ def producer_evidence(build):
                "docs/homebrew-vi-profile.md",
                "fixtures/surface/surface.c", "fixtures/surface/start.s", "fixtures/surface/link.ld",
                "fixtures/surface/recipe.json", "fixtures/surface/admission.json",
-               "fixtures/surface/oracle.json", "fixtures/surface/fixture.elf")
+               "fixtures/surface/oracle.json", "fixtures/surface/fixture.elf",
+               "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "tools/probe_vi.py",
+               "tools/producer.py", "tools/forms_reference.py", "fixtures/vi-probe/probe-report.json",
+               "fixtures/vi/vi_guest.c", "fixtures/vi/start.s", "fixtures/vi/link.ld", "fixtures/vi/recipe.json",
+               "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
@@ -718,7 +860,8 @@ def producer_evidence(build):
                  "libgamecubicle_alloc_test.a", "allocation_api", "compiled_api",
                  "generated/compiled.elf", "generated/compiled_fixture.h", "surface_api",
                  "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
-                 "surface-api-report.json", "surface-controls-report.json", "forms_api", "time_mmio_api")
+                 "surface-api-report.json", "surface-controls-report.json", "forms_api", "time_mmio_api",
+                 "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json")
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -751,7 +894,17 @@ def producer_evidence_controls(expected):
                            ("artifacts", "generated/surface.elf"), ("artifacts", "surface-controls-report.json"),
                            ("sources", "tests/forms_api.c"), ("artifacts", "forms_api"),
                            ("sources", "src/vi.h"), ("sources", "tests/time_mmio_api.c"),
-                           ("sources", "tools/time_reference.py"), ("artifacts", "time_mmio_api")):
+                           ("sources", "tools/time_reference.py"), ("artifacts", "time_mmio_api"),
+                           ("sources", "tests/video_api.c"), ("sources", "tools/video_reference.py"),
+                           ("sources", "tools/build_vi.py"), ("sources", "tools/probe_vi.py"),
+                           ("sources", "tools/producer.py"), ("sources", "tools/forms_reference.py"),
+                           ("sources", "fixtures/vi-probe/probe-report.json"),
+                           ("sources", "fixtures/vi/vi_guest.c"), ("sources", "fixtures/vi/start.s"),
+                           ("sources", "fixtures/vi/link.ld"), ("sources", "fixtures/vi/recipe.json"),
+                           ("sources", "fixtures/vi/admission.json"), ("sources", "fixtures/vi/oracle.json"),
+                           ("sources", "fixtures/vi/fixture.elf"), ("artifacts", "video_api"),
+                           ("artifacts", "generated/vi.elf"), ("artifacts", "generated/vi_fixture.h"),
+                           ("artifacts", "vi-proof.json")):
         changed = copy.deepcopy(expected)
         changed[category][name] = "0" * 64
         try: validate_producer_evidence(changed, expected)
@@ -795,17 +948,20 @@ def package_stale_control(build, expected):
             "tests/surface_api.c", "tests/surface_controls.py", "tests/forms_api.c", "fixtures/surface/surface.c",
             "src/vi.h", "tests/time_mmio_api.c", "tools/time_reference.py", "docs/homebrew-vi-profile.md",
             "fixtures/surface/admission.json", "fixtures/surface/oracle.json",
-            "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf")]
+            "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf",
+            "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "fixtures/vi/oracle.json",
+            "fixtures/vi/admission.json", "fixtures/vi/fixture.elf")]
         probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
             "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
             "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
             "surface-api-report.json", "surface-controls-report.json", "surface_api", "forms_api",
-            "time_mmio_api",
+            "time_mmio_api", "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json",
             )]
         probes += [(source/name,"missing") for name in ("fixtures/compiled/fixture.elf",
             "fixtures/surface/fixture.elf", "fixtures/surface/oracle.json", "tests/surface_api.c",
-            "tests/surface_controls.py", "tools/build_surface.py")]
-        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api","forms_api","time_mmio_api")]
+            "tests/surface_controls.py", "tools/build_surface.py", "fixtures/vi/fixture.elf",
+            "fixtures/vi/oracle.json", "tests/video_api.c", "tools/build_vi.py")]
+        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api","forms_api","time_mmio_api","video_api")]
         probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
 
         def mutate_stale(target, original):
@@ -835,7 +991,7 @@ def package_stale_control(build, expected):
             elif target.name == "fixture.elf":
                 changed = bytearray(original); changed[400] ^= 1
                 target.write_bytes(changed)
-            elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api"):
+            elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api", "video_api"):
                 target.write_bytes(original + b"stale-artifact-probe")
             else:
                 target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
@@ -849,6 +1005,7 @@ def package_stale_control(build, expected):
             result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied],env=env)
             marker = ("producer evidence missing or stale" if kind in ("stale", "stale_json") else
                       "No module named 'build_surface'" if target == source / "tools/build_surface.py" else
+                      "No module named 'build_vi'" if target == source / "tools/build_vi.py" else
                       target.name)
             if result.returncode != 1 or marker not in result.stdout or receipt.exists() or retained_pgm.exists() or consumer_marker.exists():
                 raise ValueError("actual source/artifact package refusal control failed: %s rc=%s expected=%s output=%s consumer=%s receipt=%s" %
@@ -925,11 +1082,15 @@ def canonical(build, sanitizers=False):
     stamp = time.perf_counter()
     time_reference = time_reference_stage()
     timings["time_reference_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()
+    video_reference = video_reference_stage()
+    timings["video_reference_seconds"] = time.perf_counter() - stamp
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
     build_compiled.prepare(build)
     build_surface.prepare(build)
+    build_vi.prepare(build)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
@@ -943,12 +1104,14 @@ def canonical(build, sanitizers=False):
     build_dol.generation(build)
     build_compiled.generation(build)
     build_surface.generation(build)
+    build_vi.generation(build)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
-                      ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api")]
+                      ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api",
+                       "video_api")]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
@@ -980,6 +1143,8 @@ def canonical(build, sanitizers=False):
     validate_report(forms, FORMS_REQUIRED); report_controls(forms, FORMS_REQUIRED)
     time_report = strict_json(next(c for c in cases if c.get("name") == "time_mmio_api").findtext("system-out", ""))
     validate_report(time_report, TIME_MMIO_REQUIRED); report_controls(time_report, TIME_MMIO_REQUIRED)
+    video_report = strict_json(next(c for c in cases if c.get("name") == "video_api").findtext("system-out", ""))
+    validate_report(video_report, VIDEO_REQUIRED); report_controls(video_report, VIDEO_REQUIRED)
     compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
@@ -993,6 +1158,7 @@ def canonical(build, sanitizers=False):
     (build / "surface-api-report.json").write_text(json.dumps(surface_native, indent=2) + "\n")
     (build / "surface-controls-report.json").write_text(json.dumps(surface_controls, indent=2) + "\n")
     run([sys.executable, ROOT / "tools/build_surface.py", "--build-dir", build, "--check"])
+    run([sys.executable, ROOT / "tools/build_vi.py", "--build-dir", build, "--check"])
     compiled_exe = build / "compiled_api"
     for flag, marker in (("--wrong-result", "EXPECTED_COMPILED_WRONG_RESULT observed=29 expected=30"),
                          ("--short-budget", "EXPECTED_COMPILED_SHORT_BUDGET result_missing")):
@@ -1007,6 +1173,12 @@ def canonical(build, sanitizers=False):
     negative = run_process([time_exe, "--wrong-result"], timeout=10, separate_stderr=True)
     if negative.returncode != 42 or negative.stdout or negative.stderr.strip() != TIME_WRONG_RESULT:
         raise ValueError("time wrong-result control failed for unexpected reason")
+    video_exe = build / "video_api"
+    for flag, marker in (("--wrong-result", VIDEO_WRONG_RESULT), ("--wrong-buffer", VIDEO_WRONG_BUFFER),
+                         ("--wrong-byte", VIDEO_WRONG_BYTE)):
+        negative = run_process([video_exe, flag], timeout=10, separate_stderr=True)
+        if negative.returncode != 42 or negative.stdout or negative.stderr.strip() != marker:
+            raise ValueError("video failing control failed for unexpected reason: " + flag)
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -1046,10 +1218,13 @@ def canonical(build, sanitizers=False):
                "forms_reference": forms_reference,
                "time_cases": len(time_report["cases"]),
                "time_reference": time_reference,
+               "video_cases": len(video_report["cases"]),
+               "video_reference": video_reference,
                "compiled_cases": len(compiled["cases"]), "compiled_control_cases": len(compiled_controls["cases"]),
                "surface_cases": len(surface_native["cases"]),
                "surface_control_cases": len(surface_controls["cases"]),
                "surface_product_sha256": build_surface.PRODUCT_SHA,
+               "vi_product_sha256": build_vi.PRODUCT_SHA,
                "guest_producer_invocations": 0, "compiled_product_sha256": build_compiled.PRODUCT_SHA,
                "campaign": homebrew["campaign"],
                "host_controls": 10, "package": package, "hosted_ci": "unavailable"}
@@ -1061,6 +1236,7 @@ def canonical(build, sanitizers=False):
     print("PASS: check-only fixture/provenance/doc inventory and missing-output/provenance controls")
     print("PASS: independent ISA re-derivation of every tagged forms_api literal with changed-literal, missing-tag and missing-script controls")
     print("PASS: required time, MMIO and VI inventory, independent re-derivation of every tagged time_mmio_api literal with changed-literal, missing-tag and missing-script controls and wrong-result rejection")
+    print("PASS: required video inventory, independent re-derivation of every tagged video_api literal with changed-literal, missing-tag and missing-script controls, the offline guest check and three exit-42 failing controls")
     print("PASS: required surface documentation sections and missing-section controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")

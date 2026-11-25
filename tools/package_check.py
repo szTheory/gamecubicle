@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import struct
@@ -36,6 +37,9 @@ DOL_LINE = "CONSUMER_PASS format=DOL profile=homebrew-flat-mem1-1 retired=64 mai
 ELF_LINE = "CONSUMER_PASS format=ELF profile=homebrew-flat-mem1-1 retired=64 mailbox=21,21"
 COMPILED_LINE = "CONSUMER_PASS format=COMPILED profile=homebrew-flat-mem1-1 retired=25 mailbox=29"
 SURFACE_LINE = "CONSUMER_PASS route=SURFACE profile=homebrew-flat-mem1-1 retired=1629 pgm=64x48"
+VI_LINE = re.compile(r"CONSUMER_PASS route=VI profile=homebrew-vi-1 fields=8 frames=4 bytes=2457600 fnv1a64=([0-9a-f]{16})\n")
+VI_SIZE = 2128
+VI_RAW_FAILURE = "CONSUMER_VI_RESULT_FAIL reason=raw serial=1 offset=0 observed=17 expected=16"
 
 
 def sha(path):
@@ -96,6 +100,9 @@ def package_proof(build):
     check.validate_report(check.strict_json(forms.findtext("system-out", "")), check.FORMS_REQUIRED)
     time_case = next(c for c in cases if c.get("name") == "time_mmio_api")
     check.validate_report(check.strict_json(time_case.findtext("system-out", "")), check.TIME_MMIO_REQUIRED)
+    video_case = next(c for c in cases if c.get("name") == "video_api")
+    check.validate_report(check.strict_json(video_case.findtext("system-out", "")), check.VIDEO_REQUIRED)
+    evidence.add("vi_native_inventory")
     for name, controls in (("compiled_api",False),("compiled_controls",True)):
         row=next(c for c in cases if c.get("name")==name)
         check.build_compiled.validate_report(check.strict_json(row.findtext("system-out","")),controls)
@@ -115,6 +122,13 @@ def package_proof(build):
     }), "surface offline generation evidence missing or stale")
     check.build_surface.generation(build)
     evidence.update(("surface_native_inventory", "surface_control_inventory", "surface_offline_generation"))
+    vi_offline = check.strict_json((build / "vi-proof.json").read_text())
+    require(check.same_value(vi_offline, {
+        "status": "passed", "mode": "offline", "product_sha256": check.build_vi.PRODUCT_SHA,
+        "guest_producer_invocations": 0, "generated_outputs_checked": True, "vi_enrolled": True,
+    }), "vi offline generation evidence missing or stale")
+    check.build_vi.generation(build)
+    evidence.add("vi_offline_generation")
     check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
@@ -127,6 +141,7 @@ def package_proof(build):
     compiler = next(line.split("=",1)[1] for line in cache.splitlines() if line.startswith("CMAKE_C_COMPILER:"))
     consumer_builds = 0
     surface_outputs = {}
+    vi_digests = {}
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
         work = Path(temporary).resolve()
@@ -135,8 +150,9 @@ def package_proof(build):
         for name in ("CMakeLists.txt", "main.c"): shutil.copy2(ROOT / "consumer" / name, source / name)
         prefix = work / "installed"
         caller = work / "caller-fixtures"; caller.mkdir()
-        fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf","surface.elf")
-        guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h", "installed-surface.pgm"}
+        fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf","surface.elf","vi.elf")
+        guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h",
+                                              "installed-surface.pgm", "vi.elf", "vi_fixture.h"}
         expected_fixtures = check.package_fixture_products()
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
         for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
@@ -147,6 +163,7 @@ def package_proof(build):
             require(actual==expected_fixtures,"copied fixture identity mismatch")
             evidence.update(("dol_fixture_identity","elf_fixture_identity","compiled_fixture_identity"))
             evidence.add("surface_fixture_identity")
+            evidence.add("vi_fixture_identity")
             return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
@@ -359,6 +376,84 @@ def package_proof(build):
             require(surface_data==check.expected_surface_pgm(),"installed surface output differs from independent oracle")
             surface_outputs[stage]=surface_data
             evidence.add(stage+"_surface")
+
+            if stage=="initial":
+                def vi_failure(args,code,marker):
+                    probe=command([executable,*args],env,separate_stderr=True)
+                    require(probe.returncode==code and not probe.stdout and probe.stderr==marker+"\n",
+                            "VI consumer control failed: expected status=%d stdout='' stderr=%r; got status=%d stdout=%r stderr=%r" %
+                            (code,marker+"\n",probe.returncode,probe.stdout,probe.stderr))
+                    return probe
+
+                vi_failure(["--vi"],2,"CONSUMER_INPUT_FAIL route=VI reason=argument")
+                vi_failure(["--vi",work/"missing-vi.elf"],2,"CONSUMER_INPUT_FAIL route=VI reason=open")
+                vi_dol=(caller/"original-dol.dol").read_bytes()
+                require(len(vi_dol)<VI_SIZE,"VI wrong-container fixture unexpectedly exceeds exact route size")
+                vi_wrong_container=work/"vi-wrong-container.dol"
+                vi_wrong_container.write_bytes(vi_dol+bytes(VI_SIZE-len(vi_dol)))
+                vi_failure(["--vi",vi_wrong_container],2,"CONSUMER_INPUT_FAIL route=VI reason=load")
+                evidence.add("vi_input_refused")
+
+                vi_input=caller/"vi.elf"
+                vi_bytes=vi_input.read_bytes()
+                require(len(vi_bytes)==VI_SIZE and hashlib.sha256(vi_bytes).hexdigest()==expected_fixtures["vi.elf"],
+                        "VI fixture identity changed before identity control")
+                vi_id_mutation=bytearray(vi_bytes);vi_id_mutation[-1]^=1
+                vi_input.write_bytes(vi_id_mutation)
+                refused=False
+                try:
+                    fixture_identities()
+                except ValueError as error:
+                    refused=str(error)=="copied fixture identity mismatch"
+                finally:
+                    vi_input.write_bytes(vi_bytes)
+                require(refused,"VI fixture identity mutation was not specifically refused")
+                evidence.add("vi_fixture_identity_refused")
+
+                vi_bounded=work/"vi-reader-control.elf"
+                for length in (0,VI_SIZE-1,VI_SIZE,VI_SIZE+1):
+                    vi_bounded.write_bytes((vi_bytes+bytes(VI_SIZE+1))[:length])
+                    if length==VI_SIZE:
+                        fixture_identities();installed_identity()
+                        bounded_output=run([executable,"--vi",vi_bounded],env)
+                        require(VI_LINE.fullmatch(bounded_output) is not None and
+                                VI_LINE.fullmatch(bounded_output).group(1)==check.expected_vi_digest(),
+                                "VI exact reader cap did not accept the admitted size")
+                    else:
+                        vi_failure(["--vi",vi_bounded],2,"CONSUMER_INPUT_FAIL route=VI reason=size")
+                evidence.add("vi_reader_bounds")
+
+                # Resolve the PT_LOAD file offset of the admitted palette, verify its literal first word
+                # (Y0 16, Cb 96, Y1 16, Cr 160), then change only the first Y code.
+                vi_palette_address=0x80004000
+                vi_phoff=int.from_bytes(vi_bytes[28:32],"big")
+                vi_phentsize=int.from_bytes(vi_bytes[42:44],"big")
+                vi_phnum=int.from_bytes(vi_bytes[44:46],"big")
+                require(vi_phentsize==32,"VI ELF program-header width changed")
+                vi_palette_offset=None
+                for index in range(vi_phnum):
+                    p_type,p_offset,p_vaddr,_paddr,p_filesz,_memsz,_flags,_align=struct.unpack_from(
+                        ">8I",vi_bytes,vi_phoff+index*vi_phentsize)
+                    if p_type==1 and p_vaddr<=vi_palette_address and vi_palette_address+4<=p_vaddr+p_filesz:
+                        vi_palette_offset=p_offset+(vi_palette_address-p_vaddr);break
+                require(vi_palette_offset is not None and
+                        vi_bytes[vi_palette_offset:vi_palette_offset+4]==bytes.fromhex("106010a0"),
+                        "VI baseline palette identity changed")
+                vi_wrong=bytearray(vi_bytes);vi_wrong[vi_palette_offset]=17
+                vi_wrong_path=work/"vi-wrong-result.elf";vi_wrong_path.write_bytes(vi_wrong)
+                vi_failure(["--vi",vi_wrong_path],1,VI_RAW_FAILURE)
+                evidence.add("vi_wrong_result_refused")
+
+            # Reassert all copied caller input and the actual compiled header/archive immediately before
+            # each installed/relocated positive VI run, then require the digest of the independent derivation.
+            fixture_identities();installed_identity()
+            vi_output=run([executable,"--vi",caller/"vi.elf"],env)
+            vi_match=VI_LINE.fullmatch(vi_output)
+            require(vi_match is not None,"installed VI consumer semantic output missing or changed")
+            require(vi_match.group(1)==check.expected_vi_digest(),
+                    "installed VI consumer digest differs from the independent derivation")
+            vi_digests[stage]=vi_match.group(1)
+            evidence.add(stage+"_vi")
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
@@ -375,6 +470,10 @@ def package_proof(build):
                 surface_outputs.get("initial")==check.expected_surface_pgm(),
                 "initial/relocated surface output identity changed")
         evidence.add("surface_output_identity")
+        require(vi_digests.get("initial")==vi_digests.get("relocated") and
+                vi_digests.get("initial")==check.expected_vi_digest(),
+                "initial/relocated VI output identity changed")
+        evidence.add("vi_output_identity")
         require(evidence == REQUIRED, "package evidence inventory incomplete")
         require(consumer_builds==2,"consumer build inventory changed")
     retained=build/"installed-surface.pgm"
@@ -385,7 +484,8 @@ def package_proof(build):
         receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
                    "header_sha256": header_sha, "fixture_sha256":expected_fixtures,
                    "producer_builds": 0, "consumer_builds": consumer_builds,
-                   "surface_output":output_receipt}
+                   "surface_output":output_receipt,
+                   "vi_output":{"fields":8,"bytes":2457600,"fnv1a64":vi_digests["initial"]}}
         check.validate_package_receipt(receipt,build)
         (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
     except Exception:
