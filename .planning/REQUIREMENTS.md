@@ -21,12 +21,12 @@
 
 - [x] **TIME-01**: A new additive profile provides a u64 model tick count, a fixed versioned ticks-per-retirement constant (K<=3) and `gc_read_guest_time`; `gc_advance`, `GC_MAX_BUDGET` and existing profiles are unchanged.
 - [x] **TIME-02**: Guest-readable time base (`mftb`/TBL/TBU) reads the model clock, with closed-form expected values and 32-bit wrap checks; results are identical across split advance budgets (1, 17, 4096).
-- [ ] **TIME-03**: Docs and API state that ticks are not hardware cycles and carry a model version; no claim of compute margin or timing accuracy is made.
+- [x] **TIME-03**: Docs and API state that ticks are not hardware cycles and carry a model version; no claim of compute margin or timing accuracy is made.
 
 ### Address windows and MMIO
 
-- [ ] **MMIO-01**: The new profile maps cached 0x80000000 and uncached 0xC0000000 aliases of RAM and a 0xCC000000 hardware window; unmapped and misaligned/wrong-width access fault with the existing fault semantics, and the flat profile still faults at 0xCC000000.
-- [ ] **MMIO-02**: `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) are set only on the new profile; existing capability values (synthetic 7, homebrew 1543) are unchanged.
+- [x] **MMIO-01**: The new profile maps cached 0x80000000 and uncached 0xC0000000 aliases of RAM and a 0xCC000000 hardware window; unmapped and misaligned/wrong-width access fault with the existing fault semantics, and the flat profile still faults at 0xCC000000.
+- [x] **MMIO-02**: `GC_CAP_GUEST_TIME` (2048) and `GC_CAP_MMIO` (4096) are set only on the new profile; existing capability values (synthetic 7, homebrew 1543) are unchanged.
 
 ### Video interface
 
@@ -80,9 +80,9 @@
 | FORM-02 | Phase 13 | Complete |
 | TIME-01 | Phase 14 | Complete |
 | TIME-02 | Phase 14 | Complete |
-| TIME-03 | Phase 14 | Pending |
-| MMIO-01 | Phase 14 | Pending |
-| MMIO-02 | Phase 14 | Pending |
+| TIME-03 | Phase 14 | Complete |
+| MMIO-01 | Phase 14 | Complete |
+| MMIO-02 | Phase 14 | Complete |
 | VI-01 | Phase 14 | Complete |
 | VI-02 | Phase 14 | Complete |
 | VI-03 | Phase 15 | Pending |

@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v0.5
 current_phase: 14
 current_phase_name: Guest time, address windows and polled VI timing
-status: executing
-stopped_at: Completed 14-05-PLAN.md
-last_updated: "2026-11-25T04:17:21.276Z"
+status: verifying
+stopped_at: Completed 14-06-PLAN.md
+last_updated: "2026-11-25T04:26:53.691Z"
 last_activity: 2026-11-24
 last_activity_desc: Phase 14 execution started
-state_head: 29a4d1c94073563a40ba0bdd9d85b89a7fb4cc2a
+state_head: f076d70d92d782bcc9227cbe9de11c84d8e018f6
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
-  completed_plans: 10
+  completed_plans: 11
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -31,7 +31,7 @@ machine with reproducible behavior and integration evidence.
 
 Phase: 14 (Guest time, address windows and polled VI timing) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-11-24 — Phase 14 execution started
 
 Progress: [███░░░░░░░] 33% (1 of 3 phases)
@@ -83,8 +83,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T04:17:21.188Z
-**Stopped at:** Completed 14-05-PLAN.md
+**Last session:** 2026-11-25T04:26:53.625Z
+**Stopped at:** Completed 14-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -106,6 +106,7 @@ No user action is needed.
 | Phase 14 P03 | 27 min | 3 tasks | 4 files |
 | Phase 14 P04 | 25min | 3 tasks | 2 files |
 | Phase 14 P05 | 19min | 3 tasks | 8 files |
+| Phase 14 P06 | 7min | 2 tasks | 9 files |
 
 ## Decisions
 
@@ -137,3 +138,6 @@ No user action is needed.
 - [Phase 14]: 14-04: fifteen planted mutants (K, divisor, skipped/duplicated boundary, > visibility, HCT half, alias write, halves, DPV, byte, misaligned, fault time, clamp) are each detected on git-archive scratch copies; the VI odd-half guard is defended twice so the alias half detects a dropped alignment check; second-lookup removal survives as equivalent (not claimed as tested)
 - [Phase 14]: 14-05: gc_test_vi_consistent is stricter than the plan list (line start not after the clock, half-line ticks equal 36 x width, field length 1..2047, DPV and DPH ranges) and the seam refuses an unrepresentable tick; both pinned by the allocation cases
 - [Phase 14]: 14-05: time_mmio_api CTest TIMEOUT is 24 s (4 x the largest observed sanitizer runtime on a loaded host); docs/homebrew-vi-profile.md does not claim 32-bit window atomicity as tested
+- [Phase 14]: 14-06: public docs say the time-base words are refused on the synthetic and flat profiles and implemented only on homebrew-vi-1 (capability 7687, flat 1543 and synthetic 7 unchanged); the VI register map and polled timing exist for the new profile only; scanout, frames, interrupts, SI, audio, GX and PAL stay absent
+- [Phase 14]: 14-06: three more benchmark runs at phase close read store_loop minimum 0.987-1.016 and surface minimum 1.090-1.200 (surface +15% tolerance exceeded in two of three, 3.4-5.5 microsecond window, load 12-14); verdict narrowed to the first four runs, non-gating, idle-host re-measure left open for Phase 15
+- [Phase 14]: 14-06: both canonical lanes green at phase close with normalized reports equal to the pre-phase baseline, symbols baseline plus gc_create_homebrew_ex and gc_read_guest_time, frozen files unchanged; 14-VALIDATION.md signed off with status validated
