@@ -237,6 +237,55 @@ def derive_scenes(d):
             d.vec(1)
 
 
+# --- latch timing: serials, live registers, short fields ----------------------------------------------
+
+def field_half_lines(acv, parity):
+    """Half-lines of a field as the polled-timing rule latches them at the field start: three times the
+    equalization half-lines, the pre- and post-blanking half-lines of that parity (the odd-field pair for
+    the first field of a frame, the even-field pair for the second) and twice the active lines."""
+    pre, post = (tr.PRB_ODD, tr.PSB_ODD) if parity == 0 else (tr.PRB_EVEN, tr.PSB_EVEN)
+    length = 3 * tr.EQU + pre + 2 * acv + post
+    require(1 <= length <= tr.FIELD_MAX, "field length outside the latched range")
+    return length
+
+
+def derive_timing(d):
+    for serial in (2, 3, 4):
+        d.add("vid_field%d_retired" % serial, latch_at(serial)[0])
+    for serial in (3, 4):
+        d.add("vid_field%d_ticks" % serial, latch_at(serial)[1])
+    d.vec(5)
+
+    # A guest that stores the active lines (100) during the first field: that field still ends at the
+    # nominal tick (timing registers apply at the next field start), the stored height is latched at
+    # once, and the next two fields are 245 half-lines long.
+    require(field_half_lines(100, 1) == 245 and field_half_lines(100, 0) == 245, "245 half-lines at 100 active lines")
+    ticks2 = tr.FIELD + field_half_lines(100, 1) * tr.HALF_LINE
+    ticks3 = ticks2 + field_half_lines(100, 0) * tr.HALF_LINE
+    require(ticks2 % tr.K == 0 and ticks3 % tr.K == 0, "every latch tick is a whole number of retired instructions")
+    d.add("vid_mid_field2_ticks", ticks2)
+    d.add("vid_mid_field2_retired", ticks2 // tr.K)
+    d.add("vid_mid_field3_ticks", ticks3)
+    d.add("vid_mid_field3_retired", ticks3 // tr.K)
+    narrow = geometry(scene_regs(acv=100, wpl=2, std=2, top=(LOW, 0, 0), bottom=(0x108000, 0, 0)), 0)
+    wide = geometry(scene_regs(acv=240, wpl=2, std=2, top=(LOW, 0, 0), bottom=(0x108000, 0, 0)), 0)
+    require(not narrow["blank"] and not wide["blank"], "the flip and mid-field pictures are valid")
+    d.add("vid_mid_required", narrow["required_bytes"])
+    d.add("vid_flip_required", wide["required_bytes"])
+    d.vec(3)
+
+    # One-half-line fields: equalization 0, active lines 0 and one pre-blanking half-line.
+    require(field_half_lines_raw(0, 0, 1, 0) == 1, "a field of one half-line")
+    d.add("vid_half_line_ticks", tr.HALF_LINE)
+    d.add("vid_half_line_retired", tr.HALF_LINE // tr.K)
+    require(tr.HALF_LINE % tr.K == 0, "a half-line is a whole number of retired instructions")
+    d.vec(1)
+
+
+def field_half_lines_raw(equ, acv, pre, post):
+    return 3 * equ + pre + 2 * acv + post
+
+
 # --- the derived tags ---------------------------------------------------------------------------
 
 class Derived:
@@ -315,6 +364,7 @@ def all_tags():
         d = Derived()
         derive_constants(d)
         derive_scenes(d)
+        derive_timing(d)
         _CACHE.append((d.tags, d.vectors))
     return _CACHE[0]
 
@@ -353,6 +403,11 @@ def known_answers():
     answers.append(("serial 3 latches after 8108100 retired instructions at tick 24324300 with parity 0",
                     latch_at(3) == (8_108_100, 24_324_300, 0)))
     answers.append(("sth 5,28(4) is 0xB0A4001C", tr.isa.sth(5, 0x1C, 4) == 0xB0A4001C))
+    answers.append(("the nominal field is 3 x 6 + 24 + 2 x 240 + 3 = 525 half-lines and the even field 18 + 25 + 480 + 2",
+                    field_half_lines(240, 0) == 525 and field_half_lines(240, 1) == 525))
+    answers.append(("100 active lines make a field of 245 half-lines, 3783780 ticks, 1261260 retired",
+                    field_half_lines(100, 1) == 245 and 245 * 15_444 == 3_783_780 and 3_783_780 // 3 == 1_261_260))
+    answers.append(("a one-half-line field is 15444 ticks = 5148 retired", tr.HALF_LINE == 15_444 and 15_444 // 3 == 5_148))
 
     # The page-offset vectors P1-P6 as raw register halves written by hand (not composed from fields).
     def raw(top_hi, top_lo, bottom_hi, bottom_lo):

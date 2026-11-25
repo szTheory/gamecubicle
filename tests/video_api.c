@@ -560,7 +560,7 @@ static int video_lifecycle(void) {
 #define MAX_FRAME 829440u /* ref:vid_max_bytes */
 
 enum { KIND_ZERO, KIND_GEOMETRY, KIND_VALID };            /* zero-size blank, blank with geometry, valid */
-enum { SET_LOW, SET_POFF, SET_EDGE, SET_EXACT, SET_MAX, SET_MAX_END };
+enum { SET_LOW, SET_POFF, SET_EDGE, SET_EXACT, SET_MAX, SET_MAX_END, SET_FLIP };
 
 struct blob { uint32_t phys, size, seed; };               /* a data section at a physical address */
 struct blob_set { const struct blob *blobs; size_t count; };
@@ -581,9 +581,13 @@ static const struct blob blobs_edge[] = {{UINT32_C(0x017FF000), 0x1000u, 0u}};
 static const struct blob blobs_exact[] = {{UINT32_C(0x0176A000), 614400u, 0u}};
 static const struct blob blobs_max[] = {{UINT32_C(0x00100000), 829440u, 0u}};
 static const struct blob blobs_max_end[] = {{UINT32_C(0x01735800), 829440u, UINT32_C(0x1b873593)}};
+static const struct blob blobs_flip[] = {{UINT32_C(0x00100000), 0x4000u, 0u},
+                                         {UINT32_C(0x00104000), 0x4000u, UINT32_C(0x5bd1e995)},
+                                         {UINT32_C(0x00108000), 0x4000u, UINT32_C(0x2468ace1)}};
 static const struct blob_set blob_sets[] = {
     {blobs_low, COUNT(blobs_low)}, {blobs_poff, COUNT(blobs_poff)}, {blobs_edge, COUNT(blobs_edge)},
     {blobs_exact, COUNT(blobs_exact)}, {blobs_max, COUNT(blobs_max)}, {blobs_max_end, COUNT(blobs_max_end)},
+    {blobs_flip, COUNT(blobs_flip)},
 };
 
 static uint8_t pattern_byte(uint32_t index, uint32_t seed) {
@@ -914,6 +918,235 @@ static int video_blank_matrix(void) { return run_scenes(blank_scenes, COUNT(blan
 static int video_poff_rule(void) { return run_scenes(poff_scenes, COUNT(poff_scenes)); }
 static int video_extent_edges(void) { return run_scenes(edge_scenes, COUNT(edge_scenes)); }
 
+/* ---- Latch timing ------------------------------------------------------------------------------------
+ *
+ * Serial s latches when s nominal fields have retired (2,702,700 x s instructions), stamped with the tick of
+ * the boundary itself (8,108,100 x s), and its parity is (s - 1) mod 2. Every retired and tick figure below
+ * is a tagged literal derived by the reference; ticks are model ticks, never hardware cycles. */
+#define HALF_TICKS UINT64_C(15444) /* ref:vid_half_line_ticks */
+#define HALF_RETIRED UINT64_C(5148) /* ref:vid_half_line_retired */
+static const uint64_t RETIRED_AT[4] = {FIELD_RETIRED, UINT64_C(5405400) /* ref:vid_field2_retired */,
+                                       UINT64_C(8108100) /* ref:vid_field3_retired */,
+                                       UINT64_C(10810800) /* ref:vid_field4_retired */};
+static const uint64_t TICKS_AT[4] = {FIELD_TICKS, FIELD2_TICKS, UINT64_C(24324300) /* ref:vid_field3_ticks */,
+                                     UINT64_C(32432400) /* ref:vid_field4_ticks */};
+
+/* Advance by exactly target - *retired instructions, in calls of at most 4096. */
+static int run_to(gc_machine *m, uint64_t *retired, uint64_t target) {
+    gc_progress p;
+    while (*retired < target) {
+        const uint64_t left = target - *retired;
+        const uint32_t n = left > GC_MAX_BUDGET ? GC_MAX_BUDGET : (uint32_t)left;
+        CHECK(gc_advance(m, n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+        *retired += n;
+    }
+    return 0;
+}
+
+/* The latched description is exactly serial, parity and tick. */
+static int latched(gc_machine *m, uint64_t serial, unsigned parity, uint64_t tick, gc_video_info *info) {
+    poison_info(info);
+    CHECK(gc_query_video(m, info) == GC_OK);
+    CHECK(info->field_serial == serial && info->parity == parity && info->latch_tick == tick);
+    return 0;
+}
+
+/* The latched frame is the pattern of the blob set read from source, row after row at the given step. */
+static int pattern_frame(gc_machine *m, const struct blob_set *set, const gc_video_info *info, uint32_t source,
+                         uint32_t step, uint8_t *buf) {
+    gc_video_info again;
+    const size_t need = info->required_bytes;
+    memset(buf, 0xa5, need + 64u);
+    poison_info(&again);
+    CHECK(info->flags == 0 && info->stride_bytes == info->width * 2u);
+    CHECK(gc_read_video(m, &again, buf, need + 64u) == GC_OK && memcmp(&again, info, sizeof(again)) == 0);
+    for (size_t i = 0; i < need; ++i)
+        CHECK(buf[i] == model_byte(set, source + (uint32_t)(i / info->stride_bytes) * step +
+                                            (uint32_t)(i % info->stride_bytes)));
+    for (size_t i = need; i < need + 64u; ++i) CHECK(buf[i] == 0xa5);
+    return 0;
+}
+
+/* Words of a scene that stores its registers, then delays so that the instruction after the delay is number
+ * store_index (1-based) in retirement order, then runs tail words. The delay is lis/ori r12, mtctr and a
+ * bdnz to itself: straight-line words before the loop are all one retirement each and the loop retires its
+ * count. Returns the word count, or 0 when store_index is too early for the program. */
+static size_t delayed_words(const uint16_t regs[8], uint64_t store_index, const uint32_t *tail, size_t tail_count,
+                            uint32_t *w) {
+    size_t n = scene_words(regs, w) - 1u;                  /* without the closing branch to self */
+    const uint64_t straight = n + 3u;                      /* the loop count load (2 words) and mtctr */
+    if (store_index <= straight + 1u) return 0;
+    const uint32_t count = (uint32_t)(store_index - straight - 1u);
+    w[n++] = LIS(12, count >> 16);
+    w[n++] = ORI(12, 12, count & UINT32_C(0xffff));
+    w[n++] = MTCTR(12);
+    w[n++] = BDNZ(0);
+    for (size_t i = 0; i < tail_count; ++i) w[n++] = tail[i];
+    return n;
+}
+
+static int video_latch_timing(void) {
+    gc_machine *m = NULL;
+    gc_video_info info;
+    uint64_t retired = 0, total = 0;
+    uint8_t *buf = malloc(FRAME_BYTES + 64u);
+    CHECK(buf != NULL);
+
+    /* Serial s appears exactly when retired reaches RETIRED_AT[s-1]: one instruction earlier the previous
+     * serial is still the latched one. */
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &m));
+    for (unsigned s = 1; s <= 4; ++s) {
+        RUN(run_to(m, &retired, RETIRED_AT[s - 1] - 1u));
+        poison_info(&info);
+        if (s == 1) CHECK(gc_query_video(m, &info) == GC_NO_FRAME);
+        else RUN(latched(m, s - 1u, (s - 2u) % 2u, TICKS_AT[s - 2u], &info));
+        RUN(run_to(m, &retired, RETIRED_AT[s - 1]));
+        RUN(latched(m, s, (s - 1u) % 2u, TICKS_AT[s - 1u], &info));
+        CHECK(info.flags == 0 && info.required_bytes == FRAME_BYTES);
+    }
+    gc_destroy(m);
+
+    /* Queried after every call of 4096, no serial is skipped, and the call that crosses the boundary shows
+     * the boundary's own tick although more instructions retire after it inside the same call. */
+    CHECK(build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, &m));
+    for (unsigned s = 1; s <= 4; ++s) {
+        RUN(advance_to_next_field(m, s - 1u, &total, &info));
+        CHECK(total >= RETIRED_AT[s - 1] && total - GC_MAX_BUDGET < RETIRED_AT[s - 1]);
+        CHECK(info.field_serial == s && info.parity == (s - 1u) % 2u && info.latch_tick == TICKS_AT[s - 1u]);
+        CHECK(3u * total > info.latch_tick);
+    }
+    gc_destroy(m);
+
+    /* Late-write control: a store into the first row of the top picture lands 100 instructions after the first
+     * latch, inside the same call. The latched frame keeps the old word while RAM shows the new one; the next
+     * field of that parity (serial 3) shows the new word. */
+    {
+        const uint32_t newword = UINT32_C(0x10801080);
+        uint32_t words[64];
+        size_t n = 13u;                                    /* the register setup of the tracer guest */
+        memcpy(words, tracer_words, n * sizeof(words[0]));
+        words[n++] = LIS(10, 0x8010);
+        words[n++] = ORI(10, 10, 0x0000);
+        words[n++] = LIS(11, newword >> 16);
+        words[n++] = ORI(11, 11, newword & UINT32_C(0xffff));
+        const uint64_t store_index = FIELD_RETIRED + 100u;
+        const uint32_t count = (uint32_t)(store_index - (n + 3u) - 1u);
+        words[n++] = LIS(12, count >> 16);
+        words[n++] = ORI(12, 12, count & UINT32_C(0xffff));
+        words[n++] = MTCTR(12);
+        words[n++] = BDNZ(0);
+        words[n++] = STW(11, 10, 0);
+        words[n++] = B(0);
+        uint8_t word[4];
+        total = 0;
+        CHECK(build_ex(words, n, GC_PROFILE_HOMEBREW_VI, &m));
+        RUN(advance_to_next_field(m, 0, &total, &info));
+        CHECK(total >= store_index && total - GC_MAX_BUDGET < FIELD_RETIRED);
+        CHECK(gc_read_memory(m, UINT32_C(0x80100000), word, 4) == GC_OK);
+        CHECK(word[0] == 0x10 && word[1] == 0x80 && word[2] == 0x10 && word[3] == 0x80);
+        memset(buf, 0xa5, FRAME_BYTES + 64u);
+        CHECK(gc_read_video(m, &info, buf, FRAME_BYTES) == GC_OK && info.field_serial == 1u);
+        for (size_t i = 0; i < FRAME_BYTES; ++i) CHECK(buf[i] == 0);
+        RUN(advance_to_next_field(m, 1, &total, &info));
+        CHECK(info.field_serial == 2u && info.parity == 1u);
+        RUN(advance_to_next_field(m, 2, &total, &info));
+        CHECK(info.field_serial == 3u && info.parity == 0);
+        memset(buf, 0xa5, FRAME_BYTES + 64u);
+        CHECK(gc_read_video(m, &info, buf, FRAME_BYTES) == GC_OK);
+        for (size_t i = 0; i < 4; ++i) CHECK(buf[i] == word[i]);
+        for (size_t i = 4; i < FRAME_BYTES; ++i) CHECK(buf[i] == 0);
+        gc_destroy(m);
+    }
+
+    /* Live registers: the picture registers are read at the field end, not at the field start. A top-base
+     * store after the previous wrap (serial 2, at 2 x 2,702,700) and before the next field end is the base
+     * of the field that ends now (serial 3); the bottom base never moves. */
+    {
+        const uint16_t regs[8] = {0x0F06, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x8000};
+        const uint32_t flip[] = {ADDI(5, 0, 0x4000), STH(5, 4, 0x1E), B(0)};
+        const uint64_t flip_index = 2u * FIELD_RETIRED + 1000u + 1u;       /* the store is the second word of flip */
+        const struct blob_set *set = &blob_sets[SET_FLIP];
+        const uint32_t sources[4] = {UINT32_C(0x00100000), UINT32_C(0x00108000), UINT32_C(0x00104000), UINT32_C(0x00108000)};
+        uint32_t words[64];
+        const size_t n = delayed_words(regs, flip_index, flip, COUNT(flip), words);
+        CHECK(n != 0 && build_data(words, n, set, &m));
+        total = 0;
+        for (unsigned s = 1; s <= 4; ++s) {
+            RUN(advance_to_next_field(m, s - 1u, &total, &info));
+            CHECK(info.field_serial == s && info.parity == (s - 1u) % 2u);
+            CHECK(info.width == 32u && info.height == 240u && info.required_bytes == 15360u /* ref:vid_flip_required */);
+            RUN(pattern_frame(m, set, &info, sources[s - 1u], 64u, buf));
+        }
+        gc_destroy(m);
+    }
+
+    /* A mid-field active-lines store (100 lines, during the first field): the first field still ends at its
+     * nominal tick because timing registers apply at the next field start, the stored height is latched at once,
+     * and the next two fields are 245 half-lines long. */
+    {
+        const uint16_t regs[8] = {0x0F06, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x8000};
+        const uint32_t store[] = {ADDI(5, 0, 0x0646), STH(5, 4, 0x00), B(0)};
+        const struct blob_set *set = &blob_sets[SET_FLIP];
+        const uint64_t at[3] = {FIELD_RETIRED, UINT64_C(3963960) /* ref:vid_mid_field2_retired */,
+                                UINT64_C(5225220) /* ref:vid_mid_field3_retired */};
+        const uint64_t ticks[3] = {FIELD_TICKS, UINT64_C(11891880) /* ref:vid_mid_field2_ticks */,
+                                   UINT64_C(15675660) /* ref:vid_mid_field3_ticks */};
+        const uint32_t sources[3] = {UINT32_C(0x00100000), UINT32_C(0x00108000), UINT32_C(0x00100000)};
+        uint32_t words[64];
+        const size_t n = delayed_words(regs, 1000001u, store, COUNT(store), words);
+        CHECK(n != 0 && build_data(words, n, set, &m));
+        retired = 0;
+        for (unsigned s = 1; s <= 3; ++s) {
+            RUN(run_to(m, &retired, at[s - 1] - 1u));
+            poison_info(&info);
+            if (s == 1) CHECK(gc_query_video(m, &info) == GC_NO_FRAME);
+            else RUN(latched(m, s - 1u, (s - 2u) % 2u, ticks[s - 2u], &info));
+            RUN(run_to(m, &retired, at[s - 1]));
+            RUN(latched(m, s, (s - 1u) % 2u, ticks[s - 1u], &info));
+            CHECK(info.width == 32u && info.height == 100u && info.required_bytes == 6400u /* ref:vid_mid_required */);
+            RUN(pattern_frame(m, set, &info, sources[s - 1u], 64u, buf));
+        }
+        gc_destroy(m);
+    }
+
+    /* One-half-line fields: VTR 0 and the VTO and VTE halves make a field of one half-line from the second field
+     * on (the first field was latched at reset). With the display disabled every frame is a zero-size blank. The
+     * serial advances every 5,148 retired instructions, more than one call of 4096, so a consumer that queries
+     * after every call never sees a gap, and a zero-size frame reads with a NULL buffer. */
+    {
+        const uint32_t words[] = {LIS(4, VI_BASE >> 16), ORI(4, 4, VI_BASE & UINT32_C(0xffff)),
+                                  ADDI(5, 0, 0), STH(5, 4, 0x00), STH(5, 4, 0x0C), STH(5, 4, 0x10),
+                                  ADDI(5, 0, 1), STH(5, 4, 0x0E), STH(5, 4, 0x12), B(0)};
+        gc_video_info again;
+        uint64_t serial = 0;
+        CHECK(build_ex(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+        total = 0;
+        for (unsigned call = 0; call < 800u; ++call) {
+            gc_progress p;
+            CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u);
+            total += 4096u;
+            poison_info(&info);
+            const gc_status status = gc_query_video(m, &info);
+            if (status == GC_NO_FRAME) { CHECK(serial == 0 && total < FIELD_RETIRED); continue; }
+            CHECK(status == GC_OK);
+            CHECK(info.field_serial == serial || info.field_serial == serial + 1u);
+            if (info.field_serial == serial + 1u) {
+                ++serial;
+                const uint64_t due = FIELD_RETIRED + (serial - 1u) * HALF_RETIRED;
+                CHECK(total >= due && total - GC_MAX_BUDGET < due);
+            }
+            CHECK(info.latch_tick == FIELD_TICKS + (serial - 1u) * HALF_TICKS && info.parity == (serial - 1u) % 2u);
+            CHECK(info.flags == GC_VIDEO_BLANK && info.width == 0 && info.height == 0 && info.required_bytes == 0);
+            poison_info(&again);
+            CHECK(gc_read_video(m, &again, NULL, 0) == GC_OK && memcmp(&again, &info, sizeof(info)) == 0);
+        }
+        CHECK(serial >= 100u);
+        gc_destroy(m);
+    }
+    free(buf);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"video_geometry", video_geometry},
@@ -923,6 +1156,7 @@ int main(int argc, char **argv) {
         {"video_blank_matrix", video_blank_matrix},
         {"video_poff_rule", video_poff_rule},
         {"video_extent_edges", video_extent_edges},
+        {"video_latch_timing", video_latch_timing},
     };
     (void)argv;
     if (argc != 1) return 2;
