@@ -52,6 +52,7 @@ static const char *active = "time";
 #define ADDI(rt, ra, imm) OP_D(14, rt, ra, imm)
 #define ANDI_(ra, rs, imm) OP_D(28, rs, ra, imm)
 #define CMPLWI(ra, imm) OP_D(10, 0, ra, imm)
+#define OR(ra, rs, rb) X31(444, rs, ra, rb)
 #define X31(xo, rt, ra, rb) ((UINT32_C(31) << 26) | ((uint32_t)(rt) << 21) | ((uint32_t)(ra) << 16) | \
                              ((uint32_t)(rb) << 11) | ((uint32_t)(xo) << 1))
 #define LWZX(rt, ra, rb) X31(23, rt, ra, rb)
@@ -1132,17 +1133,24 @@ static int at_count(gc_machine *m, uint64_t retired, unsigned pc_index, gc_regis
     return 0;
 }
 
-/* A polling guest left at exactly n retired: a fresh machine run by the exact-count method to n - 1
- * stands at control_index (the loop's last branch), one more instruction reaches exit_index. The
- * machine at exit is returned for the caller's register checks. */
+/* Leave a polling loop at exactly n retired on a running machine: the exact-count method to n - 1
+ * stands at control_index (the loop's last branch), one more instruction reaches exit_index. */
+static int leave_loop(gc_machine *m, uint64_t *retired, uint64_t n, unsigned control_index, unsigned exit_index,
+                      gc_registers *r) {
+    RUN(advance_exact(m, retired, n - 1u, 4096));
+    RUN(at_count(m, *retired, control_index, r));
+    RUN(advance_exact(m, retired, n, 4096));
+    RUN(at_count(m, *retired, exit_index, r));
+    return 0;
+}
+
+/* A polling guest on a fresh machine left at exactly n retired; the machine at exit is returned for the
+ * caller's register checks. */
 static int run_poll(const uint32_t *words, size_t count, uint64_t n, unsigned control_index, unsigned exit_index,
                     gc_machine **out) {
     gc_machine *m = NULL; gc_registers r; uint64_t retired = 0;
     CHECK(build_ex(words, count, GC_PROFILE_HOMEBREW_VI, &m));
-    RUN(advance_exact(m, &retired, n - 1u, 4096));
-    RUN(at_count(m, retired, control_index, &r));
-    RUN(advance_exact(m, &retired, n, 4096));
-    RUN(at_count(m, retired, exit_index, &r));
+    RUN(leave_loop(m, &retired, n, control_index, exit_index, &r));
     *out = m;
     return 0;
 }
@@ -1189,11 +1197,539 @@ static int closed_dpv3(void) {
     return 0;
 }
 
+/* The INT0 poll. DI0 is programmed to VCT 2 and HCT 1, frame half-line 2 * (2 - 1) + 0 = 2, so INT0 is
+ * set at tick 2 x 15444 = 30888, which is index 10296; the loop reads at index 6 + 3 i, so i = 3430 reads at
+ * tick 30888 exactly (a strict comparison would see it one iteration later) and the loop is left after
+ * 6 + 3 (3430 + 1) = 10299 retired. A store with bit 15 clear clears the status, the re-read is 0x1002,
+ * and the beam sets it again one frame later, at tick 30888 + 16216200 = 16247088 (index 5415696): the
+ * second loop reads at index 10301 + 3 j, j = 1801799 reads at 5415698 and the loop is left after
+ * 10301 + 3 (1801799 + 1) = 5415701 retired. No interrupt is delivered; a guest only polls. */
+static int closed_int0(void) {
+    CHECK(ADDI(5, 0, 0x1002) == 0x38A01002u /* ref:kat_addi_5_0_1002 */);
+    CHECK(STH(5, 4, 0x30) == 0xB0A40030u /* ref:kat_sth_5_30_4 */);
+    CHECK(ADDI(6, 0, 1) == 0x38C00001u /* ref:kat_addi_6_0_1 */);
+    CHECK(STH(6, 4, 0x32) == 0xB0C40032u /* ref:kat_sth_6_32_4 */);
+    CHECK(LHZ(3, 4, 0x30) == 0xA0640030u /* ref:kat_lhz_3_30_4 */);
+    CHECK(ANDI_(0, 3, 0x8000) == 0x70608000u /* ref:kat_andi_0_3_8000 */);
+    CHECK(BEQ(-8) == 0x4182FFF8u /* ref:kat_beq_m8 */);
+    CHECK(2u * HALF_LINE_TICKS == 30888u /* ref:vi_int0_tick */);
+    CHECK(30888u + FRAME_TICKS == 16247088u /* ref:vi_int0_refire_tick */);
+    const uint32_t seen = 0x9002u /* ref:vi_di0_seen */, clear = 0x1002u /* ref:vi_di0_clear */;
+    const uint32_t program[] = {
+        LADDR(4, VI_BASE), ADDI(5, 0, 0x1002), STH(5, 4, 0x30), ADDI(6, 0, 1), STH(6, 4, 0x32),
+        LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8),
+        STH(5, 4, 0x30), LHZ(7, 4, 0x30),
+        LHZ(8, 4, 0x30), ANDI_(0, 8, 0x8000), BEQ(-8), B(0)
+    };
+    gc_machine *m = NULL; gc_registers r; uint64_t retired = 0;
+    CHECK(build_ex(program, COUNT(program), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(leave_loop(m, &retired, 10299u /* ref:vi_int0_retired */, 8, 9, &r));
+    CHECK(r.gpr[3] == seen && r.gpr[0] == 0x8000u);
+    RUN(advance_exact(m, &retired, 10301u, 4096));
+    RUN(at_count(m, retired, 11, &r));
+    CHECK(r.gpr[7] == clear);
+    RUN(leave_loop(m, &retired, 5415701u /* ref:vi_int0_refire_retired */, 13, 14, &r));
+    CHECK(r.gpr[8] == seen);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The second field, the end of the frame and the wrap. A DI0 of VCT 263 and HCT 430 targets frame
+ * half-line 2 * 262 + 1 = 525, the start of the second field, tick 8108100 = index 2702700: the poll
+ * reads at index 6 + 3 i, i = 900898 reads exactly there and the loop is left after 2702703 retired; the
+ * DPV read one instruction later (tick 8108109) is 1 + 525 / 2 = 263. VCT 1 and HCT 1 target half-line 0,
+ * set at the frame wrap, tick 16216200 = index 5405400, left after 5405403 retired, and the DPV read
+ * after it is 1 again. DPV is 524 until frame half-line 1048 (tick 1048 x 15444 = 16185312, index
+ * 5395104), then 525 for the last two half-lines: a poll for DPV of at least 525 reads at index 2 + 3 i,
+ * i = 1798368 reads at 5395106 and is left after 5395109 retired with 525; the next poll, for DPV below
+ * 525, reads at index 5395110 + 3 k, k = 3430 reads at the wrap tick exactly and is left after 5405403
+ * retired with 1. */
+static int closed_beam_edges(void) {
+    const uint32_t second[] = {
+        LADDR(4, VI_BASE), ADDI(5, 0, 0x1107), STH(5, 4, 0x30), ADDI(6, 0, 0x1AE), STH(6, 4, 0x32),
+        LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8), LHZ(7, 4, 0x2C), B(0)
+    };
+    const uint32_t wrap[] = {
+        LADDR(4, VI_BASE), ADDI(5, 0, 0x1001), STH(5, 4, 0x30), ADDI(6, 0, 1), STH(6, 4, 0x32),
+        LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8), LHZ(7, 4, 0x2C), B(0)
+    };
+    const struct { const uint32_t *words; uint64_t retired; uint32_t seen, dpv; } edges[] = {
+        {second, 2702703u /* ref:vi_second_field_retired */, 0x9107u, 263u /* ref:vi_dpv_second_field */},
+        {wrap, 5405403u /* ref:vi_wrap_retired */, 0x9001u, 1u /* ref:vi_dpv_after_wrap */},
+    };
+    gc_machine *m = NULL; gc_registers r; uint64_t retired;
+    for (size_t i = 0; i < COUNT(edges); ++i) {
+        CHECK(build_ex(edges[i].words, COUNT(second), GC_PROFILE_HOMEBREW_VI, &m));
+        retired = 0;
+        RUN(leave_loop(m, &retired, edges[i].retired, 8, 9, &r));
+        CHECK(r.gpr[3] == edges[i].seen);
+        RUN(advance_exact(m, &retired, edges[i].retired + 1u, 4096));
+        RUN(at_count(m, retired, 10, &r));
+        CHECK(r.gpr[7] == edges[i].dpv);
+        gc_destroy(m);
+    }
+
+    const uint32_t last_lines[] = {
+        LADDR(4, VI_BASE), LHZ(3, 4, 0x2C), CMPLWI(3, 525), BLT(-8), ORI(7, 3, 0),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 525), BGE(-8), B(0)
+    };
+    CHECK(build_ex(last_lines, COUNT(last_lines), GC_PROFILE_HOMEBREW_VI, &m));
+    retired = 0;
+    RUN(leave_loop(m, &retired, 5395109u /* ref:vi_dpv525_retired */, 4, 5, &r));
+    CHECK(r.gpr[3] == 525u /* ref:vi_dpv_last_lines */);
+    RUN(advance_exact(m, &retired, retired + 1u, 4096));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[7] == 525u);
+    RUN(leave_loop(m, &retired, 5405403u, 8, 9, &r));
+    CHECK(r.gpr[3] == 1u);
+    gc_destroy(m);
+    return 0;
+}
+
 /* VI-02: DPV and the display-interrupt status follow model time. */
 static int vi_timing_closed_form(void) {
     RUN(closed_dpv3());
+    RUN(closed_int0());
+    RUN(closed_beam_edges());
     return 0;
 }
+
+/* A guest program: LADDR r4 = the VI block, one addi r5 and one sth r5 per store (a store value must fit a
+ * signed 16-bit immediate), then a four-word tail. Returns the word count, or 0 when it does not fit. */
+struct store { uint32_t offset, value; };
+
+static size_t guest_program(uint32_t *words, const struct store *stores, size_t count, const uint32_t *tail) {
+    size_t n = 0;
+    if (2u + 2u * count + 4u > 64u) return 0;
+    words[n++] = LIS(4, VI_BASE >> 16);
+    words[n++] = ORI(4, 4, VI_BASE & UINT32_C(0xffff));
+    for (size_t i = 0; i < count; ++i) {
+        if (stores[i].value > 0x7fffu) return 0;
+        words[n++] = ADDI(5, 0, stores[i].value);
+        words[n++] = STH(5, 4, stores[i].offset);
+    }
+    for (size_t i = 0; i < 4; ++i) words[n++] = tail[i];
+    return n;
+}
+
+/* The four-word tails: a loop that reads once per iteration and is left by falling through to the branch
+ * to self. INT0 and INT1 are the status bits of DI0 and DI1; DPV264 waits for DPV of at least 264. */
+static const uint32_t TAIL_INT0[4] = {LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8), B(0)};
+static const uint32_t TAIL_INT1[4] = {LHZ(3, 4, 0x34), ANDI_(0, 3, 0x8000), BEQ(-8), B(0)};
+static const uint32_t TAIL_DPV264[4] = {LHZ(3, 4, 0x2C), CMPLWI(3, 264), BLT(-8), B(0)};
+
+/* One program with stores then a polling tail, left at exactly n retired with r3 as given. */
+static int poll_vector(const struct store *stores, size_t count, const uint32_t *tail, uint64_t n, uint32_t r3) {
+    uint32_t words[64]; gc_machine *m = NULL; gc_registers r;
+    const size_t size = guest_program(words, stores, count, tail);
+    const unsigned loop = 2u + 2u * (unsigned)count;
+    CHECK(size);
+    RUN(run_poll(words, size, n, loop + 2u, loop + 3u, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == r3);
+    gc_destroy(m);
+    return 0;
+}
+
+#define HLW_NOMINAL 429u /* ref:vi_hlw_nominal */
+#define HLW_MIN 342u /* ref:vi_hlw_min */
+#define HLW_MAX 511u /* ref:vi_hlw_max */
+_Static_assert(MODEL_K * 4096u < 36u * HLW_MIN, "one advance call is shorter than the shortest half-line");
+
+/* VI-02: at most one half-line boundary is processed per advance call. Two interrupt targets on adjacent
+ * half-lines (DI0 at frame half-line 4, tick 61776; DI1 at half-line 5, tick 77220) with the guest positioned
+ * three ticks before the first: one call of 4096 shows INT0 and not INT1, the next call shows INT1. At the
+ * shortest permitted half-line (HLW 342, latched from the second field at tick 8108100, 12312 ticks long)
+ * the frame half-line a guest derives from one word read of DPV and DPH, 2 (DPV - 1) + (DPH > 342), advances
+ * by 0 or 1 after every call of 4096 and equals its closed form: the last read of a call is the lwz at index
+ * 4096 k - 2, tick 12288 k - 6, so consecutive samples are exactly 12288 ticks apart, less than a half-line. */
+static int vi_one_deadline(void) {
+    CHECK(4u * HALF_LINE_TICKS == 61776u /* ref:vi_di0_boundary_tick */);
+    CHECK(5u * HALF_LINE_TICKS == 77220u /* ref:vi_di1_boundary_tick */);
+    const uint32_t pair[] = {
+        LADDR(4, VI_BASE), ADDI(8, 0, 0x1003), STH(8, 4, 0x30), ADDI(9, 0, 1), STH(9, 4, 0x32),
+        STH(8, 4, 0x34), ADDI(9, 0, 430), STH(9, 4, 0x36),
+        LHZ(3, 4, 0x30), LHZ(5, 4, 0x34), B(-8)
+    };
+    gc_machine *m = NULL; gc_registers r; gc_guest_time t; gc_progress p; uint64_t retired = 0;
+    CHECK(build_ex(pair, COUNT(pair), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(advance_exact(m, &retired, 20591u /* ref:vi_one_deadline_start */, 4096));
+    RUN(read_time(m, &t));
+    CHECK(t.ticks == 61773u /* ref:vi_one_deadline_start_tick */);
+    CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 0x9003u && r.gpr[5] == 0x1003u);
+    RUN(read_time(m, &t));
+    CHECK(t.ticks == 61773u + 12288u);
+    CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[3] == 0x9003u && r.gpr[5] == 0x9003u);
+    gc_destroy(m);
+
+    const uint32_t sample[] = {LADDR(4, VI_BASE), ADDI(8, 0, 342), STH(8, 4, 0x06), LWZ(3, 4, 0x2C), B(-4)};
+    CHECK(build_ex(sample, COUNT(sample), GC_PROFILE_HOMEBREW_VI, &m));
+    uint64_t previous = 0, increments = 0, equal = 0;
+    for (uint64_t call = 1; call <= 1190u; ++call) {
+        CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u && p.stop == GC_BUDGET_EXHAUSTED);
+        CHECK(gc_read_registers(m, &r) == GC_OK && r.pc == ENTRY + 16u);
+        RUN(read_time(m, &t));
+        CHECK(t.ticks == 3u * 4096u * call);
+        const uint64_t at = t.ticks - 6u;
+        const uint32_t dpv = r.gpr[3] >> 16, dph = r.gpr[3] & 0xffffu;
+        if (at < FIELD_TICKS) {
+            CHECK(dpv == 1u + (at / HALF_LINE_TICKS) / 2u);
+            continue;
+        }
+        const uint64_t after = at - FIELD_TICKS, wrap = 525u * 12312u;
+        const uint64_t expected = after < wrap ? 525u + after / 12312u : (after - wrap) / 12312u;
+        const uint64_t derived = 2u * (dpv - 1u) + (dph > HLW_MIN ? 1u : 0u);
+        CHECK(derived == expected);
+        if (previous && derived >= previous) {
+            CHECK(derived - previous <= 1u);
+            if (derived == previous) ++equal; else ++increments;
+        }
+        previous = derived;
+    }
+    CHECK(increments > 500u && equal >= 1u && previous < 20u);
+    gc_destroy(m);
+    return 0;
+}
+
+/* A guest programs timing registers and polls INT1 (DI1 resets to VCT 1 and HCT 1: frame half-line 0, set
+ * at the frame wrap). The field that starts at tick 8108100 (index 2702700) latches the programming, so the
+ * wrap is at 8108100 plus that field's length times its half-line. One machine: the exact-count method to the
+ * field start, then whole calls of 4096 while more than a call remains before the exit count n, then the
+ * last call, short, split as n - 1 and 1 so the pc is seen at the loop's last branch and at the exit. The
+ * number of calls from the field start (the short one counts as one) is pinned and bounded; every call
+ * before the last leaves the pc inside the loop. */
+static int field_boundary(const struct store *stores, size_t count, uint64_t n, unsigned calls, unsigned bound) {
+    uint32_t words[64]; gc_machine *m = NULL; gc_registers r; gc_progress p;
+    uint64_t retired = 0; unsigned used = 0;
+    const size_t size = guest_program(words, stores, count, TAIL_INT1);
+    const unsigned loop = 2u + 2u * (unsigned)count;
+    CHECK(size);
+    CHECK(build_ex(words, size, GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(advance_exact(m, &retired, FIELD_RETIRED, 4096));
+    while (n - retired > 4096u) {
+        CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u && p.stop == GC_BUDGET_EXHAUSTED);
+        retired += 4096u; ++used;
+        CHECK(gc_read_registers(m, &r) == GC_OK && r.pc >= ENTRY + 4u * loop && r.pc <= ENTRY + 4u * (loop + 2u));
+    }
+    ++used;
+    RUN(advance_exact(m, &retired, n - 1u, 4096));
+    RUN(at_count(m, retired, loop + 2u, &r));
+    RUN(advance_exact(m, &retired, n, 4096));
+    RUN(at_count(m, retired, loop + 3u, &r));
+    CHECK(used == calls && used <= bound);
+    gc_destroy(m);
+    return 0;
+}
+
+/* A store to HTR0's low half reads back masked to 9 bits at once. */
+static int readback_hlw(uint32_t value, uint32_t expected) {
+    const uint32_t words[] = {LADDR(4, VI_BASE), ADDI(5, 0, value), STH(5, 4, 0x06), LHZ(6, 4, 0x06), B(0)};
+    gc_machine *m = NULL; gc_registers r;
+    RUN(run_straight(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[6] == expected);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The nominal half-line is 429 x 36 = 15444 ticks; HLW 342 gives 12312 and HLW 511 gives 18396. A store
+ * takes effect at the next field start (tick 8108100, index 2702700). At the new field the frame half-line
+ * is 525, so DPV is 263 until the first half-line of the new field has passed, and the next DPV change (to
+ * 264, frame half-line 526) is at 8108100 + the new half-line: 8123544, 8120412 and 8126496. A poll for DPV of
+ * at least 264 (reads at index 4 + 3 i) is left after 2707852, 2706808 and 2708836 retired. */
+#define HLW429_DPV_RETIRED 2707852u /* ref:vi_hlw429_dpv_retired */
+#define HLW342_DPV_RETIRED 2706808u /* ref:vi_hlw342_dpv_retired */
+#define HLW511_DPV_RETIRED 2708836u /* ref:vi_hlw511_dpv_retired */
+/* The next field boundary is the frame wrap, 525 half-lines after the field start: at 16216200, 14571900 and
+ * 17766000. The poll for INT1 (reads at index 4 + 3 i) is left after 5405404, 4857304 and 5922004 retired,
+ * which is call 660, 527 and 786 counted from the field start in calls of 4096; the longest planned field is
+ * 525 x 18396 = 9657900 ticks, 9657900 / 12288 rounded up = 786 calls, inside the bound of 800. */
+#define HLW429_WRAP_RETIRED 5405404u /* ref:vi_hlw429_wrap_retired */
+#define HLW342_WRAP_RETIRED 4857304u /* ref:vi_hlw342_wrap_retired */
+#define HLW511_WRAP_RETIRED 5922004u /* ref:vi_hlw511_wrap_retired */
+#define HLW429_CALLS 660u /* ref:vi_hlw429_calls */
+#define HLW342_CALLS 527u /* ref:vi_hlw342_calls */
+#define HLW511_CALLS 786u /* ref:vi_hlw511_calls */
+#define CALL_BOUND 800u /* ref:vi_call_bound */
+/* With the nominal 525 half-lines the longest field is HLW 511: ceil(525 x 18396 / 12288) = 786. */
+_Static_assert(525u * 36u * 511u / (MODEL_K * 4096u) + 1u <= CALL_BOUND, "the longest planned field fits the call bound");
+
+/* VI-02: the timing registers (VTR, VTO, VTE, HTR0, HTR1) read back at once but take effect for timing at
+ * the next field start, while the display-interrupt registers are compared live at every half-line. */
+static int vi_latch_rules(void) {
+    gc_machine *m = NULL; gc_registers r; uint64_t retired = 0;
+
+    /* Mid-field HTR0: the guest waits for DPV 100 (frame half-line 198, tick 198 x 15444 = 3057912, loop left
+     * after 1019309 retired), stores HLW 342, reads it back at once (342), and waits for DPV 264. The current
+     * field keeps its 15444-tick half-lines, so the second field still starts at 8108100 and its first half-line
+     * is the shortened 12312: the DPV change is at 8120412 and the loop is left after 2706809 retired. */
+    const uint32_t htr0[] = {
+        LADDR(4, VI_BASE),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 100), BLT(-8),
+        ADDI(5, 0, 342), STH(5, 4, 0x06), LHZ(6, 4, 0x06),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 264), BLT(-8), B(0)
+    };
+    CHECK(build_ex(htr0, COUNT(htr0), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(leave_loop(m, &retired, 1019309u /* ref:vi_midhtr0_gate_retired */, 4, 5, &r));
+    CHECK(r.gpr[3] == 100u);
+    RUN(leave_loop(m, &retired, 2706809u /* ref:vi_midhtr0_retired */, 10, 11, &r));
+    CHECK(r.gpr[6] == 342u && r.gpr[3] == 264u);
+    gc_destroy(m);
+
+    /* Mid-field VTR: a store of 0x0EF6 (equalization 6, active 239) after DPV 2 (loop left after 10301
+     * retired, so the store is at tick 30906, inside the first field) reads back 0x0EF6 at once. The first
+     * field keeps 525 half-lines: INT0 (VCT 263, HCT 430 from reset, half-line 525) is seen at the field start
+     * (left after 2702705 retired) and DPV is then 263. The second field latches 3 x 6 + 25 + 2 x 239 + 2 =
+     * 523 half-lines, so DPV reads 524 from frame half-line 1046 (tick 16154424, a poll for 524 or more is
+     * left after 5384811 retired) until the frame wraps at 8108100 + 523 x 15444 = 16185312, where DPV reads 1
+     * (left after 5395107 retired); applying the write at once would wrap at 1046 x 15444 = 16154424 and
+     * ignoring it at 16216200. */
+    const uint32_t vtr[] = {
+        LADDR(4, VI_BASE),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 2), BLT(-8),
+        ADDI(5, 0, 0x0EF6), STH(5, 4, 0x00), LHZ(6, 4, 0x00),
+        LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8),
+        LHZ(7, 4, 0x2C),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 524), BLT(-8),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 524), BGE(-8),
+        B(0)
+    };
+    retired = 0;
+    CHECK(build_ex(vtr, COUNT(vtr), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(leave_loop(m, &retired, 10301u /* ref:vi_midvtr_gate_retired */, 4, 5, &r));
+    RUN(advance_exact(m, &retired, retired + 3u, 4096));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[6] == 0x0EF6u /* ref:vi_midvtr_readback */);
+    RUN(leave_loop(m, &retired, 2702705u /* ref:vi_midvtr_int0_retired */, 10, 11, &r));
+    RUN(advance_exact(m, &retired, retired + 1u, 4096));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[7] == 263u);
+    RUN(leave_loop(m, &retired, 5384811u /* ref:vi_midvtr_dpv524_retired */, 14, 15, &r));
+    CHECK(r.gpr[3] == 524u /* ref:vi_midvtr_dpv_before_wrap */);
+    RUN(leave_loop(m, &retired, 5395107u /* ref:vi_midvtr_wrap_retired */, 17, 18, &r));
+    CHECK(r.gpr[3] == 1u);
+    gc_destroy(m);
+
+    /* Mid-field DI0: after DPV 2 (left after 10301 retired) the guest stores DI0 = VCT 3, HCT 1, frame
+     * half-line 4. The compare is live, so INT0 is seen at tick 61776 in the same field (index 20592, left
+     * after 20595 retired); latching the display-interrupt registers at the field start would delay it to
+     * 16216200 + 61776 = 16277976. */
+    const uint32_t di0[] = {
+        LADDR(4, VI_BASE),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 2), BLT(-8),
+        ADDI(5, 0, 0x1003), STH(5, 4, 0x30), ADDI(6, 0, 1), STH(6, 4, 0x32),
+        LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(-8), B(0)
+    };
+    retired = 0;
+    CHECK(build_ex(di0, COUNT(di0), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(leave_loop(m, &retired, 10301u, 4, 5, &r));
+    RUN(leave_loop(m, &retired, 20595u /* ref:vi_middi0_retired */, 11, 12, &r));
+    CHECK(r.gpr[3] == 0x9003u);
+    gc_destroy(m);
+    return 0;
+}
+
+/* VI-02: guest misprogramming never divides by zero, hangs or reads out of bounds. */
+static int vi_misprogramming(void) {
+    /* HTR0 low reads back masked to 9 bits at once. */
+    const struct { uint32_t stored, read; } readbacks[] = {
+        {0u, 0u}, {1u, 1u}, {341u, 341u}, {342u, 342u}, {511u, 511u}, {0x0200u, 0u}, {0x03FFu, 0x01FFu}
+    };
+    for (size_t i = 0; i < COUNT(readbacks); ++i) RUN(readback_hlw(readbacks[i].stored, readbacks[i].read));
+
+    /* Half-line width: values below 342 (and the masked 0x0200) latch the nominal 429; 342 and 511 are
+     * kept; the masked 0x03FF is 511. Each is observed by the exact count of the next DPV change. */
+    const struct { uint32_t stored; uint64_t dpv_retired; } widths[] = {
+        {0u, HLW429_DPV_RETIRED}, {1u, HLW429_DPV_RETIRED}, {341u, HLW429_DPV_RETIRED},
+        {0x0200u, HLW429_DPV_RETIRED}, {HLW_MIN, HLW342_DPV_RETIRED}, {HLW_MAX, HLW511_DPV_RETIRED},
+        {0x03FFu, HLW511_DPV_RETIRED},
+    };
+    for (size_t i = 0; i < COUNT(widths); ++i) {
+        const struct store stores[] = {{0x06, widths[i].stored}};
+        RUN(poll_vector(stores, 1, TAIL_DPV264, widths[i].dpv_retired, 264u));
+    }
+
+    /* The field that follows the latch reaches its end within the call bound, with the exact exit count. */
+    const struct store w0[] = {{0x06, 0u}}, w342[] = {{0x06, HLW_MIN}}, w511[] = {{0x06, HLW_MAX}};
+    RUN(field_boundary(w0, 1, HLW429_WRAP_RETIRED, HLW429_CALLS, CALL_BOUND));
+    RUN(field_boundary(w342, 1, HLW342_WRAP_RETIRED, HLW342_CALLS, CALL_BOUND));
+    RUN(field_boundary(w511, 1, HLW511_WRAP_RETIRED, HLW511_CALLS, CALL_BOUND));
+
+    /* Field length: all-zero timing registers and the all-maximum programming (3 x 15 + 1023 + 2 x 1023 +
+     * 1023 = 4137 half-lines, over 2047) both latch 525, so the wrap stays at 16216200 and the poll for INT1
+     * (reads at index 12 + 3 i) is left after 5405403 retired, call 660. */
+    const struct store zero[] = {{0x00, 0}, {0x0C, 0}, {0x0E, 0}, {0x10, 0}, {0x12, 0}};
+    const struct store maximum[] = {{0x00, 0x3FFF}, {0x0C, 0x3FF}, {0x0E, 0x3FF}, {0x10, 0x3FF}, {0x12, 0x3FF}};
+    RUN(field_boundary(zero, COUNT(zero), 5405403u /* ref:vi_fallback_wrap_retired */, HLW429_CALLS, CALL_BOUND));
+    RUN(field_boundary(maximum, COUNT(maximum), 5405403u, HLW429_CALLS, CALL_BOUND));
+
+    /* The largest kept field is 2047 half-lines (VTR active 1 for 2, VTE post 1022 and pre 1023: 2 + 1022 +
+     * 1023 = 2047), so the wrap is at 8108100 + 2047 x 15444 = 39721968 (index 13240656; the poll reads at
+     * index 8 + 3 i, i = 4413550 reads at 13240658, left after 13240661 retired, call 2573 from the field
+     * start, a legitimately long field and so outside the 800-call bound of the fallbacks). One more half-line
+     * (post 1023, sum 2048) falls back to 525, so the wrap is at 16216200 and the poll is left after
+     * 5405405 retired, call 660. */
+    const struct store longest[] = {{0x00, 0x0010}, {0x10, 0x03FE}, {0x12, 0x03FF}};
+    const struct store over[] = {{0x00, 0x0010}, {0x10, 0x03FF}, {0x12, 0x03FF}};
+    RUN(field_boundary(longest, COUNT(longest), 13240661u /* ref:vi_field2047_retired */,
+                       2573u /* ref:vi_field2047_calls */, 2600u));
+    RUN(field_boundary(over, COUNT(over), 5405405u /* ref:vi_field2048_retired */, HLW429_CALLS, CALL_BOUND));
+
+    /* The interrupt compare: VCT 3 and HCT 0, 429, 430 and 1023. The target is frame half-line 2 x 2 +
+     * (HCT > 429): half-line 4, tick 61776 (index 20592, left after 20595 retired) for HCT 0 and 429, half-line
+     * 5, tick 77220 (index 25740, left after 25743) for 430 and 1023. The half-line width compared against is
+     * the latched one: with HLW 342 stored but not yet latched, HCT 400 still selects half-line 4 (an
+     * immediate HLW would select half-line 5): left after 20597 retired (reads at index 8 + 3 i). */
+    const struct { uint32_t hct; uint64_t retired; } targets[] = {
+        {0u /* ref:vi_hct_zero */, 20595u /* ref:vi_vct3_first_retired */},
+        {429u /* ref:vi_hct_nominal */, 20595u},
+        {430u /* ref:vi_hct_past */, 25743u /* ref:vi_vct3_second_retired */},
+        {1023u /* ref:vi_hct_max */, 25743u},
+    };
+    for (size_t i = 0; i < COUNT(targets); ++i) {
+        const struct store stores[] = {{0x30, 0x1003}, {0x32, targets[i].hct}};
+        RUN(poll_vector(stores, 2, TAIL_INT0, targets[i].retired, 0x9003u));
+    }
+    const struct store latched[] = {{0x06, HLW_MIN}, {0x30, 0x1003}, {0x32, 400}};
+    RUN(poll_vector(latched, 3, TAIL_INT0, 20597u /* ref:vi_hct_latched_retired */, 0x9003u));
+    /* In the second field the latched width is 342: VCT 264 and HCT 400 (400 > 342) select frame half-line
+     * 2 x 263 + 1 = 527, tick 8108100 + 2 x 12312 = 8132724 (index 2710908; reads at index 8 + 3 i, i = 903634
+     * reads at 2710910, left after 2710913 retired); the nominal 429 would select half-line 526. */
+    const struct store field1[] = {{0x06, HLW_MIN}, {0x30, 0x1108}, {0x32, 400}};
+    RUN(poll_vector(field1, 3, TAIL_INT0, 2710913u /* ref:vi_hct_field1_retired */, 0x9108u));
+    /* The status is set by the beam whether or not the enable bit is: ENB clear, VCT 3, HCT 1 is seen at 61776. */
+    const struct store disabled[] = {{0x30, 0x0003}, {0x32, 1}};
+    RUN(poll_vector(disabled, 2, TAIL_INT0, 20595u, 0x8003u));
+
+    /* VCT 0 and VCT 1023 never fire within a frame (and a frame and a bit more here): the guest polls both
+     * DI0 (VCT 0) and DI1 (VCT 1023) for 1400 calls, longer than a frame (16216200 / 12288 = 1320 calls), and
+     * never sees a status bit. The VCT 1 and HCT 1 control that does fire at the wrap is in vi_timing_closed_form. */
+    const uint32_t none[] = {
+        LADDR(4, VI_BASE), ADDI(5, 0, 0x1000), STH(5, 4, 0x30), ADDI(6, 0, 1), STH(6, 4, 0x32),
+        ADDI(5, 0, 0x13FF), STH(5, 4, 0x34), STH(6, 4, 0x36),
+        LHZ(3, 4, 0x30), LHZ(8, 4, 0x34), OR(7, 3, 8), ANDI_(0, 7, 0x8000), BEQ(-16), B(0)
+    };
+    gc_machine *m = NULL; gc_registers r; gc_progress p; gc_guest_time t;
+    CHECK(build_ex(none, COUNT(none), GC_PROFILE_HOMEBREW_VI, &m));
+    for (unsigned call = 1; call <= 1400u; ++call) {
+        CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u && p.stop == GC_BUDGET_EXHAUSTED);
+        CHECK(gc_read_registers(m, &r) == GC_OK && r.pc >= ENTRY + 36u && r.pc <= ENTRY + 52u);
+        CHECK(!(r.gpr[3] & 0x8000u) && !(r.gpr[8] & 0x8000u));
+    }
+    RUN(read_time(m, &t));
+    CHECK(t.ticks == 3u * 4096u * 1400u && t.ticks > FRAME_TICKS);
+    gc_destroy(m);
+
+    /* A field of one half-line: VTR zero and the odd and even registers summing to 1 give fields of one
+     * half-line, so the parity alternates at every boundary from the field start. INT1 (VCT 1, HCT 1:
+     * half-line 0) is set whenever the parity returns to 0: at 8108100 + 15444 = 8123544 (index 2707848;
+     * the poll reads at index 12 + 3 i, i = 902612 reads there exactly, left after 2707851 retired),
+     * cleared by a store of 0x1001 (re-read 0x1001), and again two half-lines later, at 8108100 + 3 x 15444
+     * = 8154432 (index 2718144; the second poll reads at index 2707853 + 3 j, j = 3431 reads at 2718146,
+     * left after 2718149 retired). DPV reads 1 there and stays below 2 for 1500 more calls, far beyond a
+     * frame. */
+    const uint32_t one[] = {
+        LADDR(4, VI_BASE),
+        ADDI(5, 0, 0), STH(5, 4, 0x00), STH(5, 4, 0x0C), ADDI(5, 0, 1), STH(5, 4, 0x0E),
+        ADDI(5, 0, 0), STH(5, 4, 0x10), ADDI(5, 0, 1), STH(5, 4, 0x12),
+        ADDI(9, 0, 0x1001),
+        LHZ(3, 4, 0x34), ANDI_(0, 3, 0x8000), BEQ(-8),
+        STH(9, 4, 0x34), LHZ(7, 4, 0x34),
+        LHZ(8, 4, 0x34), ANDI_(0, 8, 0x8000), BEQ(-8),
+        LHZ(10, 4, 0x2C),
+        LHZ(3, 4, 0x2C), CMPLWI(3, 2), BLT(-8), B(0)
+    };
+    uint64_t retired = 0;
+    CHECK(build_ex(one, COUNT(one), GC_PROFILE_HOMEBREW_VI, &m));
+    RUN(leave_loop(m, &retired, 2707851u /* ref:vi_sum1_first_retired */, 14, 15, &r));
+    CHECK(r.gpr[3] == 0x9001u);
+    RUN(advance_exact(m, &retired, retired + 2u, 4096));
+    RUN(at_count(m, retired, 17, &r));
+    CHECK(r.gpr[7] == 0x1001u);
+    RUN(leave_loop(m, &retired, 2718149u /* ref:vi_sum1_second_retired */, 19, 20, &r));
+    CHECK(r.gpr[8] == 0x9001u);
+    RUN(advance_exact(m, &retired, retired + 1u, 4096));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[10] == 1u);
+    for (unsigned call = 0; call < 1500u; ++call) {
+        CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096u && p.stop == GC_BUDGET_EXHAUSTED);
+        CHECK(gc_read_registers(m, &r) == GC_OK && r.pc >= ENTRY + 4u * 21u && r.pc <= ENTRY + 4u * 23u);
+        CHECK(r.gpr[3] == 1u);
+    }
+    gc_destroy(m);
+    return vi_latch_rules();
+}
+
+/* The table of INT status words a frame-long polling guest records. A guest polls DI0 (VCT 2, HCT 1: half-line
+ * 2, tick 30888) and DI1 (VCT 263, HCT 430: half-line 525, tick 8108100); at each detection it stores TBL into
+ * a RAM table and clears that status. */
+#define TABLE_ADDRESS (CACHED_BASE + UINT32_C(0x10000))
+static const uint32_t split_program[] = {
+    LADDR(4, VI_BASE), LADDR(9, TABLE_ADDRESS),
+    ADDI(5, 0, 0x1002), STH(5, 4, 0x30), ADDI(6, 0, 1), STH(6, 4, 0x32),
+    ADDI(11, 0, 0x1107), STH(11, 4, 0x34), ADDI(12, 0, 0x1AE), STH(12, 4, 0x36),
+    /* 12 */ LHZ(3, 4, 0x30), ANDI_(0, 3, 0x8000), BEQ(20),
+    MFSPR(7, 268), STW(7, 9, 0), ADDI(9, 9, 4), STH(5, 4, 0x30),
+    /* 19 */ LHZ(3, 4, 0x34), ANDI_(0, 3, 0x8000), BEQ(-36),
+    MFSPR(7, 268), STW(7, 9, 0), ADDI(9, 9, 4), STH(11, 4, 0x34), B(-56)
+};
+
+struct frame_state { struct final_state state; uint8_t table[16]; };
+
+/* Run the program for exactly total retired instructions under a repeating schedule; each call's budget is
+ * min(schedule value, instructions left), so every schedule stops at exactly the same total. */
+static int run_frame(const uint32_t *schedule, size_t length, uint64_t total, struct frame_state *s) {
+    gc_machine *m = NULL; gc_progress p; gc_guest_time t; gc_control_registers lr; gc_count_registers ctr;
+    uint64_t retired = 0;
+    CHECK(build_ex(split_program, COUNT(split_program), GC_PROFILE_HOMEBREW_VI, &m));
+    for (size_t call = 0; retired < total; ++call) {
+        uint32_t budget = schedule[call % length];
+        if (budget > total - retired) budget = (uint32_t)(total - retired);
+        CHECK(gc_advance(m, budget, &p) == GC_OK && p.retired == budget);
+        retired += p.retired;
+        s->state.stop = p.stop; s->state.instruction = p.instruction;
+    }
+    CHECK(gc_read_registers(m, &s->state.registers) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    s->state.lr = lr.lr; s->state.ctr = ctr.ctr;
+    RUN(read_time(m, &t));
+    s->state.ticks = t.ticks; s->state.timebase = t.timebase;
+    CHECK(gc_read_memory(m, TABLE_ADDRESS, s->table, sizeof(s->table)) == GC_OK);
+    gc_destroy(m);
+    return 0;
+}
+
+/* VI-02 and TIME-02: the call split changes nothing. One frame (5405400 retired, 16216200 ticks) under the
+ * schedules all-1, all-17, all-4096 and the repeating mix gives the same registers, CR, PC, LR, CTR, stop,
+ * instruction, ticks, timebase and recorded table. The first detection: the DI0 poll reads at index 12 + 6 i,
+ * i = 1714 reads at 10296 (tick 30888 exactly), andi and the not-taken branch follow and the mfspr is index
+ * 10299, so TBL = floor(10299 / 4) = 2574 (a strict comparison would record 2576); the second: the DI1 poll
+ * reads at index 10309 + 6 j, j = 448732 reads at 2702701 (tick 8108103), the mfspr is index 2702704 and
+ * TBL = floor(2702704 / 4) = 675676. Exactly two detections happen in the frame. */
+static int vi_split_invariance(void) {
+    const uint64_t total = 2u * FIELD_RETIRED; /* 5405400, one frame */
+    const uint32_t mix[] = {1u, 17u, 4096u, 3u, 4095u};
+    const uint32_t one[] = {1u}, seventeen[] = {17u}, cap[] = {4096u};
+    const struct { const uint32_t *budgets; size_t length; } schedules[] = {
+        {one, 1}, {seventeen, 1}, {cap, 1}, {mix, COUNT(mix)},
+    };
+    struct frame_state first, now;
+    for (size_t i = 0; i < COUNT(schedules); ++i) {
+        RUN(run_frame(schedules[i].budgets, schedules[i].length, total, i ? &now : &first));
+        if (i) {
+            RUN(same_state(&first.state, &now.state));
+            CHECK(memcmp(first.table, now.table, sizeof(first.table)) == 0);
+        }
+    }
+    uint32_t entries[4];
+    for (size_t i = 0; i < COUNT(entries); ++i)
+        entries[i] = ((uint32_t)first.table[4 * i] << 24) | ((uint32_t)first.table[4 * i + 1] << 16) |
+                     ((uint32_t)first.table[4 * i + 2] << 8) | first.table[4 * i + 3];
+    CHECK(entries[0] == 2574u /* ref:split_first_entry */);
+    CHECK(entries[1] == 675676u /* ref:split_second_entry */);
+    CHECK(entries[2] == 0u && entries[3] == 0u);
+    CHECK(first.state.registers.gpr[9] == TABLE_ADDRESS + 8u);
+    CHECK(first.state.ticks == 3u * total && first.state.ticks == FRAME_TICKS);
+    CHECK(first.state.stop == GC_BUDGET_EXHAUSTED && first.state.instruction == 0);
+    return 0;
+}
+
 
 /* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
  * not twice the retired count. */
@@ -1227,6 +1763,9 @@ int main(int argc, char **argv) {
         {"vi_register_table", vi_register_table},
         {"mmio_width_matrix", mmio_width_matrix},
         {"vi_timing_closed_form", vi_timing_closed_form},
+        {"vi_split_invariance", vi_split_invariance},
+        {"vi_one_deadline", vi_one_deadline},
+        {"vi_misprogramming", vi_misprogramming},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
