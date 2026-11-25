@@ -1836,12 +1836,25 @@ static int vi_split_invariance(void) {
  * all-4096. There is no per-program oracle: the three runs must agree in every register, CR, PC, LR, CTR, stop,
  * instruction, ticks, timebase and the RAM window; ticks are K per retired instruction; a stop is one of the
  * four existing values and a sticky stop retires nothing on a repeat call. Counting the outcome classes
- * keeps the campaign from being vacuous. The one invariant that can fail a loop is a boundary processed in a
- * different place by a different split, which the loops read after every half-line. */
+ * keeps the campaign from being vacuous.
+ *
+ * Reach. FUZZ_RETIRED is 36864 ticks, far short of the first field start (tick 8108100, index 2702700), so
+ * the short campaign covers the register file under three call splits and the first few half-line boundaries
+ * (the display-interrupt compares), and it never reaches a field start or a timing-register latch. A second,
+ * long campaign does: FUZZ_LONG_PROGRAMS programs of the clean loop kind run a counted loop for
+ * FUZZ_LONG_LOOP retired instructions, past the first field start and tens of half-lines into the second
+ * field, then read the four display-interrupt registers and DPV once and spin, under the same three schedules.
+ * Its non-vacuity gate counts the programs whose final registers show a set interrupt status and the programs
+ * whose DPV departs from the nominal beam (so a programmed timing register was latched at the field start and
+ * a changed half-line width was in force), and fails when either class is empty. */
 #define FUZZ_SEED UINT32_C(0x5ec0b1e3)
 #define FUZZ_PROGRAMS 192u
 #define FUZZ_RETIRED 12288u
 #define FUZZ_WINDOW 4096u
+#define FUZZ_LONG_SEED UINT32_C(0x1b873593)
+#define FUZZ_LONG_PROGRAMS 6u
+#define FUZZ_LONG_LOOP (FIELD_RETIRED + 150000u)
+#define FUZZ_LONG_RETIRED (FUZZ_LONG_LOOP + 64u)
 
 static uint32_t next_input(uint32_t *seed) {
     uint32_t x = *seed;
@@ -1934,15 +1947,15 @@ static void fz_build(uint32_t *seed, unsigned mode, uint32_t *words) {
 
 struct fuzz_end { struct final_state state; uint64_t retired; uint8_t window[FUZZ_WINDOW]; };
 
-/* One program on a fresh machine to FUZZ_RETIRED retired or its first sticky stop, in calls of at most budget. */
-static int fuzz_run(const uint32_t *words, uint32_t budget, struct fuzz_end *e) {
+/* One program on a fresh machine to limit retired or its first sticky stop, in calls of at most budget. */
+static int fuzz_run(const uint32_t *words, uint32_t budget, uint64_t limit, struct fuzz_end *e) {
     gc_machine *m = NULL; gc_progress p; gc_guest_time t; gc_control_registers lr; gc_count_registers ctr;
     uint64_t retired = 0;
     CHECK(build_ex(words, 64, GC_PROFILE_HOMEBREW_VI, &m));
     e->state.stop = GC_BUDGET_EXHAUSTED; e->state.instruction = 0;
-    while (retired < FUZZ_RETIRED) {
+    while (retired < limit) {
         uint32_t call = budget;
-        if (call > FUZZ_RETIRED - retired) call = (uint32_t)(FUZZ_RETIRED - retired);
+        if (call > limit - retired) call = (uint32_t)(limit - retired);
         CHECK(gc_advance(m, call, &p) == GC_OK && p.retired <= call);
         retired += p.retired;
         e->state.stop = p.stop; e->state.instruction = p.instruction;
@@ -1971,6 +1984,78 @@ static int fuzz_run(const uint32_t *words, uint32_t budget, struct fuzz_end *e) 
     return 0;
 }
 
+/* A long clean program: r3 = the iteration count; r30 = the VI block and six stores of random in-range values
+ * to the timing registers (VTR, the odd and even blanking halves and HTR0 low, so a field start latches a
+ * beam of another shape; later random stores of the loop may overwrite them); then a counted loop (bdnz) over
+ * the pointer loads, the index and random valid operations of the clean kind; then, after the loop, one read
+ * each of DI0 to DI3 (r20 to r23) and DPV (r24) and a spin. The counted loop runs iterations x (loop length)
+ * <= FUZZ_LONG_LOOP retired instructions; *dpv_index is the retired count before the DPV read, so the beam
+ * position of that read is known. */
+static void fz_build_long(uint32_t *seed, uint32_t *words, uint64_t *dpv_index) {
+    struct fuzz_program f;
+    const size_t counter = 3;
+    memset(&f, 0, sizeof(f));
+    f.seed = *seed;
+    f.n = counter; /* the iteration count is patched in below */
+    fz_address(&f, 30, VI_BASE);
+    const uint32_t r = next_input(&f.seed), s = next_input(&f.seed);
+    const struct { uint32_t offset, value; } timing[] = {
+        {0x00, ((1u + r % 300u) << 4) | (s % 16u)}, {0x0C, (r >> 9) % 8u}, {0x0E, (r >> 12) % 64u},
+        {0x10, (s >> 9) % 8u}, {0x12, (s >> 12) % 64u}, {0x06, HLW_MIN + (r >> 20) % (HLW_MAX - HLW_MIN + 1u)},
+    };
+    for (size_t i = 0; i < COUNT(timing); ++i) {
+        fz_emit(&f, ADDI(31, 0, timing[i].value));
+        fz_emit(&f, STH(31, 30, timing[i].offset));
+    }
+    const size_t start = f.n;
+    for (unsigned reg = 4; reg < 8; ++reg) fz_pointer(&f, reg, 1);
+    fz_emit(&f, ADDI(12, 0, 0));
+    while (f.n + 3u <= 64u - 1u - 8u) fz_op(&f, 1);
+    while (f.n < 64u - 1u - 8u) fz_emit(&f, ORI(0, 0, 0));
+    const size_t loop_length = f.n + 1u - start; /* the bdnz is the last word of the loop */
+    const uint32_t iterations = (uint32_t)(FUZZ_LONG_LOOP / loop_length);
+    fz_emit(&f, BDNZ(-4 * (int)(loop_length - 1u)));
+    fz_address(&f, 4, VI_BASE);
+    fz_emit(&f, LHZ(20, 4, 0x30)); fz_emit(&f, LHZ(21, 4, 0x34));
+    fz_emit(&f, LHZ(22, 4, 0x38)); fz_emit(&f, LHZ(23, 4, 0x3C));
+    fz_emit(&f, LHZ(24, 4, 0x2C));
+    fz_emit(&f, B(0));
+    f.words[0] = LIS(3, iterations >> 16); f.words[1] = ORI(3, 3, iterations & UINT32_C(0xffff));
+    f.words[2] = MTCTR(3);
+    *dpv_index = start + (uint64_t)iterations * loop_length + 2u + 4u;
+    memcpy(words, f.words, sizeof(f.words));
+    *seed = f.seed;
+}
+
+/* The long campaign: every program must agree under the three schedules (registers, CR, PC, LR, CTR, ticks,
+ * time base and the RAM window), run past the first field start, and the gate counts what it reached. */
+static int fuzz_long(void) {
+    static struct fuzz_end ends[3];
+    const uint32_t budgets[3] = {1u, 17u, 4096u};
+    uint32_t seed = FUZZ_LONG_SEED;
+    unsigned status_set = 0, timing_changed = 0;
+    for (unsigned program = 0; program < FUZZ_LONG_PROGRAMS; ++program) {
+        uint32_t words[64]; uint64_t dpv_index;
+        fz_build_long(&seed, words, &dpv_index);
+        for (size_t i = 0; i < COUNT(ends); ++i) RUN(fuzz_run(words, budgets[i], FUZZ_LONG_RETIRED, &ends[i]));
+        for (size_t i = 1; i < COUNT(ends); ++i) {
+            RUN(same_state(&ends[0].state, &ends[i].state));
+            CHECK(ends[0].retired == ends[i].retired);
+            CHECK(memcmp(ends[0].window, ends[i].window, FUZZ_WINDOW) == 0);
+        }
+        const struct final_state *s = &ends[0].state;
+        CHECK(s->stop == GC_BUDGET_EXHAUSTED && ends[0].retired == FUZZ_LONG_RETIRED);
+        CHECK(s->ticks == MODEL_K * FUZZ_LONG_RETIRED && s->ticks > FIELD_TICKS + 20u * HALF_LINE_TICKS);
+        for (unsigned reg = 20; reg < 24; ++reg) if (s->registers.gpr[reg] & 0x8000u) { ++status_set; break; }
+        const uint64_t nominal = 1u + ((MODEL_K * dpv_index / HALF_LINE_TICKS) % 1050u) / 2u;
+        if (s->registers.gpr[24] != nominal) ++timing_changed;
+    }
+    /* Not vacuous: some program ended with an interrupt status set, and some program's programmed timing was
+     * latched at the field start (its beam no longer follows the nominal one). */
+    CHECK(status_set >= 1u && timing_changed >= 1u);
+    return 0;
+}
+
 static int mmio_stream_fuzz(void) {
     static struct fuzz_end ends[3];
     const uint32_t budgets[3] = {1u, 17u, 4096u};
@@ -1979,7 +2064,7 @@ static int mmio_stream_fuzz(void) {
     for (unsigned program = 0; program < FUZZ_PROGRAMS; ++program) {
         uint32_t words[64];
         fz_build(&seed, program % 4u, words);
-        for (size_t i = 0; i < COUNT(ends); ++i) RUN(fuzz_run(words, budgets[i], &ends[i]));
+        for (size_t i = 0; i < COUNT(ends); ++i) RUN(fuzz_run(words, budgets[i], FUZZ_RETIRED, &ends[i]));
         for (size_t i = 1; i < COUNT(ends); ++i) {
             RUN(same_state(&ends[0].state, &ends[i].state));
             CHECK(ends[0].retired == ends[i].retired);
@@ -1993,7 +2078,7 @@ static int mmio_stream_fuzz(void) {
     CHECK(faults >= 1u && exhausted >= 1u);
     CHECK(clean_exhausted == FUZZ_PROGRAMS / 2u);
     CHECK(faults + exhausted + other == FUZZ_PROGRAMS);
-    return 0;
+    return fuzz_long();
 }
 
 /* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
