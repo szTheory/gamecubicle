@@ -94,3 +94,24 @@ not waved away, and is not covered by the stated tolerance.
   timed path forced on (`store_loop` minimum 0.0% and +1.3% over two runs, 159 events per window) is a historical scratch
   measurement taken before the implementation and was not re-executed here.
 - This local `--rev` before/after comparison is not a CI A/B base-build job, which stays deferred.
+
+## Addendum: phase-close re-measurement (2026-11-24 local evening)
+
+Three more invocations of the same command (`--rev <A commit> --tree .`, 5 rounds, 45 samples per tree and workload), taken
+at phase close on the same shared host with the one-minute load average between 12 and 14, none dropped. Tree B is the
+final Phase 14 tree (the documentation edits of plan 14-06 do not change the core). Ratio B / A:
+
+| Run | store_loop min | store_loop median | surface min | surface median |
+|-----|---------------:|------------------:|------------:|---------------:|
+| 5 | 1.008 | 1.069 | 1.090 | 1.214 |
+| 6 | 0.987 | 1.095 | 1.200 | 1.220 |
+| 7 | 1.016 | 1.086 | 1.195 | 1.226 |
+
+Reading: the `store_loop` minimum stays within its limit (0.987 to 1.016; limit 1.10) and far from the +20% reopen
+condition. The `surface` minimum read 1.200 and 1.195 in two of these three runs, above its +15% tolerance, so the verdict
+"within the stated tolerance on the minimum in all four runs" above holds for runs 1 to 4 only and is not repeated by
+runs 6 and 7. The `surface` minimum window is 4.3 to 5.5 microseconds for B and 3.6 to 5.1 for A here, so a shift of 700 to
+900 nanoseconds moves its ratio by 20%; the absolute minima of runs 5 and 6 are also about 30% to 50% above those of runs
+1 to 4 (run 7 about 7% to 10% above), consistent with a busier host. No cause is inferred. The benchmark is not a gate and the reopen condition applies to `store_loop`; an
+idle-host re-measurement, with a longer `surface` window, is still open and is recommended before Phase 15 adds scanout work
+to the same loop.

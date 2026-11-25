@@ -220,9 +220,12 @@ emulator speed claim, a hosted estimate or an absolute threshold, and the local
 Phase 14 core (model-tick accounting after every retired instruction, address windows
 and the VI beam) against the pre-phase core, on one shared, loaded macOS arm64 host,
 read 0.999 to 1.083 times for the `store_loop` minimum and 1.037 to 1.143 times for the
-`surface` minimum; medians read 5% to 23% higher and no cause is inferred. This is
-local, non-gating model work, not hardware cycles, and the tool does not run a
-`homebrew-vi-1` machine.
+`surface` minimum; medians read 5% to 23% higher and no cause is inferred. Three
+later comparisons at phase close read 0.987 to 1.016 and 1.090 to 1.200 times; the
+`surface` window is only 3.4 to 5.5 microseconds long, so the +15% tolerance chosen for
+it was exceeded in two of those three runs on the same loaded host, and an idle-host
+re-measurement is still open. This is local, non-gating model work, not hardware cycles,
+and the tool does not run a `homebrew-vi-1` machine.
 
 Actual local tools: Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4, configured native
 archive/symbol tools and actionlint 1.7.12 on macOS arm64. CMake 3.24 is a provisional
