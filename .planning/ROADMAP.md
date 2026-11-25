@@ -101,7 +101,7 @@ Plans:
   3. An original freestanding C guest (admitted with source, recipe, producer, product and independent oracle ancestry; no libogc, SDK or protected content) programs VI and flips between two buffers across at least three frames driven by DI/DPV polling, and native tests match every raw pixel of each flipped frame to a literal independent oracle, with tearing/wrong-buffer and wrong-expected-byte controls failing as expected.
   4. The same two installed/relocated consumer builds run the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes, with legacy routes and goldens unchanged.
   5. Canonical offline normal and actual ASan/UBSan checks pass with named inventories, third-profile allocation-failure coverage, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest, within +8 s native cost and under 60 s total locally; qualification, profile docs and the LibFuturo fit note state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration).
-**Plans**: 5/6 plans executed (sequential waves 1-6: 15-01, 15-02, 15-03, 15-04, 15-05, 15-06)
+**Plans**: 6/6 plans executed (sequential waves 1-6: 15-01, 15-02, 15-03, 15-04, 15-05, 15-06)
 
 Plans:
 **Wave 1**
@@ -120,7 +120,7 @@ Plans:
 - [x] 15-05-PLAN.md — Installed consumer --vi route, profile and qualification video sections, one batched enrollment with a single reviewed admission (PKG-01, PKG-02, PKG-03, FRAME-02)
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 15-06-PLAN.md — Remaining docs and LibFuturo refresh, phase-close lanes, cost bound and baseline comparison, lessons and validation sign-off (PKG-03, FRAME-02, PKG-02)
+- [x] 15-06-PLAN.md — Remaining docs and LibFuturo refresh, phase-close lanes, cost bound and baseline comparison, lessons and validation sign-off (PKG-03, FRAME-02, PKG-02)
 
 ## Progress
 
@@ -128,7 +128,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
 | 14. Guest time, address windows and polled VI timing | 6/6 | Complete    | 2026-11-25 |
-| 15. XFB scanout, frame API and installed VI proof | 5/6 | In Progress | - |
+| 15. XFB scanout, frame API and installed VI proof | 6/6 | In Progress | - |
 
 ## Rolling Horizons
 

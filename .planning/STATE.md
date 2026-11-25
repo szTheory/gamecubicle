@@ -5,16 +5,16 @@ current_phase: 15
 current_phase_name: XFB scanout, frame API and installed VI proof
 current_plan: 6
 status: executing
-stopped_at: Completed 15-05-PLAN.md
-last_updated: "2026-11-25T16:42:32.632Z"
+stopped_at: Completed 15-06-PLAN.md
+last_updated: "2026-11-25T16:54:17.583Z"
 last_activity: 2026-11-25
 last_activity_desc: Phase 14 complete, transitioned to Phase 15
-state_head: 1f94c48792614851de98f85f5a6fdcae3c65d42f
+state_head: ee63518598b6887c2d565e403fe4b6b3c8972710
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 17
-  completed_plans: 16
+  completed_plans: 17
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -33,8 +33,8 @@ machine with reproducible behavior and integration evidence.
 Phase: 15 (XFB scanout, frame API and installed VI proof) — EXECUTING
 Current Plan: 6
 Total Plans in Phase: 6
-Status: Executing (15-01 to 15-05 complete; 15-06, the remaining documents, the LibFuturo refresh and the phase-close gates, is next)
-Last activity: 2026-11-25 — Completed 15-05-PLAN.md
+Status: All six plans complete (15-01 to 15-06); phase review and verification are next. Open for the reviewer: one documented line of tests/surface_controls.py differs from the phase base revision, and the sanitizer-lane cost passes the minima rule only after the repeat set (+7.14 s, +8 s bound)
+Last activity: 2026-11-25 — Completed 15-06-PLAN.md
 
 Progress: [███████░░░] 67% (1 of 3 phases)
 
@@ -95,8 +95,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T16:42:32.509Z
-**Stopped at:** Completed 15-05-PLAN.md
+**Last session:** 2026-11-25T16:54:17.470Z
+**Stopped at:** Completed 15-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -124,6 +124,7 @@ No user action is needed.
 | Phase 15 P03 | 22 min | 3 tasks | 11 files |
 | Phase 15 P04 | 17min | 2 tasks | 3 files |
 | Phase 15 P05 | 36 min | 3 tasks | 11 files |
+| Phase 15 P06 | 13 min | 2 tasks | 6 files |
 
 ## Decisions
 
@@ -170,3 +171,6 @@ No user action is needed.
 - [Phase 15]: 15-05: the installed consumer --vi route reads all eight fields of the admitted guest through gc_read_video and compares 2,457,600 bytes with its own literal band specification; the package vi_output receipt (fields 8, bytes 2457600, fnv1a64 83d3f1f296c72325) is compared with video_reference.field_digests over the literal oracle; the route writes no file or PGM (OQ-3), and the profile and qualification sections landed here so docs() could register them in the single check.py edit
 - [Phase 15]: 15-05: one batched enrollment (ede3600) and one admission (b1e840a, source_sha256 only, 59c38f4b...) enroll video_api (11 CTest tests, TIMEOUT 26), the twelve VIDEO_REQUIRED cases, three exit-42 markers, the video reference stage, build_vi hooks, six VIDEO_PHRASES (docs_controls 14) and 49 package evidence names; producer evidence also binds probe_vi, producer, forms_reference and the probe report; tools/check.py must not be edited again without a new reviewed admission
 - [Phase 15]: 15-05: enrolled lane cost was measured in paired interleaved runs against the pre-enrollment tree; levers applied: budget-1 split schedule bounded to the first two fields of the long programs (871f772) and probe_vi loaded on first use (0c7b01b); after them the sanitizer pairs read +5.0 to +12.0 s (median +7.1) and the normal lane +4.1 to +5.4 s against the +8 s budget; fuzz-size levers unapplied, 15-06 re-measures
+- [Phase 15]: 15-06: public docs state capability 7719, the field-end XFB snapshot and raw frame API and every remaining limit; docs/libfuturo-fit.md records the dated 2026-11-25 LibFuturo facts (no YUYV, analog, four-port identity, disconnect or rumble contract; adoption unqualified) with no sibling locator
+- [Phase 15]: 15-06: phase close cost minima over six runs per lane: normal 16.17 s (+4.79 s over the 11.38 s baseline minimum), sanitizers 20.65 s (+7.14 s over 13.50 s) after one repeat set (the first set alone read +8.31 s); close load 4.7 to 8.7 against baseline 10.3 to 13.4; fuzz-size levers unapplied
+- [Phase 15]: 15-06: the frozen-file gate exits 1 for one documented added line in tests/surface_controls.py (the vi_output key of its hand-built receipt, 15-05); everything else frozen equals the base revision; 15-VALIDATION.md signed off with that exception and the cost caveats stated

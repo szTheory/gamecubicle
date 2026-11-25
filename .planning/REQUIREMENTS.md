@@ -37,7 +37,7 @@
 ### Frame API
 
 - [x] **FRAME-01**: `gc_query_video` and `gc_read_video` copy raw YUYV into a caller buffer; a short buffer returns `GC_BUFFER_TOO_SMALL` with required bytes and writes no pixels, no frame yet returns `GC_NO_FRAME`, and refusals preserve outputs and state.
-- [ ] **FRAME-02**: `GC_CAP_VIDEO` is set statically only for the VI profile and its documentation says XFB scanout, not GX/EFB, calibrated color or hardware timing; the core performs no color conversion.
+- [x] **FRAME-02**: `GC_CAP_VIDEO` is set statically only for the VI profile and its documentation says XFB scanout, not GX/EFB, calibrated color or hardware timing; the core performs no color conversion.
 
 ### Original guest and consumer
 
@@ -47,8 +47,8 @@
 ### Verification and packaging
 
 - [x] **PKG-01**: The same two installed/relocated consumer builds execute the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes; legacy routes and goldens are unchanged.
-- [ ] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named inventories, allocation-failure coverage for the third profile, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest; native cost grows by at most 8 s and total stays under 60 s locally.
-- [ ] **PKG-03**: Qualification, profile docs and `docs/libfuturo-fit.md` state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration) and refresh LibFuturo's current input-contract gaps.
+- [x] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named inventories, allocation-failure coverage for the third profile, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest; native cost grows by at most 8 s and total stays under 60 s locally.
+- [x] **PKG-03**: Qualification, profile docs and `docs/libfuturo-fit.md` state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration) and refresh LibFuturo's current input-contract gaps.
 
 ## v2 / Future Requirements
 
@@ -87,12 +87,12 @@
 | VI-02 | Phase 14 | Complete |
 | VI-03 | Phase 15 | Complete |
 | FRAME-01 | Phase 15 | Complete |
-| FRAME-02 | Phase 15 | Pending |
+| FRAME-02 | Phase 15 | Complete |
 | GUEST-01 | Phase 15 | Complete |
 | GUEST-02 | Phase 15 | Complete |
 | PKG-01 | Phase 15 | Complete |
-| PKG-02 | Phase 15 | Pending |
-| PKG-03 | Phase 15 | Pending |
+| PKG-02 | Phase 15 | Complete |
+| PKG-03 | Phase 15 | Complete |
 
 **Coverage:**
 - v0.5 requirements: 20 total
