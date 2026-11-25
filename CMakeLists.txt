@@ -111,7 +111,8 @@ if(BUILD_TESTING)
   add_custom_command(OUTPUT "${GUEST_DIR}/vi.elf" "${GUEST_DIR}/vi_fixture.h"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_vi.py"
       --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate
-    DEPENDS tools/build_vi.py fixtures/vi/fixture.elf fixtures/vi/admission.json
+    DEPENDS tools/build_vi.py tools/probe_vi.py tools/build_surface.py fixtures/vi-probe/probe-report.json
+      fixtures/vi/fixture.elf fixtures/vi/admission.json
       fixtures/vi/vi_guest.c fixtures/vi/start.s fixtures/vi/link.ld
       fixtures/vi/recipe.json fixtures/vi/oracle.json VERBATIM)
   add_executable(video_api tests/video_api.c "${GUEST_DIR}/vi_fixture.h")
