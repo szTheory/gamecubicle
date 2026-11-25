@@ -87,6 +87,9 @@ VIDEO_REFERENCE = ROOT / "tools/video_reference.py"
 VIDEO_REFERENCE_C_FILE = ROOT / "tests/video_api.c"
 VIDEO_REFERENCE_CHECK = re.compile(r"VID_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)")
 VIDEO_REFERENCE_SELF_TEST = re.compile(r"VID_REF_SELFTEST_PASS cases=([1-9][0-9]*) known_answers=([1-9][0-9]*)")
+VI_TOOL = ROOT / "tools/build_vi.py"
+VI_SELF_TEST = re.compile(r"VI_SELFTEST_PASS cases=([1-9][0-9]*)")
+VI_SELF_TEST_CASES = 25
 VIDEO_PHRASES = ("field-end snapshot, not tear-accurate", "no color conversion", "XFB scanout, not GX/EFB",
                  "no calibrated color", "no hardware timing", "no interrupts, SI, audio or PAL")
 ADMISSION = ROOT / "fixtures/original-sum.json"
@@ -559,6 +562,75 @@ def video_reference_stage():
     video_reference_controls()
     return {"check_vectors": vectors, "check_tags": tags,
             "self_test_cases": cases, "self_test_known_answers": known_answers}
+
+
+def run_vi_self_test(script=None):
+    script = VI_TOOL if script is None else script
+    return run_process([sys.executable, "-I", script, "--self-test"], timeout=60, separate_stderr=True)
+
+
+def validate_vi_self_test(result):
+    # Exit 0, an empty stderr and exactly one line that is the pass marker over the pinned case count. A refusal
+    # case dropped from the tool, a pass over fewer cases, a marker from another mode or a failure is not evidence.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = VI_SELF_TEST.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None or int(match[1]) != VI_SELF_TEST_CASES:
+        reason = (lines[0] if lines else (result.stderr or "").strip() or "no output")[:200]
+        raise ValueError("VI admission self-test did not pass: " + reason)
+    return int(match[1])
+
+
+def vi_self_test_controls():
+    # Validator-only controls first: none of these may be accepted as a passing self-test.
+    marker = "VI_SELFTEST_PASS cases=%d\n"
+    validate_vi_self_test(subprocess.CompletedProcess([], 0, marker % VI_SELF_TEST_CASES, ""))
+    for bad in (subprocess.CompletedProcess([], 0, marker % 0, ""),
+                subprocess.CompletedProcess([], 0, marker % (VI_SELF_TEST_CASES - 1), ""),
+                subprocess.CompletedProcess([], 0, marker % (VI_SELF_TEST_CASES + 1), ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, marker % VI_SELF_TEST_CASES, "warning"),
+                subprocess.CompletedProcess([], 1, marker % VI_SELF_TEST_CASES, ""),
+                subprocess.CompletedProcess([], 0, (marker % VI_SELF_TEST_CASES) + "extra\n", ""),
+                subprocess.CompletedProcess([], 0, "VI_PROOF_PASS {}\n", "")):
+        try: validate_vi_self_test(bad)
+        except ValueError: continue
+        raise ValueError("VI self-test validator accepted a non-pass result")
+    # Real runs: an admission validator changed to accept every drift (the regression this stage exists to catch,
+    # which --check alone cannot see) and an absent script must fail for their own reasons in an isolated copy.
+    text = VI_TOOL.read_text()
+    accepting = "def equal(actual, expected):\n"
+    mutated = text.replace(accepting, accepting + "    return True\n", 1)
+    if text.count(accepting) != 1 or mutated == text:
+        raise ValueError("VI self-test control could not build a mutation of tools/build_vi.py")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-vi-self-test-controls-") as directory:
+        root = Path(directory)
+        (root / "tools").mkdir()
+        for name in ("build_surface.py", "probe_vi.py", "producer.py"):
+            shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+        (root / "fixtures").mkdir()
+        for name in ("vi", "vi-probe"):
+            shutil.copytree(ROOT / "fixtures" / name, root / "fixtures" / name)
+        (root / "tools/build_vi.py").write_text(mutated)
+        result = run_vi_self_test(root / "tools/build_vi.py")
+        if (result.returncode != 1 or result.stdout
+                or not result.stderr.startswith("VI_PROOF_FAIL: source_byte: planted drift was accepted")):
+            raise ValueError("VI self-test control failed for unexpected reason: accepting validator")
+        try: validate_vi_self_test(result)
+        except ValueError: pass
+        else: raise ValueError("an accepting VI validator passed the self-test stage")
+        absent = run_vi_self_test(root / "tools/absent.py")
+        try: validate_vi_self_test(absent)
+        except ValueError: return
+        raise ValueError("missing VI self-test script accepted")
+
+
+def vi_self_test_stage():
+    # Python-only and independent of the build: the original VI guest's admission validator refuses every planted
+    # drift of its own self-test (sources, recipe, oracle, product, admission, generated copies, the implemented-form
+    # gate and a malformed oracle), then prove this stage refuses a failing, an accepting or a missing validator.
+    cases = validate_vi_self_test(run_vi_self_test())
+    vi_self_test_controls()
+    return {"self_test_cases": cases}
 
 
 _VI_DIGEST = []
@@ -1085,6 +1157,9 @@ def canonical(build, sanitizers=False):
     stamp = time.perf_counter()
     video_reference = video_reference_stage()
     timings["video_reference_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()
+    vi_self_test = vi_self_test_stage()
+    timings["vi_self_test_seconds"] = time.perf_counter() - stamp
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
@@ -1220,6 +1295,7 @@ def canonical(build, sanitizers=False):
                "time_reference": time_reference,
                "video_cases": len(video_report["cases"]),
                "video_reference": video_reference,
+               "vi_self_test": vi_self_test,
                "compiled_cases": len(compiled["cases"]), "compiled_control_cases": len(compiled_controls["cases"]),
                "surface_cases": len(surface_native["cases"]),
                "surface_control_cases": len(surface_controls["cases"]),
@@ -1237,6 +1313,7 @@ def canonical(build, sanitizers=False):
     print("PASS: independent ISA re-derivation of every tagged forms_api literal with changed-literal, missing-tag and missing-script controls")
     print("PASS: required time, MMIO and VI inventory, independent re-derivation of every tagged time_mmio_api literal with changed-literal, missing-tag and missing-script controls and wrong-result rejection")
     print("PASS: required video inventory, independent re-derivation of every tagged video_api literal with changed-literal, missing-tag and missing-script controls, the offline guest check and three exit-42 failing controls")
+    print("PASS: offline VI admission self-test over %d planted drifts with failing-result, accepting-validator and missing-script controls" % VI_SELF_TEST_CASES)
     print("PASS: required surface documentation sections and missing-section controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")
