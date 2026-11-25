@@ -115,7 +115,10 @@ def strict(text):
     def nonfinite(_):
         raise ValueError('vi nonfinite JSON')
 
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=nonfinite)
+    try:
+        return json.loads(text, object_pairs_hook=pairs, parse_constant=nonfinite)
+    except RecursionError:
+        raise ValueError('vi JSON nesting') from None
 
 
 def equal(actual, expected):
@@ -300,8 +303,22 @@ GATE_RULE = ('new forms are a subset of the twelve implemented forms recorded by
              'linked and loader compatible')
 
 
+def oracle_shape(oracle):
+    """Refuse, with a reason, an oracle that lacks or mistypes a key the product check subscripts directly."""
+    require(type(oracle) is dict, 'vi oracle shape')
+    for key in ('entry', 'palette_address', 'mailbox_address'):
+        require(type(oracle.get(key)) is int, 'vi oracle shape: ' + key)
+    for key in ('palette_words', 'mailbox_words'):
+        require(type(oracle.get(key)) is list, 'vi oracle shape: ' + key)
+    for key in ('xfb_a', 'xfb_b'):
+        xfb = oracle.get(key)
+        require(type(xfb) is dict and type(xfb.get('virtual')) is int and type(xfb.get('bytes')) is int,
+                'vi oracle shape: ' + key)
+
+
 def check_product(oracle, product):
     """Tie the compiled bytes to the literal oracle: entry, the five load segments and the palette."""
+    oracle_shape(oracle)
     info = probe_vi.parse_elf(product)
     require(info['type'] == 2 and info['entry'] == oracle['entry'], 'vi product entry')
     words = oracle['palette_words']
@@ -335,9 +352,7 @@ def expected_admission(fixture, product):
     recipe_bytes = read(fixture / 'recipe.json')
     oracle_bytes = read(fixture / 'oracle.json')
     require(equal(strict(recipe_bytes.decode()), RECIPE), 'vi recipe contract')
-    oracle = strict(oracle_bytes.decode())
-    require(type(oracle) is dict, 'vi oracle shape')
-    info = check_product(oracle, product)
+    info = check_product(strict(oracle_bytes.decode()), product)
     report = make_report(sources, elf=product)
     passed, failed = gate(report)
     require(passed, 'vi implemented-form gate: ' + ','.join(failed))
@@ -477,6 +492,11 @@ def self_test():
             except ValueError as error:
                 if reason not in str(error):
                     raise SelfTestFailure('%s: wanted %r got %r' % (label, reason, str(error))) from None
+            except Exception as error:
+                # A refusal is a ValueError. Any other exception is the validator crashing on its input, which
+                # would reach a user as a traceback without the VI_PROOF_FAIL marker: a failed control, not a refusal.
+                raise SelfTestFailure('%s: validator crashed with %s instead of refusing: %s'
+                                      % (label, type(error).__name__, error)) from None
             else:
                 raise SelfTestFailure(label + ': planted drift was accepted')
             cases += 1
@@ -491,6 +511,13 @@ def self_test():
                 admission = strict((target / 'admission.json').read_text())
                 change(admission)
                 (target / 'admission.json').write_text(json.dumps(admission, indent=2) + '\n')
+            return mutate
+
+        def edit_oracle(change):
+            def mutate(target):
+                oracle = strict((target / 'oracle.json').read_text())
+                change(oracle)
+                (target / 'oracle.json').write_text(json.dumps(oracle, indent=2) + '\n')
             return mutate
 
         refused('source_byte', lambda t: flip_byte(t / 'vi_guest.c', 2000), 'vi admission mismatch')
@@ -508,6 +535,13 @@ def self_test():
         refused('changed_size', edit_admission(lambda a: a['product'].update(size=a['product']['size'] + 1)),
                 'vi admission mismatch')
         refused('unset_pin', lambda t: None, 'vi product digest is not admitted', pinned=None)
+        # A malformed oracle must be refused with a reason, never escape as a KeyError, TypeError or RecursionError.
+        refused('oracle_missing_nested_key', edit_oracle(lambda o: o['xfb_b'].pop('virtual')), 'vi oracle shape')
+        refused('oracle_missing_key', edit_oracle(lambda o: o.pop('entry')), 'vi oracle shape')
+        refused('oracle_mistyped_value', edit_oracle(lambda o: o.update(mailbox_words=7)), 'vi oracle shape')
+        refused('oracle_not_object', lambda t: (t / 'oracle.json').write_text('[]\n'), 'vi oracle shape')
+        refused('oracle_deep_nesting', lambda t: (t / 'oracle.json').write_text('[' * 500000 + ']' * 500000),
+                'vi JSON nesting')     # 1,000,000 bytes: inside the 1 MiB text limit, past the parser depth
 
         words = list(info['words'])
         synthetic = (
@@ -625,6 +659,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (ValueError, OSError, subprocess.TimeoutExpired, tarfile.TarError,
-            struct.error, json.JSONDecodeError) as error:
+            struct.error, json.JSONDecodeError, SelfTestFailure) as error:
         print('VI_PROOF_FAIL: ' + str(error), file=sys.stderr)
         sys.exit(1)
