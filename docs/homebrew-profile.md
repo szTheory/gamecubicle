@@ -294,7 +294,7 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 
 Generated DOL/ELF and byte-array headers stay in the build tree. Canonical checks require the original
 synthetic inventory, a separate eighteen-case container/homebrew inventory, seventeen
-compiled native cases, ten offline compiler-fixture controls, four private allocation
+compiled native cases, ten offline compiler-fixture controls, eight private allocation
 cases, the twelve-case `forms_api` measured-forms inventory (with its own wrong-result
 control) and the existing host-harness inventory. Passed-output capture is bounded to 1 MiB
 so the complete strict JSON reports survive CTest output limits. Missing/duplicate/skipped/zero-check cases, wrong words,
@@ -312,7 +312,8 @@ standalone stale/missing rejection and removal of an old pass receipt.
 A noninstalled test target compiles the actual core sources with GC_TEST_ALLOCATIONS.
 Its separate allocation executable controls a bounded fail-at index and observes
 attempt/outstanding counts; normal native tests and consumers link the normal core.
-Constructor payload, machine and RAM allocations (three per homebrew constructor)
+Constructor payload, machine and RAM allocations (three per flat homebrew constructor,
+four per `homebrew-vi-1` constructor, which also owns the field-end latch buffer)
 and the single replacement-payload allocation are each failed deterministically.
 A control beyond the last allocation succeeds. Rejected arguments/malformed/unsupported
 content allocate nothing and preserve their specific error even with failure armed.
@@ -325,7 +326,7 @@ ownership-allocation attempts; an immediately subsequent allocating call still f
 at the armed site. Candidate ownership is released on every failure; live objects
 remain isolated, and outstanding ownership returns to zero after destruction.
 
-Both lanes require these four named active cases. Compile commands require the macro
+Both lanes require these eight named active cases. Compile commands require the macro
 only on private test targets, actual sanitizer flags/linkage cover both core variants,
 and parsed defined-global symbols provide a positive private-control and negative
 normal-archive check. The configured local CMake symbol tool is used without downloads.
