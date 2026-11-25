@@ -5,7 +5,9 @@ qualified scope includes an original synthetic integer guest, original project-a
 DOL/static PowerPC ELF, and one admitted Zig-built freestanding C ELF through a
 deterministic native C API and installed/relocated package. The admitted software
 surface ELF also runs through that installed package and produces an independently
-checked direct-Y PGM file. These are machine and embedding steps toward useful GameCube play.
+checked direct-Y PGM file, and an original video-interface guest's eight field-end
+snapshots read back through the same package as raw YUYV. These are machine and embedding steps toward
+useful GameCube play.
 
 ## Build and check
 
@@ -19,7 +21,7 @@ python3 tools/check.py --build-dir build-sanitizers --sanitizers
 
 The normal command builds once, requires all native/harness reports and proves a copied
 standalone consumer against the exact installed archive/public header. It executes
-synthetic, DOL, original ELF and compiler-built ELF routes before and after prefix relocation, with two fresh consumer
+synthetic, DOL, original ELF, compiler-built ELF, surface and VI routes before and after prefix relocation, with two fresh consumer
 builds and no helper producer rebuild. It checks caller-fixture identities, specific input
 failures, conflicting discovery, wrong-prefix refusal and stale-evidence rejection.
 
@@ -97,10 +99,12 @@ cmake --build build-consumer
 build-consumer/gamecubicle_consumer build/generated/original-dol.dol build/generated/original-homebrew.elf
 build-consumer/gamecubicle_consumer --compiled fixtures/compiled/fixture.elf
 build-consumer/gamecubicle_consumer --surface fixtures/surface/fixture.elf build/surface.pgm
+build-consumer/gamecubicle_consumer --vi fixtures/vi/fixture.elf
 ```
 
 The demonstration reader caps legacy files at 512 bytes, compiled-mode files at
-1024 bytes, and the exact surface ELF route at 1080 bytes; the core byte-span cap
+1024 bytes, the exact surface ELF route at 1080 bytes and the exact VI ELF route at
+2128 bytes; the core byte-span cap
 is 32 MiB. Each route has its own reader and invocation.
 No-argument consumer invocation retains the original synthetic mode. Canonical checks
 perform the stronger independent source/input copying and relocation proof automatically.
@@ -144,10 +148,16 @@ clock readable through the PowerPC time base (model ticks of retired work, never
 hardware cycles), coherent cached and uncached aliases of the same RAM, one hardware
 window and a polled video-interface register file whose line counters and interrupt
 statuses follow closed-form NTSC arithmetic over model time. All of its timing, status,
-alias and access-width rules are project-defined and hardware-unverified. It has no
-scanout, frames, interrupt delivery, SI, audio, GX or PAL. Its capability value is 7687;
+alias and access-width rules are project-defined and hardware-unverified. It also latches
+a field-end snapshot of the programmed external frame buffer and offers a raw frame API
+(`gc_query_video`, `gc_read_video`): packed YUYV with no color conversion, each frame
+one field, not tear-accurate, XFB scanout and not GX/EFB, with no calibrated color and no
+hardware timing; the `--vi` route above reads all eight fields of the admitted guest
+through the installed package and compares each byte with its own literal specification.
+It has no interrupt delivery, SI, audio, GX or PAL. Its capability value is 7719;
 the flat profile's 1543 and the synthetic profile's 7 are unchanged. The flat profile above
-still has no aliases, and the synthetic and flat profiles refuse the time-base words.
+still has no aliases, and the synthetic and flat profiles refuse the time-base words and
+have no frame API.
 
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,

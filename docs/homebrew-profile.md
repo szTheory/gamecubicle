@@ -22,7 +22,8 @@ one cached-address window, without physical/uncached aliases or MMU/BAT/cache
 simulation. All RAM is writable/executable with immediate unified visibility.
 The selected size/address convention does not qualify hardware behavior. The separate
 `homebrew-vi-1` profile adds coherent uncached aliases, one hardware window, a model
-clock and a polled video-interface register file (capability value 7687; this flat
+clock, a polled video-interface register file and a field-end snapshot of the
+programmed external frame buffer with a raw frame API (capability value 7719; this flat
 profile's 1543 and the synthetic 7 are unchanged); it is specified in
 [its own document](homebrew-vi-profile.md), and none of it applies to this flat profile.
 
@@ -127,8 +128,22 @@ hardware was observed.
 
 This is the measured subset for the probed draft guest, not general PowerPC or
 Gekko compatibility. It establishes no floating-point or paired-single, cache,
-ordering, MMU, exception, time or memory-mapped device behavior, and it does not
-establish that the later video guest will contain exactly these forms.
+ordering, MMU, exception, time or memory-mapped device behavior.
+
+The later admitted video guest (`fixtures/vi`, 2,128 bytes) was compiled once by the
+same pinned producer and re-probed with the unchanged counting rule before admission.
+Its probe record in `fixtures/vi/admission.json` shows 237 text words with no floating-point
+opcode, no undefined symbol, no unclassified word and no time-base word, and exactly seven
+new forms against the pre-Phase-13 set: `or` (26 uses), `lwzux` (1), `lhz` (3) and `sth` (9)
+as semantic forms (four, against a bound of ten) and `sync` (4), `eieio` (1) and `dcbf` (1)
+as no-op class (seven new forms in total, against a bound of twelve). Every one of them is
+on the twelve-form list above and the gate would have refused a form outside it; the forms
+the guest compiled to that were already implemented are `addi` (63), `bl` (25), `lwz` (19),
+`stw` (17), `bc` (16 in two spellings), `addis` (13), `cmpli` (12), `bclr` (7), `ori` (5),
+`b` (3), `stwu` (3), the `mtspr` and `mfspr` moves of SPR 8 and 9 (7), `cmpi` (1) and
+`rlwinm` (1). The guest reads no time base. Counts describe that one compile and are not a
+statement about other compilers or sources; the guest itself is specified in
+[the VI profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).
 
 ## Compiled software-surface fixture
 
@@ -419,16 +434,19 @@ remain separately recorded. No runtime dependency is added.
 
 ## VI and GX prerequisites
 
-Treat the current PGM as software-produced RAM output. A VI register map and polled
-timing now exist for the separate `homebrew-vi-1` profile only
-([its document](homebrew-vi-profile.md)): 34 register halves and model-time line and
-interrupt-status polling, project-defined and hardware-unverified. This flat profile
-has neither. Scanout, frames, interrupt delivery and GX remain absent everywhere.
-Timed video still requires address/stride/format rules, guest-time scanout scheduling
-and independently checked memory-visibility behavior. Hardware rendering additionally
-requires independently verified GX command parsing and state effects, plus
-pixel-format evidence. Neither is supplied by a host PGM, this fixture or the polled
-register file. DSP/ARAM, SI input, and retail firmware/disc boot remain separate
+Treat the current PGM as software-produced RAM output. A VI register map, polled
+timing and a field-end snapshot of the programmed external frame buffer (read out as raw
+YUYV through `gc_query_video` and `gc_read_video`) now exist for the separate
+`homebrew-vi-1` profile only ([its document](homebrew-vi-profile.md)): 34 register
+halves, model-time line and interrupt-status polling and one latched field per field end,
+project-defined and hardware-unverified. This flat profile has none of them. Interrupt
+delivery, GX, hardware timing, color conversion and calibration, PAL and tear-accurate or
+per-half-line scanout remain absent everywhere. Timed video still requires hardware
+evidence for the picture-register rules, guest-time scanout scheduling and independently
+checked memory-visibility behavior. Hardware rendering additionally requires
+independently verified GX command parsing and state effects, plus pixel-format evidence.
+Neither is supplied by a host PGM, this fixture, the polled register file or a field-end
+snapshot. DSP/ARAM, SI input, and retail firmware/disc boot remain separate
 selected boundaries with their own machine contracts and evidence.
 
 ## Edge dispositions
