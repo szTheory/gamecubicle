@@ -52,7 +52,8 @@ HOMEBREW_REQUIRED = {"dol_semantics", "profile_contract", "dol_file_bounds", "do
                      "dol_refusal_state", "profile_isolation", "elf_semantics", "elf_identity_tables",
                      "elf_segments", "elf_metadata", "elf_entry", "homebrew_cross_format",
                      "homebrew_fault_refusal", "homebrew_campaign"}
-ALLOCATION_REQUIRED = {"alloc_constructor", "alloc_replacement", "alloc_reset_inspection", "alloc_isolation"}
+ALLOCATION_REQUIRED = {"alloc_constructor", "alloc_replacement", "alloc_reset_inspection", "alloc_isolation",
+                       "alloc_ex_constructor", "alloc_ex_lifecycle", "private_time_wrap", "private_vi_stream"}
 FORMS_REQUIRED = {"forms_byte_half_loads", "forms_byte_half_stores", "forms_update_indexed", "forms_logical",
                   "forms_arithmetic", "forms_compare_record", "forms_barriers", "forms_memory_edges",
                   "forms_memory_refusals", "forms_nonmemory_refusals", "forms_synthetic_refused",
@@ -789,10 +790,11 @@ def validate_private_build(build):
                 found.add(symbol)
         return found
     normal = exports("libgamecubicle.a"); private = exports("libgamecubicle_alloc_test.a")
-    expected = {"gc_test_alloc_fail_at","gc_test_alloc_attempts","gc_test_alloc_outstanding"}
-    if not expected<=private or any(name.startswith("gc_test_alloc_") for name in normal):
+    expected = {"gc_test_alloc_fail_at","gc_test_alloc_attempts","gc_test_alloc_outstanding",
+                "gc_test_time_set_ticks","gc_test_vi_consistent"}
+    if not expected<=private or any(name.startswith("gc_test_") for name in normal):
         raise ValueError("private control symbol inclusion/exclusion failed")
-    if re.search(r"\bgc_test_alloc_\w+\b",(ROOT/"include/gamecubicle/gamecubicle.h").read_text()):
+    if re.search(r"\bgc_test_\w+\b",(ROOT/"include/gamecubicle/gamecubicle.h").read_text()):
         raise ValueError("private controls leaked into public header")
 
 

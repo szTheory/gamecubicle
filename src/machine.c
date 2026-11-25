@@ -263,6 +263,29 @@ gc_status gc_reset(gc_machine *m) {
     vi_reset(&m->vi);
     return GC_OK;
 }
+#ifdef GC_TEST_ALLOCATIONS
+/* Private seam, compiled only into the allocation-test variant. It follows the machine struct, which
+ * the allocation hooks above precede, and adds no public name. */
+int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
+    if (!m || !m->timed || ticks > UINT64_MAX - m->vi.ticks_per_half_line) return 0;
+    m->ticks = ticks;
+    m->vi.line_tick = ticks;
+    m->vi.next_tick = ticks + m->vi.ticks_per_half_line;
+    return 1;
+}
+int gc_test_vi_consistent(const gc_machine *m) {
+    if (!m || !m->timed) return 0;
+    const gc_vi *v = &m->vi;
+    uint32_t dpv = 0, dph = 0;
+    return v->next_tick > m->ticks && v->line_tick <= m->ticks &&
+           v->hlw >= GC_VI_HLW_MIN && v->hlw <= GC_VI_HLW_MAX &&
+           v->ticks_per_half_line == GC_VI_SAMPLE_TICKS * v->hlw &&
+           v->field_len >= 1u && v->field_len <= GC_VI_FIELD_MAX && v->half_line < v->field_len &&
+           v->frame_half_line < 2u * GC_VI_FIELD_MAX &&
+           !vi_read16(v, 0x2C, m->ticks, &dpv) && dpv >= 1u && dpv <= 2047u &&
+           !vi_read16(v, 0x2E, m->ticks, &dph) && dph >= 1u && dph <= 2u * v->hlw;
+}
+#endif
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
     if (!out || !valid_image(image, size))
         return GC_INVALID_ARGUMENT;
