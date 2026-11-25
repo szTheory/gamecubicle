@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "load_plan.h"
+#include "vi.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
 static unsigned allocation_failure;
@@ -47,6 +48,9 @@ struct gc_machine {
     uint32_t ctr;
     gc_stop terminal;
     uint32_t fault_instruction;
+    /* Set once from the profile descriptor; behavior reads these flags, never profile ids. */
+    uint8_t timed, windows;
+    uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
 };
 
 /* Check offsets before any pointer formation. The mapped window never wraps. */
@@ -74,6 +78,21 @@ static uint32_t signed_immediate(uint32_t word) {
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
 static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
+/* One row per profile, indexed by gc_profile_id. Profile ids are compared only in the
+ * constructor option validation and in this table; behavior reads the descriptor flags
+ * copied into the machine (timed, windows), so a new profile cannot be missed at a site. */
+typedef struct gc_profile_desc {
+    const char *name;
+    uint32_t caps;
+    uint8_t family, timed, windows;
+} gc_profile_desc;
+#define GC_BASE_CAPS (GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION)
+#define GC_HOMEBREW_CAPS (GC_BASE_CAPS | GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD)
+static const gc_profile_desc profile_desc[] = {
+    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0},
+    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0},
+    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO, 1, 1, 1},
+};
 /* Guest data accesses. The fast path is the aligned RAM window test; every other
  * address takes a separate non-inlined path that today is the same refusal.
  * Both return nonzero for a fault, which callers map to GC_MEMORY_FAULT before
@@ -165,6 +184,7 @@ gc_status gc_reset(gc_machine *m) {
     m->lr = 0;
     m->ctr = 0;
     m->fault_instruction = 0;
+    m->ticks = 0;
     return GC_OK;
 }
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
@@ -204,7 +224,8 @@ static gc_status prepare_homebrew(gc_content_format f,const uint8_t *b,size_t si
     }
     return GC_OK;
 }
-gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc_machine **out) {
+/* Shared constructor body. The profile is already validated to be a homebrew-family row. */
+static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const uint8_t *b,size_t size,gc_machine **out) {
     if (!out) return GC_INVALID_ARGUMENT;
     gc_load_plan plan={0};
     gc_status status=prepare_homebrew(f,b,size,&plan);
@@ -213,9 +234,24 @@ gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc
     if (!m) { gc_owned_free(plan.payload); return GC_OUT_OF_MEMORY; }
     m->ram=gc_owned_malloc(GC_HOMEBREW_RAM_SIZE);
     if (!m->ram) { gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
-    m->profile=GC_PROFILE_HOMEBREW; m->ram_base=GC_HOMEBREW_RAM_BASE;
+    const gc_profile_desc *row=&profile_desc[profile];
+    m->profile=profile; m->timed=row->timed; m->windows=row->windows;
+    m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
     (void)gc_reset(m); *out=m; return GC_OK;
+}
+gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc_machine **out) {
+    return create_homebrew(GC_PROFILE_HOMEBREW,f,b,size,out);
+}
+/* Every argument error is detected before any allocation; the range-checked row lookup is
+ * the only validation of the profile id. */
+gc_status gc_create_homebrew_ex(const gc_create_options *options,const uint8_t *b,size_t size,gc_machine **out) {
+    if (!options || !out || options->struct_size<sizeof(gc_create_options) || options->flags)
+        return GC_INVALID_ARGUMENT;
+    if ((unsigned)options->profile>=sizeof(profile_desc)/sizeof(profile_desc[0]) ||
+        !profile_desc[options->profile].family)
+        return GC_INVALID_ARGUMENT;
+    return create_homebrew(options->profile,options->format,b,size,out);
 }
 gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,size_t size) {
     if (!m || !b) return GC_INVALID_ARGUMENT;
@@ -228,14 +264,12 @@ gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,si
 }
 gc_status gc_query_profile(const gc_machine *m,gc_profile_info *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
-    *out=(gc_profile_info){m->profile,
-        m->profile==GC_PROFILE_SYNTHETIC ? GC_PROFILE : GC_HOMEBREW_PROFILE,m->ram_base,m->ram_size};
+    *out=(gc_profile_info){m->profile,profile_desc[m->profile].name,m->ram_base,m->ram_size};
     return GC_OK;
 }
 gc_status gc_query_capabilities(const gc_machine *m, uint32_t *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
-    *out = GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION;
-    if (homebrew_family(m)) *out |= GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD;
+    *out = profile_desc[m->profile].caps;
     return GC_OK;
 }
 gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
@@ -336,6 +370,19 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         if (family &&
             (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) {
             m->ctr=r->gpr[rt]; break;
+        }
+        if (m->timed &&
+            ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) ||
+             (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002e6))) {
+            /* Time-base reads only: mfspr (XO 339) and mftb (XO 371) with TBR 268 (TBL) or 269 (TBU);
+             * rD is free and every other bit is pinned. The low five bits of the register number sit
+             * in the rA slot. The value is the time base as it stood before this instruction. */
+            const unsigned number=ra | (rb << 5);
+            const uint64_t timebase=m->ticks / GC_TICKS_PER_TIMEBASE;
+            if (number==268u) r->gpr[rt]=(uint32_t)timebase;
+            else if (number==269u) r->gpr[rt]=(uint32_t)(timebase >> 32);
+            else return GC_UNSUPPORTED;
+            break;
         }
         return GC_UNSUPPORTED;
     case 19:
@@ -447,6 +494,7 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
             m->terminal = result; m->fault_instruction = word; break;
         }
         ++progress.retired;
+        m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
     }
     progress.pc = m->registers.pc;
@@ -467,6 +515,17 @@ gc_status gc_read_control_registers(const gc_machine *m, gc_control_registers *o
 gc_status gc_read_count_registers(const gc_machine *m, gc_count_registers *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
     *out=(gc_count_registers){m->ctr}; return GC_OK;
+}
+/* Refusal order: NULL arguments, then the capability (before out->struct_size is read, so
+ * an uninitialised output is never inspected), then the caller-set size. */
+gc_status gc_read_guest_time(const gc_machine *m, gc_guest_time *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_GUEST_TIME);
+    if (status!=GC_OK) return status;
+    if (out->struct_size<sizeof(gc_guest_time)) return GC_INVALID_ARGUMENT;
+    *out=(gc_guest_time){(uint32_t)sizeof(gc_guest_time),GC_TICKS_PER_SECOND,GC_TICKS_PER_RETIRED,
+        GC_TIME_MODEL_VERSION,m->ticks,m->ticks / GC_TICKS_PER_TIMEBASE};
+    return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {
     if (!m || (size && !out) || !mapped(m,address, size)) return GC_INVALID_ARGUMENT;

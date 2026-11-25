@@ -20,13 +20,24 @@ typedef enum gc_status {
     GC_MALFORMED_CONTENT, GC_UNSUPPORTED_CONTENT
 } gc_status;
 #define GC_HOMEBREW_PROFILE "homebrew-flat-mem1-1"
+#define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
 #define GC_CAP_DOL_LOAD UINT32_C(512)
 #define GC_CAP_ELF_LOAD UINT32_C(1024)
 typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
-typedef enum gc_profile_id { GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW } gc_profile_id;
+typedef enum gc_profile_id {
+    GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI
+} gc_profile_id;
+/* Options for gc_create_homebrew_ex. The caller sets struct_size to
+ * sizeof(gc_create_options); flags must be zero. */
+typedef struct gc_create_options {
+    size_t struct_size;
+    uint32_t flags;
+    gc_profile_id profile;
+    gc_content_format format;
+} gc_create_options;
 typedef struct gc_profile_info {
     gc_profile_id id;
     const char *name; /* Static immutable identifier, valid for program lifetime. */
@@ -41,6 +52,8 @@ typedef struct gc_profile_info {
 #define GC_CAP_AUDIO UINT32_C(64)
 #define GC_CAP_MEDIA UINT32_C(128)
 #define GC_CAP_SNAPSHOT UINT32_C(256)
+#define GC_CAP_GUEST_TIME UINT32_C(2048)
+#define GC_CAP_MMIO UINT32_C(4096)
 typedef enum gc_stop {
     GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT
 } gc_stop;
@@ -89,12 +102,25 @@ void gc_destroy(gc_machine *machine);
  * valid-accessible-buffer and caller-serialization obligations above. */
 gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
                              size_t size, gc_machine **out);
+/* Options form of gc_create_homebrew that also selects the profile.
+ * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
+ * flags, or a profile other than GC_PROFILE_HOMEBREW / GC_PROFILE_HOMEBREW_VI (the
+ * synthetic profile and unknown values included) returns GC_INVALID_ARGUMENT before
+ * any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
+ * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
+ * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
+ * GC_PROFILE_HOMEBREW_VI ("homebrew-vi-1", GC_HOMEBREW_VI_PROFILE) adds a model
+ * clock, cached/uncached/hardware address windows and a VI register file.
+ * gc_load_homebrew accepts both homebrew profiles and keeps the machine's profile. */
+gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
+                                size_t size, gc_machine **out);
 gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
                            const uint8_t *content, size_t size);
 gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
- * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD.
+ * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
+ * homebrew-vi-1 adds GUEST_TIME|MMIO. Capabilities are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
@@ -118,6 +144,24 @@ gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
 gc_status gc_read_registers(const gc_machine *machine, gc_registers *out);
 gc_status gc_read_control_registers(const gc_machine *machine, gc_control_registers *out);
 gc_status gc_read_count_registers(const gc_machine *machine, gc_count_registers *out);
+/* Additive inspector for the homebrew-vi-1 model clock; v1 layout is 32 bytes.
+ * homebrew-vi-1 adds a deterministic model clock. Ticks advance by a fixed amount per retired
+ * instruction (ticks_per_retired, versioned by model_version); they are never hardware cycles and
+ * imply no timing accuracy or compute margin. gc_read_guest_time returns GC_UNSUPPORTED_CAPABILITY
+ * (output untouched) unless GC_CAP_GUEST_TIME is reported. The caller sets struct_size first.
+ * ticks is ticks_per_retired times the instructions retired since reset or replacement;
+ * timebase is ticks / 12. model_version changes whenever the mapping from retired
+ * instructions to ticks changes. NULL arguments or struct_size < sizeof(gc_guest_time)
+ * return GC_INVALID_ARGUMENT with the output untouched; success writes the whole struct. */
+typedef struct gc_guest_time {
+    uint32_t struct_size;
+    uint32_t ticks_per_second;
+    uint32_t ticks_per_retired;
+    uint32_t model_version;
+    uint64_t ticks;
+    uint64_t timebase;
+} gc_guest_time;
+gc_status gc_read_guest_time(const gc_machine *machine, gc_guest_time *out);
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 
 #ifdef __cplusplus
