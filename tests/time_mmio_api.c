@@ -1,4 +1,4 @@
-/* TIME-01, TIME-02 and MMIO-02 public-API checks for the homebrew-vi-1 profile.
+/* TIME-01, TIME-02, MMIO-01, MMIO-02 and VI-01 public-API checks for the homebrew-vi-1 profile.
  *
  * Programs are hand-assembled words wrapped in an in-test DOL image and created through
  * gc_create_homebrew_ex; no producer, generated header or fixture is needed. The encoder
@@ -26,6 +26,14 @@
 #define CAPS_FLAT 1543u /* ref:time_caps_flat */
 #define CAPS_VI 7687u /* ref:time_caps_vi */
 
+/* The address map of the windowed profile (project-defined, hardware-unverified): the cached and
+ * uncached windows alias the same 24 MiB of RAM, and the hardware window holds only the VI block. */
+#define CACHED_BASE UINT32_C(0x80000000) /* ref:win_cached_base */
+#define UNCACHED_BASE UINT32_C(0xC0000000) /* ref:win_uncached_base */
+#define HW_BASE UINT32_C(0xCC000000) /* ref:win_hw_base */
+#define VI_BASE UINT32_C(0xCC002000) /* ref:win_vi_base */
+#define RAM_BYTES UINT32_C(0x01800000) /* ref:win_ram_size */
+
 static unsigned checks;
 static const char *active = "time";
 
@@ -36,6 +44,9 @@ static const char *active = "time";
 #define ORI(ra, rs, imm) OP_D(24, rs, ra, imm)
 #define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
 #define LHZ(rt, ra, d) OP_D(40, rt, ra, d)
+#define STH(rs, ra, d) OP_D(44, rs, ra, d)
+/* Load a 32-bit constant: two words (lis, ori), usable inside a word-array initializer. */
+#define LADDR(rt, a) LIS(rt, (a) >> 16), ORI(rt, rt, (a) & UINT32_C(0xffff))
 #define BC(bo, bi, disp) ((UINT32_C(16) << 26) | ((uint32_t)(bo) << 21) | ((uint32_t)(bi) << 16) | \
                           ((uint32_t)(disp) & UINT32_C(0xfffc)))
 #define BDNZ(disp) BC(16, 0, disp)
@@ -570,6 +581,49 @@ static int time_base_split(void) {
     return 0;
 }
 
+/* Run a program on the profile for exactly its straight-line length (the last word is a branch to
+ * self) and return the machine with every instruction retired. */
+static int run_straight(const uint32_t *words, size_t count, gc_profile_id profile, gc_machine **out) {
+    gc_progress p;
+    CHECK(build_any(words, count, profile, out));
+    CHECK(gc_advance(*out, (uint32_t)count - 1u, &p) == GC_OK);
+    CHECK(p.retired == count - 1u && p.stop == GC_BUDGET_EXHAUSTED && p.pc == ENTRY + 4u * ((uint32_t)count - 1u));
+    return 0;
+}
+
+/* MMIO-01: the uncached window is a coherent alias of the cached RAM. A halfword stored through
+ * 0xC0010000 is visible through 0x80010000, to the guest and to the inspector, in the same run. */
+static int window_alias_matrix(void) {
+    const uint32_t offset = 0x10000u;
+    const uint32_t words[] = {
+        LADDR(4, UNCACHED_BASE + offset), LIS(3, 0), ORI(3, 3, 0xBEEF), STH(3, 4, 0),
+        LADDR(5, CACHED_BASE + offset), LHZ(6, 5, 0), B(0)
+    };
+    gc_machine *m = NULL; gc_registers r; uint8_t bytes[2];
+    RUN(run_straight(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[6] == 0xBEEFu);
+    CHECK(gc_read_memory(m, CACHED_BASE + offset, bytes, 2) == GC_OK && bytes[0] == 0xBE && bytes[1] == 0xEF);
+    gc_destroy(m);
+    return 0;
+}
+
+/* VI-01: a halfword stored to a VI register reads back, and a fresh machine reads the reset value.
+ * VTR is the first row of the register file (offset 0). */
+static int vi_register_table(void) {
+    const uint32_t stored[] = {
+        LADDR(4, VI_BASE), LIS(3, 0), ORI(3, 3, 0x0123), STH(3, 4, 0), LHZ(5, 4, 0), B(0)
+    };
+    const uint32_t fresh[] = {LADDR(4, VI_BASE), LHZ(5, 4, 0), B(0)};
+    gc_machine *m = NULL; gc_registers r;
+    RUN(run_straight(stored, COUNT(stored), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0123u);
+    gc_destroy(m);
+    RUN(run_straight(fresh, COUNT(fresh), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[5] == 0x0F06u /* ref:vi_vtr_reset */);
+    gc_destroy(m);
+    return 0;
+}
+
 /* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
  * not twice the retired count. */
 static int wrong_result(void) {
@@ -596,6 +650,8 @@ int main(int argc, char **argv) {
         {"time_base_vectors", time_base_vectors},
         {"time_base_refusals", time_base_refusals},
         {"time_base_split", time_base_split},
+        {"window_alias_matrix", window_alias_matrix},
+        {"vi_register_table", vi_register_table},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;

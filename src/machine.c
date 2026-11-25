@@ -51,6 +51,7 @@ struct gc_machine {
     /* Set once from the profile descriptor; behavior reads these flags, never profile ids. */
     uint8_t timed, windows;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
+    gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
 };
 
 /* Check offsets before any pointer formation. The mapped window never wraps. */
@@ -93,8 +94,24 @@ static const gc_profile_desc profile_desc[] = {
     {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0},
     {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO, 1, 1, 1},
 };
+/* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
+ * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
+ * and the hardware window holds only the video-interface block. Both aliases show the same
+ * bytes at once: no cache is modelled, so a missing flush is invisible (hardware-unverified). */
+#define GC_UNCACHED_BASE UINT32_C(0xC0000000)
+#define GC_HW_BASE UINT32_C(0xCC000000)
+#define GC_HW_SPAN UINT32_C(0x00010000)
+/* Offset of an access of size bytes in the uncached alias, or 0 when it does not fit the RAM.
+ * The offset is range-checked before any pointer is formed (modular arithmetic, no wrap). */
+static int alias_offset(uint32_t ea, uint32_t size, uint32_t *off) {
+    const uint32_t o = ea - GC_UNCACHED_BASE;
+    if (o > GC_HOMEBREW_RAM_SIZE || size > GC_HOMEBREW_RAM_SIZE - o) return 0;
+    *off = o;
+    return 1;
+}
 /* Guest data accesses. The fast path is the aligned RAM window test; every other
- * address takes a separate non-inlined path that today is the same refusal.
+ * address takes a separate non-inlined path: refusal on profiles without windows,
+ * otherwise the uncached alias, then the video-interface block.
  * Both return nonzero for a fault, which callers map to GC_MEMORY_FAULT before
  * any destination, address-update register or PC changes. Instruction fetch and
  * the gc_read_memory inspector deliberately do not use these accessors. */
@@ -115,7 +132,15 @@ static int mem_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
 }
 /* Halfword accesses require natural alignment (project policy mirroring the word rule). */
 static GC_NOINLINE int mem_read16_slow(gc_machine *m, uint32_t ea, uint32_t *out) {
-    (void)m; (void)ea; (void)out;
+    uint32_t off;
+    if (!m->windows || (ea & 1u)) return 1;
+    if (alias_offset(ea, 2, &off)) {
+        const uint8_t *p = m->ram + off;
+        *out = ((uint32_t)p[0] << 8) | (uint32_t)p[1];
+        return 0;
+    }
+    if (ea - GC_HW_BASE < GC_HW_SPAN && ea - GC_VI_BASE < GC_VI_SPAN)
+        return vi_read16(&m->vi, ea - GC_VI_BASE, m->ticks, out);
     return 1;
 }
 static int mem_read16(gc_machine *m, uint32_t ea, uint32_t *out) {
@@ -134,7 +159,15 @@ static int mem_write32(gc_machine *m, uint32_t ea, uint32_t value) {
     return mem_write32_slow(m, ea, value);
 }
 static GC_NOINLINE int mem_write16_slow(gc_machine *m, uint32_t ea, uint32_t value) {
-    (void)m; (void)ea; (void)value;
+    uint32_t off;
+    if (!m->windows || (ea & 1u)) return 1;
+    if (alias_offset(ea, 2, &off)) {
+        uint8_t *p = m->ram + off;
+        p[0] = (uint8_t)(value >> 8); p[1] = (uint8_t)value;
+        return 0;
+    }
+    if (ea - GC_HW_BASE < GC_HW_SPAN && ea - GC_VI_BASE < GC_VI_SPAN)
+        return vi_write16(&m->vi, ea - GC_VI_BASE, value);
     return 1;
 }
 static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
@@ -185,6 +218,7 @@ gc_status gc_reset(gc_machine *m) {
     m->ctr = 0;
     m->fault_instruction = 0;
     m->ticks = 0;
+    vi_reset(&m->vi);
     return GC_OK;
 }
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
