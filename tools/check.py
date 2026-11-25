@@ -166,6 +166,9 @@ def provenance(build):
     validate_provenance(strict_json(ADMISSION.read_text()))
 
 
+TIME_PHRASES = ("never hardware cycles", "model_version")
+
+
 def docs(root=ROOT):
     required = {"README.md": {"Build and check", "Evidence limits", "Reproduce the fixture"},
                 "docs/synthetic-profile.md": {"Initial state", "Instruction subset", "Oracle and provenance",
@@ -179,10 +182,18 @@ def docs(root=ROOT):
         "DOL subset and bounds", "Static ELF subset", "Fixture and independent expectations", "Reproduction and automated evidence",
         "Private allocation evidence", "Surface fixture provenance", "Installed surface output contract",
         "VI and GX prerequisites", "Edge dispositions", "Qualification limits and sources"}
+    required["docs/homebrew-vi-profile.md"] = {"Scope and non-claims", "Guest time model", "Address windows",
+        "VI register table", "Polled timing", "Project-defined choices and conflicts", "Verification inventory", "Sources"}
     for name, headings in required.items():
         text = (Path(root) / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
         if not headings <= actual:
+            raise ValueError("missing documented boundary in " + name)
+    # TIME-03 wording: model ticks are never hardware cycles and carry a model_version. Headings alone prove
+    # inventory only, so the public header and the profile document must keep both phrases.
+    for name in ("include/gamecubicle/gamecubicle.h", "docs/homebrew-vi-profile.md"):
+        text = (Path(root) / name).read_text()
+        if not all(phrase in text for phrase in TIME_PHRASES):
             raise ValueError("missing documented boundary in " + name)
     # Section checks prove document inventory only. Internal review checks claim accuracy.
 
@@ -194,9 +205,11 @@ def docs_controls():
                                      "VI and GX prerequisites"},
         "docs/qualification.md": {"Installed surface qualification", "Surface error and fault limits",
                                   "VI/GX prerequisites"},
+        "docs/homebrew-vi-profile.md": {"Guest time model", "Polled timing"},
     }
+    header = "include/gamecubicle/gamecubicle.h"
     all_docs = {"README.md", "docs/synthetic-profile.md", "docs/libfuturo-fit.md",
-                "docs/homebrew-profile.md", "docs/qualification.md"}
+                "docs/homebrew-profile.md", "docs/qualification.md", "docs/homebrew-vi-profile.md", header}
     checks = 0
     with tempfile.TemporaryDirectory(prefix="gamecubicle-doc-controls-") as directory:
         temporary = Path(directory)
@@ -220,6 +233,20 @@ def docs_controls():
                 else:
                     raise ValueError("missing documentation section accepted: " + name + "/" + heading)
             target.write_text(original)
+        target = temporary / header
+        original = target.read_text()
+        if not all(phrase in original for phrase in TIME_PHRASES):
+            raise ValueError("documentation control needs the TIME-03 phrases in the public header")
+        target.write_text(original.replace(TIME_PHRASES[0], "never hardware"))
+        try:
+            docs(temporary)
+        except ValueError as error:
+            if str(error) != "missing documented boundary in " + header:
+                raise ValueError("documentation control rejected for wrong reason: " + str(error))
+            checks += 1
+        else:
+            raise ValueError("missing TIME-03 phrase accepted: " + header)
+        target.write_text(original)
     return checks
 
 
