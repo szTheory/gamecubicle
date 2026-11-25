@@ -35,6 +35,7 @@ static const char *active = "time";
 #define LIS(rt, imm) OP_D(15, rt, 0, imm)
 #define ORI(ra, rs, imm) OP_D(24, rs, ra, imm)
 #define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
+#define LHZ(rt, ra, d) OP_D(40, rt, ra, d)
 #define BC(bo, bi, disp) ((UINT32_C(16) << 26) | ((uint32_t)(bo) << 21) | ((uint32_t)(bi) << 16) | \
                           ((uint32_t)(disp) & UINT32_C(0xfffc)))
 #define BDNZ(disp) BC(16, 0, disp)
@@ -43,7 +44,10 @@ static const char *active = "time";
                           (((uint32_t)(spr) & 31u) << 16) | (((uint32_t)(spr) >> 5) << 11) | \
                           ((uint32_t)(xo) << 1))
 #define MFSPR(rt, spr) XFX(339, rt, spr)
+#define MFTB(rt, tbr) XFX(371, rt, tbr)
 #define MTSPR(spr, rs) XFX(467, rs, spr)
+#define MFLR(rt) MFSPR(rt, 8)
+#define MTLR(rs) MTSPR(8, rs)
 #define MTCTR(rs) MTSPR(9, rs)
 
 static void put(uint8_t *p, uint32_t v) {
@@ -337,13 +341,263 @@ static int time_guest_time(void) {
     return 0;
 }
 
+/* RAM equals the loaded words at ENTRY and zero elsewhere. full scans all of RAM in 64 KiB chunks;
+ * otherwise only the first chunk (which holds the words) and the last chunk are compared. */
+static int ram_is_image(gc_machine *m, const uint32_t *words, size_t count, int full) {
+    static uint8_t actual[65536], expected[65536];
+    const uint32_t chunk = (uint32_t)sizeof(actual);
+    for (uint32_t offset = 0; offset < GC_HOMEBREW_RAM_SIZE; offset += chunk) {
+        if (!full && offset && offset + chunk < GC_HOMEBREW_RAM_SIZE) continue;
+        CHECK(gc_read_memory(m, GC_HOMEBREW_RAM_BASE + offset, actual, chunk) == GC_OK);
+        memset(expected, 0, chunk);
+        if (!offset)
+            for (size_t i = 0; i < count; ++i) put(expected + (ENTRY - GC_HOMEBREW_RAM_BASE) + 4 * i, words[i]);
+        CHECK(memcmp(actual, expected, chunk) == 0);
+    }
+    return 0;
+}
+
+static int registers_equal(gc_machine *m, const gc_registers *want) {
+    gc_registers r; gc_control_registers lr; gc_count_registers ctr;
+    CHECK(gc_read_registers(m, &r) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    CHECK(memcmp(&r, want, sizeof(r)) == 0 && lr.lr == 0 && ctr.ctr == 0);
+    return 0;
+}
+
+/* A word the profile must refuse after two set-up instructions: nothing retires, the word is
+ * recorded, registers, LR, CTR, RAM and (on the timed profile) model time are unchanged, the refusal
+ * is sticky on repeat calls, and the same holds after gc_reset. */
+static int refuse(uint32_t word, gc_profile_id profile) {
+    const uint32_t sentinel = UINT32_C(0xdeadbeef);
+    const uint32_t words[] = {LIS(3, sentinel >> 16), ORI(3, 3, sentinel & UINT32_C(0xffff)), word};
+    const uint32_t pc = ENTRY + 8u;
+    gc_machine *m = NULL; gc_progress p; gc_registers before; gc_guest_time t;
+    const int timed = profile == GC_PROFILE_HOMEBREW_VI;
+    CHECK(build_any(words, COUNT(words), profile, &m));
+    CHECK(gc_advance(m, 2, &p) == GC_OK && p.retired == 2 && p.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &before) == GC_OK && before.gpr[3] == sentinel && before.pc == pc);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        CHECK(gc_advance(m, pass ? 5u : 1u, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
+              p.pc == pc && p.instruction == word);
+        RUN(registers_equal(m, &before));
+        RUN(ram_is_image(m, words, COUNT(words), !pass));
+        if (timed) { RUN(read_time(m, &t)); CHECK(t.ticks == 2u * MODEL_K); }
+    }
+    CHECK(gc_reset(m) == GC_OK);
+    CHECK(gc_advance(m, 2, &p) == GC_OK && p.retired == 2);
+    RUN(registers_equal(m, &before));
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED && p.pc == pc &&
+          p.instruction == word);
+    RUN(registers_equal(m, &before));
+    RUN(ram_is_image(m, words, COUNT(words), 1));
+    if (timed) { RUN(read_time(m, &t)); CHECK(t.ticks == 2u * MODEL_K); }
+    gc_destroy(m);
+    return 0;
+}
+
+/* The same word on the synthetic profile is refused with nothing changed. */
+static int synthetic_refuse(uint32_t word) {
+    gc_machine *m = NULL; gc_progress p; gc_registers r;
+    CHECK(build_any(&word, 1, GC_PROFILE_SYNTHETIC, &m));
+    for (unsigned pass = 0; pass < 2; ++pass)
+        CHECK(gc_advance(m, pass ? 5u : 1u, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
+              p.pc == GC_RAM_BASE && p.instruction == word);
+    CHECK(gc_read_registers(m, &r) == GC_OK && r.pc == GC_RAM_BASE && r.cr == 0);
+    for (unsigned i = 0; i < 32; ++i) CHECK(r.gpr[i] == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+/* Burner: CTR counts down from n, then one read, then a branch to self. The read is instruction
+ * index n + 3. Runs on the profile and returns the machine at the branch. */
+static int burn_to_read(uint32_t n, uint32_t read_word, gc_profile_id profile, gc_machine **out) {
+    const uint32_t words[] = {
+        LIS(3, n >> 16), ORI(3, 3, n & UINT32_C(0xffff)), MTCTR(3), BDNZ(0), read_word, B(0)
+    };
+    uint64_t total = 0;
+    CHECK(build_any(words, COUNT(words), profile, out));
+    RUN(advance_to(*out, ENTRY + 4u * 5u, 4096, &total));
+    return 0;
+}
+
+/* TIME-02: the time base. TBL = floor(K * i / 12) = floor(i / 4) for the read at instruction index
+ * i, TBU = its high word (zero here), through both spellings, any destination register. */
+static int time_base_vectors(void) {
+    /* Known answers: the encoder macros reproduce words pinned independently in tests/forms_api.c,
+     * so a shared macro and decoder mistake cannot cancel. */
+    CHECK(LHZ(3, 4, 0) == 0xA0640000u /* ref:kat_lhz_3_0_4 */);
+    CHECK(MFSPR(3, 268) == 0x7C6C42A6u /* ref:kat_mfspr_tbl */);
+    CHECK(MFSPR(3, 269) == 0x7C6D42A6u /* ref:kat_mfspr_tbu */);
+    CHECK(MFTB(3, 268) == 0x7C6C42E6u /* ref:kat_mftb_tbl */);
+    CHECK(MFTB(3, 269) == 0x7C6D42E6u /* ref:kat_mftb_tbu */);
+
+    /* n + 3 = 1,000,006 gives TBL 250,001 through all four spellings and three destinations. */
+    const uint32_t n = 1000003u;
+    const struct { unsigned xo, number; uint32_t expected; } spellings[] = {
+        {339, 268, 250001u /* ref:time_vec_mfspr_tbl */}, {339, 269, 0u /* ref:time_vec_mfspr_tbu */},
+        {371, 268, 250001u /* ref:time_vec_mftb_tbl */}, {371, 269, 0u /* ref:time_vec_mftb_tbu */},
+    };
+    const unsigned destinations[] = {0u, 3u, 31u};
+    for (size_t i = 0; i < COUNT(spellings); ++i)
+        for (size_t j = 0; j < COUNT(destinations); ++j) {
+            gc_machine *m = NULL; gc_registers r;
+            RUN(burn_to_read(n, XFX(spellings[i].xo, destinations[j], spellings[i].number),
+                             GC_PROFILE_HOMEBREW_VI, &m));
+            CHECK(gc_read_registers(m, &r) == GC_OK);
+            CHECK(r.gpr[destinations[j]] == spellings[i].expected);
+            if (destinations[j] != 3u) CHECK(r.gpr[3] == n);
+            gc_destroy(m);
+        }
+
+    /* A read at instruction index i of straight-line code: TBL = floor(i / 4), both spellings. */
+    const struct { unsigned index; uint32_t expected; } straight[] = {
+        {0, 0u /* ref:time_tbl_at_0 */}, {1, 0u /* ref:time_tbl_at_1 */}, {3, 0u /* ref:time_tbl_at_3 */},
+        {4, 1u /* ref:time_tbl_at_4 */}, {7, 1u /* ref:time_tbl_at_7 */}, {8, 2u /* ref:time_tbl_at_8 */},
+    };
+    const uint32_t reads[] = {MFSPR(4, 268), MFTB(4, 268)};
+    for (size_t i = 0; i < COUNT(straight); ++i)
+        for (size_t j = 0; j < COUNT(reads); ++j) {
+            uint32_t words[16]; gc_machine *m = NULL; gc_progress p; gc_registers r;
+            for (unsigned k = 0; k < straight[i].index; ++k) words[k] = ORI(5, 5, 0);
+            words[straight[i].index] = reads[j];
+            words[straight[i].index + 1] = B(0);
+            CHECK(build_ex(words, straight[i].index + 2u, GC_PROFILE_HOMEBREW_VI, &m));
+            CHECK(gc_advance(m, straight[i].index + 1u, &p) == GC_OK && p.retired == straight[i].index + 1u);
+            CHECK(gc_read_registers(m, &r) == GC_OK && r.gpr[4] == straight[i].expected && r.gpr[5] == 0);
+            gc_destroy(m);
+        }
+
+    /* Neighbour control: mflr, mtlr and mtctr behave on the timed profile as on the flat profile. */
+    const uint32_t moves[] = {
+        LIS(3, 0x1234), ORI(3, 3, 0x5678), MTLR(3), MTCTR(3), MFLR(5), B(0)
+    };
+    gc_machine *vi = NULL, *flat = NULL; gc_progress pv, pf;
+    gc_registers rv, rf; gc_control_registers lv, lf; gc_count_registers cv, cf;
+    CHECK(build_any(moves, COUNT(moves), GC_PROFILE_HOMEBREW_VI, &vi));
+    CHECK(build_any(moves, COUNT(moves), GC_PROFILE_HOMEBREW, &flat));
+    CHECK(gc_advance(vi, 50, &pv) == GC_OK && gc_advance(flat, 50, &pf) == GC_OK);
+    CHECK(pv.retired == 50 && pv.retired == pf.retired && pv.stop == pf.stop && pv.pc == pf.pc);
+    CHECK(gc_read_registers(vi, &rv) == GC_OK && gc_read_registers(flat, &rf) == GC_OK);
+    CHECK(gc_read_control_registers(vi, &lv) == GC_OK && gc_read_control_registers(flat, &lf) == GC_OK);
+    CHECK(gc_read_count_registers(vi, &cv) == GC_OK && gc_read_count_registers(flat, &cf) == GC_OK);
+    CHECK(memcmp(&rv, &rf, sizeof(rv)) == 0 && lv.lr == lf.lr && cv.ctr == cf.ctr);
+    CHECK(lv.lr == UINT32_C(0x12345678) && cv.ctr == UINT32_C(0x12345678) && rv.gpr[5] == UINT32_C(0x12345678));
+    gc_destroy(vi); gc_destroy(flat);
+    return 0;
+}
+
+/* TIME-02: every other time-base or SPR spelling stays refused on the timed profile with the
+ * refusal postconditions, and the four pinned words stay refused on the flat and synthetic profiles. */
+static int time_base_refusals(void) {
+    const uint32_t timed_words[] = {
+        MFSPR(3, 284), MFSPR(3, 285), MFSPR(3, 22), MFSPR(3, 287), MFSPR(3, 9),
+        MFTB(3, 270),
+        MTSPR(268, 3), MTSPR(269, 3), MTSPR(284, 3), MTSPR(285, 3),
+        MFSPR(3, 268) | 1u, MFSPR(3, 269) | 1u, MFTB(3, 268) | 1u, MFTB(3, 269) | 1u,
+    };
+    for (size_t i = 0; i < COUNT(timed_words); ++i) RUN(refuse(timed_words[i], GC_PROFILE_HOMEBREW_VI));
+    const uint32_t pinned[] = {MFSPR(3, 268), MFSPR(3, 269), MFTB(3, 268), MFTB(3, 269)};
+    for (size_t i = 0; i < COUNT(pinned); ++i) {
+        RUN(refuse(pinned[i], GC_PROFILE_HOMEBREW));
+        RUN(synthetic_refuse(pinned[i]));
+    }
+    return 0;
+}
+
+/* The state a split-invariance comparison covers. */
+struct final_state {
+    gc_registers registers; uint32_t lr, ctr, instruction; gc_stop stop; uint64_t ticks, timebase;
+};
+
+/* Run the burner program to exactly total retired instructions under a repeating call schedule. */
+static int run_schedule(const uint32_t *schedule, size_t length, uint64_t total, struct final_state *s) {
+    static const uint32_t n = 1000003u;
+    const uint32_t words[] = {
+        LIS(3, n >> 16), ORI(3, 3, n & UINT32_C(0xffff)), MTCTR(3), BDNZ(0), MTLR(3),
+        MFSPR(4, 268), MFTB(5, 268), MFSPR(6, 269), MFTB(7, 269), B(0)
+    };
+    gc_machine *m = NULL; gc_progress p; gc_guest_time t;
+    uint64_t retired = 0;
+    CHECK(build_ex(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+    for (size_t call = 0; retired < total; ++call) {
+        uint32_t budget = schedule[call % length];
+        if (budget > total - retired) budget = (uint32_t)(total - retired);
+        CHECK(gc_advance(m, budget, &p) == GC_OK && p.retired == budget);
+        retired += p.retired;
+        s->stop = p.stop; s->instruction = p.instruction;
+    }
+    gc_control_registers lr; gc_count_registers ctr;
+    CHECK(gc_read_registers(m, &s->registers) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    s->lr = lr.lr; s->ctr = ctr.ctr;
+    RUN(read_time(m, &t));
+    s->ticks = t.ticks; s->timebase = t.timebase;
+    gc_destroy(m);
+    return 0;
+}
+
+static int same_state(const struct final_state *a, const struct final_state *b) {
+    CHECK(memcmp(&a->registers, &b->registers, sizeof(a->registers)) == 0);
+    CHECK(a->lr == b->lr && a->ctr == b->ctr && a->stop == b->stop && a->instruction == b->instruction);
+    CHECK(a->ticks == b->ticks && a->timebase == b->timebase);
+    return 0;
+}
+
+/* TIME-02: the call split changes nothing. The burner reads TBL and TBU at instruction indices
+ * n + 4 to n + 7 and then spins; schedules of 1, 17, 4096 and an irregular mix reach the same total
+ * and the same closed-form state. */
+static int time_base_split(void) {
+    const uint64_t total = 1000030u; /* indices 0 to 1,000,029; the branch to self starts at 1,000,011 */
+    const uint32_t mix[] = {1u, 17u, 4096u, 3u, 4095u};
+    const uint32_t one[] = {1u}, seventeen[] = {17u}, cap[] = {4096u};
+    const struct { const uint32_t *budgets; size_t length; } schedules[] = {
+        {one, 1}, {seventeen, 1}, {cap, 1}, {mix, COUNT(mix)},
+    };
+    struct final_state first, now;
+    for (size_t i = 0; i < COUNT(schedules); ++i) {
+        RUN(run_schedule(schedules[i].budgets, schedules[i].length, total, i ? &now : &first));
+        if (i) RUN(same_state(&first, &now));
+    }
+    CHECK(first.registers.gpr[4] == 250001u /* ref:time_split_r4 */);
+    CHECK(first.registers.gpr[5] == 250002u /* ref:time_split_r5 */);
+    CHECK(first.registers.gpr[6] == 0u /* ref:time_split_r6 */ && first.registers.gpr[7] == 0u /* ref:time_split_r7 */);
+    CHECK(first.registers.gpr[3] == 1000003u && first.lr == 1000003u && first.ctr == 0);
+    CHECK(first.registers.pc == ENTRY + 4u * 9u && first.registers.cr == 0);
+    CHECK(first.stop == GC_BUDGET_EXHAUSTED && first.instruction == 0);
+    CHECK(first.ticks == 3000090u /* ref:time_split_ticks */);
+    CHECK(first.timebase == 250007u /* ref:time_split_timebase */);
+    return 0;
+}
+
+/* Deliberately wrong expectation for the harness: 1000 retired instructions are 3000 model ticks,
+ * not twice the retired count. */
+static int wrong_result(void) {
+    const uint32_t words[] = {B(0)};
+    gc_machine *m = NULL; gc_progress p; gc_guest_time t;
+    active = "wrong_result";
+    CHECK(build_ex(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+    CHECK(gc_advance(m, 1000, &p) == GC_OK && p.retired == 1000 && p.stop == GC_BUDGET_EXHAUSTED);
+    RUN(read_time(m, &t));
+    ++checks;
+    if (t.ticks != 2u * p.retired) {
+        fprintf(stderr, "EXPECTED_TIME_WRONG_RESULT observed=%llu expected=%llu\n",
+                (unsigned long long)t.ticks, (unsigned long long)(2u * p.retired));
+        gc_destroy(m); return 42;
+    }
+    gc_destroy(m); return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"time_profile_caps", time_profile_caps},
         {"time_options_contract", time_options_contract},
         {"time_guest_time", time_guest_time},
+        {"time_base_vectors", time_base_vectors},
+        {"time_base_refusals", time_base_refusals},
+        {"time_base_split", time_base_split},
     };
-    (void)argv;
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
 #ifdef NDEBUG
     const char *ndebug = "true";
