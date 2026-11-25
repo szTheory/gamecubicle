@@ -90,7 +90,7 @@ coverage:
         status: pass
     human_judgment: false
 
-duration: 69min
+duration: 25min
 completed: 2026-11-24
 status: complete
 ---
@@ -101,7 +101,7 @@ status: complete
 
 ## Performance
 
-- **Duration:** 69 min (start about 2026-11-25T03:46Z, last check 04:55Z, UTC)
+- **Duration:** 25 min (start about 2026-11-25T03:31Z, just after the 14-03 close-out commit; first task committed 03:46Z, SUMMARY committed 03:56Z, UTC)
 - **Tasks:** 3 (one tracer, two auto)
 - **Commits:** 2 production commits (Task 3 produced only gitignored evidence, so it has no commit)
 - **Files:** 2 (1 created, 1 modified)

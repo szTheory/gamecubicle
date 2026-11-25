@@ -4,16 +4,16 @@ milestone: v0.5
 current_phase: 14
 current_phase_name: Guest time, address windows and polled VI timing
 status: executing
-stopped_at: Completed 14-03-PLAN.md
-last_updated: "2026-11-25T03:30:40.078Z"
+stopped_at: Completed 14-04-PLAN.md
+last_updated: "2026-11-25T03:57:04.748Z"
 last_activity: 2026-11-24
 last_activity_desc: Phase 14 execution started
-state_head: 35b9a2df0c1f841d5fec133fadc7d7f1909d80f6
+state_head: 4d91bbf7a883168fbdc16f396cae0255bf8e21fb
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 11
-  completed_plans: 8
+  completed_plans: 9
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 14 (Guest time, address windows and polled VI timing) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-11-24 — Phase 14 execution started
 
@@ -83,8 +83,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T03:30:40.018Z
-**Stopped at:** Completed 14-03-PLAN.md
+**Last session:** 2026-11-25T03:57:04.690Z
+**Stopped at:** Completed 14-04-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -104,6 +104,7 @@ No user action is needed.
 | Phase 14 P01 | 10 min | 3 tasks | 5 files |
 | Phase 14 P02 | 20 min | 3 tasks | 4 files |
 | Phase 14 P03 | 27 min | 3 tasks | 4 files |
+| Phase 14 P04 | 25min | 3 tasks | 2 files |
 
 ## Decisions
 
@@ -130,3 +131,6 @@ No user action is needed.
 - [Phase 14]: 14-03: gc_advance keeps one step() call site and cuts the run into slices ending at ceil(room/3) before the next VI deadline; vi_boundary runs once per slice with if, never while; the one-boundary-per-call property is a static assertion (3 x 4096 = 12,288 < 36 x 342 = 12,312)
 - [Phase 14]: 14-03: the beam free-runs from tick 0 with DCR.ENB = 0 at reset (disabled means scanout off, not polled time stopped); RESEARCH 4.2 off-by-one corrected (pc at the lhz after 20,594 retired, at the cmplwi after 20,595, at b . after 20,597)
 - [Phase 14]: 14-03: local benchmark against the pre-phase core: store_loop minimum 0.999-1.083 and surface minimum 1.037-1.143 of A over four runs (inside the stated tolerance); medians read 5-23 percent higher in B on a loaded host, recorded as a caveat for the phase verifier, no cause inferred
+- [Phase 14]: 14-04: tools/time_reference.py re-derives all 258 tagged time_mmio_api literals from exact NTSC rationals, the PowerPC and VI field layouts and an instruction-level model of each polling guest over its own beam with exact steady-state loop skipping; no C literal needed correction; stdlib only, no os/subprocess/ctypes import (AST gate); forms_reference imported by path
+- [Phase 14]: 14-04: mmio_stream_fuzz is the sixteenth time_mmio_api case: 192 programs (96 valid-only, 96 wild) must agree across budgets 1, 17 and 4096 in registers, CR, PC, LR, CTR, stop, instruction, ticks, timebase and a RAM window; outcome classes pinned (96 faults, 96 exhausted); valid-only programs loop back so the VI is read after every half-line boundary
+- [Phase 14]: 14-04: fifteen planted mutants (K, divisor, skipped/duplicated boundary, > visibility, HCT half, alias write, halves, DPV, byte, misaligned, fault time, clamp) are each detected on git-archive scratch copies; the VI odd-half guard is defended twice so the alias half detects a dropped alignment check; second-lookup removal survives as equivalent (not claimed as tested)
