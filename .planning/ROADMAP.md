@@ -101,7 +101,7 @@ Plans:
   3. An original freestanding C guest (admitted with source, recipe, producer, product and independent oracle ancestry; no libogc, SDK or protected content) programs VI and flips between two buffers across at least three frames driven by DI/DPV polling, and native tests match every raw pixel of each flipped frame to a literal independent oracle, with tearing/wrong-buffer and wrong-expected-byte controls failing as expected.
   4. The same two installed/relocated consumer builds run the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes, with legacy routes and goldens unchanged.
   5. Canonical offline normal and actual ASan/UBSan checks pass with named inventories, third-profile allocation-failure coverage, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest, within +8 s native cost and under 60 s total locally; qualification, profile docs and the LibFuturo fit note state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration).
-**Plans**: 2/6 plans executed (sequential waves 1-6: 15-01, 15-02, 15-03, 15-04, 15-05, 15-06)
+**Plans**: 3/6 plans executed (sequential waves 1-6: 15-01, 15-02, 15-03, 15-04, 15-05, 15-06)
 
 Plans:
 **Wave 1**
@@ -111,7 +111,7 @@ Plans:
 - [x] 15-02-PLAN.md — Independent tools/video_reference.py; validation-order, lifecycle, blank-tier, page-offset (OQ-1) and extent matrices; latch timing; first mutant batch (VI-03, FRAME-01, FRAME-02)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 15-03-PLAN.md — Original compiled double-buffering guest, pinned re-probe hard gate, oracle-first admission, byte-exact field comparison, controls and replay (GUEST-01, GUEST-02, PKG-02)
+- [x] 15-03-PLAN.md — Original compiled double-buffering guest, pinned re-probe hard gate, oracle-first admission, byte-exact field comparison, controls and replay (GUEST-01, GUEST-02, PKG-02)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 15-04-PLAN.md — VI write-stream fuzz seam, full mutant batch, measured cost and A/B benchmark record (VI-03, PKG-02)
@@ -128,7 +128,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 13. Seams, benchmark and measured forms | 5/5 | Complete    | 2026-11-23 |
 | 14. Guest time, address windows and polled VI timing | 6/6 | Complete    | 2026-11-25 |
-| 15. XFB scanout, frame API and installed VI proof | 2/6 | In Progress | - |
+| 15. XFB scanout, frame API and installed VI proof | 3/6 | In Progress | - |
 
 ## Rolling Horizons
 

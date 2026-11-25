@@ -3,17 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.5
 current_phase: 15
 current_phase_name: XFB scanout, frame API and installed VI proof
+current_plan: 4
 status: executing
-stopped_at: Completed 15-02-PLAN.md
-last_updated: "2026-11-25T15:12:35.491Z"
+stopped_at: Completed 15-03-PLAN.md
+last_updated: "2026-11-25T15:34:28.899Z"
 last_activity: 2026-11-25
 last_activity_desc: Phase 14 complete, transitioned to Phase 15
-state_head: 623b6898177624fc86b582f048b5fd228275d8f1
+state_head: 5980c3d519ff3101b16e3b2f50aa3199455d40ff
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 17
-  completed_plans: 13
+  completed_plans: 14
 milestone_name: Guest time, MMIO and VI scanout
 ---
 
@@ -30,10 +31,10 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 15 (XFB scanout, frame API and installed VI proof) — EXECUTING
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 6
-Status: Executing (15-01 and 15-02 complete; 15-03, the original compiled guest, is next)
-Last activity: 2026-11-25 — Completed 15-02-PLAN.md
+Status: Executing (15-01 to 15-03 complete; 15-04, the allocation inventory, fuzz seam and mutants, is next)
+Last activity: 2026-11-25 — Completed 15-03-PLAN.md
 
 Progress: [███████░░░] 67% (1 of 3 phases)
 
@@ -94,8 +95,8 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-11-25T15:12:35.385Z
-**Stopped at:** Completed 15-02-PLAN.md
+**Last session:** 2026-11-25T15:34:28.780Z
+**Stopped at:** Completed 15-03-PLAN.md
 **Resume file:** None
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
@@ -120,6 +121,7 @@ No user action is needed.
 | Phase 14 P06 | 7min | 2 tasks | 9 files |
 | Phase 15 P01 | 8 min | 3 tasks | 9 files |
 | Phase 15 P02 | 13 min | 4 tasks | 2 files |
+| Phase 15 P03 | 22 min | 3 tasks | 11 files |
 
 ## Decisions
 
@@ -158,3 +160,6 @@ No user action is needed.
 - [Phase 15]: 15-01: latch buffer is the fourth owned allocation on homebrew-vi-1 only; capability 7719 is static; video_api is built in both lanes and not registered with CTest until 15-05
 - [Phase 15]: 15-02: tools/video_reference.py derives 172 tagged values (71 vectors) independently and checks every scene row's register halves against the halves composed from its stated intent; 42 hand-assembled scenes pin the blank tiers, the page-offset rule (P1-P7) and the exact RAM-end extent; picture registers are read at the field end and timing registers apply at the next field start (mid-field active-lines store: height 100 at the nominal first field end, then 245-half-line fields)
 - [Phase 15]: 15-02: all 14 planted mutants of the 15-01 latch code detected after an unmutated control (7 extras detected, the two documented equivalents survive as predicted); no 15-01 code defect found, src/ unchanged; both canonical lanes green with normalized reports equal to the baseline
+- [Phase 15]: 15-03: the pinned probe of the compiled VI guest (Clang 22.1.8) emits only or, lwzux, lhz and sth plus sync, eieio and dcbf (4 semantic, 7 total, zero constrained re-probes); tools/build_vi.py gates on the implemented set read from the Phase 13 report (exit 3 on a gate failure); the literal oracle (530db92) precedes the admitted 2,128-byte product (9a414b2, sha256 9ba84ed8...) which precedes the first guest case (45921be)
+- [Phase 15]: 15-03: video_guest_oracle compares all 2,457,600 latched bytes of eight fields (serials 1-8, tick 8,108,100 x s) to the literal band specification; per-field and total FNV-1a-64 (total 83d3f1f296c72325) are re-derived by tools/video_reference.py (217 tags, 83 vectors) and equal the research cross-check values; split invariance holds for the guest and four hand programs over four call schedules; the three control modes exit 42 with exact stderr markers; the pinned replay is byte-identical
+- [Phase 15]: 15-03: tools/build_vi.py --check treats generated outputs as optional while prepare and generation are strict, --generate reads no compile command inventory (fix 81f5517), admission binds source, recipe and oracle digests, the probe record and gate rule, and PRODUCT_SHA is pinned in the tool

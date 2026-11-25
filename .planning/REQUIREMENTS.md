@@ -41,8 +41,8 @@
 
 ### Original guest and consumer
 
-- [ ] **GUEST-01**: An original freestanding C guest, admitted with source, recipe, producer, product and independent oracle ancestry, programs VI and double-buffers across at least three frames driven by DI/DPV polling, with no libogc, SDK or protected content.
-- [ ] **GUEST-02**: Native tests compare every raw pixel of each flipped frame against a literal independent oracle, including a tearing/wrong-buffer control and a wrong-expected-byte control.
+- [x] **GUEST-01**: An original freestanding C guest, admitted with source, recipe, producer, product and independent oracle ancestry, programs VI and double-buffers across at least three frames driven by DI/DPV polling, with no libogc, SDK or protected content.
+- [x] **GUEST-02**: Native tests compare every raw pixel of each flipped frame against a literal independent oracle, including a tearing/wrong-buffer control and a wrong-expected-byte control.
 
 ### Verification and packaging
 
@@ -88,8 +88,8 @@
 | VI-03 | Phase 15 | Pending |
 | FRAME-01 | Phase 15 | Complete |
 | FRAME-02 | Phase 15 | Pending |
-| GUEST-01 | Phase 15 | Pending |
-| GUEST-02 | Phase 15 | Pending |
+| GUEST-01 | Phase 15 | Complete |
+| GUEST-02 | Phase 15 | Complete |
 | PKG-01 | Phase 15 | Pending |
 | PKG-02 | Phase 15 | Pending |
 | PKG-03 | Phase 15 | Pending |
