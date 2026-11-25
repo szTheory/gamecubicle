@@ -445,6 +445,91 @@ def derive_constants(d):
     d.vec(1)
 
 
+def guest_idle(oracle):
+    """The idle loop of the startup file: the entry plus the instructions before the `idle:` label."""
+    text = Path(__file__).resolve().parents[1].joinpath("fixtures", "vi", "start.s").read_text()
+    lines = [line.split("#")[0].strip() for line in text.splitlines()]
+    body = lines[lines.index("_start:") + 1:lines.index("idle:")]
+    count = sum(1 for line in body if line)
+    require(count == 3, "the startup is lis, ori, bl before the idle label")
+    return oracle["entry"] + 4 * count
+
+
+def derive_guest(d):
+    """The tagged values of the compiled guest cases: the band formula constants, the digests of the eight
+    fields, the mailbox words, the completion bound and the planted values of the failing controls. Every
+    number comes from the literal oracle (fixtures/vi/oracle.json) through the formula above."""
+    oracle = load_oracle()
+    guest = guest_fields()
+    g = geometry(standard_regs(), 0)
+    require((oracle["width"], oracle["height"], oracle["stride_bytes"]) == (g["width"], g["height"], g["stride_bytes"]),
+            "the oracle picture is the standard 640 x 240 picture")
+    require(oracle["source_step"] == g["step"] and oracle["fields"] == 8 and oracle["frames"] == 4,
+            "the oracle step and counts")
+    require(oracle["field_retired"] == tr.FIELD_RETIRED and oracle["field_ticks"] == tr.FIELD
+            and oracle["frame_retired"] == 2 * tr.FIELD_RETIRED, "the oracle timing anchors are the NTSC closed forms")
+    require(oracle["retired_bound"] > 4 * oracle["frame_retired"], "the completion bound is past the last field end")
+    require(oracle["cr_frame_step"] < 0 and oracle["cb_frame_step"] > 0, "Cb rises and Cr falls with the frame")
+
+    # The base halves of both buffers decode, under the project geometry rule, to the stated addresses.
+    for name in ("xfb_a", "xfb_b"):
+        buf = oracle[name]
+        regs = dict(tr.REG_RESET)
+        regs.update({0x00: oracle["registers"]["vtr_active_lines"] << 4 | (tr.REG_RESET[0x00] & 0xF), 0x02: oracle["registers"]["dcr"],
+                     0x48: oracle["registers"]["picture_stride"], 0x1C: buf["top_base_halves"][0],
+                     0x1E: buf["top_base_halves"][1], 0x24: buf["bottom_base_halves"][0], 0x26: buf["bottom_base_halves"][1]})
+        top, bottom = geometry(regs, 0), geometry(regs, 1)
+        require(not top["blank"] and not bottom["blank"] and (top["width"], top["height"]) == (640, 240),
+                "the guest registers of " + name + " give a valid 640 x 240 picture")
+        require(top["base"] == buf["physical"] and bottom["base"] == buf["physical"] + oracle["stride_bytes"],
+                "the guest base registers of " + name + " decode to its physical address and one row above it")
+        require(buf["virtual"] == 0x80000000 + buf["physical"] and bool(buf["page_offset"]) == (buf["physical"] >= 1 << 24),
+                "the virtual address and the page-offset flag of " + name)
+        d.vec(1)
+
+    for band, value in enumerate(oracle["base_luma"]):
+        d.add("vid_guest_base_luma_%d" % band, value)
+    d.add("vid_guest_luma_frame_step", oracle["luma_frame_step"])
+    d.add("vid_guest_luma_parity_step", oracle["luma_parity_step"])
+    d.add("vid_guest_cb_start", oracle["cb_start"])
+    d.add("vid_guest_cb_step", oracle["cb_frame_step"])
+    d.add("vid_guest_cr_start", oracle["cr_start"])
+    d.add("vid_guest_cr_step", -oracle["cr_frame_step"])
+    d.add("vid_guest_rows_per_band", oracle["rows_per_band"])
+    d.add("vid_guest_frames", oracle["frames"])
+    d.add("vid_guest_fields", oracle["fields"])
+    d.add("vid_guest_fnv_basis", FNV_BASIS)
+    d.add("vid_guest_fnv_prime", FNV_PRIME)
+    for serial, digest in enumerate(guest["digests"], 1):
+        d.add("vid_guest_fnv_s%d" % serial, digest)
+    d.add("vid_guest_fnv_total", guest["total_digest"])
+    d.add("vid_guest_total_bytes", guest["total_bytes"])
+    for index, word in enumerate(oracle["mailbox_words"]):
+        d.add("vid_guest_mailbox_%d" % index, word)
+    d.add("vid_guest_mailbox_address", oracle["mailbox_address"])
+    d.add("vid_guest_retired_bound", oracle["retired_bound"])
+    d.add("vid_guest_idle", guest_idle(oracle))
+    d.vec(7)
+
+    # The failing controls. A wrong result: the first field's required size against one more byte. A wrong
+    # buffer: the third field (frame 2) against the first field's expectation (frame 1), first mismatch at
+    # offset 0. A wrong byte: the first byte of band 1 (row 60) of the first field with its expectation
+    # raised by one.
+    fields = guest["fields"]
+    d.add("vid_guest_ctl_result_planted", g["required_bytes"] + 1)
+    first = next(i for i in range(len(fields[0])) if fields[2][i] != fields[0][i])
+    d.add("vid_guest_ctl_buffer_serial", 3)
+    d.add("vid_guest_ctl_buffer_offset", first)
+    d.add("vid_guest_ctl_buffer_observed", fields[2][first])
+    d.add("vid_guest_ctl_buffer_expected", fields[0][first])
+    offset = oracle["rows_per_band"] * oracle["stride_bytes"]
+    d.add("vid_guest_ctl_byte_serial", 1)
+    d.add("vid_guest_ctl_byte_offset", offset)
+    d.add("vid_guest_ctl_byte_observed", fields[0][offset])
+    d.add("vid_guest_ctl_byte_planted", fields[0][offset] + 1)
+    d.vec(3)
+
+
 _CACHE = []
 
 
@@ -454,6 +539,7 @@ def all_tags():
         derive_constants(d)
         derive_scenes(d)
         derive_timing(d)
+        derive_guest(d)
         _CACHE.append((d.tags, d.vectors))
     return _CACHE[0]
 
@@ -641,6 +727,13 @@ def self_test(path):
         ("VID_REF_UNKNOWN zz_missing", text.replace("ref:" + name, "ref:zz_missing", 1)),
         ("VID_REF_MISMATCH " + name, text + "\nstatic const unsigned x = 0 " + first.group(0) + ";\n"),
     ]
+    for guest_tag in ("vid_guest_fnv_total", "vid_guest_ctl_byte_planted", "vid_guest_base_luma_2"):
+        match = next(m for m in TAG.finditer(text) if m.group("id") == guest_tag)
+        lit = match.group("lit")
+        digits = re.search(r"[0-9A-Fa-f]+(?=[uUlL]*\)?$)", lit)
+        changed_lit = lit[:digits.start()] + ("%x" % (int(digits.group(0), 16) ^ 1)).zfill(len(digits.group(0))) + lit[digits.end():]
+        mutations.append(("VID_REF_MISMATCH " + guest_tag,
+                          text[:match.start("lit")] + changed_lit + text[match.end("lit"):]))
     row = ROW.search(text)
     half = re.search(r"0[xX][0-9A-Fa-f]+", row.group("regs"))
     changed = "0x%04X" % (int(half.group(0), 16) ^ 1)

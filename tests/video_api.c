@@ -19,6 +19,7 @@
  *     python3 -I tools/video_reference.py --self-test
  */
 #include "gamecubicle/gamecubicle.h"
+#include "vi_fixture.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -560,7 +561,7 @@ static int video_lifecycle(void) {
 #define MAX_FRAME 829440u /* ref:vid_max_bytes */
 
 enum { KIND_ZERO, KIND_GEOMETRY, KIND_VALID };            /* zero-size blank, blank with geometry, valid */
-enum { SET_LOW, SET_POFF, SET_EDGE, SET_EXACT, SET_MAX, SET_MAX_END, SET_FLIP };
+enum { SET_LOW, SET_POFF, SET_EDGE, SET_EXACT, SET_MAX, SET_MAX_END, SET_FLIP, SET_TEAR };
 
 struct blob { uint32_t phys, size, seed; };               /* a data section at a physical address */
 struct blob_set { const struct blob *blobs; size_t count; };
@@ -584,10 +585,14 @@ static const struct blob blobs_max_end[] = {{UINT32_C(0x01735800), 829440u, UINT
 static const struct blob blobs_flip[] = {{UINT32_C(0x00100000), 0x4000u, 0u},
                                          {UINT32_C(0x00104000), 0x4000u, UINT32_C(0x5bd1e995)},
                                          {UINT32_C(0x00108000), 0x4000u, UINT32_C(0x2468ace1)}};
+/* Two whole buffers for the tearing control: buffer A at 0x00100000 and buffer B at 0x00108000, each 32,768 bytes of
+ * its own pattern, so a field read from one differs from the same field read from the other. */
+static const struct blob blobs_tear[] = {{UINT32_C(0x00100000), 0x8000u, 0u},
+                                         {UINT32_C(0x00108000), 0x8000u, UINT32_C(0x5bd1e995)}};
 static const struct blob_set blob_sets[] = {
     {blobs_low, COUNT(blobs_low)}, {blobs_poff, COUNT(blobs_poff)}, {blobs_edge, COUNT(blobs_edge)},
     {blobs_exact, COUNT(blobs_exact)}, {blobs_max, COUNT(blobs_max)}, {blobs_max_end, COUNT(blobs_max_end)},
-    {blobs_flip, COUNT(blobs_flip)},
+    {blobs_flip, COUNT(blobs_flip)}, {blobs_tear, COUNT(blobs_tear)},
 };
 
 static uint8_t pattern_byte(uint32_t index, uint32_t seed) {
@@ -967,6 +972,9 @@ static int pattern_frame(gc_machine *m, const struct blob_set *set, const gc_vid
     return 0;
 }
 
+/* Required size of the 32 x 240 sample fields of the small hand programs (the live flip and the tearing control). */
+#define SMALL_REQUIRED 15360u /* ref:vid_flip_required */
+
 /* Words of a scene that stores its registers, then delays so that the instruction after the delay is number
  * store_index (1-based) in retirement order, then runs tail words. The delay is lis/ori r12, mtctr and a
  * bdnz to itself: straight-line words before the loop are all one retirement each and the loop retires its
@@ -983,6 +991,40 @@ static size_t delayed_words(const uint16_t regs[8], uint64_t store_index, const 
     w[n++] = BDNZ(0);
     for (size_t i = 0; i < tail_count; ++i) w[n++] = tail[i];
     return n;
+}
+
+/* One-half-line fields: VTR 0 and the VTO and VTE halves make a field of one half-line from the second field on. */
+static const uint32_t half_line_words[] = {LIS(4, VI_BASE >> 16), ORI(4, 4, VI_BASE & UINT32_C(0xffff)),
+                                           ADDI(5, 0, 0), STH(5, 4, 0x00), STH(5, 4, 0x0C), STH(5, 4, 0x10),
+                                           ADDI(5, 0, 1), STH(5, 4, 0x0E), STH(5, 4, 0x12), B(0)};
+
+/* The late-write control program: the tracer's register setup, then a store of a new first word into the top
+ * picture 100 instructions after the first latch. */
+#define LATE_STORE_INDEX (FIELD_RETIRED + 100u)
+#define LATE_WORD UINT32_C(0x10801080)
+static size_t late_write_words(uint32_t *words) {
+    size_t n = 13u;                                    /* the register setup of the tracer guest */
+    memcpy(words, tracer_words, n * sizeof(words[0]));
+    words[n++] = LIS(10, 0x8010);
+    words[n++] = ORI(10, 10, 0x0000);
+    words[n++] = LIS(11, LATE_WORD >> 16);
+    words[n++] = ORI(11, 11, LATE_WORD & UINT32_C(0xffff));
+    const uint32_t count = (uint32_t)(LATE_STORE_INDEX - (n + 3u) - 1u);
+    words[n++] = LIS(12, count >> 16);
+    words[n++] = ORI(12, 12, count & UINT32_C(0xffff));
+    words[n++] = MTCTR(12);
+    words[n++] = BDNZ(0);
+    words[n++] = STW(11, 10, 0);
+    words[n++] = B(0);
+    return n;
+}
+
+/* The live-flip control program: a top-base low-half store after the second field end and before the third. */
+#define FLIP_INDEX (2u * FIELD_RETIRED + 1000u + 1u)       /* the store is the second word of the tail */
+static size_t flip_words(uint32_t *words) {
+    static const uint16_t regs[8] = {0x0F06, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x8000};
+    static const uint32_t flip[] = {ADDI(5, 0, 0x4000), STH(5, 4, 0x1E), B(0)};
+    return delayed_words(regs, FLIP_INDEX, flip, COUNT(flip), words);
 }
 
 static int video_latch_timing(void) {
@@ -1021,22 +1063,9 @@ static int video_latch_timing(void) {
      * latch, inside the same call. The latched frame keeps the old word while RAM shows the new one; the next
      * field of that parity (serial 3) shows the new word. */
     {
-        const uint32_t newword = UINT32_C(0x10801080);
         uint32_t words[64];
-        size_t n = 13u;                                    /* the register setup of the tracer guest */
-        memcpy(words, tracer_words, n * sizeof(words[0]));
-        words[n++] = LIS(10, 0x8010);
-        words[n++] = ORI(10, 10, 0x0000);
-        words[n++] = LIS(11, newword >> 16);
-        words[n++] = ORI(11, 11, newword & UINT32_C(0xffff));
-        const uint64_t store_index = FIELD_RETIRED + 100u;
-        const uint32_t count = (uint32_t)(store_index - (n + 3u) - 1u);
-        words[n++] = LIS(12, count >> 16);
-        words[n++] = ORI(12, 12, count & UINT32_C(0xffff));
-        words[n++] = MTCTR(12);
-        words[n++] = BDNZ(0);
-        words[n++] = STW(11, 10, 0);
-        words[n++] = B(0);
+        const size_t n = late_write_words(words);
+        const uint64_t store_index = LATE_STORE_INDEX;
         uint8_t word[4];
         total = 0;
         CHECK(build_ex(words, n, GC_PROFILE_HOMEBREW_VI, &m));
@@ -1062,19 +1091,16 @@ static int video_latch_timing(void) {
      * store after the previous wrap (serial 2, at 2 x 2,702,700) and before the next field end is the base
      * of the field that ends now (serial 3); the bottom base never moves. */
     {
-        const uint16_t regs[8] = {0x0F06, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x8000};
-        const uint32_t flip[] = {ADDI(5, 0, 0x4000), STH(5, 4, 0x1E), B(0)};
-        const uint64_t flip_index = 2u * FIELD_RETIRED + 1000u + 1u;       /* the store is the second word of flip */
         const struct blob_set *set = &blob_sets[SET_FLIP];
         const uint32_t sources[4] = {UINT32_C(0x00100000), UINT32_C(0x00108000), UINT32_C(0x00104000), UINT32_C(0x00108000)};
         uint32_t words[64];
-        const size_t n = delayed_words(regs, flip_index, flip, COUNT(flip), words);
+        const size_t n = flip_words(words);
         CHECK(n != 0 && build_data(words, n, set, &m));
         total = 0;
         for (unsigned s = 1; s <= 4; ++s) {
             RUN(advance_to_next_field(m, s - 1u, &total, &info));
             CHECK(info.field_serial == s && info.parity == (s - 1u) % 2u);
-            CHECK(info.width == 32u && info.height == 240u && info.required_bytes == 15360u /* ref:vid_flip_required */);
+            CHECK(info.width == 32u && info.height == 240u && info.required_bytes == SMALL_REQUIRED);
             RUN(pattern_frame(m, set, &info, sources[s - 1u], 64u, buf));
         }
         gc_destroy(m);
@@ -1114,12 +1140,9 @@ static int video_latch_timing(void) {
      * serial advances every 5,148 retired instructions, more than one call of 4096, so a consumer that queries
      * after every call never sees a gap, and a zero-size frame reads with a NULL buffer. */
     {
-        const uint32_t words[] = {LIS(4, VI_BASE >> 16), ORI(4, 4, VI_BASE & UINT32_C(0xffff)),
-                                  ADDI(5, 0, 0), STH(5, 4, 0x00), STH(5, 4, 0x0C), STH(5, 4, 0x10),
-                                  ADDI(5, 0, 1), STH(5, 4, 0x0E), STH(5, 4, 0x12), B(0)};
         gc_video_info again;
         uint64_t serial = 0;
-        CHECK(build_ex(words, COUNT(words), GC_PROFILE_HOMEBREW_VI, &m));
+        CHECK(build_ex(half_line_words, COUNT(half_line_words), GC_PROFILE_HOMEBREW_VI, &m));
         total = 0;
         for (unsigned call = 0; call < 800u; ++call) {
             gc_progress p;
@@ -1147,6 +1170,400 @@ static int video_latch_timing(void) {
     return 0;
 }
 
+/* ---- The compiled guest against the literal band specification ------------------------------------------
+ *
+ * The admitted product (the retained bytes of fixtures/vi, never rebuilt here) is created through
+ * gc_create_homebrew_ex on the homebrew-vi-1 profile. It flips between XFB A (physical 0x00100000) and XFB B
+ * (physical 0x01000000, the page-offset path) across four frames, driven by DI0 and DPV polling, so the eight
+ * latched fields (two per frame) must equal the band specification of fixtures/vi/oracle.json byte for byte.
+ * Frame f in 1..4 and parity p in 0..1 give, per band b of 60 rows, luma BASE[b] + 2 (f - 1) + p, Cb
+ * 96 + 16 (f - 1) and Cr 160 - 16 (f - 1); serial s shows frame (s + 1) div 2 and parity (s - 1) mod 2. Every
+ * constant, digest and control number below is a tagged literal derived from that specification by
+ * tools/video_reference.py, never from emulator output. */
+#define GUEST_FIELDS 8u /* ref:vid_guest_fields */
+#define GUEST_FRAMES 4u /* ref:vid_guest_frames */
+#define GUEST_TOTAL_BYTES 2457600u /* ref:vid_guest_total_bytes */
+#define GUEST_ROWS_PER_BAND 60u /* ref:vid_guest_rows_per_band */
+#define GUEST_LUMA_FRAME_STEP 2u /* ref:vid_guest_luma_frame_step */
+#define GUEST_LUMA_PARITY_STEP 1u /* ref:vid_guest_luma_parity_step */
+#define GUEST_CB_START 96u /* ref:vid_guest_cb_start */
+#define GUEST_CB_STEP 16u /* ref:vid_guest_cb_step */
+#define GUEST_CR_START 160u /* ref:vid_guest_cr_start */
+#define GUEST_CR_STEP 16u /* ref:vid_guest_cr_step */
+#define GUEST_RETIRED_BOUND UINT64_C(22000000) /* ref:vid_guest_retired_bound */
+#define GUEST_IDLE UINT32_C(0x8000310c) /* ref:vid_guest_idle */
+#define GUEST_MAILBOX UINT32_C(0x80008000) /* ref:vid_guest_mailbox_address */
+#define FNV_BASIS UINT64_C(0xcbf29ce484222325) /* ref:vid_guest_fnv_basis */
+#define FNV_PRIME UINT64_C(0x100000001b3) /* ref:vid_guest_fnv_prime */
+static const uint8_t GUEST_BASE_LUMA[4] = {16 /* ref:vid_guest_base_luma_0 */, 80 /* ref:vid_guest_base_luma_1 */,
+                                           160 /* ref:vid_guest_base_luma_2 */, 224 /* ref:vid_guest_base_luma_3 */};
+static const uint32_t GUEST_MAILBOX_WORDS[8] = {
+    4 /* ref:vid_guest_mailbox_0 */, 0 /* ref:vid_guest_mailbox_1 */, 0 /* ref:vid_guest_mailbox_2 */,
+    1 /* ref:vid_guest_mailbox_3 */, 1 /* ref:vid_guest_mailbox_4 */, 1 /* ref:vid_guest_mailbox_5 */,
+    0 /* ref:vid_guest_mailbox_6 */, 0 /* ref:vid_guest_mailbox_7 */};
+static const uint64_t GUEST_FNV[GUEST_FIELDS] = {
+    UINT64_C(0x9237cfc6a72fe325) /* ref:vid_guest_fnv_s1 */, UINT64_C(0xf2822221ec490325) /* ref:vid_guest_fnv_s2 */,
+    UINT64_C(0xf5919c25e1556325) /* ref:vid_guest_fnv_s3 */, UINT64_C(0xdb2d77bccfd6c325) /* ref:vid_guest_fnv_s4 */,
+    UINT64_C(0x4d0c804655b46325) /* ref:vid_guest_fnv_s5 */, UINT64_C(0xf7179619ea9d8325) /* ref:vid_guest_fnv_s6 */,
+    UINT64_C(0x76c21722bc73e325) /* ref:vid_guest_fnv_s7 */, UINT64_C(0x282f93b8524b4325) /* ref:vid_guest_fnv_s8 */};
+#define GUEST_FNV_TOTAL UINT64_C(0x83d3f1f296c72325) /* ref:vid_guest_fnv_total */
+
+/* The failing controls: a planted wrong size, the third field read against the first field's expectation
+ * (frame 2 against frame 1, first mismatch at the first byte) and one planted byte at the first row of band 1. */
+#define CTL_RESULT_PLANTED 307201u /* ref:vid_guest_ctl_result_planted */
+#define CTL_BUFFER_SERIAL 3u /* ref:vid_guest_ctl_buffer_serial */
+#define CTL_BUFFER_OFFSET 0u /* ref:vid_guest_ctl_buffer_offset */
+#define CTL_BUFFER_OBSERVED 18u /* ref:vid_guest_ctl_buffer_observed */
+#define CTL_BUFFER_EXPECTED 16u /* ref:vid_guest_ctl_buffer_expected */
+#define CTL_BYTE_SERIAL 1u /* ref:vid_guest_ctl_byte_serial */
+#define CTL_BYTE_OFFSET 76800u /* ref:vid_guest_ctl_byte_offset */
+#define CTL_BYTE_OBSERVED 80u /* ref:vid_guest_ctl_byte_observed */
+#define CTL_BYTE_PLANTED 81u /* ref:vid_guest_ctl_byte_planted */
+
+static uint64_t fnv_bytes(uint64_t h, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= FNV_PRIME; }
+    return h;
+}
+
+/* The expected byte at an offset of a latched field of the guest, from the band formula alone. */
+static uint8_t guest_expected(unsigned serial, size_t offset) {
+    const unsigned frame = (serial + 1u) / 2u, parity = (serial - 1u) % 2u;
+    const unsigned band = (unsigned)(offset / ROW_BYTES) / GUEST_ROWS_PER_BAND;
+    switch (offset & 3u) {
+    case 0: case 2: return (uint8_t)(GUEST_BASE_LUMA[band] + GUEST_LUMA_FRAME_STEP * (frame - 1u) + GUEST_LUMA_PARITY_STEP * parity);
+    case 1: return (uint8_t)(GUEST_CB_START + GUEST_CB_STEP * (frame - 1u));
+    default: return (uint8_t)(GUEST_CR_START - GUEST_CR_STEP * (frame - 1u));
+    }
+}
+
+/* The first byte of a latched field that differs from the expectation of a serial, with an optional planted
+ * expected value at one offset (the wrong-byte control). */
+struct mismatch { int found; size_t offset; unsigned observed, expected; };
+static struct mismatch compare_serial(const uint8_t *bytes, unsigned serial, int plant, size_t plant_offset, unsigned plant_value) {
+    struct mismatch r = {0, 0, 0, 0};
+    for (size_t i = 0; i < FRAME_BYTES; ++i) {
+        const unsigned want = (plant && i == plant_offset) ? plant_value : guest_expected(serial, i);
+        if (bytes[i] != want) { r.found = 1; r.offset = i; r.observed = bytes[i]; r.expected = want; return r; }
+    }
+    return r;
+}
+
+static int guest_machine(gc_machine **m) {
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_VI, GC_CONTENT_ELF};
+    return gc_create_homebrew_ex(&options, vi_fixture, sizeof(vi_fixture), m) == GC_OK;
+}
+
+/* Advance the guest field by field to the given serial (each serial seen in turn, none skipped), reading the
+ * latched field of serial 1 into first and the latched field of the target serial into last (the same buffer
+ * when the target is 1). The target's info is returned in info. */
+static int guest_to_serial(gc_machine *m, unsigned target, uint64_t *total, gc_video_info *info, uint8_t *first, uint8_t *last) {
+    gc_video_info again;
+    for (unsigned s = 1; s <= target; ++s) {
+        RUN(advance_to_next_field(m, s - 1u, total, info));
+        CHECK(info->field_serial == s);
+        if (s == 1 || s == target) {
+            uint8_t *into = s == 1 ? first : last;
+            poison_info(&again);
+            CHECK(gc_read_video(m, &again, into, FRAME_BYTES) == GC_OK && memcmp(&again, info, sizeof(again)) == 0);
+            if (s == 1 && target == 1) memcpy(last, first, FRAME_BYTES);
+        }
+    }
+    return 0;
+}
+
+/* GUEST-02: every raw byte of every flipped field of the compiled guest equals the band specification. */
+static int video_guest_oracle(void) {
+    gc_machine *m = NULL;
+    gc_video_info info, again;
+    gc_progress p;
+    uint64_t total = 0, all = FNV_BASIS, bytes_seen = 0;
+    uint32_t mailbox[8];
+    uint8_t raw[32];
+    uint8_t *buf = malloc(FRAME_BYTES + 64u);
+    CHECK(buf != NULL);
+    CHECK(guest_machine(&m));
+    poison_info(&info);
+    CHECK(gc_query_video(m, &info) == GC_NO_FRAME);                          /* nothing latched before serial 1 */
+    for (unsigned s = 1; s <= GUEST_FIELDS; ++s) {
+        RUN(advance_to_next_field(m, s - 1u, &total, &info));                /* no serial is ever skipped */
+        CHECK(info.struct_size == sizeof(info) && info.format == GC_VIDEO_YUYV422 && info.flags == 0);
+        CHECK(info.field_serial == s && info.parity == (s - 1u) % 2u && info.latch_tick == FIELD_TICKS * s);
+        CHECK(info.width == PIC_WIDTH && info.height == PIC_HEIGHT);
+        CHECK(info.stride_bytes == ROW_BYTES && info.required_bytes == FRAME_BYTES);
+        CHECK(total >= FIELD_RETIRED * s && total - GC_MAX_BUDGET < FIELD_RETIRED * s);
+        memset(buf, 0xa5, FRAME_BYTES + 64u);
+        poison_info(&again);
+        CHECK(gc_read_video(m, &again, buf, FRAME_BYTES + 64u) == GC_OK && memcmp(&again, &info, sizeof(info)) == 0);
+        for (size_t i = 0; i < FRAME_BYTES; ++i) CHECK(buf[i] == guest_expected(s, i));
+        for (size_t i = FRAME_BYTES; i < FRAME_BYTES + 64u; ++i) CHECK(buf[i] == 0xa5);
+        CHECK(fnv_bytes(FNV_BASIS, buf, FRAME_BYTES) == GUEST_FNV[s - 1u]);
+        all = fnv_bytes(all, buf, FRAME_BYTES);
+        bytes_seen += FRAME_BYTES;
+    }
+    CHECK(all == GUEST_FNV_TOTAL && bytes_seen == GUEST_TOTAL_BYTES && GUEST_FIELDS == 2u * GUEST_FRAMES);
+
+    /* Completion: the guest reaches its idle loop and its mailbox holds the frame count, no timeout and the
+     * vertical position 1 after each of the three flipped wraps, all inside the retired bound. */
+    for (unsigned guard = 0; guard < 16; ++guard) {
+        CHECK(gc_advance(m, 4096, &p) == GC_OK && p.retired == 4096 && p.stop == GC_BUDGET_EXHAUSTED);
+        total += p.retired;
+        if (p.pc == GUEST_IDLE) break;
+    }
+    CHECK(p.pc == GUEST_IDLE && total < GUEST_RETIRED_BOUND);
+    CHECK(gc_read_memory(m, GUEST_MAILBOX, raw, sizeof(raw)) == GC_OK);
+    for (size_t i = 0; i < COUNT(mailbox); ++i) {
+        mailbox[i] = (uint32_t)raw[4 * i] << 24 | (uint32_t)raw[4 * i + 1] << 16 | (uint32_t)raw[4 * i + 2] << 8 | raw[4 * i + 3];
+        CHECK(mailbox[i] == GUEST_MAILBOX_WORDS[i]);
+    }
+    gc_destroy(m);
+    free(buf);
+    return 0;
+}
+
+/* ---- Split invariance --------------------------------------------------------------------------------
+ *
+ * One hash per latch over (serial, parity, flags, format, geometry, latch tick, FNV-1a-64 of the latched
+ * bytes). The guest and four hand programs run for a fixed number of retired instructions under four call
+ * schedules, querying after every call; the logs must be identical. */
+enum { PROG_GUEST, PROG_TRACER, PROG_LATE, PROG_FLIP, PROG_HALF, PROG_COUNT };
+static const char *const program_names[PROG_COUNT] = {"guest", "tracer", "late_write", "live_flip", "half_line"};
+static const uint32_t schedules[4][5] = {{1}, {17}, {4096}, {1, 17, 4096, 3, 4095}};
+static const unsigned schedule_lengths[4] = {1, 1, 1, 5};
+struct latch_log { unsigned count; uint64_t hash[128], digest[128]; };
+
+static uint64_t program_limit(unsigned prog) {
+    switch (prog) {
+    case PROG_GUEST: return GUEST_RETIRED_BOUND;                       /* all eight latches and the idle loop */
+    case PROG_TRACER: return 4u * FIELD_RETIRED + 1000u;
+    case PROG_LATE: return 3u * FIELD_RETIRED + 1000u;
+    case PROG_FLIP: return 4u * FIELD_RETIRED + 1000u;
+    default: return FIELD_RETIRED + 60u * HALF_RETIRED;                /* 61 latches of one-half-line fields */
+    }
+}
+
+static unsigned program_latches(unsigned prog) {
+    switch (prog) {
+    case PROG_GUEST: return GUEST_FIELDS;
+    case PROG_TRACER: return 4u;
+    case PROG_LATE: return 3u;
+    case PROG_FLIP: return 4u;
+    default: return 61u;
+    }
+}
+
+static int make_program(unsigned prog, gc_machine **m) {
+    uint32_t words[64];
+    size_t n;
+    switch (prog) {
+    case PROG_GUEST: return guest_machine(m);
+    case PROG_TRACER: return build_ex(tracer_words, COUNT(tracer_words), GC_PROFILE_HOMEBREW_VI, m);
+    case PROG_LATE: n = late_write_words(words); return build_ex(words, n, GC_PROFILE_HOMEBREW_VI, m);
+    case PROG_FLIP: n = flip_words(words); return n && build_data(words, n, &blob_sets[SET_FLIP], m);
+    default: return build_ex(half_line_words, COUNT(half_line_words), GC_PROFILE_HOMEBREW_VI, m);
+    }
+}
+
+static uint64_t fnv_u64(uint64_t h, uint64_t value) {
+    uint8_t bytes[8];
+    for (unsigned i = 0; i < 8; ++i) bytes[i] = (uint8_t)(value >> (8u * i));
+    return fnv_bytes(h, bytes, sizeof(bytes));
+}
+
+static uint64_t latch_hash(const gc_video_info *i, uint64_t digest) {
+    const uint64_t fields[] = {i->field_serial, i->parity, i->flags, i->format, i->width, i->height, i->stride_bytes,
+                               i->required_bytes, i->latch_tick, digest};
+    uint64_t h = FNV_BASIS;
+    for (size_t k = 0; k < COUNT(fields); ++k) h = fnv_u64(h, fields[k]);
+    return h;
+}
+
+static int log_run(unsigned prog, unsigned schedule, uint8_t *buf, struct latch_log *log) {
+    gc_machine *m = NULL;
+    gc_progress p;
+    gc_video_info info, again;
+    uint64_t total = 0, seen = 0;
+    const uint64_t limit = program_limit(prog);
+    unsigned step = 0;
+    CHECK(make_program(prog, &m));
+    log->count = 0;
+    while (total < limit) {
+        uint32_t n = schedules[schedule][step++ % schedule_lengths[schedule]];
+        if (n > limit - total) n = (uint32_t)(limit - total);
+        CHECK(gc_advance(m, n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+        total += n;
+        poison_info(&info);
+        const gc_status status = gc_query_video(m, &info);
+        if (status == GC_NO_FRAME) { CHECK(seen == 0); continue; }
+        CHECK(status == GC_OK);
+        if (info.field_serial == seen) continue;
+        CHECK(info.field_serial == seen + 1u);                              /* no serial is skipped */
+        seen = info.field_serial;
+        uint64_t digest = FNV_BASIS;
+        if (info.required_bytes) {
+            poison_info(&again);
+            CHECK(info.required_bytes <= MAX_FRAME);
+            CHECK(gc_read_video(m, &again, buf, info.required_bytes) == GC_OK && memcmp(&again, &info, sizeof(info)) == 0);
+            digest = fnv_bytes(FNV_BASIS, buf, info.required_bytes);
+        }
+        CHECK(log->count < COUNT(log->hash));
+        log->digest[log->count] = digest;
+        log->hash[log->count++] = latch_hash(&info, digest);
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+static int video_split_invariance(void) {
+    static struct latch_log logs[4];
+    uint8_t *buf = malloc(MAX_FRAME);
+    CHECK(buf != NULL);
+    for (unsigned prog = 0; prog < PROG_COUNT; ++prog) {
+        for (unsigned schedule = 0; schedule < 4; ++schedule) {
+            if (log_run(prog, schedule, buf, &logs[schedule])) {
+                fprintf(stderr, "program %s, schedule %u\n", program_names[prog], schedule);
+                return 1;
+            }
+        }
+        CHECK(logs[0].count == program_latches(prog));
+        for (unsigned schedule = 1; schedule < 4; ++schedule) {
+            CHECK(logs[schedule].count == logs[0].count);
+            for (unsigned k = 0; k < logs[0].count; ++k) CHECK(logs[schedule].hash[k] == logs[0].hash[k]);
+        }
+        if (prog == PROG_GUEST)                                              /* and the bytes are the oracle's */
+            for (unsigned k = 0; k < GUEST_FIELDS; ++k) CHECK(logs[2].digest[k] == GUEST_FNV[k]);
+    }
+    free(buf);
+    return 0;
+}
+
+/* ---- Controls that must fail -------------------------------------------------------------------------- */
+
+/* Tearing control: a hand program with two whole buffers (A at 0x00100000, B at 0x00108000, 32 x 240 samples,
+ * source row step 128 bytes, bottom base one row of 64 bytes above the top base) flips both bases to buffer B
+ * at the given retired index. */
+#define TEAR_BYTES SMALL_REQUIRED
+static size_t tear_words(uint64_t store_index, uint32_t *words) {
+    static const uint16_t regs[8] = {0x0F06, 0x0001, 0x0100, 0x0204, 0x0010, 0x0000, 0x0010, 0x0040};
+    static const uint32_t to_b[] = {ADDI(5, 0, 0), ORI(5, 5, 0x8000), STH(5, 4, 0x1E), ORI(5, 5, 0x0040), STH(5, 4, 0x26), B(0)};
+    return delayed_words(regs, store_index, to_b, COUNT(to_b), words);
+}
+
+/* The model of one field of buffer (0 = A, 1 = B): row r of parity p starts at base + p * 64 + r * 128. */
+static void tear_model(unsigned buffer, unsigned parity, uint8_t *out) {
+    const struct blob_set *set = &blob_sets[SET_TEAR];
+    const uint32_t base = UINT32_C(0x00100000) + buffer * UINT32_C(0x8000) + parity * 64u;
+    for (uint32_t row = 0; row < 240u; ++row)
+        for (uint32_t col = 0; col < 64u; ++col) out[row * 64u + col] = model_byte(set, base + row * 128u + col);
+}
+
+/* The untorn comparison: both fields of a pair must come from the same buffer. */
+static int untorn_pair(const uint8_t *top, const uint8_t *bottom, uint8_t *model) {
+    for (unsigned buffer = 0; buffer < 2; ++buffer) {
+        tear_model(buffer, 0, model);
+        const int top_ok = memcmp(top, model, TEAR_BYTES) == 0;
+        tear_model(buffer, 1, model);
+        if (top_ok && memcmp(bottom, model, TEAR_BYTES) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Run a tear program to serial 4 and keep the four fields (TEAR_BYTES each). */
+static int tear_fields(uint64_t store_index, uint8_t *fields) {
+    uint32_t words[64];
+    gc_machine *m = NULL;
+    gc_video_info info;
+    uint64_t total = 0;
+    const size_t n = tear_words(store_index, words);
+    CHECK(n != 0 && build_data(words, n, &blob_sets[SET_TEAR], &m));
+    for (unsigned s = 1; s <= 4; ++s) {
+        RUN(advance_to_next_field(m, s - 1u, &total, &info));
+        CHECK(info.field_serial == s && info.flags == 0 && info.width == 32u && info.height == 240u);
+        CHECK(info.required_bytes == TEAR_BYTES);
+        CHECK(gc_read_video(m, &info, fields + (size_t)(s - 1u) * TEAR_BYTES, TEAR_BYTES) == GC_OK);
+    }
+    gc_destroy(m);
+    return 0;
+}
+
+/* GUEST-02 controls: each of these must be detected as a mismatch, with the exact numbers. */
+static int video_controls(void) {
+    uint8_t *torn = malloc(4u * TEAR_BYTES), *ordered = malloc(4u * TEAR_BYTES);
+    uint8_t *model = malloc(TEAR_BYTES), *other = malloc(TEAR_BYTES);
+    uint8_t *first = malloc(FRAME_BYTES), *third = malloc(FRAME_BYTES);
+    gc_machine *m = NULL;
+    gc_video_info info;
+    uint64_t total = 0;
+    CHECK(torn && ordered && model && other && first && third);
+
+    /* Tearing: bases flipped between the two fields of a pair (after the first latch, before the second) give
+     * a pair that is neither buffer's picture; the same flip placed between two pairs gives two untorn pairs. */
+    RUN(tear_fields(FIELD_RETIRED + 1000u, torn));
+    RUN(tear_fields(2u * FIELD_RETIRED + 1000u, ordered));
+    tear_model(0, 0, model); tear_model(1, 0, other);
+    CHECK(memcmp(torn, model, TEAR_BYTES) == 0 && memcmp(torn, other, TEAR_BYTES) != 0);       /* serial 1 is A */
+    tear_model(0, 1, model); tear_model(1, 1, other);
+    CHECK(memcmp(torn + TEAR_BYTES, other, TEAR_BYTES) == 0 && memcmp(torn + TEAR_BYTES, model, TEAR_BYTES) != 0);  /* serial 2 is B */
+    CHECK(!untorn_pair(torn, torn + TEAR_BYTES, model));                                       /* the torn pair is rejected */
+    CHECK(untorn_pair(torn + 2u * TEAR_BYTES, torn + 3u * TEAR_BYTES, model));                  /* both fields of B: accepted */
+    CHECK(untorn_pair(ordered, ordered + TEAR_BYTES, model));                                   /* both fields of A: accepted */
+    CHECK(untorn_pair(ordered + 2u * TEAR_BYTES, ordered + 3u * TEAR_BYTES, model));            /* both fields of B: accepted */
+    CHECK(memcmp(ordered, ordered + 2u * TEAR_BYTES, TEAR_BYTES) != 0);                         /* A and B really differ */
+
+    /* The compiled guest through serial 3: frame 1 top, and frame 2 top read from the other buffer. */
+    CHECK(guest_machine(&m));
+    RUN(guest_to_serial(m, CTL_BUFFER_SERIAL, &total, &info, first, third));
+    CHECK(info.field_serial == CTL_BUFFER_SERIAL && info.required_bytes == FRAME_BYTES);
+    CHECK(!compare_serial(first, 1, 0, 0, 0).found && !compare_serial(third, CTL_BUFFER_SERIAL, 0, 0, 0).found);
+
+    /* Wrong buffer: serial 3 compared with frame 1's expectation differs at the very first byte. */
+    struct mismatch wrong = compare_serial(third, 1, 0, 0, 0);
+    CHECK(wrong.found && wrong.offset == CTL_BUFFER_OFFSET && wrong.observed == CTL_BUFFER_OBSERVED && wrong.expected == CTL_BUFFER_EXPECTED);
+    /* Wrong byte: one planted expected value at the first byte of band 1 is found exactly there, and only there. */
+    wrong = compare_serial(first, CTL_BYTE_SERIAL, 1, CTL_BYTE_OFFSET, CTL_BYTE_PLANTED);
+    CHECK(wrong.found && wrong.offset == CTL_BYTE_OFFSET && wrong.observed == CTL_BYTE_OBSERVED && wrong.expected == CTL_BYTE_PLANTED);
+    first[CTL_BYTE_OFFSET] = (uint8_t)CTL_BYTE_PLANTED;
+    wrong = compare_serial(first, CTL_BYTE_SERIAL, 0, 0, 0);
+    CHECK(wrong.found && wrong.offset == CTL_BYTE_OFFSET && wrong.observed == CTL_BYTE_PLANTED && wrong.expected == CTL_BYTE_OBSERVED);
+    /* Wrong result: the required size of a field is not one byte more. */
+    CHECK(info.required_bytes != CTL_RESULT_PLANTED && CTL_RESULT_PLANTED == FRAME_BYTES + 1u);
+
+    gc_destroy(m);
+    free(torn); free(ordered); free(model); free(other); free(first); free(third);
+    return 0;
+}
+
+/* The three failing-control modes of the harness: each plants one wrong expectation against the real run, prints
+ * one line on stderr (nothing on stdout) and returns 42 when the planted wrong value is detected. */
+static int control_mode(unsigned which) {
+    gc_machine *m = NULL;
+    gc_video_info info;
+    uint64_t total = 0;
+    uint8_t *first = malloc(FRAME_BYTES), *last = malloc(FRAME_BYTES);
+    CHECK(first && last && guest_machine(&m));
+    active = which == 0 ? "wrong_result" : which == 1 ? "wrong_buffer" : "wrong_byte";
+    RUN(guest_to_serial(m, which == 1 ? CTL_BUFFER_SERIAL : 1u, &total, &info, first, last));
+    ++checks;
+    int status = 0;
+    if (which == 0) {
+        if (info.required_bytes != CTL_RESULT_PLANTED) {
+            fprintf(stderr, "EXPECTED_VIDEO_WRONG_RESULT observed=%u expected=%u\n", info.required_bytes, CTL_RESULT_PLANTED);
+            status = 42;
+        }
+    } else {
+        const struct mismatch bad = which == 1 ? compare_serial(last, 1, 0, 0, 0)
+                                               : compare_serial(last, CTL_BYTE_SERIAL, 1, CTL_BYTE_OFFSET, CTL_BYTE_PLANTED);
+        if (bad.found) {
+            fprintf(stderr, "%s serial=%u offset=%zu observed=%u expected=%u\n",
+                    which == 1 ? "EXPECTED_VIDEO_WRONG_BUFFER" : "EXPECTED_VIDEO_WRONG_BYTE",
+                    (unsigned)info.field_serial, bad.offset, bad.observed, bad.expected);
+            status = 42;
+        }
+    }
+    gc_destroy(m);
+    free(first); free(last);
+    return status;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"video_geometry", video_geometry},
@@ -1157,8 +1574,13 @@ int main(int argc, char **argv) {
         {"video_poff_rule", video_poff_rule},
         {"video_extent_edges", video_extent_edges},
         {"video_latch_timing", video_latch_timing},
+        {"video_guest_oracle", video_guest_oracle},
+        {"video_split_invariance", video_split_invariance},
+        {"video_controls", video_controls},
     };
-    (void)argv;
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return control_mode(0);
+    if (argc == 2 && strcmp(argv[1], "--wrong-buffer") == 0) return control_mode(1);
+    if (argc == 2 && strcmp(argv[1], "--wrong-byte") == 0) return control_mode(2);
     if (argc != 1) return 2;
 #ifdef NDEBUG
     const char *ndebug = "true";
