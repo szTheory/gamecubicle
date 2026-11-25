@@ -35,7 +35,20 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_surface  # read-only: the producer pins and the pinned argv (one source of the pins)
-import probe_vi       # read-only: the frozen Phase 13 counting rule, analysis and ELF parsing
+
+
+class _ProbeVi:
+    """tools/probe_vi.py (read-only: the frozen Phase 13 counting rule, analysis and ELF parsing), loaded on first
+    use. It imports the producer tool and its network modules, which every importer of this module would otherwise
+    pay for in every process, including the package-staleness probes that never reach an analysis."""
+
+    def __getattr__(self, name):
+        import probe_vi as module
+        globals()['probe_vi'] = module
+        return getattr(module, name)
+
+
+probe_vi = _ProbeVi()
 
 ROOT = build_surface.ROOT
 FIXTURE = ROOT / 'fixtures/vi'
