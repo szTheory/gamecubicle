@@ -246,7 +246,152 @@ static int surface(const char *input_path, const char *output_path) {
     puts("CONSUMER_PASS route=SURFACE profile=homebrew-flat-mem1-1 retired=1629 pgm=64x48");
     return 0;
 }
+/* The VI route reads every flipped field of the admitted homebrew-vi-1 guest through the installed
+ * header and archive only. The expectation below is this application's own literal band specification
+ * (640 x 240 YUYV, four bands of 60 rows, eight fields of four frames), not anything the core reports. */
+#define VI_PRODUCT_SIZE 2128u
+#define VI_FIELDS 8u
+#define VI_FRAMES 4u
+#define VI_ROW_BYTES 1280u
+#define VI_FIELD_BYTES 307200u
+#define VI_ROWS_PER_BAND 60u
+#define VI_RETIRED_BOUND 22000000u
+#define VI_IDLE_PC UINT32_C(0x8000310c)
+#define VI_MAILBOX UINT32_C(0x80008000)
+#define VI_FIELD_TICKS UINT64_C(8108100)
+#define VI_BUFFER_BYTES 829440u /* 720 x 576 x 2, the largest frame the core can latch */
+#define VI_FNV_BASIS UINT64_C(0xcbf29ce484222325)
+#define VI_FNV_PRIME UINT64_C(0x100000001b3)
+#define VI_FAIL(...) do { fprintf(stderr, __VA_ARGS__); result = 1; goto cleanup; } while (0)
+
+static uint8_t vi_frame[VI_BUFFER_BYTES];
+
+/* The expected byte at an offset of the latched field with a serial: frame (serial + 1) / 2, parity
+ * (serial - 1) % 2, band row / 60; bytes Y0 Cb Y1 Cr with the luma rising two per frame and one per parity. */
+static uint8_t vi_expected(unsigned serial, size_t offset) {
+    static const uint8_t base_luma[4] = {16, 80, 160, 224};
+    unsigned frame = (serial + 1u) / 2u, parity = (serial - 1u) % 2u;
+    unsigned band = (unsigned)(offset / VI_ROW_BYTES) / VI_ROWS_PER_BAND;
+    switch (offset & 3u) {
+    case 0: case 2: return (uint8_t)(base_luma[band] + 2u * (frame - 1u) + parity);
+    case 1: return (uint8_t)(96u + 16u * (frame - 1u));
+    default: return (uint8_t)(160u - 16u * (frame - 1u));
+    }
+}
+
+static int vi_route(const char *path) {
+    static const uint32_t mailbox_words[8] = {4, 0, 0, 1, 1, 1, 0, 0};
+    uint8_t image[VI_PRODUCT_SIZE + 1u], raw[32];
+    size_t size;
+    const char *reason = read_fixture(path, image, VI_PRODUCT_SIZE, &size);
+    if (!reason && size != VI_PRODUCT_SIZE) reason = "size";
+    if (reason) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=VI reason=%s\n", reason);
+        return 2;
+    }
+    gc_machine *machine = NULL;
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_VI, GC_CONTENT_ELF};
+    gc_status status = gc_create_homebrew_ex(&options, image, size, &machine);
+    if (status != GC_OK) {
+        if (status == GC_MALFORMED_CONTENT || status == GC_UNSUPPORTED_CONTENT) {
+            fputs("CONSUMER_INPUT_FAIL route=VI reason=load\n", stderr);
+            return 2;
+        }
+        fprintf(stderr, "CONSUMER_CORE_FAIL route=VI status=%u\n", (unsigned)status);
+        return 1;
+    }
+    memset(image, 0, sizeof(image)); /* Original input cannot supply later execution. */
+
+    int result = 1;
+    gc_profile_info profile;
+    gc_video_info info, again;
+    gc_progress progress;
+    uint32_t capabilities, retired = 0;
+    uint64_t last = 0, bytes_seen = 0, digest = VI_FNV_BASIS;
+    memset(&info, 0xa5, sizeof(info));
+    info.struct_size = (uint32_t)sizeof(info);
+    if (gc_query_profile(machine, &profile) != GC_OK || profile.id != GC_PROFILE_HOMEBREW_VI ||
+        strcmp(profile.name, "homebrew-vi-1") != 0 || strcmp(GC_HOMEBREW_VI_PROFILE, "homebrew-vi-1") != 0 ||
+        gc_query_capabilities(machine, &capabilities) != GC_OK || capabilities != 7719 ||
+        gc_require_capabilities(machine, GC_CAP_VIDEO) != GC_OK ||
+        gc_require_capabilities(machine, GC_CAP_BOOT) != GC_UNSUPPORTED_CAPABILITY)
+        VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=profile_or_capability\n");
+    if (gc_query_video(machine, &info) != GC_NO_FRAME) VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=first_query\n");
+
+    while (retired < VI_RETIRED_BOUND) {
+        if (gc_advance(machine, GC_MAX_BUDGET, &progress) != GC_OK || progress.stop != GC_BUDGET_EXHAUSTED ||
+            progress.retired != GC_MAX_BUDGET)
+            VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=execution retired=%u\n", (unsigned)retired);
+        retired += progress.retired;
+        info.struct_size = (uint32_t)sizeof(info);
+        status = gc_query_video(machine, &info);
+        if (status != GC_OK && status != GC_NO_FRAME)
+            VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=query status=%u\n", (unsigned)status);
+        if (status == GC_OK && info.field_serial != last) {
+            const unsigned serial = (unsigned)info.field_serial;
+            if (info.field_serial != last + 1u || serial > VI_FIELDS || info.struct_size != sizeof(info) ||
+                info.flags != 0 || info.format != GC_VIDEO_YUYV422 || info.parity != (serial - 1u) % 2u ||
+                info.width != 640 || info.height != 240 || info.stride_bytes != VI_ROW_BYTES ||
+                info.required_bytes != VI_FIELD_BYTES || info.latch_tick != VI_FIELD_TICKS * serial)
+                VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=info serial=%u\n", serial);
+            memset(&again, 0x5a, sizeof(again));
+            again.struct_size = (uint32_t)sizeof(again);
+            if (gc_read_video(machine, &again, vi_frame, sizeof(vi_frame)) != GC_OK ||
+                memcmp(&again, &info, sizeof(info)) != 0)
+                VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=read serial=%u\n", serial);
+            for (size_t offset = 0; offset < VI_FIELD_BYTES; ++offset) {
+                uint8_t expected = vi_expected(serial, offset);
+                if (vi_frame[offset] != expected)
+                    VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=raw serial=%u offset=%lu observed=%u expected=%u\n",
+                            serial, (unsigned long)offset, (unsigned)vi_frame[offset], (unsigned)expected);
+                digest = (digest ^ vi_frame[offset]) * VI_FNV_PRIME;
+            }
+            bytes_seen += VI_FIELD_BYTES;
+            last = info.field_serial;
+        }
+        if (progress.pc == VI_IDLE_PC) break;
+    }
+    if (last != VI_FIELDS || bytes_seen != (uint64_t)VI_FIELDS * VI_FIELD_BYTES || progress.pc != VI_IDLE_PC)
+        VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=completion retired=%u serial=%u\n", (unsigned)retired, (unsigned)last);
+    if (gc_read_memory(machine, VI_MAILBOX, raw, sizeof(raw)) != GC_OK) VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=memory\n");
+    for (unsigned i = 0; i < 8; ++i) {
+        uint32_t word = (uint32_t)raw[4*i] << 24 | (uint32_t)raw[4*i+1] << 16 | (uint32_t)raw[4*i+2] << 8 | raw[4*i+3];
+        if (word != mailbox_words[i]) VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=mailbox word=%u observed=%u\n", i, (unsigned)word);
+    }
+
+    /* Interface controls on the latched serial 8: a too-small capacity reports the size and writes no pixel,
+     * a zero capacity needs no buffer, and a wrong struct_size is refused without touching the output. */
+    memset(vi_frame, 0xa5, sizeof(vi_frame));
+    memset(&again, 0x5a, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again);
+    if (gc_read_video(machine, &again, vi_frame, VI_FIELD_BYTES - 1u) != GC_BUFFER_TOO_SMALL ||
+        memcmp(&again, &info, sizeof(info)) != 0)
+        VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=api_control control=small_buffer\n");
+    for (size_t offset = 0; offset < sizeof(vi_frame); ++offset)
+        if (vi_frame[offset] != 0xa5) VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=api_control control=small_buffer_written\n");
+    memset(&again, 0x5a, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again);
+    if (gc_read_video(machine, &again, NULL, 0) != GC_BUFFER_TOO_SMALL || again.required_bytes != VI_FIELD_BYTES ||
+        again.field_serial != VI_FIELDS)
+        VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=api_control control=null_buffer\n");
+    memset(&again, 0x5a, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again) - 1u;
+    if (gc_read_video(machine, &again, vi_frame, sizeof(vi_frame)) != GC_INVALID_ARGUMENT ||
+        again.struct_size != (uint32_t)sizeof(again) - 1u || again.field_serial != UINT64_C(0x5a5a5a5a5a5a5a5a))
+        VI_FAIL("CONSUMER_VI_RESULT_FAIL reason=api_control control=struct_size\n");
+
+    printf("CONSUMER_PASS route=VI profile=homebrew-vi-1 fields=%u frames=%u bytes=%llu fnv1a64=%016llx\n",
+           VI_FIELDS, VI_FRAMES, (unsigned long long)bytes_seen, (unsigned long long)digest);
+    result = 0;
+cleanup:
+    gc_destroy(machine);
+    return result;
+}
 int main(int argc,char **argv) {
+    if(argc>=2 && strcmp(argv[1],"--vi")==0) {
+        if(argc!=3) {fputs("CONSUMER_INPUT_FAIL route=VI reason=argument\n",stderr);return 2;}
+        return vi_route(argv[2]);
+    }
     if(argc>=2 && strcmp(argv[1],"--surface")==0) {
         if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=SURFACE reason=argument\n",stderr);return 2;}
         return surface(argv[2],argv[3]);
