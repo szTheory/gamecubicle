@@ -104,6 +104,10 @@ if(BUILD_TESTING)
   target_link_libraries(time_mmio_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(time_mmio_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(time_mmio_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME time_mmio_api COMMAND time_mmio_api)
+  # About 0.9 s normally and 4 to 6 s under ASan/UBSan on a loaded shared host (one macOS arm64 machine);
+  # the timeout is four times the largest sanitizer runtime observed and never below 20 s.
+  set_tests_properties(time_mmio_api PROPERTIES TIMEOUT 24)
   add_executable(homebrew_api tests/homebrew_api.c "${GUEST_DIR}/original_dol.h" "${GUEST_DIR}/original_elf.h")
   target_include_directories(homebrew_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(homebrew_api PRIVATE GameCubicle::gamecubicle)
