@@ -547,12 +547,382 @@ static int video_lifecycle(void) {
     return 0;
 }
 
+/* ---- Hostile-geometry scenes: hand-assembled guests with data sections --------------------------------
+ *
+ * A scene programs eight picture-register halves with sth stores (before the first field end) and idles.
+ * Its data sections are filled with a closed-form pattern, byte(i) = ((i + seed) * 2654435761) >> 24 over
+ * the offset inside the section (bits 24 to 31 of the 32-bit product), so a latched byte tells which
+ * source address it came from. The test's own model of RAM is exactly those sections and zeros elsewhere.
+ * Expected kinds, required sizes and source addresses are tagged literals derived by the reference from
+ * the register layouts; the register halves of every row are checked against the reference too. */
+#define VI_BASE UINT32_C(0xCC002000)
+#define STW(rs, ra, d) OP_D(36, rs, ra, d)
+#define MAX_FRAME 829440u /* ref:vid_max_bytes */
+
+enum { KIND_ZERO, KIND_GEOMETRY, KIND_VALID };            /* zero-size blank, blank with geometry, valid */
+enum { SET_LOW, SET_POFF, SET_EDGE, SET_EXACT, SET_MAX, SET_MAX_END };
+
+struct blob { uint32_t phys, size, seed; };               /* a data section at a physical address */
+struct blob_set { const struct blob *blobs; size_t count; };
+struct expect { unsigned kind; uint32_t required, source; };
+struct scene {
+    const char *name;
+    uint16_t regs[8];   /* VTR (0x00), DCR (0x02), HSR (0x4A), picture stride (0x48), top base high (0x1C),
+                           top base low (0x1E), bottom base high (0x24), bottom base low (0x26) */
+    unsigned set, parities;
+    struct expect top, bottom;
+};
+
+static const struct blob blobs_low[] = {{UINT32_C(0x00100000), 0x8000u, 0u}};
+static const struct blob blobs_poff[] = {{UINT32_C(0x00100000), 0x8000u, 0u},
+                                         {UINT32_C(0x01000000), 0x4000u, UINT32_C(0x5bd1e995)},
+                                         {UINT32_C(0x00FFE000), 0x2000u, UINT32_C(0x2468ace1)}};
+static const struct blob blobs_edge[] = {{UINT32_C(0x017FF000), 0x1000u, 0u}};
+static const struct blob blobs_exact[] = {{UINT32_C(0x0176A000), 614400u, 0u}};
+static const struct blob blobs_max[] = {{UINT32_C(0x00100000), 829440u, 0u}};
+static const struct blob blobs_max_end[] = {{UINT32_C(0x01735800), 829440u, UINT32_C(0x1b873593)}};
+static const struct blob_set blob_sets[] = {
+    {blobs_low, COUNT(blobs_low)}, {blobs_poff, COUNT(blobs_poff)}, {blobs_edge, COUNT(blobs_edge)},
+    {blobs_exact, COUNT(blobs_exact)}, {blobs_max, COUNT(blobs_max)}, {blobs_max_end, COUNT(blobs_max_end)},
+};
+
+static uint8_t pattern_byte(uint32_t index, uint32_t seed) {
+    return (uint8_t)(((index + seed) * UINT32_C(2654435761)) >> 24);
+}
+
+/* The byte the guest RAM holds at a physical address: the pattern of the data section covering it, else 0. */
+static uint8_t model_byte(const struct blob_set *set, uint32_t phys) {
+    for (size_t i = 0; i < set->count; ++i)
+        if (phys >= set->blobs[i].phys && phys - set->blobs[i].phys < set->blobs[i].size)
+            return pattern_byte(phys - set->blobs[i].phys, set->blobs[i].seed);
+    return 0;
+}
+
+/* DOL image of literal words at ENTRY plus data sections (header slots 7 and up, at virtual 0x80000000 +
+ * the physical address), each section 32-byte aligned in the file. Returns the image size, or 0. */
+static size_t dol_with_data(const uint32_t *words, size_t count, const struct blob_set *set, uint8_t *bytes, size_t room) {
+    size_t end = 256 + count * 4;
+    if (set->count > 11 || end > room) return 0;
+    memset(bytes, 0, room);
+    for (size_t i = 0; i < count; ++i) put(bytes + 256 + 4 * i, words[i]);
+    put(bytes, 256); put(bytes + 0x48, ENTRY); put(bytes + 0x90, (uint32_t)count * 4); put(bytes + 0xe0, ENTRY);
+    for (size_t k = 0; k < set->count; ++k) {
+        const struct blob *b = &set->blobs[k];
+        end = (end + 31u) & ~(size_t)31u;
+        if (b->size > room - end) return 0;
+        put(bytes + 0x1c + 4 * k, (uint32_t)end);
+        put(bytes + 0x64 + 4 * k, GC_HOMEBREW_RAM_BASE + b->phys);
+        put(bytes + 0xac + 4 * k, b->size);
+        for (uint32_t i = 0; i < b->size; ++i) bytes[end + i] = pattern_byte(i, b->seed);
+        end += b->size;
+    }
+    return end;
+}
+
+static uint8_t dol_big[1u << 20];
+
+/* A homebrew-vi-1 machine from literal words and a blob set. */
+static int build_data(const uint32_t *words, size_t count, const struct blob_set *set, gc_machine **out) {
+    const size_t size = dol_with_data(words, count, set, dol_big, sizeof(dol_big));
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_VI, GC_CONTENT_DOL};
+    return size && gc_create_homebrew_ex(&options, dol_big, size, out) == GC_OK;
+}
+
+/* A 16-bit store of a literal through r4 (the VI block): addi alone below 0x8000, else addi 0 and ori. */
+static void emit_sth(uint32_t *w, size_t *n, uint32_t offset, uint32_t value) {
+    if (value < 0x8000u) {
+        w[(*n)++] = ADDI(5, 0, value);
+    } else {
+        w[(*n)++] = ADDI(5, 0, 0);
+        w[(*n)++] = ORI(5, 5, value);
+    }
+    w[(*n)++] = STH(5, 4, offset);
+}
+
+static size_t scene_words(const uint16_t regs[8], uint32_t *w) {
+    static const uint32_t offsets[8] = {0x00, 0x02, 0x4A, 0x48, 0x1C, 0x1E, 0x24, 0x26};
+    size_t n = 0;
+    w[n++] = LIS(4, VI_BASE >> 16);
+    w[n++] = ORI(4, 4, VI_BASE & UINT32_C(0xffff));
+    for (size_t i = 0; i < 8; ++i) emit_sth(w, &n, offsets[i], regs[i]);
+    w[n++] = B(0);
+    return n;
+}
+
+/* Read the frame the first call that changed the serial latched and check it against the scene's expectation
+ * for that parity: the geometry decoded from the programmed registers, every byte of the model, the guard tail
+ * untouched, and (for a zero-size blank) a read with a NULL buffer. */
+static int scene_frame(gc_machine *m, const struct scene *sc, unsigned parity, uint8_t *buf) {
+    const struct blob_set *set = &blob_sets[sc->set];
+    const struct expect *e = parity ? &sc->bottom : &sc->top;
+    const uint32_t wpl = (sc->regs[3] >> 8) & 0x7fu, step = (uint32_t)(sc->regs[3] & 0xffu) * 32u;
+    const uint32_t acv = (sc->regs[0] >> 4) & 0x3ffu;
+    gc_video_info info, read_info;
+    uint64_t total = 0;
+    RUN(advance_to_next_field(m, parity, &total, &info));
+    CHECK(info.struct_size == sizeof(info) && info.format == GC_VIDEO_YUYV422);
+    CHECK(info.parity == parity && info.field_serial == parity + 1u);
+    if (e->kind == KIND_ZERO) {
+        CHECK(info.flags == GC_VIDEO_BLANK && info.width == 0 && info.height == 0);
+        CHECK(info.stride_bytes == 0 && info.required_bytes == 0);
+    } else {
+        CHECK(info.flags == (e->kind == KIND_GEOMETRY ? GC_VIDEO_BLANK : 0u));
+        CHECK(info.width == wpl * 16u && info.height == acv && info.stride_bytes == info.width * 2u);
+        CHECK(info.required_bytes == info.stride_bytes * info.height);
+    }
+    CHECK(info.required_bytes == e->required && info.required_bytes <= MAX_FRAME);
+    const size_t need = e->required;
+    memset(buf, 0xa5, need + 64u);
+    poison_info(&read_info);
+    CHECK(gc_read_video(m, &read_info, buf, need + 64u) == GC_OK && memcmp(&read_info, &info, sizeof(info)) == 0);
+    for (size_t i = 0; i < need; ++i) {
+        const uint8_t want = e->kind == KIND_VALID
+            ? model_byte(set, e->source + (uint32_t)(i / info.stride_bytes) * step + (uint32_t)(i % info.stride_bytes))
+            : 0;
+        CHECK(buf[i] == want);
+    }
+    for (size_t i = need; i < need + 64u; ++i) CHECK(buf[i] == 0xa5);
+    if (need) {                                       /* the exact capacity writes the same bytes and no more */
+        uint8_t *again = malloc(need + 64u);
+        CHECK(again != NULL);
+        memset(again, 0xa5, need + 64u);
+        CHECK(gc_read_video(m, &read_info, again, need) == GC_OK);
+        CHECK(memcmp(again, buf, need) == 0);
+        for (size_t i = need; i < need + 64u; ++i) CHECK(again[i] == 0xa5);
+        free(again);
+    } else {                                          /* nothing to copy: no buffer is needed at all */
+        poison_info(&read_info);
+        CHECK(gc_read_video(m, &read_info, NULL, 0) == GC_OK && memcmp(&read_info, &info, sizeof(info)) == 0);
+    }
+    return 0;
+}
+
+static int run_scene(const struct scene *sc) {
+    uint32_t words[64];
+    gc_machine *m = NULL;
+    uint8_t *buf = malloc(MAX_FRAME + 64u);
+    const size_t n = scene_words(sc->regs, words);
+    CHECK(buf != NULL && build_data(words, n, &blob_sets[sc->set], &m));
+    for (unsigned parity = 0; parity < sc->parities; ++parity) {
+        if (scene_frame(m, sc, parity, buf)) {
+            fprintf(stderr, "scene %s, parity %u\n", sc->name, parity);
+            return 1;
+        }
+    }
+    gc_destroy(m);
+    free(buf);
+    return 0;
+}
+
+static int run_scenes(const struct scene *list, size_t count) {
+    for (size_t i = 0; i < count; ++i) RUN(run_scene(&list[i]));
+    return 0;
+}
+
+/* VI-03: guest misprogramming gives a flagged blank frame with GC_OK, never an API error and never a read
+ * outside the RAM. The first failing tier decides: mode (display disabled, non-interlace, 3D, nonzero
+ * format, horizontal scaling, top x offset) and bounds (width 1 to 720, height 1 to 576) report zero
+ * geometry; an odd base or an extent outside the RAM reports the geometry it passed. Precedence trios and
+ * a blank after a valid frame (the latch bytes of the old frame must not leak) are included. */
+static const struct scene blank_scenes[] = {
+    {"valid_control", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 2,
+     {2 /* ref:vid_bm_valid_control_k0 */, 256 /* ref:vid_bm_valid_control_r0 */, 0x00100000u /* ref:vid_bm_valid_control_s0 */},
+     {2 /* ref:vid_bm_valid_control_k1 */, 256 /* ref:vid_bm_valid_control_r1 */, 0x00100800u /* ref:vid_bm_valid_control_s1 */}},
+    {"ignored_bits", {0x0046, 0x00F3, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {2 /* ref:vid_bm_ignored_bits_k0 */, 256 /* ref:vid_bm_ignored_bits_r0 */, 0x00100000u /* ref:vid_bm_ignored_bits_s0 */},
+     {0, 0, 0}},
+    {"enable0", {0x0046, 0x0000, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_enable0_k0 */, 0 /* ref:vid_bm_enable0_r0 */, 0},
+     {0, 0, 0}},
+    {"non_interlace", {0x0046, 0x0005, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_non_interlace_k0 */, 0 /* ref:vid_bm_non_interlace_r0 */, 0},
+     {0, 0, 0}},
+    {"three_d", {0x0046, 0x0009, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_three_d_k0 */, 0 /* ref:vid_bm_three_d_r0 */, 0},
+     {0, 0, 0}},
+    {"format1", {0x0046, 0x0101, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_format1_k0 */, 0 /* ref:vid_bm_format1_r0 */, 0},
+     {0, 0, 0}},
+    {"format2", {0x0046, 0x0201, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_format2_k0 */, 0 /* ref:vid_bm_format2_r0 */, 0},
+     {0, 0, 0}},
+    {"format3", {0x0046, 0x0301, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_format3_k0 */, 0 /* ref:vid_bm_format3_r0 */, 0},
+     {0, 0, 0}},
+    {"hsr_scale", {0x0046, 0x0001, 0x1100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_hsr_scale_k0 */, 0 /* ref:vid_bm_hsr_scale_r0 */, 0},
+     {0, 0, 0}},
+    {"top_xoff", {0x0046, 0x0001, 0x0100, 0x0202, 0x0110, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_top_xoff_k0 */, 0 /* ref:vid_bm_top_xoff_r0 */, 0},
+     {0, 0, 0}},
+    {"wpl0", {0x0046, 0x0001, 0x0100, 0x0002, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_wpl0_k0 */, 0 /* ref:vid_bm_wpl0_r0 */, 0},
+     {0, 0, 0}},
+    {"wpl46", {0x0046, 0x0001, 0x0100, 0x2E02, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_wpl46_k0 */, 0 /* ref:vid_bm_wpl46_r0 */, 0},
+     {0, 0, 0}},
+    {"wpl45", {0x0046, 0x0001, 0x0100, 0x2D2D, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {2 /* ref:vid_bm_wpl45_k0 */, 5760 /* ref:vid_bm_wpl45_r0 */, 0x00100000u /* ref:vid_bm_wpl45_s0 */},
+     {0, 0, 0}},
+    {"acv0", {0x0006, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_acv0_k0 */, 0 /* ref:vid_bm_acv0_r0 */, 0},
+     {0, 0, 0}},
+    {"acv577", {0x2416, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_acv577_k0 */, 0 /* ref:vid_bm_acv577_r0 */, 0},
+     {0, 0, 0}},
+    {"acv576", {0x2406, 0x0001, 0x0100, 0x0101, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {2 /* ref:vid_bm_acv576_k0 */, 18432 /* ref:vid_bm_acv576_r0 */, 0x00100000u /* ref:vid_bm_acv576_s0 */},
+     {0, 0, 0}},
+    {"odd_base", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0001, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {1 /* ref:vid_bm_odd_base_k0 */, 256 /* ref:vid_bm_odd_base_r0 */, 0},
+     {0, 0, 0}},
+    {"base_2mod4", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0002, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {2 /* ref:vid_bm_base_2mod4_k0 */, 256 /* ref:vid_bm_base_2mod4_r0 */, 0x00100002u /* ref:vid_bm_base_2mod4_s0 */},
+     {0, 0, 0}},
+    {"base_at_ram_end", {0x0046, 0x0001, 0x0100, 0x0202, 0x100C, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {1 /* ref:vid_bm_base_at_ram_end_k0 */, 256 /* ref:vid_bm_base_at_ram_end_r0 */, 0},
+     {0, 0, 0}},
+    {"base_past_ram_end", {0x0046, 0x0001, 0x0100, 0x0202, 0x100C, 0x0001, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {1 /* ref:vid_bm_base_past_ram_end_k0 */, 256 /* ref:vid_bm_base_past_ram_end_r0 */, 0},
+     {0, 0, 0}},
+    {"base_max", {0x0046, 0x0001, 0x0100, 0x0202, 0x10FF, 0xFFFF, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {1 /* ref:vid_bm_base_max_k0 */, 256 /* ref:vid_bm_base_max_r0 */, 0},
+     {0, 0, 0}},
+    {"prec_enable0_extent", {0x0046, 0x0000, 0x0100, 0x0202, 0x10FF, 0xFFFF, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_prec_enable0_extent_k0 */, 0 /* ref:vid_bm_prec_enable0_extent_r0 */, 0},
+     {0, 0, 0}},
+    {"prec_width_extent", {0x0046, 0x0001, 0x0100, 0x2E02, 0x10FF, 0xFFFF, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_prec_width_extent_k0 */, 0 /* ref:vid_bm_prec_width_extent_r0 */, 0},
+     {0, 0, 0}},
+    {"prec_height_extent", {0x2416, 0x0001, 0x0100, 0x0202, 0x10FF, 0xFFFF, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_prec_height_extent_k0 */, 0 /* ref:vid_bm_prec_height_extent_r0 */, 0},
+     {0, 0, 0}},
+    {"prec_xoff_extent", {0x0046, 0x0001, 0x0100, 0x0202, 0x11FF, 0xFFFF, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {0 /* ref:vid_bm_prec_xoff_extent_k0 */, 0 /* ref:vid_bm_prec_xoff_extent_r0 */, 0},
+     {0, 0, 0}},
+    {"odd_bottom_after_valid", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0801},
+     SET_LOW, 2,
+     {2 /* ref:vid_bm_odd_bottom_after_valid_k0 */, 256 /* ref:vid_bm_odd_bottom_after_valid_r0 */, 0x00100000u /* ref:vid_bm_odd_bottom_after_valid_s0 */},
+     {1 /* ref:vid_bm_odd_bottom_after_valid_k1 */, 256 /* ref:vid_bm_odd_bottom_after_valid_r1 */, 0}},
+};
+
+/* VI-03, project-defined page-offset rule (hardware-unverified): the TOP-left high half's flag (bit 12) and
+ * x offset (bits 11:8) govern BOTH parities, all 24 base bits are used, and the bottom-left high bits 12:8
+ * are stored and ignored. P1 top 1 / bottom 0 with a pre-shifted bottom, P2 top 0 / bottom 1, P3 both 1,
+ * P4 both 0, P5 an unshifted base with bits 8 and 5 set, P6 an x offset in the top register only and in the
+ * bottom register only, P7 the high address byte of an unshifted base. */
+static const struct scene poff_scenes[] = {
+    {"p1_top_flag_bottom_preshifted", {0x0046, 0x0001, 0x0100, 0x0202, 0x1008, 0x0000, 0x0008, 0x0040},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p1_top_flag_bottom_preshifted_k0 */, 256 /* ref:vid_po_p1_top_flag_bottom_preshifted_r0 */, 0x01000000u /* ref:vid_po_p1_top_flag_bottom_preshifted_s0 */},
+     {2 /* ref:vid_po_p1_top_flag_bottom_preshifted_k1 */, 256 /* ref:vid_po_p1_top_flag_bottom_preshifted_r1 */, 0x01000800u /* ref:vid_po_p1_top_flag_bottom_preshifted_s1 */}},
+    {"p2_bottom_flag_ignored", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x1010, 0x0800},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p2_bottom_flag_ignored_k0 */, 256 /* ref:vid_po_p2_bottom_flag_ignored_r0 */, 0x00100000u /* ref:vid_po_p2_bottom_flag_ignored_s0 */},
+     {2 /* ref:vid_po_p2_bottom_flag_ignored_k1 */, 256 /* ref:vid_po_p2_bottom_flag_ignored_r1 */, 0x00100800u /* ref:vid_po_p2_bottom_flag_ignored_s1 */}},
+    {"p3_both_flags", {0x0046, 0x0001, 0x0100, 0x0202, 0x1008, 0x0000, 0x1008, 0x0040},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p3_both_flags_k0 */, 256 /* ref:vid_po_p3_both_flags_r0 */, 0x01000000u /* ref:vid_po_p3_both_flags_s0 */},
+     {2 /* ref:vid_po_p3_both_flags_k1 */, 256 /* ref:vid_po_p3_both_flags_r1 */, 0x01000800u /* ref:vid_po_p3_both_flags_s1 */}},
+    {"p4_no_flags", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p4_no_flags_k0 */, 256 /* ref:vid_po_p4_no_flags_r0 */, 0x00100000u /* ref:vid_po_p4_no_flags_s0 */},
+     {2 /* ref:vid_po_p4_no_flags_k1 */, 256 /* ref:vid_po_p4_no_flags_r1 */, 0x00100800u /* ref:vid_po_p4_no_flags_s1 */}},
+    {"p5_bits8_5_unshifted", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0120, 0x0010, 0x0920},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p5_bits8_5_unshifted_k0 */, 256 /* ref:vid_po_p5_bits8_5_unshifted_r0 */, 0x00100120u /* ref:vid_po_p5_bits8_5_unshifted_s0 */},
+     {2 /* ref:vid_po_p5_bits8_5_unshifted_k1 */, 256 /* ref:vid_po_p5_bits8_5_unshifted_r1 */, 0x00100920u /* ref:vid_po_p5_bits8_5_unshifted_s1 */}},
+    {"p6_top_xoff_both", {0x0046, 0x0001, 0x0100, 0x0202, 0x0110, 0x0000, 0x0010, 0x0800},
+     SET_POFF, 2,
+     {0 /* ref:vid_po_p6_top_xoff_both_k0 */, 0 /* ref:vid_po_p6_top_xoff_both_r0 */, 0},
+     {0 /* ref:vid_po_p6_top_xoff_both_k1 */, 0 /* ref:vid_po_p6_top_xoff_both_r1 */, 0}},
+    {"p6_bottom_xoff_only", {0x0046, 0x0001, 0x0100, 0x0202, 0x0010, 0x0000, 0x0110, 0x0800},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p6_bottom_xoff_only_k0 */, 256 /* ref:vid_po_p6_bottom_xoff_only_r0 */, 0x00100000u /* ref:vid_po_p6_bottom_xoff_only_s0 */},
+     {2 /* ref:vid_po_p6_bottom_xoff_only_k1 */, 256 /* ref:vid_po_p6_bottom_xoff_only_r1 */, 0x00100800u /* ref:vid_po_p6_bottom_xoff_only_s1 */}},
+    {"p7_all_24_bits", {0x0046, 0x0001, 0x0100, 0x0202, 0x00FF, 0xE000, 0x00FF, 0xE800},
+     SET_POFF, 2,
+     {2 /* ref:vid_po_p7_all_24_bits_k0 */, 256 /* ref:vid_po_p7_all_24_bits_r0 */, 0x00FFE000u /* ref:vid_po_p7_all_24_bits_s0 */},
+     {2 /* ref:vid_po_p7_all_24_bits_k1 */, 256 /* ref:vid_po_p7_all_24_bits_r1 */, 0x00FFE800u /* ref:vid_po_p7_all_24_bits_s1 */}},
+};
+
+/* VI-03: the extent trio at the RAM end (32 bytes before, exactly at, 32 bytes after), the exact-extent
+ * double-field case (top 0x0176A000 with the flag, picture stride 0x50, bottom = top + 1280, extent 613,120
+ * bytes, the buffer end at the RAM end) with its 32-byte-larger neighbour blank, the largest picture, and
+ * stride 0 (every row aliases row 0). */
+static const struct scene edge_scenes[] = {
+    {"end_minus_32", {0x0046, 0x0001, 0x0100, 0x0202, 0x100B, 0xFFF7, 0x0010, 0x0800},
+     SET_EDGE, 1,
+     {2 /* ref:vid_ee_end_minus_32_k0 */, 256 /* ref:vid_ee_end_minus_32_r0 */, 0x017FFEE0u /* ref:vid_ee_end_minus_32_s0 */},
+     {0, 0, 0}},
+    {"exact_end", {0x0046, 0x0001, 0x0100, 0x0202, 0x100B, 0xFFF8, 0x0010, 0x0800},
+     SET_EDGE, 1,
+     {2 /* ref:vid_ee_exact_end_k0 */, 256 /* ref:vid_ee_exact_end_r0 */, 0x017FFF00u /* ref:vid_ee_exact_end_s0 */},
+     {0, 0, 0}},
+    {"end_plus_32", {0x0046, 0x0001, 0x0100, 0x0202, 0x100B, 0xFFF9, 0x0010, 0x0800},
+     SET_EDGE, 1,
+     {1 /* ref:vid_ee_end_plus_32_k0 */, 256 /* ref:vid_ee_end_plus_32_r0 */, 0},
+     {0, 0, 0}},
+    {"exact_extent", {0x0F06, 0x0001, 0x0100, 0x2850, 0x100B, 0xB500, 0x000B, 0xB528},
+     SET_EXACT, 2,
+     {2 /* ref:vid_ee_exact_extent_k0 */, 307200 /* ref:vid_ee_exact_extent_r0 */, 0x0176A000u /* ref:vid_ee_exact_extent_s0 */},
+     {2 /* ref:vid_ee_exact_extent_k1 */, 307200 /* ref:vid_ee_exact_extent_r1 */, 0x0176A500u /* ref:vid_ee_exact_extent_s1 */}},
+    {"exact_extent_plus_32", {0x0F06, 0x0001, 0x0100, 0x2850, 0x100B, 0xB500, 0x000B, 0xB529},
+     SET_EXACT, 2,
+     {2 /* ref:vid_ee_exact_extent_plus_32_k0 */, 307200 /* ref:vid_ee_exact_extent_plus_32_r0 */, 0x0176A000u /* ref:vid_ee_exact_extent_plus_32_s0 */},
+     {1 /* ref:vid_ee_exact_extent_plus_32_k1 */, 307200 /* ref:vid_ee_exact_extent_plus_32_r1 */, 0}},
+    {"max_picture", {0x2406, 0x0001, 0x0100, 0x2D2D, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_MAX, 1,
+     {2 /* ref:vid_ee_max_picture_k0 */, 829440 /* ref:vid_ee_max_picture_r0 */, 0x00100000u /* ref:vid_ee_max_picture_s0 */},
+     {0, 0, 0}},
+    {"max_picture_at_end", {0x2406, 0x0001, 0x0100, 0x2D2D, 0x100B, 0x9AC0, 0x0010, 0x0800},
+     SET_MAX_END, 1,
+     {2 /* ref:vid_ee_max_picture_at_end_k0 */, 829440 /* ref:vid_ee_max_picture_at_end_r0 */, 0x01735800u /* ref:vid_ee_max_picture_at_end_s0 */},
+     {0, 0, 0}},
+    {"stride0_alias", {0x0F06, 0x0001, 0x0100, 0x2800, 0x0010, 0x0000, 0x0010, 0x0800},
+     SET_LOW, 1,
+     {2 /* ref:vid_ee_stride0_alias_k0 */, 307200 /* ref:vid_ee_stride0_alias_r0 */, 0x00100000u /* ref:vid_ee_stride0_alias_s0 */},
+     {0, 0, 0}},
+};
+
+static int video_blank_matrix(void) { return run_scenes(blank_scenes, COUNT(blank_scenes)); }
+static int video_poff_rule(void) { return run_scenes(poff_scenes, COUNT(poff_scenes)); }
+static int video_extent_edges(void) { return run_scenes(edge_scenes, COUNT(edge_scenes)); }
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"video_geometry", video_geometry},
         {"video_layout_caps", video_layout_caps},
         {"video_arg_order", video_arg_order},
         {"video_lifecycle", video_lifecycle},
+        {"video_blank_matrix", video_blank_matrix},
+        {"video_poff_rule", video_poff_rule},
+        {"video_extent_edges", video_extent_edges},
     };
     (void)argv;
     if (argc != 1) return 2;

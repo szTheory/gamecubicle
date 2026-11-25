@@ -130,6 +130,113 @@ def latch_at(serial):
     return tr.FIELD_RETIRED * serial, tr.FIELD * serial, (serial - 1) % 2
 
 
+# --- the hostile-geometry scenes (hand-assembled guests of tests/video_api.c) ------------------------
+# A scene is a picture-register set programmed by a guest that then idles, read back at the first
+# field end (top) and, for two-parity scenes, the second (bottom). Every scene states its intended
+# outcome per parity; geometry() has to agree with that statement, and the C table rows must
+# program exactly the register halves composed here.
+
+ZERO, GEOM, VALID = 0, 1, 2          # zero-size blank, blank with geometry, valid picture
+REG_ORDER = [0x00, 0x02, 0x4A, 0x48, 0x1C, 0x1E, 0x24, 0x26]   # vtr, dcr, hsr, stride, top hi/lo, bottom hi/lo
+LOW, HIGH, TOP24, EDGE_LO, EXACT, MAX, MAX_END = (0x00100000, 0x01000000, 0x00FFE000, 0x017FF000,
+                                                  0x0176A000, 0x00100000, RAM_BYTES - 829_440)
+BOTTOM_LOW = LOW + 0x800                                            # the bottom field of the small scenes
+
+
+def scene_regs(acv=4, wpl=2, std=2, dcr=None, hsr_enb=0, top=(LOW, 0, 0), bottom=(BOTTOM_LOW, 0, 0)):
+    """Registers of a scene. top and bottom are (base, flag, x offset), the base a physical byte address
+    that the register pair must give: with the flag it is stored shifted right by 5 (so it is a multiple
+    of 32), without it as it is. ("field", value, flag, x offset) stores a raw 24-bit field value."""
+    def pair(spec):
+        if spec[0] == "field":
+            return base_halves(spec[1], spec[2], spec[3])
+        base, flag, xoff = spec
+        if flag:
+            require(base % 32 == 0, "a flagged base is a multiple of 32")
+            return base_halves(base >> 5, flag, xoff)
+        return base_halves(base, flag, xoff)
+    top_hi, top_lo = pair(top)
+    bottom_hi, bottom_lo = pair(bottom)
+    return compose(vtr={"equ": tr.EQU, "acv": acv}, dcr={"enb": 1} if dcr is None else dcr,
+                   hscale={"step": 0x100, "enb": hsr_enb}, stride={"std": std, "wpl": wpl},
+                   tfbl_hi=top_hi, tfbl_lo=top_lo, bfbl_hi=bottom_hi, bfbl_lo=bottom_lo)
+
+
+FAR = (0xFFFFFF << 5, 1, 0)                                        # field 0xFFFFFF with the flag: 0x1FFFFFE0
+MIB = 1 << 20
+# (group, name, blob set, parities, scene_regs keywords, intended kind per parity)
+SCENES = [
+    ("bm", "valid_control", "LOW", 2, {}, (VALID, VALID)),
+    ("bm", "ignored_bits", "LOW", 1, {"dcr": {"enb": 1, "rst": 1, "le0": 3, "le1": 3}}, (VALID,)),
+    ("bm", "enable0", "LOW", 1, {"dcr": {}}, (ZERO,)),
+    ("bm", "non_interlace", "LOW", 1, {"dcr": {"enb": 1, "nin": 1}}, (ZERO,)),
+    ("bm", "three_d", "LOW", 1, {"dcr": {"enb": 1, "d3": 1}}, (ZERO,)),
+    ("bm", "format1", "LOW", 1, {"dcr": {"enb": 1, "fmt": 1}}, (ZERO,)),
+    ("bm", "format2", "LOW", 1, {"dcr": {"enb": 1, "fmt": 2}}, (ZERO,)),
+    ("bm", "format3", "LOW", 1, {"dcr": {"enb": 1, "fmt": 3}}, (ZERO,)),
+    ("bm", "hsr_scale", "LOW", 1, {"hsr_enb": 1}, (ZERO,)),
+    ("bm", "top_xoff", "LOW", 1, {"top": (LOW, 0, 1)}, (ZERO,)),
+    ("bm", "wpl0", "LOW", 1, {"wpl": 0}, (ZERO,)),
+    ("bm", "wpl46", "LOW", 1, {"wpl": 46}, (ZERO,)),
+    ("bm", "wpl45", "LOW", 1, {"wpl": 45, "std": 45}, (VALID,)),
+    ("bm", "acv0", "LOW", 1, {"acv": 0}, (ZERO,)),
+    ("bm", "acv577", "LOW", 1, {"acv": 577}, (ZERO,)),
+    ("bm", "acv576", "LOW", 1, {"acv": 576, "wpl": 1, "std": 1}, (VALID,)),
+    ("bm", "odd_base", "LOW", 1, {"top": (LOW + 1, 0, 0)}, (GEOM,)),
+    ("bm", "base_2mod4", "LOW", 1, {"top": (LOW + 2, 0, 0)}, (VALID,)),
+    ("bm", "base_at_ram_end", "LOW", 1, {"top": (RAM_BYTES, 1, 0)}, (GEOM,)),
+    ("bm", "base_past_ram_end", "LOW", 1, {"top": (RAM_BYTES + 32, 1, 0)}, (GEOM,)),
+    ("bm", "base_max", "LOW", 1, {"top": FAR}, (GEOM,)),
+    ("bm", "prec_enable0_extent", "LOW", 1, {"dcr": {}, "top": FAR}, (ZERO,)),
+    ("bm", "prec_width_extent", "LOW", 1, {"wpl": 46, "top": FAR}, (ZERO,)),
+    ("bm", "prec_height_extent", "LOW", 1, {"acv": 577, "top": FAR}, (ZERO,)),
+    ("bm", "prec_xoff_extent", "LOW", 1, {"top": (0x1FFFFFE0, 1, 1)}, (ZERO,)),
+    ("bm", "odd_bottom_after_valid", "LOW", 2, {"bottom": (BOTTOM_LOW + 1, 0, 0)}, (VALID, GEOM)),
+    ("po", "p1_top_flag_bottom_preshifted", "POFF", 2,
+     {"top": (HIGH, 1, 0), "bottom": ("field", (HIGH + 0x800) >> 5, 0, 0)}, (VALID, VALID)),
+    ("po", "p2_bottom_flag_ignored", "POFF", 2, {"bottom": ("field", BOTTOM_LOW, 1, 0)}, (VALID, VALID)),
+    ("po", "p3_both_flags", "POFF", 2, {"top": (HIGH, 1, 0), "bottom": (HIGH + 0x800, 1, 0)}, (VALID, VALID)),
+    ("po", "p4_no_flags", "POFF", 2, {}, (VALID, VALID)),
+    ("po", "p5_bits8_5_unshifted", "POFF", 2,
+     {"top": (LOW + 0x120, 0, 0), "bottom": (LOW + 0x920, 0, 0)}, (VALID, VALID)),
+    ("po", "p6_top_xoff_both", "POFF", 2, {"top": (LOW, 0, 1)}, (ZERO, ZERO)),
+    ("po", "p6_bottom_xoff_only", "POFF", 2, {"bottom": (BOTTOM_LOW, 0, 1)}, (VALID, VALID)),
+    ("po", "p7_all_24_bits", "POFF", 2, {"top": (TOP24, 0, 0), "bottom": (TOP24 + 0x800, 0, 0)}, (VALID, VALID)),
+    ("ee", "end_minus_32", "EDGE", 1, {"top": (RAM_BYTES - 32 - 256, 1, 0)}, (VALID,)),
+    ("ee", "exact_end", "EDGE", 1, {"top": (RAM_BYTES - 256, 1, 0)}, (VALID,)),
+    ("ee", "end_plus_32", "EDGE", 1, {"top": (RAM_BYTES - 256 + 32, 1, 0)}, (GEOM,)),
+    ("ee", "exact_extent", "EXACT", 2,
+     {"acv": 240, "wpl": 40, "std": 0x50, "top": (EXACT, 1, 0), "bottom": ("field", (EXACT + 1280) >> 5, 0, 0)}, (VALID, VALID)),
+    ("ee", "exact_extent_plus_32", "EXACT", 2,
+     {"acv": 240, "wpl": 40, "std": 0x50, "top": (EXACT, 1, 0), "bottom": ("field", (EXACT + 1312) >> 5, 0, 0)}, (VALID, GEOM)),
+    ("ee", "max_picture", "MAX", 1, {"acv": 576, "wpl": 45, "std": 45}, (VALID,)),
+    ("ee", "max_picture_at_end", "MAX_END", 1,
+     {"acv": 576, "wpl": 45, "std": 45, "top": (MAX_END, 1, 0)}, (VALID,)),
+    ("ee", "stride0_alias", "LOW", 1, {"acv": 240, "wpl": 40, "std": 0}, (VALID,)),
+]
+SET_ORDER = ["LOW", "POFF", "EDGE", "EXACT", "MAX", "MAX_END"]
+SCENE_REGS = {}
+
+
+def derive_scenes(d):
+    for group, name, blob_set, parities, keywords, want in SCENES:
+        require(name not in SCENE_REGS and blob_set in SET_ORDER and len(want) == parities,
+                "scene %s is malformed" % name)
+        regs = scene_regs(**keywords)
+        SCENE_REGS[name] = [regs[offset] for offset in REG_ORDER]
+        for parity in range(parities):
+            g = geometry(regs, parity)
+            kind = ZERO if g["tier"] in (1, 2) else (GEOM if g["tier"] == 3 else VALID)
+            require(kind == want[parity], "scene %s parity %d: derived kind %d, stated kind %d"
+                    % (name, parity, kind, want[parity]))
+            key = "vid_%s_%s_" % (group, name)
+            d.add(key + "k%d" % parity, kind)
+            d.add(key + "r%d" % parity, g["required_bytes"])
+            if kind == VALID:
+                d.add(key + "s%d" % parity, g["base"])
+            d.vec(1)
+
+
 # --- the derived tags ---------------------------------------------------------------------------
 
 class Derived:
@@ -196,6 +303,7 @@ def derive_constants(d):
     bottom_hi, bottom_lo = base_halves(0x100000 + g["stride_bytes"])
     require(bottom_hi == {"poff": 0, "hofs": 0, "addr_hi": 0x10}, "the bottom base keeps the high half 0x10")
     d.add("vid_tracer_bottom_lo", bottom_lo["addr_lo"])
+    d.add("vid_max_bytes", MAX_WIDTH * MAX_HEIGHT * SAMPLE_BYTES)
     d.vec(1)
 
 
@@ -206,6 +314,7 @@ def all_tags():
     if not _CACHE:
         d = Derived()
         derive_constants(d)
+        derive_scenes(d)
         _CACHE.append((d.tags, d.vectors))
     return _CACHE[0]
 
@@ -244,6 +353,32 @@ def known_answers():
     answers.append(("serial 3 latches after 8108100 retired instructions at tick 24324300 with parity 0",
                     latch_at(3) == (8_108_100, 24_324_300, 0)))
     answers.append(("sth 5,28(4) is 0xB0A4001C", tr.isa.sth(5, 0x1C, 4) == 0xB0A4001C))
+
+    # The page-offset vectors P1-P6 as raw register halves written by hand (not composed from fields).
+    def raw(top_hi, top_lo, bottom_hi, bottom_lo):
+        regs = dict(tr.REG_RESET)
+        regs.update({0x00: 0x0046, 0x02: 0x0001, 0x48: 0x0202, 0x1C: top_hi, 0x1E: top_lo, 0x24: bottom_hi,
+                     0x26: bottom_lo})
+        return regs
+
+    p1 = raw(0x1008, 0x0000, 0x0008, 0x0040)           # top flag, bottom pre-shifted without the flag
+    p2 = raw(0x0010, 0x0000, 0x1010, 0x0800)           # bottom flag set but the top flag clear
+    p3 = raw(0x1008, 0x0000, 0x1008, 0x0040)           # both flags
+    p5 = raw(0x0010, 0x0120, 0x0010, 0x0920)           # unshifted bases with bits 8 and 5 set
+    p6 = raw(0x0110, 0x0000, 0x0010, 0x0800)           # x offset 1 in the top register only
+    p6b = raw(0x0010, 0x0000, 0x0110, 0x0800)          # x offset 1 in the bottom register only
+    answers.append(("P1 the top flag governs both parities: 0x01000000 and 0x01000800",
+                    (geometry(p1, 0)["base"], geometry(p1, 1)["base"]) == (0x01000000, 0x01000800)
+                    and not geometry(p1, 0)["blank"] and not geometry(p1, 1)["blank"]))
+    answers.append(("P2 a bottom flag is ignored: the bottom reads 0x00100800 unshifted",
+                    geometry(p2, 1)["base"] == 0x00100800 and not geometry(p2, 1)["blank"]))
+    answers.append(("P3 both flags: 0x01000000 and 0x01000800", (geometry(p3, 0)["base"], geometry(p3, 1)["base"])
+                    == (0x01000000, 0x01000800)))
+    answers.append(("P5 bits 8 and 5 of an unshifted base are kept exactly",
+                    (geometry(p5, 0)["base"], geometry(p5, 1)["base"]) == (0x00100120, 0x00100920)))
+    answers.append(("P6 a top x offset blanks both parities with zero geometry, a bottom x offset blanks neither",
+                    all(geometry(p6, q)["tier"] == 1 and geometry(p6, q)["width"] == 0 for q in (0, 1))
+                    and not geometry(p6b, 0)["blank"] and not geometry(p6b, 1)["blank"]))
     return answers
 
 
@@ -269,11 +404,38 @@ def c_tags(text):
     return found
 
 
+ROW = re.compile(r'\{\s*"(?P<name>[a-z0-9_]+)"\s*,\s*\{(?P<regs>[^{}]*)\}')
+
+
+def c_rows(text):
+    """The scene rows of the C tables: name -> the eight register halves a guest stores, in REG_ORDER."""
+    rows = {}
+    for match in ROW.finditer(text):
+        rows.setdefault(match.group("name"), []).append(
+            [int(word, 0) for word in match.group("regs").split(",") if word.strip()])
+    return rows
+
+
+def row_problems(text):
+    """Every C scene row must program exactly the register halves composed from its stated intent."""
+    all_tags()
+    found = c_rows(text)
+    problems = []
+    for name in sorted(SCENE_REGS):
+        if name not in found:
+            problems.append("VID_REF_ROW_MISSING " + name)
+        elif len(found[name]) != 1 or found[name][0] != SCENE_REGS[name]:
+            problems.append("VID_REF_ROW_MISMATCH %s expected=%r found=%r" % (name, SCENE_REGS[name], found[name]))
+    for name in sorted(set(found) - set(SCENE_REGS)):
+        problems.append("VID_REF_ROW_UNKNOWN " + name)
+    return problems
+
+
 def check_text(text):
     """Return (problems, vector_count, tag_count). problems are VID_REF_* lines."""
     expected, vectors = all_tags()
     found = c_tags(text)
-    problems = []
+    problems = row_problems(text)
     for key in sorted(expected):
         if key not in found:
             problems.append("VID_REF_MISSING " + key)
@@ -319,6 +481,12 @@ def self_test(path):
         ("VID_REF_UNKNOWN zz_missing", text.replace("ref:" + name, "ref:zz_missing", 1)),
         ("VID_REF_MISMATCH " + name, text + "\nstatic const unsigned x = 0 " + first.group(0) + ";\n"),
     ]
+    row = ROW.search(text)
+    half = re.search(r"0[xX][0-9A-Fa-f]+", row.group("regs"))
+    changed = "0x%04X" % (int(half.group(0), 16) ^ 1)
+    start = row.start("regs") + half.start()
+    mutations.append(("VID_REF_ROW_MISMATCH " + row.group("name"),
+                      text[:start] + changed + text[start + len(half.group(0)):]))
     cases = 0
     with tempfile.TemporaryDirectory(prefix="video-reference-selftest-") as directory:
         for expect, mutated in mutations:
