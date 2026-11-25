@@ -6,8 +6,9 @@
  * with src/machine.c and never reads emulator output. Running it with --check re-derives every
  * tagged literal and fails if one differs, is missing or is not defined there. Register set-up
  * for each vector uses the already-qualified lis/ori forms; only the instruction under test is
- * a tagged literal. Time-base words are refused-and-pinned only (roadmap SC4 exception recorded
- * in the Phase 13 gate decision); Phase 14 TIME-02 owns their values.
+ * a tagged literal. Time-base words are refused-and-pinned only on these two profiles (roadmap SC4
+ * exception recorded in the Phase 13 gate decision); they stay refused here and are implemented
+ * on homebrew-vi-1, whose values tests/time_mmio_api.c verifies.
  */
 #include "gamecubicle/gamecubicle.h"
 #include <stdio.h>

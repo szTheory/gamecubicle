@@ -17,7 +17,8 @@ Project-defined policies (not ISA facts; see docs/homebrew-profile.md) are
 marked POLICY below: halfword and word accesses require natural alignment,
 update-form and reserved-bit encodings are refused, divide-free forms only,
 dcbf requires a mapped one-byte effective address, no time-base value
-semantics (classification only; Phase 14 TIME-02 owns the values).
+semantics (classification only: the words stay refused on the two profiles
+tested here and are implemented on homebrew-vi-1, tests/time_mmio_api.c).
 
     python3 -I tools/forms_reference.py --check tests/forms_api.c
     python3 -I tools/forms_reference.py --self-test

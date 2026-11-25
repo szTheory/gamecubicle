@@ -25,6 +25,9 @@ The project-assembled homebrew reaches an ordinary idle loop after32steps; a 64-
 retires 64 and reports exhaustion, not console/OS exit. Flat 24 MiB startup, zero
 GPR/CR/LR, entry, subset, bounds and refusal/reset behavior are project contracts in
 [the profile](homebrew-profile.md), not retail startup or hardware qualification.
+A separate third profile, `homebrew-vi-1`, has native-only evidence (no installed
+consumer route); see the guest-time row of the evidence inventory and
+[its document](homebrew-vi-profile.md).
 
 A copied two-file standalone C consumer uses only installed public declarations and
 the imported normal archive. It executes all four machine routes and the separate
@@ -141,7 +144,8 @@ injected write or close failure was observed.
 |---|---|
 | Synthetic machine | Exact original semantic, unsupported-form, lifecycle, bounds, isolation and generated-input inventory; legacy capability value 7 retained |
 | DOL/static ELF | Required semantic/header/range/overlap/entry/metadata and cross-format ownership/refusal/reset cases; homebrew capability value 1543 |
-| Measured integer forms | `forms_api`: twelve named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control and ASan/UBSan execution. 224 ISA-derived vectors cover the twelve probed forms (operands, aliasing, base register zero, condition-register and RAM edges, refused and faulting variants with full-state preservation, synthetic-profile refusal, forty-four neighbouring forms pinned as refused). The four time-base encodings are pinned as refused on both profiles; their values are Phase 14 TIME-02. A stdlib script, `tools/forms_reference.py`, re-derives every tagged expected value from the instruction-set pseudo-code, and `tools/check.py` runs it before the build in both canonical lanes with changed-literal, dropped-tag, absent-script and zero-vector controls, so a literal edited together with the emulator fails the gate. These are project policies for the probed draft guest, not hardware observations or general PowerPC compatibility |
+| Measured integer forms | `forms_api`: twelve named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control and ASan/UBSan execution. 224 ISA-derived vectors cover the twelve probed forms (operands, aliasing, base register zero, condition-register and RAM edges, refused and faulting variants with full-state preservation, synthetic-profile refusal, forty-four neighbouring forms pinned as refused). The four time-base encodings are pinned as refused on the synthetic and flat profiles and are implemented only on `homebrew-vi-1` (see the guest-time row below). A stdlib script, `tools/forms_reference.py`, re-derives every tagged expected value from the instruction-set pseudo-code, and `tools/check.py` runs it before the build in both canonical lanes with changed-literal, dropped-tag, absent-script and zero-vector controls, so a literal edited together with the emulator fails the gate. These are project policies for the probed draft guest, not hardware observations or general PowerPC compatibility |
+| Guest time, address windows and polled VI (`homebrew-vi-1`) | `time_mmio_api`: sixteen named cases in both canonical lanes and the standalone package proof, with an exact-inventory check, a wrong-result control (exit 42 with an exact marker) and ASan/UBSan execution. They cover the profile and options contract, `gc_read_guest_time`, time-base reads through `mfspr` 339 and `mftb` 371 (identical across call budgets 1, 17, 4096 and irregular mixes), refusals, alias and fault postconditions, the access-width matrix, the unchanged flat profile, the 34-half VI register table, closed-form polled vectors (a line-counter poll leaves after exactly 20,597 retired instructions and an interrupt-status poll after 10,299), one boundary per call, guest misprogramming fallbacks, split invariance and a 192-program MMIO stream fuzz. The stdlib script `tools/time_reference.py` re-derives every tagged literal (166 vectors, 258 tags) from exact NTSC rationals, the PowerPC and VI field layouts and an instruction-level model of each guest over its own beam, before the build in both lanes, with a self-test (four mutation classes, fourteen known answers) and canonical changed-literal and dropped-tag controls. `allocation_api` has four more cases (eight in total): the new constructor's allocation failures, its lifecycle, the 32-bit time-base low-word wrap through a private test seam and a seeded MMIO store stream with the beam invariants checked after every call. Capability value 7687 for `homebrew-vi-1`; the synthetic 7 and flat 1543 are unchanged, and the normal archive exports exactly two new symbols and no private seam. Ticks are model ticks of retired work, never hardware cycles. Every timing, interrupt-status, alias and width rule that no cited source fixes is project-defined and hardware-unverified; 32-bit window atomicity is not claimed as tested. See [the profile document](homebrew-vi-profile.md) |
 | Untrusted containers | Fixed caps and explicit accept/refuse matrices plus 64 fixed-seed cases per format, at most 512 bytes and 16 retired instructions per admitted campaign case |
 | Allocation lifecycle | Every constructor ownership site and replacement allocation failed deterministically for both formats; full RAM/register/profile/caps/terminal/future-reset preservation, cleanup and zero-allocation reset/inspection |
 | Memory/UB | Actual ASan/UBSan compile/link/run of both normal and private actual-source variants and all native executables |
@@ -212,7 +216,13 @@ by `tools/check.py`, the build files or the workflow; it exits nonzero only for 
 failure or workload drift, never for a slowdown. The numbers are a local regression
 baseline measured from a cold cache after reset. They are not hardware cycles, an
 emulator speed claim, a hosted estimate or an absolute threshold, and the local
-`--rev` comparison is not a hosted base-build job.
+`--rev` comparison is not a hosted base-build job. Four such comparisons of the
+Phase 14 core (model-tick accounting after every retired instruction, address windows
+and the VI beam) against the pre-phase core, on one shared, loaded macOS arm64 host,
+read 0.999 to 1.083 times for the `store_loop` minimum and 1.037 to 1.143 times for the
+`surface` minimum; medians read 5% to 23% higher and no cause is inferred. This is
+local, non-gating model work, not hardware cycles, and the tool does not run a
+`homebrew-vi-1` machine.
 
 Actual local tools: Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4, configured native
 archive/symbol tools and actionlint 1.7.12 on macOS arm64. CMake 3.24 is a provisional
@@ -230,8 +240,11 @@ acceptance and repeatable results do not establish ordinary homebrew or game com
 The ELF address-pair policy and DOL overlap policy are explicit project choices.
 
 No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
-Gekko FPU/paired-single/MMU/cache, GX/VI, DSP/ARAM/audio, SI, DI, EXI/cards, snapshots,
-durable persistence, physical controllers or game qualification is claimed. Native
+Gekko FPU/paired-single/MMU/cache, GX, VI scanout or frames, interrupt delivery, PAL,
+DSP/ARAM/audio, SI, DI, EXI/cards, snapshots,
+durable persistence, physical controllers or game qualification is claimed. The
+polled VI register file and model clock of `homebrew-vi-1` are project-defined and
+hardware-unverified. Native
 embedding is not a security sandbox: accessible buffers and per-instance serialized
 calls are caller obligations. Exhaustive fuzzing and descendant-process cleanup are
 not established. LibFuturo adoption remains unqualified.
@@ -242,11 +255,14 @@ persistence routes remain future work requiring their own selected scope and evi
 
 ## VI/GX prerequisites
 
-Treat the retained PGM as software-produced guest RAM. Timed video requires a
-specified VI register map, address/stride/format rules, guest-time scanout scheduling,
-memory-visibility evidence and independent scanout checks. Hardware rendering also
-requires independently checked GX command parsing/state behavior and pixel-format
-evidence. A host PGM or a software surface does not satisfy either boundary. DSP/ARAM,
+Treat the retained PGM as software-produced guest RAM. A VI register map and polled
+timing now exist for `homebrew-vi-1` only ([its document](homebrew-vi-profile.md)); the
+flat and synthetic profiles have none. Scanout, frames, interrupt delivery and GX remain
+absent. Timed video still requires address/stride/format rules, guest-time scanout
+scheduling, memory-visibility evidence and independent scanout checks. Hardware
+rendering also requires independently checked GX command parsing/state behavior and
+pixel-format evidence. A host PGM, a software surface or the polled register file does
+not satisfy either boundary. DSP/ARAM,
 SI input, and retail firmware/disc boot remain separate selected machine boundaries.
 
 ## Sources

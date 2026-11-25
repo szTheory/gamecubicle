@@ -138,6 +138,17 @@ an idle loop; caller budgets then exhaust normally. Homebrew startup is a named 
 The compiled fixture establishes its own stack; the profile supplies no retail startup,
 firmware, CRT runtime, aliases or MMU/cache behavior.
 
+A third profile, `homebrew-vi-1`, is created only through `gc_create_homebrew_ex` and is
+documented in [its own profile document](docs/homebrew-vi-profile.md). It adds a model
+clock readable through the PowerPC time base (model ticks of retired work, never
+hardware cycles), coherent cached and uncached aliases of the same RAM, one hardware
+window and a polled video-interface register file whose line counters and interrupt
+statuses follow closed-form NTSC arithmetic over model time. All of its timing, status,
+alias and access-width rules are project-defined and hardware-unverified. It has no
+scanout, frames, interrupt delivery, SI, audio, GX or PAL. Its capability value is 7687;
+the flat profile's 1543 and the synthetic profile's 7 are unchanged. The flat profile above
+still has no aliases, and the synthetic and flat profiles refuse the time-base words.
+
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,
 firmware/disc boot, graphics/audio/controllers, persistence or game compatibility. Hardware and hosted CI were not observed. Read the

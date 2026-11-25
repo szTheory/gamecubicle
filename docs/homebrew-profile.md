@@ -20,7 +20,11 @@ No stack, CRT, small-data pointers, XER/FPU, firmware low memory, devices,
 exceptions or console startup state is supplied or qualified. This profile has
 one cached-address window, without physical/uncached aliases or MMU/BAT/cache
 simulation. All RAM is writable/executable with immediate unified visibility.
-The selected size/address convention does not qualify hardware behavior.
+The selected size/address convention does not qualify hardware behavior. The separate
+`homebrew-vi-1` profile adds coherent uncached aliases, one hardware window, a model
+clock and a polled video-interface register file (capability value 7687; this flat
+profile's 1543 and the synthetic 7 are unchanged); it is specified in
+[its own document](homebrew-vi-profile.md), and none of it applies to this flat profile.
 
 The existing restricted integer instructions and exact retirement/fault rules
 retain [the synthetic instruction subset](synthetic-profile.md); the homebrew-only
@@ -90,15 +94,18 @@ access succeeded. No carry form was probed, so no XER carry state exists and
 The time-base words are not among the twelve forms. `mfspr` (extended opcode 339)
 naming time-base register 268 or 269 and the ISA-named `mftb` (extended opcode 371)
 naming the same registers (the words `0x7C6C42A6`, `0x7C6D42A6`, `0x7C6C42E6` and
-`0x7C6D42E6`) stay refused on both profiles with all state unchanged. The pinned
-producer spelled the draft guest's low time-base read as `mfspr` 339 with register
-268 (words `0x7C0C42A6` and `0x7FCC42A6`), not as `mftb`, so Phase 14 TIME-02 must
-accept both encodings. Their values depend on the model clock that Phase 14
-TIME-02 introduces. The Phase 13 gate decision therefore records them as an
+`0x7C6D42E6`) are refused on the synthetic profile and on this flat profile with
+all state unchanged, and `forms_time_base_refused` pins that. The pinned producer
+spelled the draft guest's low time-base read as `mfspr` 339 with register 268
+(words `0x7C0C42A6` and `0x7FCC42A6`), not as `mftb`, so the time-base read accepts
+both encodings. Both are implemented only on the separate `homebrew-vi-1` profile,
+where they read the low or high word of a model time base (model ticks of retired
+work, never hardware cycles); see [that profile](homebrew-vi-profile.md). Their
+values depend on that model clock, so the Phase 13 gate decision recorded them as an
 explicit exception to Phase 13 success criterion 4 (each required form
-independently verified): in Phase 13 they are verified only as refusal plus an
-ISA-derived field classification, and their value semantics are verified in Phase 14
-TIME-02.
+independently verified): in Phase 13 they were verified only as refusal plus an
+ISA-derived field classification, and their value semantics were verified in Phase 14
+TIME-02, on `homebrew-vi-1` only (`tests/time_mmio_api.c`).
 
 Every other form above is covered by the `forms_api` inventory: twelve named cases
 (`forms_byte_half_loads`, `forms_byte_half_stores`, `forms_update_indexed`,
@@ -412,12 +419,16 @@ remain separately recorded. No runtime dependency is added.
 
 ## VI and GX prerequisites
 
-Treat the current PGM as software-produced RAM output. Timed video requires a
-separately specified VI register map, address/stride/format rules, guest-time
-scanout scheduling and independently checked memory-visibility behavior. Hardware
-rendering additionally requires independently verified GX command parsing and
-state effects, plus pixel-format evidence. Neither is supplied by a host PGM or
-this fixture. DSP/ARAM, SI input, and retail firmware/disc boot remain separate
+Treat the current PGM as software-produced RAM output. A VI register map and polled
+timing now exist for the separate `homebrew-vi-1` profile only
+([its document](homebrew-vi-profile.md)): 34 register halves and model-time line and
+interrupt-status polling, project-defined and hardware-unverified. This flat profile
+has neither. Scanout, frames, interrupt delivery and GX remain absent everywhere.
+Timed video still requires address/stride/format rules, guest-time scanout scheduling
+and independently checked memory-visibility behavior. Hardware rendering additionally
+requires independently verified GX command parsing and state effects, plus
+pixel-format evidence. Neither is supplied by a host PGM, this fixture or the polled
+register file. DSP/ARAM, SI input, and retail firmware/disc boot remain separate
 selected boundaries with their own machine contracts and evidence.
 
 ## Edge dispositions
