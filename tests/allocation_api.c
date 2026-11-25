@@ -206,6 +206,55 @@ static int alloc_ex_constructor(void) {
     }
     return 0;
 }
+/* Run a fresh idle machine in full calls until its first field end (2,702,700 retired instructions)
+ * has passed; the display is disabled at reset, so the latch is a zero-size blank. */
+static int vi_first_field(gc_machine *v) {
+    gc_progress p;uint64_t total=0;
+    for(unsigned guard=0;total<UINT64_C(2702700) && guard<1000;++guard) {
+        CHECK(gc_advance(v,4096,&p)==GC_OK && p.retired==4096);total+=p.retired;
+    }
+    CHECK(total>=UINT64_C(2702700));return 0;
+}
+/* Video steps of alloc_ex_lifecycle (a helper, not a case: the inventory stays unchanged). The latch
+ * buffer is the only video allocation: the frame API, reset and the latching advance never attempt one;
+ * a failed replacement keeps the frame and serial; reset and a successful replacement make the next
+ * query report no frame. */
+static int video_lifecycle_steps(void) {
+    CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    const uint32_t idle[]={VI_B(0)};uint8_t image[512];
+    const size_t size=vi_program(idle,VI_COUNT(idle),image,sizeof(image));CHECK(size);
+    gc_machine *v=NULL;gc_video_info info;
+    CHECK(ex_create(GC_PROFILE_HOMEBREW_VI,GC_CONTENT_DOL,image,size,&v)==GC_OK);
+    const size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==4);
+    CHECK(gc_test_alloc_fail_at(1)); /* any allocation attempt from here on would fail and be counted */
+    memset(&info,0,sizeof(info));info.struct_size=sizeof(info);
+    CHECK(gc_query_video(v,&info)==GC_NO_FRAME && gc_read_video(v,&info,NULL,0)==GC_NO_FRAME);
+    CHECK(vi_first_field(v)==0);
+    CHECK(gc_query_video(v,&info)==GC_OK && info.flags==GC_VIDEO_BLANK && info.format==GC_VIDEO_YUYV422);
+    CHECK(info.width==0 && info.height==0 && info.stride_bytes==0 && info.required_bytes==0);
+    CHECK(info.parity==0 && info.field_serial==1 && info.latch_tick==UINT64_C(8108100));
+    memset(&info,0,sizeof(info));info.struct_size=sizeof(info);
+    CHECK(gc_read_video(v,&info,NULL,0)==GC_OK && info.flags==GC_VIDEO_BLANK && info.field_serial==1);
+    CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+    /* A failed replacement (the payload allocation, attempt 1) keeps the latched frame and serial. */
+    CHECK(gc_load_homebrew(v,GC_CONTENT_DOL,image,size)==GC_OUT_OF_MEMORY && gc_test_alloc_attempts()==1);
+    CHECK(gc_test_alloc_outstanding()==baseline);
+    memset(&info,0,sizeof(info));info.struct_size=sizeof(info);
+    CHECK(gc_query_video(v,&info)==GC_OK && info.flags==GC_VIDEO_BLANK && info.field_serial==1 && info.latch_tick==UINT64_C(8108100));
+    /* A successful replacement clears only the valid flag; the next field end latches serial 1 again. */
+    CHECK(gc_test_alloc_fail_at(0) && gc_load_homebrew(v,GC_CONTENT_DOL,image,size)==GC_OK && gc_test_alloc_outstanding()==baseline);
+    memset(&info,0,sizeof(info));info.struct_size=sizeof(info);
+    CHECK(gc_query_video(v,&info)==GC_NO_FRAME);
+    CHECK(gc_test_alloc_fail_at(1) && vi_first_field(v)==0);
+    CHECK(gc_query_video(v,&info)==GC_OK && info.field_serial==1 && gc_test_alloc_attempts()==0);
+    /* Reset likewise, and it allocates nothing. */
+    CHECK(gc_reset(v)==GC_OK && gc_test_alloc_attempts()==0);
+    memset(&info,0,sizeof(info));info.struct_size=sizeof(info);
+    CHECK(gc_query_video(v,&info)==GC_NO_FRAME && gc_read_video(v,&info,NULL,0)==GC_NO_FRAME);
+    CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+    gc_destroy(v);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    return 0;
+}
 static int alloc_ex_lifecycle(void) {
     CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
     /* First image: store 0x0123 to VTR (offset 0 of the VI block) early, read it back later. */
@@ -244,7 +293,7 @@ static int alloc_ex_lifecycle(void) {
     CHECK(gc_advance(m,3,&p)==GC_OK && p.retired==3 && gc_read_registers(m,&r)==GC_OK && r.gpr[3]==UINT32_C(0x0F06));
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==9 && timebase==0);
     gc_destroy(m);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
-    return 0;
+    return video_lifecycle_steps();
 }
 /* Guest registers after a program: the named GPRs against expected values. */
 struct expect_reg {unsigned reg;uint32_t value;};

@@ -19,6 +19,7 @@
  *     python3 -I tools/video_reference.py --self-test
  */
 #include "gamecubicle/gamecubicle.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,9 +178,113 @@ static int video_geometry(void) {
     return 0;
 }
 
+/* Per-profile capability sums of the three profiles; only the windowed profile gains the video bit. */
+#define CAPS_SYNTHETIC 7u
+#define CAPS_FLAT 1543u
+#define CAPS_VI 7719u /* ref:vid_caps_vi */
+
+/* What a caller can observe of a machine without advancing it: registers, CTR, LR and, where the
+ * profile has a model clock, the tick count. */
+struct observed {
+    gc_registers registers;
+    gc_control_registers lr;
+    gc_count_registers ctr;
+    int timed;
+    uint64_t ticks;
+};
+
+static int observe(const gc_machine *m, struct observed *o) {
+    memset(o, 0, sizeof(*o));
+    CHECK(gc_read_registers(m, &o->registers) == GC_OK);
+    CHECK(gc_read_control_registers(m, &o->lr) == GC_OK);
+    CHECK(gc_read_count_registers(m, &o->ctr) == GC_OK);
+    gc_guest_time t;
+    memset(&t, 0, sizeof(t)); t.struct_size = (uint32_t)sizeof(t);
+    if (gc_read_guest_time(m, &t) == GC_OK) { o->timed = 1; o->ticks = t.ticks; }
+    return 0;
+}
+
+static int observed_equal(const struct observed *a, const struct observed *b) {
+    return memcmp(&a->registers, &b->registers, sizeof(a->registers)) == 0 && a->lr.lr == b->lr.lr &&
+           a->ctr.ctr == b->ctr.ctr && a->timed == b->timed && a->ticks == b->ticks;
+}
+
+/* One refusal: both calls with the given arguments return the expected status and leave the poisoned
+ * info, the poisoned 64-byte buffer and the machine exactly as they were. */
+static int refused(const gc_machine *m, gc_machine *state_machine, int null_machine, int null_info,
+                   uint32_t struct_size, gc_status expected) {
+    gc_video_info info, info_copy;
+    uint8_t buf[64], buf_copy[64];
+    struct observed before, after;
+    for (unsigned which = 0; which < 2; ++which) {
+        poison_info(&info); info.struct_size = struct_size;
+        memset(buf, 0xa5, sizeof(buf));
+        info_copy = info; memcpy(buf_copy, buf, sizeof(buf));
+        RUN(observe(state_machine, &before));
+        const gc_machine *target = null_machine ? NULL : m;
+        gc_video_info *info_arg = null_info ? NULL : &info;
+        const gc_status status = which ? gc_read_video(target, info_arg, buf, sizeof(buf))
+                                       : gc_query_video(target, info_arg);
+        CHECK(status == expected);
+        CHECK(memcmp(&info, &info_copy, sizeof(info)) == 0 && memcmp(buf, buf_copy, sizeof(buf)) == 0);
+        RUN(observe(state_machine, &after));
+        CHECK(observed_equal(&before, &after));
+    }
+    return 0;
+}
+
+/* FRAME-01 and FRAME-02: the published layout and status values, the static per-profile capability,
+ * and the refusal order of the first two steps. A capability refusal precedes the size check, so
+ * struct_size 0 on the profiles without video is GC_UNSUPPORTED_CAPABILITY, not GC_INVALID_ARGUMENT. */
+static int video_layout_caps(void) {
+    _Static_assert(sizeof(gc_video_info) == 48 /* ref:vid_struct_size */, "public video-info layout changed");
+    _Static_assert(offsetof(gc_video_info, field_serial) == 32 /* ref:vid_off_serial */ &&
+                   offsetof(gc_video_info, latch_tick) == 40 /* ref:vid_off_tick */, "public video-info offsets changed");
+    _Static_assert(GC_UNSUPPORTED_CONTENT == 5 && GC_BUFFER_TOO_SMALL == 6 /* ref:vid_status_too_small */ &&
+                   GC_NO_FRAME == 7 /* ref:vid_status_no_frame */, "public status values changed");
+    _Static_assert(GC_CAP_VIDEO == 32 && GC_VIDEO_BLANK == 1 && GC_VIDEO_YUYV422 == 1, "public video constants changed");
+    gc_machine *vi = NULL, *flat = NULL, *syn = NULL;
+    uint32_t caps = 0;
+    const uint32_t idle[] = {B(0)};
+    uint8_t image[4];
+    put(image, idle[0]);
+    CHECK(build_ex(idle, COUNT(idle), GC_PROFILE_HOMEBREW_VI, &vi));
+    CHECK(build_ex(idle, COUNT(idle), GC_PROFILE_HOMEBREW, &flat));
+    CHECK(gc_create(image, sizeof(image), &syn) == GC_OK);
+
+    CHECK(gc_query_capabilities(vi, &caps) == GC_OK && caps == CAPS_VI && (caps & GC_CAP_VIDEO));
+    CHECK(gc_require_capabilities(vi, GC_CAP_VIDEO) == GC_OK && gc_require_capabilities(vi, CAPS_VI) == GC_OK);
+    CHECK(gc_query_capabilities(flat, &caps) == GC_OK && caps == CAPS_FLAT && !(caps & GC_CAP_VIDEO));
+    CHECK(gc_require_capabilities(flat, GC_CAP_VIDEO) == GC_UNSUPPORTED_CAPABILITY);
+    CHECK(gc_query_capabilities(syn, &caps) == GC_OK && caps == CAPS_SYNTHETIC && !(caps & GC_CAP_VIDEO));
+    CHECK(gc_require_capabilities(syn, GC_CAP_VIDEO) == GC_UNSUPPORTED_CAPABILITY);
+
+    /* NULL machine or NULL info is invalid on every profile, before the capability is looked at. */
+    gc_machine *machines[] = {vi, flat, syn};
+    for (size_t i = 0; i < COUNT(machines); ++i) {
+        RUN(refused(machines[i], machines[i], 0, 1, (uint32_t)sizeof(gc_video_info), GC_INVALID_ARGUMENT));
+        RUN(refused(machines[i], machines[i], 0, 1, 0, GC_INVALID_ARGUMENT));
+        RUN(refused(NULL, machines[i], 1, 0, (uint32_t)sizeof(gc_video_info), GC_INVALID_ARGUMENT));
+        RUN(refused(NULL, machines[i], 1, 1, 0, GC_INVALID_ARGUMENT));
+    }
+    /* Without the capability every size, correct or not, is a capability refusal. */
+    const uint32_t sizes[] = {0, 1, 47, 48, 49, UINT32_MAX};
+    for (size_t i = 0; i < COUNT(sizes); ++i) {
+        RUN(refused(flat, flat, 0, 0, sizes[i], GC_UNSUPPORTED_CAPABILITY));
+        RUN(refused(syn, syn, 0, 0, sizes[i], GC_UNSUPPORTED_CAPABILITY));
+    }
+    /* With it, a wrong size is invalid and a right size before any field end is GC_NO_FRAME. */
+    for (size_t i = 0; i < COUNT(sizes); ++i)
+        RUN(refused(vi, vi, 0, 0, sizes[i], sizes[i] == 48u ? GC_NO_FRAME : GC_INVALID_ARGUMENT));
+
+    gc_destroy(vi); gc_destroy(flat); gc_destroy(syn);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"video_geometry", video_geometry},
+        {"video_layout_caps", video_layout_caps},
     };
     (void)argv;
     if (argc != 1) return 2;
