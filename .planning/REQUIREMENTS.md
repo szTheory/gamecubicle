@@ -46,7 +46,7 @@
 
 ### Verification and packaging
 
-- [ ] **PKG-01**: The same two installed/relocated consumer builds execute the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes; legacy routes and goldens are unchanged.
+- [x] **PKG-01**: The same two installed/relocated consumer builds execute the exact VI fixture through the installed header/archive, read frames through the VI API and compare all bytes; legacy routes and goldens are unchanged.
 - [ ] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named inventories, allocation-failure coverage for the third profile, MMIO/VI write-stream fuzz seams and split-invariance properties without rebuilding the guest; native cost grows by at most 8 s and total stays under 60 s locally.
 - [ ] **PKG-03**: Qualification, profile docs and `docs/libfuturo-fit.md` state exact limits (no interrupts, SI, audio, GX/EFB, PAL, hardware timing or color calibration) and refresh LibFuturo's current input-contract gaps.
 
@@ -90,7 +90,7 @@
 | FRAME-02 | Phase 15 | Pending |
 | GUEST-01 | Phase 15 | Complete |
 | GUEST-02 | Phase 15 | Complete |
-| PKG-01 | Phase 15 | Pending |
+| PKG-01 | Phase 15 | Complete |
 | PKG-02 | Phase 15 | Pending |
 | PKG-03 | Phase 15 | Pending |
 
