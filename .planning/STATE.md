@@ -24,7 +24,7 @@ See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 15 — XFB scanout, frame API and installed VI proof
+**Current focus:** Awaiting the next milestone (v0.5 complete locally 2026-11-25)
 
 ## Current Position
 
@@ -64,28 +64,35 @@ aliases, DI compared live, DCR ENB=0 with a free-running beam, HLW/field clamps)
 Open advisory: local benchmark of the short surface workload read above +15% in some runs under
 host load; re-measure on an idle host before Phase 15 adds scanout work to the loop.
 
-v0.5 decisions in force (from the synthesis and adversarial review): ticks are a
-deterministic model of retired work (K<=3), never hardware cycles; one VI deadline
-scalar, no general event queue; capabilities are static per profile with `GC_NO_FRAME`
-for no frame yet; VI latch points, reset values and edge behavior without independent
-sources are labeled project-defined. Phase 13 probes the real VI guest source with the
-pinned producer; FORM-02 is the fallback gate that can move scanout to the next milestone.
+Phase 15 result (local, one macOS arm64 host): `homebrew-vi-1` latches the guest-programmed
+picture at every field end (project-defined, hardware-unverified; live register read at the wrap,
+top-left page-offset flag governs both parities) and exposes it through `gc_query_video` and
+`gc_read_video` as raw YUYV (capability 7719; header refusal order, single `GC_BUFFER_TOO_SMALL`
+info write). An original pinned-compiler guest (4 semantic and 7 total new forms, all already
+implemented) double-buffers four frames over eight fields; all 2,457,600 latched bytes match a
+literal oracle committed before admission, natively and in both installed/relocated consumer builds.
+33 of 33 threats closed; two review warnings fixed; both lanes pass with 11 CTest cases.
+Sanitizer-lane cost minimum +7.14 s over the baseline minimum (bound +8 s) on a loaded host.
+
+v0.5 decisions that continue: ticks are a deterministic model of retired work (K<=3), never
+hardware cycles; one VI deadline scalar, no general event queue; capabilities static per profile
+with `GC_NO_FRAME` for no frame yet; latch points, reset values and edge behavior without
+independent sources are labeled project-defined.
 
 ## Blockers and Limits
 
-No blocker. Pre-phase checks still open for Phase 14: core clock/time-base ratio, VI
-offsets/widths and half-line constants against a second source, and YAGCD/libogc license
-status. The pinned producer is cached outside the repo for replays. Phase 15 must re-probe
-if the draft guest source changes (zero margin on the total form bound). GX/EFB, interrupts,
-SI, audio, calibrated color, general ABI/libogc, retail boot, hardware/cycle accuracy,
-other hosts, hosted CI, LibFuturo adoption and playable-game compatibility remain
-unqualified. License, visibility, publication, release and physical testing remain
-separate gates.
+No blocker. The pinned producer is cached outside the repo for replays. GX/EFB, interrupts, SI,
+audio, calibrated color, general ABI/libogc, retail boot, hardware/cycle accuracy, other hosts,
+hosted CI, LibFuturo adoption (no YUYV format, analog axes, four-port identity or rumble output
+in its current contract, read read-only 2026-11-25) and playable-game compatibility remain
+unqualified. License, visibility, publication, release and physical testing remain separate gates.
 
 ## Deferred Items
 
-No selected v0.5 requirement is deferred. FORM-02 resolved within-cut, so scanout stays in
-Phase 15. Open advisory review items IN-01..IN-06 (Phase 13) are cosmetic or tool-robustness. [ROADMAP.md](ROADMAP.md) preserves
+No selected v0.5 requirement is deferred. Accepted v0.5 tech debt ([audit](milestones/v0.5-MILESTONE-AUDIT.md)):
+`docs/libfuturo-fit.md` is not phrase-gated; Phase 13 tool self-tests are manual evidence; the
+sanitizer-lane cost margin is thin; the installed consumer does not call `gc_read_guest_time`;
+some historical "Phase N" wording remains in older public files. [ROADMAP.md](ROADMAP.md) preserves
 unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 ## Session Continuity
@@ -96,7 +103,7 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 
 Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: GSD workflow — `/gsd-autonomous --from 15` after `/clear` (Phase 15 discuss, plan, execute, then milestone lifecycle).
+Next actor: GSD workflow — `/gsd-new-milestone` after `/clear`, which selects the next milestone from the rolling horizons and then `/gsd-autonomous`.
 No user action is needed.
 
 ## Performance Metrics

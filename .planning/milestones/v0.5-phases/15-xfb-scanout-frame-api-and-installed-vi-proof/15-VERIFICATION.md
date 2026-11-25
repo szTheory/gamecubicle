@@ -4,18 +4,18 @@ verified: 2026-11-25T17:53:00Z
 status: passed
 score: 10/10 must-haves verified
 covered_files:
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-01-PLAN.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-01-SUMMARY.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-02-PLAN.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-02-SUMMARY.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-03-PLAN.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-03-SUMMARY.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-04-PLAN.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-04-SUMMARY.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-05-PLAN.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-05-SUMMARY.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-06-PLAN.md"
-  - ".planning/phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-06-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-01-PLAN.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-01-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-02-PLAN.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-02-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-03-PLAN.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-03-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-04-PLAN.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-04-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-05-PLAN.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-05-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-06-PLAN.md"
+  - ".planning/milestones/v0.5-phases/15-xfb-scanout-frame-api-and-installed-vi-proof/15-06-SUMMARY.md"
   - "CMakeLists.txt"
   - "README.md"
   - "consumer/main.c"
@@ -43,7 +43,7 @@ covered_files:
   - "tools/package_check.py"
   - "tools/time_reference.py"
   - "tools/video_reference.py"
-covered_digest: "v4:sha256:7716260c8b43c33caac7aa8abbf8dcb3fe958d5205402fe5a8741bb37a457357"
+covered_digest: v4:sha256:1a9c497c78711436745633be8fef79c09bd245c4a34733e8cf1b689451199797
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:

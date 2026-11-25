@@ -4,18 +4,18 @@ verified: 2026-11-25T17:53:00Z
 status: passed
 score: 12/12 must-haves verified
 covered_files:
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-01-PLAN.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-01-SUMMARY.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-02-PLAN.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-02-SUMMARY.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-03-PLAN.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-03-SUMMARY.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-04-PLAN.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-04-SUMMARY.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-05-PLAN.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-05-SUMMARY.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-06-PLAN.md"
-  - ".planning/phases/14-guest-time-address-windows-and-polled-vi-timing/14-06-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-01-PLAN.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-01-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-02-PLAN.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-02-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-03-PLAN.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-03-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-04-PLAN.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-04-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-05-PLAN.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-05-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-06-PLAN.md"
+  - ".planning/milestones/v0.5-phases/14-guest-time-address-windows-and-polled-vi-timing/14-06-SUMMARY.md"
   - "CMakeLists.txt"
   - "README.md"
   - "docs/homebrew-profile.md"
@@ -33,7 +33,7 @@ covered_files:
   - "tools/forms_reference.py"
   - "tools/package_check.py"
   - "tools/time_reference.py"
-covered_digest: "v4:sha256:5d136c2da7dbf9649b5b7bb1d1a5677a7acc0befdaec8f84e5891f7bb34bc016"
+covered_digest: v4:sha256:fa8bfeb5825dc5972a8e9fd96ff9ae46e7b94632ed4d517ed081d3109a754b5c
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:

@@ -4,16 +4,16 @@ verified: 2026-11-25T17:53:00Z
 status: passed
 score: 11/11 must-haves verified
 covered_files:
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-01-PLAN.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-01-SUMMARY.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-02-PLAN.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-02-SUMMARY.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-03-PLAN.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-03-SUMMARY.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-04-PLAN.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-04-SUMMARY.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-05-PLAN.md"
-  - ".planning/phases/13-seams-benchmark-and-measured-forms/13-05-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-01-PLAN.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-01-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-02-PLAN.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-02-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-03-PLAN.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-03-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-04-PLAN.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-04-SUMMARY.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-05-PLAN.md"
+  - ".planning/milestones/v0.5-phases/13-seams-benchmark-and-measured-forms/13-05-SUMMARY.md"
   - "CMakeLists.txt"
   - "docs/homebrew-profile.md"
   - "docs/qualification.md"
@@ -32,7 +32,7 @@ covered_files:
   - "tools/package_check.py"
   - "tools/probe_vi.py"
   - "tools/producer.py"
-covered_digest: "v4:sha256:0edc3b22f18958d6283124bfc9c740ea63bf40b4ec2878b13a7c45e7cc0143b0"
+covered_digest: v4:sha256:d77f48d90951b890e1e3282e70d23c121e5e2ee78ac41307f7422946a6275aef
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
