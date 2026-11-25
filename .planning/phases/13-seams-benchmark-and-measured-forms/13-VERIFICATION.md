@@ -1,6 +1,6 @@
 ---
 phase: 13-seams-benchmark-and-measured-forms
-verified: 2026-11-25T17:27:22Z
+verified: 2026-11-25T17:53:00Z
 status: passed
 score: 11/11 must-haves verified
 covered_files:
@@ -32,7 +32,7 @@ covered_files:
   - "tools/package_check.py"
   - "tools/probe_vi.py"
   - "tools/producer.py"
-covered_digest: "v4:sha256:befb0fb970651c07541ed2c7f2b09fab9e929e25f4cc92ca88c9f59c22c28465"
+covered_digest: "v4:sha256:0edc3b22f18958d6283124bfc9c740ea63bf40b4ec2878b13a7c45e7cc0143b0"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -46,9 +46,22 @@ re_verification:
 # Phase 13: Seams, benchmark and measured forms Verification Report
 
 **Phase Goal:** The interpreter has memory/profile seams that change no existing behavior, the baseline cost is known, and every compiled instruction form the real VI guest needs is measured and independently verified, or the scanout cut is triggered honestly.
-**Verified:** 2026-11-25T17:27:22Z
+**Verified:** 2026-11-25T17:53:00Z (re-attested at HEAD `25b8136`; the evidence below dates from the full regeneration at 2026-11-25T17:27:22Z, see the re-attestation note)
 **Status:** passed
 **Re-verification:** Yes - regeneration at HEAD (`4e217fb`). The previous report (2026-11-24, `passed` 11/11, no gaps) went stale because later phases 14 and 15 legitimately changed files it covered: `src/machine.c`, `CMakeLists.txt`, `tools/check.py`, `tools/package_check.py`, `docs/homebrew-profile.md`, `docs/qualification.md`, `fixtures/original-sum.json`, and (comment only) `tests/forms_api.c` and `tools/forms_reference.py`. There were no gaps to close. I judged every Phase 13 must-have again on current evidence.
+
+## Re-attestation at HEAD (documentation/comment-only audit cleanup)
+
+Re-attested 2026-11-25T17:53:00Z at HEAD `25b8136`. The regeneration above was written against `2176888`. A snapshot of `2176888` re-fingerprinted with this report's own covered-file list reproduces the digest this report carried before this note (`v4:sha256:befb0fb9...`), so the delta for covered files is exactly `git diff 2176888 HEAD`. Five commits (`7775b00 9700a4c 68c27f6 6a01304 25b8136`) touched four covered files; verdict, score (11/11) and every truth are unchanged.
+
+| Covered file | Change since `2176888` | Effect on Phase 13 must-haves |
+|--------------|------------------------|-------------------------------|
+| `CMakeLists.txt` | three entries added to the `DEPENDS` of the `build_vi.py --generate` command (`tools/probe_vi.py`, `tools/build_surface.py`, `fixtures/vi-probe/probe-report.json`; all exist) | Build graph only. No `add_test`, sanitizer or enrollment line touched; `forms_api` enrollment (truth 10) intact |
+| `docs/homebrew-profile.md` | allocation-case count "four" to "eight" and "three per constructor" to three flat / four `homebrew-vi-1`; the "Phase 13 gate decision / success criterion 4" sentence restated self-contained and pointing at `fixtures/vi-probe/probe-report.json` | Wording and counts made true (`ALLOCATION_REQUIRED` has 8 names; `tests/allocation_api.c` uses `attempts = pi ? 4u : 3u`). All twelve Implement-list mnemonics still present (truth 11). The SC4 time-base exception is unchanged and still recorded in `13-GATE-DECISION.md`, which this cleanup did not touch |
+| `docs/qualification.md` | "exactly two new symbols" to four against v0.4 | `nm -gU build/libgamecubicle.a` = 20 symbols, 0 `gc_test_`; the header functions added since `gsd/v0.4` are exactly `gc_create_homebrew_ex`, `gc_read_guest_time`, `gc_query_video`, `gc_read_video` |
+| `tools/probe_vi.py` | module docstring rewording only (+1 line) | AST of the file equals the `2176888` AST once docstrings are dropped, so no executable change. Re-run at HEAD: `--check` `PROBE_CHECK_PASS` (within-cut, 9 semantic / 12 total, 0 producer invocations, report sha `2cae72ac...`), `--self-test` `cases=13`, and the real replay `--rebuild --archive <cache>` `PROBE_REBUILD_PASS` (2 producer invocations, same sha, `undefined_symbols: []`; tree clean afterwards) |
+
+Also re-run at HEAD: `ctest --test-dir build` 11/11; `forms_reference.py --check tests/forms_api.c` `FORMS_REF_PASS vectors=224 tags=651` (file unchanged). Both canonical lane receipts (`build/check-report.json` 12:47:10, `build-sanitizers/check-report.json` 12:47:37) post-date the last covered-file edit (12:46:42) and read `status: passed`, `forms_cases` 12, `allocation_cases` 8, `guest_producer_invocations` 0; I read them and did not re-run `check.py`. Superseded by this note: the "Lane receipts for HEAD source" row below (point-in-time, `7fb80f3`), and the "unchanged since Phase 13 close" wording for `tools/probe_vi.py`, which is now "docstring-only change". Debt-marker and private-path scans over the four changed files are clean. No must-have regressed.
 
 Stance: assume the goal was missed until the tree and re-executed commands say otherwise. Nothing below rests on SUMMARY.md prose.
 
@@ -92,7 +105,7 @@ Executed or read in this pass:
 | 8  | 13-03: deciding source is original, freestanding and unadmitted; helper-symbol failure is a report not an abort; initial probe committed before any constraint | VERIFIED | `fixtures/vi-probe/vi_guest.c` unchanged since Phase 13 close, digest equals the gate; registers and bits remain explicitly `PLACEHOLDER` (5 markers, self-declared, unadmitted); `elf_linked: true`; the `elf_linked: false` branch is exercised by `probe_vi.py --self-test` (13 cases). Single probe commit `a9f1579`, no constrained re-probe exists. |
 | 9  | 13-04: only Implement-list forms are added; synthetic profile refuses each with state unchanged; four time-base encodings stay refused on both profiles; unsupported variants return GC_UNSUPPORTED/GC_MEMORY_FAULT with retired 0, sticky, unchanged state, word recorded | VERIFIED | `forms_synthetic_refused` (798,248 checks) and `forms_time_base_refused` pass in my CTest run and in both lane receipts; mutants "stb/sth ungated on synthetic", "andi ungated on synthetic", "eieio ungated on synthetic" and "time base accepted on flat" all killed on current code. |
 | 10 | 13-04: derivation independent of the emulator and mandatory in the canonical gate; exact inventory; one-field re-admission | VERIFIED | `forms_reference.py` is stdlib-only and never reads emulator output (`--check` and `--self-test` pass). `tools/check.py` line 62 `FORMS_REQUIRED` is the exact 12-name set, validated through `validate_report`/`report_controls` (line 1218), and the forms derivation is a canonical stage (receipt carries `forms_reference`, `forms_cases` 12 in both lanes). `forms_api` is enrolled in the sanitizer foreach/link lists in `CMakeLists.txt`. Admission: `fixtures/original-sum.json` `source_sha256` equals the current digest of `tools/check.py`; the diff against `2e944d0` is that single line. |
-| 11 | 13-05: docs name every Implement-line form with policies and limits; capability values 7 and 1543 unchanged; lessons recorded; no local paths | VERIFIED | All twelve mnemonics occur in `docs/homebrew-profile.md`; `check.docs()` is part of the passing canonical lanes at HEAD, so the Phase 14/15 doc edits still satisfy the required-section inventory. 7 and 1543 asserted by passing unchanged tests (truth 1). `.planning/LESSONS.md` line 153 `## Phase 13 seams, probe and forms lessons`. Path scan over docs, tools, `fixtures/vi-probe` and LESSONS finds only the synthetic `/Users/Jane Doe/...` self-test strings in `tools/probe_vi.py:851,856` (intentional control inputs). |
+| 11 | 13-05: docs name every Implement-line form with policies and limits; capability values 7 and 1543 unchanged; lessons recorded; no local paths | VERIFIED | All twelve mnemonics occur in `docs/homebrew-profile.md`; `check.docs()` is part of the passing canonical lanes at HEAD, so the Phase 14/15 doc edits still satisfy the required-section inventory. 7 and 1543 asserted by passing unchanged tests (truth 1). `.planning/LESSONS.md` line 153 `## Phase 13 seams, probe and forms lessons`. Path scan over docs, tools, `fixtures/vi-probe` and LESSONS finds only the synthetic `/Users/Jane Doe/...` self-test strings in `tools/probe_vi.py:852,857` (lines shifted by one by the docstring rewording) (intentional control inputs). |
 
 **Score:** 11/11 truths verified (0 present-but-behavior-unverified, 0 overrides)
 
@@ -117,12 +130,12 @@ None. This pass raised no new-scope finding.
 | `tools/bench_advance.c`, `tools/bench.py` | Public-API benchmark, untimed reset, drift guards | VERIFIED | Read and ran; unchanged since Phase 13 close |
 | `src/machine.c` | Accessors, family predicate, 12 forms | VERIFIED | 724 lines at HEAD (475 at Phase 13 close; growth is Phase 14/15 windows, time and video, all behind `windows`/`timed`/`video` state); Phase 13 seam and forms intact and exercised |
 | `tools/producer.py` | Fetch/verify/extract with controls | VERIFIED | `verify` and `--self-test` run |
-| `tools/probe_vi.py` | Frozen rule, `--generate/--check/--rebuild/--self-test` | VERIFIED | `--check`, `--rebuild`, `--self-test` run; unchanged since Phase 13 close |
+| `tools/probe_vi.py` | Frozen rule, `--generate/--check/--rebuild/--self-test` | VERIFIED | `--check`, `--rebuild`, `--self-test` run; unchanged since Phase 13 close except a docstring-only rewording in the audit cleanup (AST identical modulo docstrings), re-run at HEAD |
 | `fixtures/vi-probe/*` | Draft guest, start, linker script, ELF, report | VERIFIED | Digests equal the gate; ELF independently decoded; unchanged since Phase 13 close |
 | `13-GATE-DECISION.md` | One outcome bound to report and source digests | VERIFIED | Structure and digests re-checked |
 | `tests/forms_api.c`, `tools/forms_reference.py` | Tagged vectors + independent derivation | VERIFIED | 224 vectors, 651 tags; the only change since Phase 13 close is a comment noting time-base words are now implemented on `homebrew-vi-1` |
-| `CMakeLists.txt`, `tools/check.py`, `tools/package_check.py`, `fixtures/original-sum.json` | Enrollment, exact inventory, re-admission | VERIFIED | Changes since Phase 13 are additive enrollment of `time_mmio_api`, `video_api` and the VI route; `forms_api` enrollment intact |
-| `docs/homebrew-profile.md`, `docs/qualification.md`, `.planning/LESSONS.md` | Forms/benchmark docs, lessons | VERIFIED | Docs check passes in both lanes |
+| `CMakeLists.txt`, `tools/check.py`, `tools/package_check.py`, `fixtures/original-sum.json` | Enrollment, exact inventory, re-admission | VERIFIED | Changes since Phase 13 are additive enrollment of `time_mmio_api`, `video_api` and the VI route, plus three `DEPENDS` entries on the VI generate command; `forms_api` enrollment intact |
+| `docs/homebrew-profile.md`, `docs/qualification.md`, `.planning/LESSONS.md` | Forms/benchmark docs, lessons | VERIFIED | Docs check passes in both lanes, including after the audit-cleanup count and wording corrections |
 
 ### Key Link Verification
 
@@ -202,5 +215,5 @@ No gaps. The phase goal holds at HEAD: the seams still route every guest data ac
 
 ---
 
-_Verified: 2026-11-25T17:27:22Z_
+_Verified: 2026-11-25T17:53:00Z (re-attestation; full regeneration 2026-11-25T17:27:22Z)_
 _Verifier: Claude (gsd-verifier)_
