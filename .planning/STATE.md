@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 16
 current_phase_name: Probe, device seam and SI register file
-current_plan: 5
+current_plan: 6
 status: ready_to_plan
-stopped_at: Completed 16-04-PLAN.md
-last_updated: "2026-12-01T22:50:49.215Z"
+stopped_at: Completed 16-05-PLAN.md
+last_updated: "2026-12-01T22:55:31.344Z"
 last_activity: 2026-12-01
 last_activity_desc: v0.6 roadmap created (phases 16-18)
-state_head: a1627cff89ac0f73ebd2a1f8bdfedebcfa637b27
+state_head: d5343b95ce7c7dc1bf09867cea64dc4a8510260b
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 8
-  completed_plans: 4
+  completed_plans: 5
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,7 +32,7 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 16 (Probe, device seam and SI register file) — IN PROGRESS
-Current Plan: 5
+Current Plan: 6
 Total Plans in Phase: 8
 Status: Plan 16-01 complete (SEAM-01, SEAM-02: within-cut); next plan 16-02
 Last activity: 2026-12-01 — 16-01 probe tool, draft SI guest and gate decision
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-01T22:50:49.194Z
-**Stopped at:** Completed 16-04-PLAN.md
+**Last session:** 2026-12-01T22:55:31.320Z
+**Stopped at:** Completed 16-05-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -148,6 +148,7 @@ No user action is needed.
 | Phase 16 P02 | 60min | 3 tasks | 2 files |
 | Phase 16 P03 | 40 min | 2 tasks | 1 files |
 | Phase 16 P04 | 12 min | 2 tasks | 7 files |
+| Phase 16 P05 | 25min | 3 tasks | 4 files |
 
 ## Decisions
 
@@ -203,6 +204,7 @@ No user action is needed.
 - [Phase 16]: 16-04: SI stages are marker-gated dict data merged by generic helpers in tools/check.py; ctest runs -j min(4, cpu_count) with GC_CTEST_SERIAL=1 fallback
 - [Phase 16]: 16-04: pinned expected landed stages: Phase 16 close [16a,16b]; Phase 18 close all six (SEAM-02 within-cut)
 - [Phase 16]: 16-04: --admit rewrote reference_tools.python (3.14.4 to 3.15.2); reverted by hand so the admission diff is source_sha256 only
+- [Phase 16]: 16-05: only the 32-bit slow paths dispatch through region_find; the input member was added to gc_machine in Task 1 because region_find reads it
 
 ## Operator Next Steps
 
