@@ -58,6 +58,15 @@ The milestone decision set was produced by the v0.6 fan-out (hardware, SI protoc
 - [Docs] Q: "Where the profile is documented" → Selected: "docs/homebrew-si-profile.md in the style of docs/homebrew-vi-profile.md, labeling every project-defined item" — doc layout is cheap to change; public limits wording lands in Phase 18.
 - [Cost] Q: "Order of plan 1" → Selected: "probe and gate decision first, then ctest -j and baseline measurement, then the single check.py edit and admission" — sequencing within one plan, no persisted artifact beyond the files it names.
 
+### Planning-time resolutions (2026-12-01, from 16-RESEARCH.md; reversible unless noted)
+- Research corrected three discuss premises: no AST import gate exists in the repo (si_reference.py adds one with a planted-import control; independence otherwise via `python3 -I`), `GC_CAP_INPUT` already exists in the public header (only the enum member and name macro are new), and two v0.5 tests pin the profile count (`time_mmio_api.c` invalid id 3 becomes 4; `allocation_api.c` loops over two homebrew rows). These deliberate test edits are expected.
+- The false phrase "no interrupts, SI, audio or PAL" becomes false in Phase 16 because the public header gains an SI profile. The reword (header, profile docs, qualification, libfuturo-fit, README, check.py constant) therefore lands in the single batched check.py enrollment plan; DEBT-01 stays a Phase 18 requirement for the remaining items (libfuturo phrase gate, consumer `gc_read_guest_time`, probe self-test enrollment).
+- Enrollment under exact-set inventories uses stage-gated enrollment (a stage is required once its marker file exists), rehearsed in a scratch tree so both canonical lanes stay green at every wave; fallback is a later reviewed admission, already permitted.
+- Poll during the INBUF H-read lock: skipped and retried at the next poll instant, no queue, no replay slot (rejected alternative: apply at unlock, needs a snapshot slot). Either INBUF word's read clears RDST. Both project-defined and logged.
+- SI state is embedded in `gc_machine` (no new allocation). The poll-delivery function (host store to INBUF, set RDST, honor the lock) exists in Phase 16 behind private seams `gc_test_si_set_pad`, `gc_test_si_poll`, `gc_test_si_state_hash`; Phase 17 calls the same function from `vi_boundary`. Private test header `src/test_si.h`; `si_api` links the allocation-test library.
+- Probe: the draft guest uses fixed-address pointers for XFB (not 614,400-byte arrays); a v0.6 accept table is derived from `step()` with a differential check; "volatile-MMIO output" means a width census plus an empty helper list. The researcher's scratch drafts reached 5 new forms (5 semantic), within the cut with zero margin.
+- Refusal marker for unknown command / non-mode-3 poll: SISR UNRUN-class bit (NOREP stays disconnected-only); reset values, length rule and motor decode are frozen in plan 16-02 oracle with the conflict log, before any C.
+
 ### Claude's Discretion
 All internal naming, file splitting between plans, and the exact vector counts are at Claude's discretion within the constraints above.
 
