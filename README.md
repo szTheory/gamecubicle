@@ -162,8 +162,8 @@ have no frame API.
 A fourth profile, `homebrew-si-1`, is also created only through `gc_create_homebrew_ex`; it is
 documented in [its own profile document](docs/homebrew-si-profile.md). On top of
 `homebrew-vi-1` it adds one serial-interface register file behind the hardware window with four
-controller ports, manual standard-pad transfers and a host-side poll delivery with the read lock
-and RDST rules. Its capability value is 7735 (7719 plus the input bit); the other three values are
+controller ports and manual standard-pad transfers. Poll delivery, the read lock and the RDST rules
+exist only behind a private test seam and are not reachable from the public API in this release. Its capability value is 7735 (7719 plus the input bit); the other three values are
 unchanged. Every rule is spec-derived and hardware-unverified: passing tests show rule-following
 and agreement with an independent register table, not hardware accuracy and not libogc or
 retail compatibility. Poll scheduling and a public pad or rumble API are not part of this

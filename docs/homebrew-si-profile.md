@@ -14,7 +14,8 @@ the video profile stays 7719, the flat profile 1543 and the synthetic profile 7,
 accepts `GC_CAP_INPUT`.
 
 This profile covers the SI register file and standard-pad transfers only. It has no poll scheduling
-and no public pad or rumble API yet; those arrive in later phases (17 and 18) and are not described
+and no public pad or rumble API yet; the poll-delivery path described below exists only behind a private
+test seam and is not a public or scheduled capability. Scheduling and the public API arrive in later phases (17 and 18) and are not described
 here as available. Nothing in this profile has been compared with hardware. What it does not claim:
 
 - spec-derived, hardware-unverified: every behavior below that no cited source fixes is a project rule.

@@ -29,7 +29,8 @@ installed surface-output route and one installed raw-video route:
   file with four ports and standard-pad transfers, has native evidence only (no installed consumer route), checked by two private-seam test programs against
   an independent register table and a seeded stream fuzz. It is spec-derived and hardware-unverified:
   agreement shows rule-following, not hardware accuracy, and no libogc or retail compatibility is
-  claimed. Poll scheduling and a public pad API are not part of this profile in this release. Details
+  claimed. Poll delivery, the read lock and the RDST rules exist only behind a private test seam, not as a public or
+  scheduled capability; poll scheduling and a public pad API are not part of this profile in this release. Details
   and the scratch-copy mutation tables are in [the profile document](homebrew-si-profile.md).
 
 The project-assembled homebrew reaches an ordinary idle loop after32steps; a 64-instruction caller budget
