@@ -148,13 +148,16 @@ if(BUILD_TESTING)
   add_test(NAME allocation_api COMMAND allocation_api)
   set_tests_properties(allocation_api PROPERTIES TIMEOUT 45)
   # si_api exercises the SI register file through the private seams of the allocation-test library, so it links
-  # that variant and does not define the allocation macro itself. It is built here from the draft source and not
-  # registered with CTest yet.
-  add_executable(si_api tests/si_api_draft.c)
+  # that variant and does not define the allocation macro itself.
+  add_executable(si_api tests/si_api.c)
   target_include_directories(si_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(si_api PRIVATE gamecubicle_alloc_test)
   set_target_properties(si_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(si_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME si_api COMMAND si_api)
+  # About 0.2 s normally and 2.1 s under ASan/UBSan (one macOS arm64 machine, sanitizer lane of 2026-12-01); the
+  # timeout is max(10 s, four times the measured sanitizer runtime rounded up), which is the 10 s floor.
+  set_tests_properties(si_api PROPERTIES TIMEOUT 10)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)

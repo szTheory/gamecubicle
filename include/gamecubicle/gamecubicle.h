@@ -118,7 +118,9 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * clock, cached/uncached/hardware address windows, a VI register file, a field-end latch
  * of the programmed picture and the raw frame API (gc_query_video, gc_read_video).
  * GC_PROFILE_HOMEBREW_SI ("homebrew-si-1", GC_HOMEBREW_SI_PROFILE) has everything homebrew-vi-1
- * has and adds the INPUT capability.
+ * has and adds the INPUT capability and a serial-interface (SI) register file at 0xCC006400
+ * reachable with aligned 32-bit accesses only; it is spec-derived, hardware-unverified,
+ * and has no SI interrupt delivery.
  * gc_load_homebrew accepts all three homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);

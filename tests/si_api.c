@@ -815,6 +815,22 @@ static int si_status_w1c(void) {
     return 0;
 }
 
+/* Negative control (enrolled in the canonical gate): the queried capability sum is compared with the tagged
+ * sum plus one, a deliberately wrong expectation, so the process must fail with exit status 42 and exactly
+ * the marker line on stderr; a harness that reported success here would prove nothing. */
+static int wrong_result(void) {
+    const uint32_t words[] = {B_SELF};
+    gc_machine *m = NULL; uint32_t caps = 0;
+    active = "wrong_result";
+    CHECK(build(words, COUNT(words), GC_PROFILE_HOMEBREW_SI, &m) && gc_query_capabilities(m, &caps) == GC_OK);
+    ++checks;
+    if (caps != CAPS_SI + 1u) {
+        fprintf(stderr, "EXPECTED_SI_WRONG_RESULT observed=%u expected=%u\n", (unsigned)caps, (unsigned)(CAPS_SI + 1u));
+        gc_destroy(m); return 42;
+    }
+    gc_destroy(m); return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"si_profile_caps", si_profile_caps},
@@ -824,7 +840,7 @@ int main(int argc, char **argv) {
         {"si_fault_postconditions", si_fault_postconditions},
         {"si_status_w1c", si_status_w1c},
     };
-    (void)argv;
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
 #ifdef NDEBUG
     const char *ndebug = "true";
