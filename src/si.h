@@ -131,6 +131,58 @@ static inline uint32_t si_comcsr_word(const gc_si *s) {
            ((uint32_t)s->inlngth << GC_COMCSR_INLNGTH) | ((uint32_t)s->channel << GC_COMCSR_CHANNEL);
 }
 
+/* Transfer lengths: the stored fields are seven bits and an encoded 0 means 128 (SIBUF size). */
+_Static_assert(0x7Fu + 1u == GC_SI_SIBUF_BYTES, "a zero length encodes the 128-byte SIBUF size");
+static inline unsigned si_length(unsigned encoded) { return ((encoded - 1u) & 0x7Fu) + 1u; }
+
+/* Outcome of one command (both paths), and its response bytes. */
+enum { GC_SI_OK = 0, GC_SI_NOREP, GC_SI_REFUSED };
+typedef struct gc_si_reply { uint8_t bytes[10]; uint8_t len; } gc_si_reply;
+
+/* The command core. Pure over its inputs: the host store of the channel, the three command bytes
+ * (command, mode, motor) and the output length. A port with no pad never responds (no-response). Every
+ * command byte has a defined outcome: 0x00 and its alias 0xFF answer with the identity bytes, anything
+ * else is refused. Tables T5 and T6 of the oracle fix the byte values. */
+static inline int si_command(const gc_si_host *host, unsigned ch, const uint8_t tx[3], unsigned out_len,
+                             gc_si_reply *reply) {
+    reply->len = 0;
+    if (host->device[ch] != 1u) return GC_SI_NOREP;
+    switch (tx[0]) {
+    case 0x00:
+    case 0xFF:
+        if (out_len < 1u) return GC_SI_REFUSED;
+        reply->bytes[0] = 0x09; reply->bytes[1] = 0x00; reply->bytes[2] = 0x00;
+        reply->len = 3;
+        return GC_SI_OK;
+    default: return GC_SI_REFUSED;
+    }
+}
+
+/* One manual transfer, run inside the SICOMCSR store that set TSTART: the channel, lengths and command
+ * come from the stored fields and SIBUF byte 0..2, the response goes to SIBUF (bytes past the response
+ * up to the input length are zero, bytes beyond the input length are untouched) and never to INBUF.
+ * COMERR is cleared at the start; TCINT is set at the end in every outcome. */
+static inline void si_transfer(gc_si *s, const gc_si_host *host) {
+    const unsigned ch = s->channel & 3u, out_len = si_length(s->outlngth), in_len = si_length(s->inlngth);
+    const uint8_t tx[3] = {s->sibuf[0], s->sibuf[1], s->sibuf[2]};
+    gc_si_reply reply;
+    s->comerr = 0;
+    const int outcome = si_command(host, ch, tx, out_len, &reply);
+    if (outcome == GC_SI_NOREP) {
+        s->sisr[ch] |= GC_SISR_NOREP;
+        s->errstat[ch] = 1;
+        s->errlatch[ch] = 1;
+        s->comerr = 1;
+    } else if (outcome == GC_SI_REFUSED) {
+        s->sisr[ch] |= GC_SISR_UNRUN; /* the refusal marker: nothing else changes */
+        s->comerr = 1;
+    } else {
+        for (unsigned i = 0; i < in_len; ++i) s->sibuf[i] = i < reply.len ? reply.bytes[i] : 0;
+        s->errstat[ch] = 0;
+    }
+    s->tcint = 1;
+}
+
 /* Read one 32-bit register at a block offset. Returns nonzero for a hole, a misaligned offset or an
  * offset past the block (nothing written to *out, no state touched). The offset row is validated first.
  * The state pointer is not const because the INBUF read side effects of the transfer plan act here. */
@@ -162,12 +214,11 @@ static inline int si_read32(gc_si *s, const gc_si_host *host, uint32_t offset, u
 /* Write one 32-bit register at a block offset. Returns nonzero for a hole, a misaligned offset or an
  * offset past the block with no effect. The offset row is validated before anything is stored.
  * SICOMCSR store order (frozen): 1. TCINT write-1-clear against the old value, 2. the writable fields
- * (TCINTMSK, RDSTINTMSK, OUTLNGTH, INLNGTH, CHANNEL), 3. a transfer when TSTART is set; step 3 is not
- * part of this change, TSTART is never stored and starts nothing yet. */
+ * (TCINTMSK, RDSTINTMSK, OUTLNGTH, INLNGTH, CHANNEL), 3. a transfer when TSTART is set (TSTART itself is
+ * never stored). */
 static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, uint32_t value) {
     uint32_t word = 0;
     const gc_si_row *row = si_lookup(offset, &word);
-    (void)host;
     if (!row) return 1;
     switch (row->kind) {
     case GC_SI_OUTBUF: s->outbuf[row->channel] = value & row->mask; break;
@@ -187,6 +238,7 @@ static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, 
         s->outlngth = (uint8_t)((value >> GC_COMCSR_OUTLNGTH) & 0x7Fu);
         s->inlngth = (uint8_t)((value >> GC_COMCSR_INLNGTH) & 0x7Fu);
         s->channel = (uint8_t)((value >> GC_COMCSR_CHANNEL) & 3u);
+        if ((value >> GC_COMCSR_TSTART) & 1u) si_transfer(s, host);
         break;
     case GC_SI_SIBUF: {
         uint8_t *p = s->sibuf + 4u * word;
