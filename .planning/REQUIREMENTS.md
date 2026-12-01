@@ -33,7 +33,7 @@
 
 ### Independent oracle
 
-- [ ] **ORACLE-01**: `tools/si_reference.py`, stdlib-only with no code shared with the C, holds literal tables for the register map, bit fields, mode-3 layout, commands and no-response markers, ID/origin, motor encodings and button map, each tagged with two or more sources; source conflicts (RDST polarity, INBUF lock, SIEXILK bit, stick range, poll Y unit, SICOMCSR channel bits) are logged, never silently resolved.
+- [x] **ORACLE-01**: `tools/si_reference.py`, stdlib-only with no code shared with the C, holds literal tables for the register map, bit fields, mode-3 layout, commands and no-response markers, ID/origin, motor encodings and button map, each tagged with two or more sources; source conflicts (RDST polarity, INBUF lock, SIEXILK bit, stick range, poll Y unit, SICOMCSR channel bits) are logged, never silently resolved.
 - [ ] **ORACLE-02**: The Python guest model is authored from the guest source's comment algorithm before the emulator implementation by a separate plan; every single-source or project-defined item (first-poll offset and cadence, RDST polarity, INBUF lock, origin, ID third byte, click threshold, NOREP timeout, transfer latency) is labeled "spec-derived, hardware-unverified" in the oracle, docs and qualification, with a source-reading log and license retrieval dates (libogc, libjoybus, YAGCD terms; Dolphin read for facts only).
 
 ### Original guest and consumer
@@ -83,7 +83,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SI-01 | Phase 16 | Pending |
 | SI-02 | Phase 16 | Pending |
 | SI-03 | Phase 16 | Pending |
-| ORACLE-01 | Phase 16 | Pending |
+| ORACLE-01 | Phase 16 | Complete |
 | POLL-01 | Phase 17 | Pending |
 | POLL-02 | Phase 17 | Pending |
 | POLL-03 | Phase 17 | Pending |
