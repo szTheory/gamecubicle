@@ -67,6 +67,12 @@ The milestone decision set was produced by the v0.6 fan-out (hardware, SI protoc
 - Probe: the draft guest uses fixed-address pointers for XFB (not 614,400-byte arrays); a v0.6 accept table is derived from `step()` with a differential check; "volatile-MMIO output" means a width census plus an empty helper list. The researcher's scratch drafts reached 5 new forms (5 semantic), within the cut with zero margin.
 - Refusal marker for unknown command / non-mode-3 poll: SISR UNRUN-class bit (NOREP stays disconnected-only); reset values, length rule and motor decode are frozen in plan 16-02 oracle with the conflict log, before any C.
 
+- Amendment (plan-check, 2026-12-01): the locked "one batched check.py edit enrolls everything Phase 16-18 needs" includes inert, marker-gated stage data for Phase 17/18 (test names, case sets, exit-42 markers, doc headings, package evidence names, the Phase 18 mutant-campaign inventory with its unmutated control) and the DEBT-01 gate items (libfuturo-fit phrase gate, probe self-test enrollment, consumer `gc_read_guest_time` package name). Enrolling gate data is Phase 16 work; closing and verifying DEBT-01 stays a Phase 18 requirement. Changed Phase 17/18 names later need a new reviewed admission, already permitted.
+- Amendment: the region-table refactor changes only `mem_read32_slow`/`mem_write32_slow` dispatch; the 16-bit slow paths and their VI guards stay untouched (16-bit SI accesses already fault through the existing guard). Region rows carry read32/write32 handlers only.
+- Amendment: `tools/probe_si.py` copies the needed `probe_vi.py`/`producer.py` helpers (decode, ELF parse, loader checks, producer acquisition) instead of importing them; the v0.5 tools stay byte-identical (owner preference: copy small mechanisms over dependencies).
+- Amendment: ORACLE-01 "two or more sources" is read as: each row carries two or more source letters, or an explicit `single-source` / `project-defined` tier label; a mechanical check enforces one or the other. Source license status is recorded as observed (YAGCD: no license text found); retrieval dates are cited only for pages fetched in this phase, others are labeled "not re-fetched".
+- Hosted CI is unavailable here; the `-j` bound `min(4, cpu_count)` is measured locally only and the limitation is recorded in the phase close.
+
 ### Claude's Discretion
 All internal naming, file splitting between plans, and the exact vector counts are at Claude's discretion within the constraints above.
 

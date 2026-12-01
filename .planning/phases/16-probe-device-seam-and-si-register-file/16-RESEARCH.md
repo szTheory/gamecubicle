@@ -506,7 +506,9 @@ static int si_write_comcsr(gc_si *s, uint32_t v) {
 | A13 | Probe drafts v1-v4 are research evidence only; counts will differ for the real source | Pattern 4 | Real source may land at the cut edge; budget iterations |
 | A14 | Recalled facts: libogc `PAD_ControlMotor` writes OUTBUF then SISR bit 31 (lens-cited); `ctest -j` JUnit ordering irrelevance (CMake behavior, not re-fetched) | Pattern 3, 7 | Low; verify on first parallel run |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+Q1-Q6 are resolved in 16-CONTEXT.md "Planning-time resolutions" and its Amendments; Q7 (hosted CI) is resolved there as "unavailable here, bound measured locally, limitation recorded at phase close". Correction 4 note: README.md:157 is profile-scoped and does not contain the gate phrase.
 
 1. **How to satisfy "one batched edit" under exact-set inventories?**
    - Known: `CTEST_REQUIRED`/`PACKAGE_REQUIRED`/docs headings are exact sets; Phase 17/18 artifacts do not exist at Phase 16.
