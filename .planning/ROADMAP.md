@@ -55,10 +55,10 @@ Plans:
 - [ ] 16-02-PLAN.md — Independent SI oracle `tools/si_reference.py` (tables T1-T8, row-source check, conflict log, import gate) and profile document (wave 1)
 - [ ] 16-03-PLAN.md — Fresh interleaved baseline and `ctest -j` flake probe, measurement only (wave 2)
 - [ ] 16-04-PLAN.md — Single stage-gated `tools/check.py` edit (`ctest -j`, stages 16a-18m, phrase reword), one admission, three green runs per lane, pinned stage expectations (wave 3)
-- [ ] 16-05-PLAN.md — Region-table MMIO seam (32-bit paths only), `input` flag and the `homebrew-si-1` profile row (capability 7735) (wave 4)
+- [ ] 16-05-PLAN.md — Region-table MMIO seam (32-bit paths only), `input` flag and the `homebrew-si-1` profile row (capability 7735), VI-observable region mutants (wave 4)
 - [ ] 16-06-PLAN.md — SI register file, private state seams and `si_api` (enrollment stage 16a lands in its final landing commit) (wave 5)
 - [ ] 16-07-PLAN.md — Standard-pad transfers, poll delivery, INBUF lock and `si_transfer_api` (enrollment stage 16b lands in its final landing commit) (wave 6)
-- [ ] 16-08-PLAN.md — Phase close: public wording, repeated green runs, pinned-stage comparison, frozen-file and symbol diffs, cost record (wave 7)
+- [ ] 16-08-PLAN.md — Register-file and transfer mutant campaigns (moved from 16-06/16-07, including the region fall-through), then phase close: public wording, repeated green runs, pinned-stage comparison, frozen-file and symbol diffs, cost record (wave 7)
 
 **Planning notes**:
   - Plan order: 16-01 runs the real-guest probe and records the gate decision first. 16-03 measures the fresh baseline. 16-04 makes the `ctest -j` change and the single batched `tools/check.py` edit with its one admission, so no later phase needs a new admission. If one proves unavoidable, it is a new reviewed admission. 16-04 also pre-enrolls the Phase 17/18 stages and the DEBT-01 gate items as inert data; DEBT-01 itself is verified in Phase 18.
@@ -103,7 +103,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 16. Probe, device seam and SI register file | 0/7 | Planned | - |
+| 16. Probe, device seam and SI register file | 0/8 | Planned | - |
 | 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
