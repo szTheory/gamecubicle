@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 16
 current_phase_name: Probe, device seam and SI register file
-current_plan: 7
+current_plan: 8
 status: ready_to_plan
-stopped_at: Completed 16-06-PLAN.md
-last_updated: "2026-12-01T23:10:25.846Z"
+stopped_at: Completed 16-07-PLAN.md
+last_updated: "2026-12-01T23:26:16.564Z"
 last_activity: 2026-12-01
 last_activity_desc: v0.6 roadmap created (phases 16-18)
-state_head: a5d41761daa1a0f5c44f4577b90769599dfe3fdb
+state_head: ddc13ab8aad59aaa8df7ca5501265afe5e9bf3d0
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 8
-  completed_plans: 6
+  completed_plans: 7
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,7 +32,7 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 16 (Probe, device seam and SI register file) — IN PROGRESS
-Current Plan: 7
+Current Plan: 8
 Total Plans in Phase: 8
 Status: Plan 16-01 complete (SEAM-01, SEAM-02: within-cut); next plan 16-02
 Last activity: 2026-12-01 — 16-01 probe tool, draft SI guest and gate decision
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-01T23:10:25.816Z
-**Stopped at:** Completed 16-06-PLAN.md
+**Last session:** 2026-12-01T23:26:16.544Z
+**Stopped at:** Completed 16-07-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -150,6 +150,7 @@ No user action is needed.
 | Phase 16 P04 | 12 min | 2 tasks | 7 files |
 | Phase 16 P05 | 25min | 3 tasks | 4 files |
 | Phase 16 P06 | 10min | 3 tasks | 7 files |
+| Phase 16 P07 | one session | 3 tasks | 6 files |
 
 ## Decisions
 
@@ -207,6 +208,7 @@ No user action is needed.
 - [Phase 16]: 16-04: --admit rewrote reference_tools.python (3.14.4 to 3.15.2); reverted by hand so the admission diff is source_sha256 only
 - [Phase 16]: 16-05: only the 32-bit slow paths dispatch through region_find; the input member was added to gc_machine in Task 1 because region_find reads it
 - [Phase 16]: SI state embedded in gc_machine (no new allocation); minimal poll delivery and gc_test_si_poll pulled forward into 16-06 because oracle si_api vectors need a poll host operation
+- [Phase 16]: 16-07: one si_command core shared by manual transfers and polls; poll path accepts only 0x40 mode 3; motor level is hashed guest state; diagnostic event counters read through the private seam gc_test_si_events
 
 ## Operator Next Steps
 
