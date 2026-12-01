@@ -157,21 +157,22 @@ static int guest_time(const gc_machine *m,uint64_t *ticks,uint64_t *timebase) {
 static int vi_info(gc_machine *m,gc_profile_id id,uint32_t caps) {
     gc_profile_info info;uint32_t got;
     CHECK(gc_query_profile(m,&info)==GC_OK && info.id==id && info.ram_base==UINT32_C(0x80000000) && info.ram_size==UINT32_C(0x1800000));
-    CHECK(strcmp(info.name,id==GC_PROFILE_HOMEBREW_VI?"homebrew-vi-1":"homebrew-flat-mem1-1")==0);
+    CHECK(strcmp(info.name,id==GC_PROFILE_HOMEBREW_SI?"homebrew-si-1":id==GC_PROFILE_HOMEBREW_VI?"homebrew-vi-1":"homebrew-flat-mem1-1")==0);
     CHECK(gc_query_capabilities(m,&got)==GC_OK && got==caps);
     return 0;
 }
 
 static int alloc_ex_constructor(void) {
     CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
-    const gc_profile_id profiles[]={GC_PROFILE_HOMEBREW,GC_PROFILE_HOMEBREW_VI};
-    for(unsigned pi=0;pi<2;++pi) {
-        const gc_profile_id profile=profiles[pi];const uint32_t caps=pi?7719u:1543u;
+    const gc_profile_id profiles[]={GC_PROFILE_HOMEBREW,GC_PROFILE_HOMEBREW_VI,GC_PROFILE_HOMEBREW_SI};
+    const uint32_t caps_of[]={1543u,7719u,7735u};
+    for(unsigned pi=0;pi<3;++pi) {
+        const gc_profile_id profile=profiles[pi];const uint32_t caps=caps_of[pi];
         gc_machine *sentinel=NULL;struct state before;
         CHECK(ex_create(profile,GC_CONTENT_DOL,original_dol_bytes,396,&sentinel)==GC_OK && vi_info(sentinel,profile,caps)==0);
         /* Owned allocations per constructor: payload, machine and RAM, plus the field-end latch buffer on the
          * video profile only (attempt 4, whose failure must free RAM, payload and machine). */
-        const unsigned attempts=pi?4u:3u;
+        const unsigned attempts=pi?4u:3u; /* flat 3; vi and si 4 */
         size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==attempts && capture(sentinel,&before)==0);
         for(unsigned f=0;f<2;++f) {
             gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t size;const uint8_t *bytes=fixture_bytes(format,&size);

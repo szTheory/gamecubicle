@@ -90,24 +90,25 @@ static uint32_t signed_immediate(uint32_t word) {
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
 static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
-/* One row per profile, indexed by gc_profile_id. The timed and windows columns are copied into the
- * machine and are the only per-profile flags that behavior reads (time-base decode, the alias and
- * hardware windows, the VI beam). The family column is read only by the constructor option
+/* One row per profile, indexed by gc_profile_id. The timed, windows and input columns are copied into
+ * the machine and are the only per-profile flags that behavior reads (time-base decode, the alias and
+ * hardware windows, the VI beam, the input-gated region rows). The family column is read only by the constructor option
  * validation; the decode forms read homebrew_family(), which compares the profile id with the
  * synthetic profile. That id is also compared where the synthetic profile differs in storage or
  * completion: gc_destroy, gc_reset, gc_load, gc_load_homebrew and the two completion-pc tests in
- * gc_advance. A new profile needs a row here and a decision at each of those sites. */
+ * gc_advance. A new profile needs a row here (including its input decision) and a decision at each of those sites. */
 typedef struct gc_profile_desc {
     const char *name;
     uint32_t caps;
-    uint8_t family, timed, windows;
+    uint8_t family, timed, windows, input;
 } gc_profile_desc;
 #define GC_BASE_CAPS (GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION)
 #define GC_HOMEBREW_CAPS (GC_BASE_CAPS | GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD)
 static const gc_profile_desc profile_desc[] = {
-    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0},
-    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0},
-    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1},
+    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0},
+    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0},
+    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0},
+    {GC_HOMEBREW_SI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO | GC_CAP_INPUT, 1, 1, 1, 1},
 };
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
@@ -381,7 +382,7 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
         m->video=gc_owned_malloc(GC_VIDEO_LATCH_BYTES);
         if (!m->video) { gc_owned_free(m->ram); gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
     }
-    m->profile=profile; m->timed=row->timed; m->windows=row->windows;
+    m->profile=profile; m->timed=row->timed; m->windows=row->windows; m->input=row->input;
     m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
     (void)gc_reset(m); *out=m; return GC_OK;

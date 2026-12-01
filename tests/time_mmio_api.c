@@ -220,7 +220,7 @@ static int time_options_contract(void) {
         CHECK(gc_create_homebrew_ex(&o, bytes, size, &out) == GC_INVALID_ARGUMENT && out == sentinel);
     }
     o.flags = 0;
-    const int profiles[] = {GC_PROFILE_SYNTHETIC, 3, 99};
+    const int profiles[] = {GC_PROFILE_SYNTHETIC, 4, 99};
     for (size_t i = 0; i < COUNT(profiles); ++i) {
         o.profile = (gc_profile_id)profiles[i];
         CHECK(gc_create_homebrew_ex(&o, bytes, size, &out) == GC_INVALID_ARGUMENT && out == sentinel);

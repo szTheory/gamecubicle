@@ -24,6 +24,7 @@ typedef enum gc_status {
 } gc_status;
 #define GC_HOMEBREW_PROFILE "homebrew-flat-mem1-1"
 #define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
+#define GC_HOMEBREW_SI_PROFILE "homebrew-si-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -31,7 +32,7 @@ typedef enum gc_status {
 #define GC_CAP_ELF_LOAD UINT32_C(1024)
 typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
 typedef enum gc_profile_id {
-    GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI
+    GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI, GC_PROFILE_HOMEBREW_SI
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */
@@ -108,15 +109,17 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
                              size_t size, gc_machine **out);
 /* Options form of gc_create_homebrew that also selects the profile.
  * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
- * flags, or a profile other than GC_PROFILE_HOMEBREW / GC_PROFILE_HOMEBREW_VI (the
- * synthetic profile and unknown values included) returns GC_INVALID_ARGUMENT before
- * any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
+ * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI or
+ * GC_PROFILE_HOMEBREW_SI (the synthetic profile and unknown values included) returns
+ * GC_INVALID_ARGUMENT before any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
  * GC_PROFILE_HOMEBREW_VI ("homebrew-vi-1", GC_HOMEBREW_VI_PROFILE) adds a model
  * clock, cached/uncached/hardware address windows, a VI register file, a field-end latch
  * of the programmed picture and the raw frame API (gc_query_video, gc_read_video).
- * gc_load_homebrew accepts both homebrew profiles and keeps the machine's profile. */
+ * GC_PROFILE_HOMEBREW_SI ("homebrew-si-1", GC_HOMEBREW_SI_PROFILE) has everything homebrew-vi-1
+ * has and adds the INPUT capability.
+ * gc_load_homebrew accepts all three homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);
 gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
@@ -125,7 +128,7 @@ gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
- * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO. Capabilities are static per profile.
+ * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT. Capabilities are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
