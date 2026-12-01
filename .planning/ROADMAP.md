@@ -48,7 +48,17 @@ remote provisioning and physical testing retain their separate authority gates.
   4. Manual transfers of commands 0x00, 0x40 (analog mode 3) and 0x41 return the documented byte layouts for each port, unknown commands and non-mode-3 0x40 give a distinct documented no-response, and a disconnected port reports no-response with error flags; INBUF H-read lock, RDST/TCINT, write-1-to-clear and synchronous TSTART/TCINT match the independent `tools/si_reference.py` tables, whose source conflicts are logged rather than silently resolved.
   5. The canonical check runs ctest in parallel bounded at `min(4, cpu_count)` with a `GC_CTEST_SERIAL=1` fallback, three consecutive green runs per lane, after one batched `tools/check.py` edit and one reviewed admission.
 
-**Plans**: TBD (about 6 expected)
+**Plans:** 7 plans
+
+Plans:
+- [ ] 16-01-PLAN.md — Frozen-rule SI probe tool, draft final guest, pinned probe and SEAM-02 gate decision (wave 1)
+- [ ] 16-02-PLAN.md — Independent SI oracle `tools/si_reference.py` (tables T1-T8, conflict log, import gate) and profile document (wave 1)
+- [ ] 16-03-PLAN.md — Fresh baseline and flake probe, single stage-gated `tools/check.py` edit with `ctest -j` and phrase reword, one admission (wave 2)
+- [ ] 16-04-PLAN.md — Region-table MMIO seam, `input` flag and the `homebrew-si-1` profile row (capability 7735) (wave 3)
+- [ ] 16-05-PLAN.md — SI register file, private state seams and `si_api` (enrollment stage 16a) (wave 4)
+- [ ] 16-06-PLAN.md — Standard-pad transfers, poll delivery, INBUF lock and `si_transfer_api` (enrollment stage 16b) (wave 5)
+- [ ] 16-07-PLAN.md — Phase close: public wording, repeated green runs, frozen-file and symbol diffs, cost record (wave 6)
+
 **Planning notes**:
   - Plan 1 runs the real-guest probe (task order: probe and gate decision first), the `ctest -j` change and the single batched `tools/check.py` edit with its one admission, so no later phase needs a new admission (if one proves unavoidable, it is a new reviewed admission).
   - The register file is exercised through hand-assembled word-vector guests (the evidence double that survives if SEAM-02 fires) and a private test seam for the host pad store; the public `gc_set_pad_port` arrives in Phase 17. The private SI state-hash seam is created with the register file.
@@ -92,7 +102,7 @@ remote provisioning and physical testing retain their separate authority gates.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 16. Probe, device seam and SI register file | 0/TBD | Not started | - |
+| 16. Probe, device seam and SI register file | 0/7 | Planned | - |
 | 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
