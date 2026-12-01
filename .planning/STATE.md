@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 16
 current_phase_name: Probe, device seam and SI register file
-current_plan: 4
+current_plan: 5
 status: ready_to_plan
-stopped_at: Completed 16-03-PLAN.md
-last_updated: "2026-12-01T22:35:20.047Z"
+stopped_at: Completed 16-04-PLAN.md
+last_updated: "2026-12-01T22:50:49.215Z"
 last_activity: 2026-12-01
 last_activity_desc: v0.6 roadmap created (phases 16-18)
-state_head: a84ccf63645d97b988177e38862ebe923c79343b
+state_head: a1627cff89ac0f73ebd2a1f8bdfedebcfa637b27
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 8
-  completed_plans: 3
+  completed_plans: 4
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,7 +32,7 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 16 (Probe, device seam and SI register file) — IN PROGRESS
-Current Plan: 4
+Current Plan: 5
 Total Plans in Phase: 8
 Status: Plan 16-01 complete (SEAM-01, SEAM-02: within-cut); next plan 16-02
 Last activity: 2026-12-01 — 16-01 probe tool, draft SI guest and gate decision
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-01T22:35:20.023Z
-**Stopped at:** Completed 16-03-PLAN.md
+**Last session:** 2026-12-01T22:50:49.194Z
+**Stopped at:** Completed 16-04-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -147,6 +147,7 @@ No user action is needed.
 | Phase 16 P01 | 45 min | 3 tasks | 7 files |
 | Phase 16 P02 | 60min | 3 tasks | 2 files |
 | Phase 16 P03 | 40 min | 2 tasks | 1 files |
+| Phase 16 P04 | 12 min | 2 tasks | 7 files |
 
 ## Decisions
 
@@ -199,6 +200,9 @@ No user action is needed.
 - [Phase 16]: SEAM-02 within-cut: draft SI guest needs 3 new forms (bclr BO12, rlwimi, stwux), margin semantic=2 total=3; compiled guest stays in v0.6; Phase 18 must match deciding_source_sha256 210bc3e5 or re-probe
 - [Phase 16]: 16-02: SI oracle freezes manual transfers on SIBUF, poll path 0x40 mode 3 only, refusal marker UNRUN, lock-skip poll; all spec-derived, hardware-unverified
 - [Phase 16]: 16-03: baseline minima normal 18.48 s and sanitizer 21.70 s total_seconds (5 interleaved rounds); milestone bound +8 s = 26.48 s / 29.70 s; ctest -j4 stable here (zero failures); sanitizer video_api and time_mmio_api timeout headroom only 2.9x under -j4, no TIMEOUT changed
+- [Phase 16]: 16-04: SI stages are marker-gated dict data merged by generic helpers in tools/check.py; ctest runs -j min(4, cpu_count) with GC_CTEST_SERIAL=1 fallback
+- [Phase 16]: 16-04: pinned expected landed stages: Phase 16 close [16a,16b]; Phase 18 close all six (SEAM-02 within-cut)
+- [Phase 16]: 16-04: --admit rewrote reference_tools.python (3.14.4 to 3.15.2); reverted by hand so the admission diff is source_sha256 only
 
 ## Operator Next Steps
 

@@ -1,28 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.5",
+  "milestone": "v0.6",
   "phases": [
     {
-      "number": "13",
-      "name": "Seams, benchmark and measured forms",
-      "status": "complete"
-    },
-    {
-      "number": "14",
-      "name": "Guest time, address windows and polled VI timing",
+      "number": "16",
+      "name": "Probe, device seam and SI register file",
       "status": "in_progress"
     },
     {
-      "number": "15",
-      "name": "XFB scanout, frame API and installed VI proof",
+      "number": "17",
+      "name": "VI-clocked polling, host pad API and lifecycle",
+      "status": "pending"
+    },
+    {
+      "number": "18",
+      "name": "Input-driven compiled guest and installed evidence",
       "status": "pending"
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 2 of 3 · ready to verify"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-11-25T04:26:52.958Z"
+  "updated_at": "2026-12-01T22:50:48.594Z"
 }
