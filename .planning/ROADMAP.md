@@ -30,7 +30,7 @@ remote provisioning and physical testing retain their separate authority gates.
 
 ## Phases
 
-- [ ] **Phase 16: Probe, device seam and SI register file** - Real-guest producer probe and fallback gate, region-table MMIO seam, bounded parallel canonical check, additive `homebrew-si-1` profile, SI register file with standard-pad commands, and the independent register-table oracle
+- [x] **Phase 16: Probe, device seam and SI register file** - Real-guest producer probe and fallback gate, region-table MMIO seam, bounded parallel canonical check, additive `homebrew-si-1` profile, SI register file with standard-pad commands, and the independent register-table oracle (completed 2026-12-01)
 - [ ] **Phase 17: VI-clocked polling, host pad API and lifecycle** - Polls evaluated at VI half-line boundaries with one sampling rule, the public pad and rumble API, and create/reset/load/refusal lifecycle, split-invariant at nominal and reprogrammed timing
 - [ ] **Phase 18: Input-driven compiled guest and installed evidence** - Original compiled guest turning a replayable input tape into scanned-out pixels and rumble, the `--pad` route in the two existing installed consumers, canonical SI inventories and mutants, public limits and folded debt
 
@@ -48,7 +48,7 @@ remote provisioning and physical testing retain their separate authority gates.
   4. Manual transfers of commands 0x00, 0x40 (analog mode 3) and 0x41 return the documented byte layouts for each port, unknown commands and non-mode-3 0x40 give a distinct documented no-response, and a disconnected port reports no-response with error flags; INBUF H-read lock, RDST/TCINT, write-1-to-clear and synchronous TSTART/TCINT match the independent `tools/si_reference.py` tables, whose source conflicts are logged rather than silently resolved.
   5. The canonical check runs ctest in parallel bounded at `min(4, cpu_count)` with a `GC_CTEST_SERIAL=1` fallback, three consecutive green runs per lane, after one batched `tools/check.py` edit and one reviewed admission.
 
-**Plans:** 8/8 plans executed
+**Plans:** 8/8 plans complete
 
 Plans:
 **Wave 1**
@@ -116,7 +116,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 16. Probe, device seam and SI register file | 8/8 | In Progress | - |
+| 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
 | 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 

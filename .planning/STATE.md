@@ -1,20 +1,21 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.6
-current_phase: 16
-current_phase_name: Probe, device seam and SI register file
-current_plan: 8
-status: ready_to_plan
-stopped_at: Completed 16-08-PLAN.md
-last_updated: "2026-12-01T23:35:21.462Z"
+current_phase: 17
+current_phase_name: VI-clocked polling, host pad API and lifecycle
+current_plan: Not started
+status: planning
+stopped_at: Phase 16 complete, ready to plan Phase 17
+last_updated: "2026-12-01T23:46:19.842Z"
 last_activity: 2026-12-01
-last_activity_desc: v0.6 roadmap created (phases 16-18)
-state_head: 2e4657f32cffab8be5aa272188dd7bc59d2beafa
+last_activity_desc: Phase 16 complete, transitioned to Phase 17
+state_head: bcde5287415644006b62fc1e78ec50ee8cdb7e78
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 8
   completed_plans: 8
+  percent: 33
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -31,13 +32,13 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 16 (Probe, device seam and SI register file) — IN PROGRESS
-Current Plan: 8
+Phase: 17 — VI-clocked polling, host pad API and lifecycle
+Current Plan: Not started
 Total Plans in Phase: 8
-Status: Plan 16-01 complete (SEAM-01, SEAM-02: within-cut); next plan 16-02
-Last activity: 2026-12-01 — 16-01 probe tool, draft SI guest and gate decision
+Status: Ready to plan
+Last activity: 2026-12-01 — Phase 16 complete, transitioned to Phase 17
 
-Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
+Progress: [███░░░░░░░] 33% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -115,7 +116,7 @@ libogc boot target v0.10) toward useful play.
 ## Session Continuity
 
 **Last session:** 2026-12-01T23:35:21.437Z
-**Stopped at:** Completed 16-08-PLAN.md
+**Stopped at:** Phase 16 complete, ready to plan Phase 17
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
