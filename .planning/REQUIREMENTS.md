@@ -15,7 +15,7 @@
 
 ### SI device
 
-- [x] **SI-01**: A new additive profile `homebrew-si-1` (`GC_PROFILE_HOMEBREW_SI`) adds `GC_CAP_INPUT` (16) for capability sum 7735 and exposes an SI register file whose aligned 32-bit reads and writes follow a literal register table; other widths, misalignment and holes fault with no state change.
+- [ ] **SI-01**: A new additive profile `homebrew-si-1` (`GC_PROFILE_HOMEBREW_SI`) adds `GC_CAP_INPUT` (16) for capability sum 7735 and exposes an SI register file whose aligned 32-bit reads and writes follow a literal register table; other widths, misalignment and holes fault with no state change.
 - [ ] **SI-02**: Standard-pad commands 0x00 (ID), 0x40 with analog mode 3 and 0x41 (origin) return the documented byte layouts for each port; unknown commands and non-mode-3 0x40 mode bytes give a distinct documented no-response; a disconnected port reports no-response with the error flags set.
 - [ ] **SI-03**: INBUFH/INBUFL reads, the H-read lock until the L read (polls during the lock deferred, never torn), RDST and TCINT status, and write-1-to-clear behavior match the oracle; TCINTMSK/RDSTINTMSK are stored-only registers that compute no interrupt line; manual SICOMCSR transfers complete synchronously at TSTART with TCINT reading 1 after the store.
 
@@ -80,7 +80,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SEAM-02 | Phase 16 | Complete |
 | SEAM-03 | Phase 16 | Complete |
 | SEAM-04 | Phase 16 | Pending |
-| SI-01 | Phase 16 | Complete |
+| SI-01 | Phase 16 | Pending |
 | SI-02 | Phase 16 | Pending |
 | SI-03 | Phase 16 | Pending |
 | ORACLE-01 | Phase 16 | Complete |
