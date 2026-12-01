@@ -1,0 +1,289 @@
+{
+  "argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "probe.elf",
+    "start.s",
+    "si_guest.c"
+  ],
+  "barriers": {
+    "isync": 0
+  },
+  "bounds": {
+    "new_form_count_max": 6,
+    "new_form_count_semantic_max": 5
+  },
+  "counting_rule_sha256": "c58f808e41a0b980f6d6b02f341269f1a3caa47d0505a9e8679c3fa672916bcc",
+  "cut_failed_bounds": [],
+  "cut_verdict": "within-cut",
+  "elf_linked": true,
+  "forms": [
+    {
+      "class": "existing",
+      "count": 9,
+      "key": "10.crfnz0.res0.l0",
+      "name": "cmpli"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "11.crfnz0.res0.l0",
+      "name": "cmpi"
+    },
+    {
+      "class": "existing",
+      "count": 66,
+      "key": "14",
+      "name": "addi"
+    },
+    {
+      "class": "existing",
+      "count": 30,
+      "key": "15",
+      "name": "addis"
+    },
+    {
+      "class": "existing",
+      "count": 11,
+      "key": "16.bo12.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "16.bo16.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 5,
+      "key": "18.aa0.lk0",
+      "name": "b"
+    },
+    {
+      "class": "existing",
+      "count": 39,
+      "key": "18.aa0.lk1",
+      "name": "bl"
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "19/16.lk0.bo12",
+      "name": "bclr"
+    },
+    {
+      "class": "existing",
+      "count": 8,
+      "key": "19/16.lk0.bo20",
+      "name": "bclr"
+    },
+    {
+      "class": "new",
+      "count": 2,
+      "key": "20.rc0",
+      "name": "rlwimi"
+    },
+    {
+      "class": "existing",
+      "count": 10,
+      "key": "21.rc0",
+      "name": "rlwinm"
+    },
+    {
+      "class": "existing",
+      "count": 8,
+      "key": "24",
+      "name": "ori"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "28",
+      "name": "andi."
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/183.rc0",
+      "name": "stwux"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/23.rc0",
+      "name": "lwzx"
+    },
+    {
+      "class": "existing",
+      "count": 5,
+      "key": "31/266.oe0.rc0",
+      "name": "add"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "31/339.rc0.spr8",
+      "name": "mfspr(8)"
+    },
+    {
+      "class": "existing",
+      "count": 16,
+      "key": "31/444.rc0",
+      "name": "or"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "31/467.rc0.spr8",
+      "name": "mtspr(8)"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/467.rc0.spr9",
+      "name": "mtspr(9)"
+    },
+    {
+      "class": "existing",
+      "count": 8,
+      "key": "31/598.rc0",
+      "name": "sync"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/854.rc0",
+      "name": "eieio"
+    },
+    {
+      "class": "existing",
+      "count": 21,
+      "key": "32",
+      "name": "lwz"
+    },
+    {
+      "class": "existing",
+      "count": 86,
+      "key": "36",
+      "name": "stw"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "37",
+      "name": "stwu"
+    },
+    {
+      "class": "existing",
+      "count": 9,
+      "key": "44",
+      "name": "sth"
+    }
+  ],
+  "forms_source": "elf",
+  "fpu_opcodes": [],
+  "link_diagnostic": null,
+  "loader_compatible": true,
+  "memory_width_forms": {
+    "16": {
+      "load": 0,
+      "store": 9
+    },
+    "32": {
+      "load": 22,
+      "store": 89
+    },
+    "8": {
+      "load": 0,
+      "store": 0
+    }
+  },
+  "new_form_count": 3,
+  "new_form_count_semantic": 3,
+  "new_forms": [
+    "19/16.lk0.bo12",
+    "20.rc0",
+    "31/183.rc0"
+  ],
+  "producer": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "key_id": "863aad8d55e700d9",
+    "release": "0.17.1",
+    "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+    "verification": "OpenSSL Ed25519 minisign primary+global"
+  },
+  "product": {
+    "entry": 2147496192,
+    "name": "probe.elf",
+    "segments": [
+      [
+        1,
+        148,
+        2147496192,
+        2147496192,
+        1392,
+        1392,
+        5,
+        4
+      ],
+      [
+        1,
+        1540,
+        2147500032,
+        2147500032,
+        260,
+        260,
+        6,
+        4
+      ],
+      [
+        1,
+        1800,
+        2147516416,
+        2147516416,
+        0,
+        80,
+        6,
+        4
+      ]
+    ],
+    "sha256": "7f21adc3bc2ce20c044ee6bff976f3b66884ae6843d0018baaa093e841d8008b",
+    "size": 2520
+  },
+  "schema": 1,
+  "sources": {
+    "link.ld": "dea1beeaf57351cfc20a1196efcf613068e039043e31c051857448cb6305a013",
+    "si_guest.c": "210bc3e541747c55e67dc6989866959b3e6878aa5ec697242984aba2fed8eb60",
+    "start.s": "da117313b6d827d1437b7fb79a9c4516abc3340396c6749e9a3becd45f0f1f62"
+  },
+  "text_words": 348,
+  "time_base_words": [],
+  "unclassified": [],
+  "undefined_symbols": []
+}
