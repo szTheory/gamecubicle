@@ -159,6 +159,16 @@ the flat profile's 1543 and the synthetic profile's 7 are unchanged. The flat pr
 still has no aliases, and the synthetic and flat profiles refuse the time-base words and
 have no frame API.
 
+A fourth profile, `homebrew-si-1`, is also created only through `gc_create_homebrew_ex`; it is
+documented in [its own profile document](docs/homebrew-si-profile.md). On top of
+`homebrew-vi-1` it adds one serial-interface register file behind the hardware window with four
+controller ports, manual standard-pad transfers and a host-side poll delivery with the read lock
+and RDST rules. Its capability value is 7735 (7719 plus the input bit); the other three values are
+unchanged. Every rule is spec-derived and hardware-unverified: passing tests show rule-following
+and agreement with an independent register table, not hardware accuracy and not libogc or
+retail compatibility. Poll scheduling and a public pad or rumble API are not part of this
+profile in this release, and no interrupt is delivered.
+
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,
 firmware/disc boot, graphics/audio/controllers, persistence or game compatibility. Hardware and hosted CI were not observed. Read the

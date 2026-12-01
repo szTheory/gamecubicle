@@ -143,7 +143,58 @@ N bit forced 0, the neutral origin, the motor decode and the SISR bit-31 no-op.
   guest word rows each C test must carry.
 - `python3 -I tools/si_reference.py --check-doc docs/homebrew-si-profile.md`: this document names every
   conflict id and carries the four non-claim phrases.
-- The native cases of the register file and the transfers are added to this list when they land.
+- `build/si_api` (`tests/si_api.c`, six cases): `si_profile_caps` 41 checks, `si_region_seam` 875,
+  `si_register_table` 153, `si_width_matrix` 460, `si_fault_postconditions` 9010, `si_status_w1c` 63. Its
+  oracle check prints `SI_REF_PASS vectors=9 tags=144`.
+- `build/si_transfer_api` (`tests/si_transfer_api.c`, six cases): `si_command_vectors` 207, `si_refusals` 296,
+  `si_disconnected` 44, `si_lock_rdst` 64, `si_tstart_sync` 38 and `si_stream_fuzz` 4151. Its oracle check
+  prints `SI_REF_PASS vectors=10 tags=176`. Both executables run through the allocation-test library
+  and its private seams, which are absent from the installed archive and the public header.
+- `si_stream_fuzz`: seed 0x51A0F00D, 64 programs of at most 48 accesses, each replayed on a fresh machine
+  after a fault. The final state digest 0x4E63F2594E9571B5 and the six event counters (faults 56,
+  no-response 4, refusals 14, locks 32, RDST 18, TSTART 5) equal the oracle's, and every counter is nonzero.
+- Two exit-42 controls: `si_api --wrong-result` and `si_transfer_api --wrong-result` each print
+  `EXPECTED_SI_WRONG_RESULT` on stderr and exit 42, so a harness that reported success there would be
+  shown to prove nothing. The gate accepts only that exact marker and code.
+- The gate enrolls the two executables by stage: stage 16a (`si_api`) and stage 16b (`si_transfer_api`), each
+  landed by a marker file and its CTest name in one commit. A receipt lists the landed stages, and phase
+  close compares them with the expected set recorded in the baseline.
+- Probe and gate outcome: one pinned compile of the draft guest gave the outcome within-cut with a margin of 2
+  semantic and 3 total forms (the margin is small, a code edit can change the forms, so re-probe rather than
+  reason). The recorded report is `fixtures/si-probe/probe-report.json`. It measures compiled
+  instruction forms only; nothing ran the guest.
+
+Scratch-copy mutation checks (each ran on an archive copy of the committed tree outside the repository, after an
+unmutated control that passed, with one build and a targeted CTest run limited to 120 s; a build error or a
+timeout never counted as a detection). They are outside the canonical check; the canonical mutation campaign is
+planned for a later phase.
+
+| Campaign | Mutant | Detecting cases |
+|----------|--------|-----------------|
+| region table | `vi_span_shrunk_to_0x3c` | `mmio_width_matrix`, `private_vi_stream` |
+| region table | `window_miss_no_fault` | `window_fault_postconditions`, `mmio_width_matrix` |
+| region table | `vi_read32_halves_swapped` | `mmio_width_matrix`, `vi_one_deadline`, `video_guest_oracle`, `video_split_invariance`, `video_controls` |
+| register file | `needs_input_off` | `window_fault_postconditions`, `si_region_seam` |
+| register file | `hole_rw` | `si_width_matrix`, `si_fault_postconditions` |
+| register file | `sisr_write_through` | `si_status_w1c` |
+| register file | `reset_keeps_sibuf` | `si_register_table`, `si_fault_postconditions` |
+| register file | `outbuf_mask_wide` | `si_register_table` |
+| register file | `first_row_for_any` | `si_region_seam`, `si_register_table`, `si_width_matrix`, `si_fault_postconditions`, `si_status_w1c` |
+| transfers | `lock_off` | `si_lock_rdst`, `si_stream_fuzz` |
+| transfers | `rdst_kept` | `si_lock_rdst`, `si_stream_fuzz` |
+| transfers | `tcint_stored` | `si_status_w1c`, `si_tstart_sync`, `si_stream_fuzz` |
+| transfers | `norep_unrun_swap` | `si_status_w1c`, `si_refusals`, `si_disconnected`, `si_stream_fuzz` |
+| transfers | `stride_0x10` | ten cases, including `si_command_vectors` and `si_lock_rdst` |
+| transfers | `trigger_click_swap` | `si_command_vectors`, `si_lock_rdst`, `si_stream_fuzz` |
+| transfers | `zero_fill_off` | `si_command_vectors`, `si_tstart_sync`, `si_stream_fuzz` |
+
+Equivalent mutants, recorded and not counted: `vi_span_off_by_one` (an aligned word start is at most 0x7C, offsets
+0x4C to 0x7C are holes in the video table, and a grown span is masked by the moved offset guard and by the table
+lookup, so every access result is identical). The earlier equivalent `window_any_to_vi_row` was equivalent only
+while the video block was the sole region; with the SI region present it is `first_row_for_any` above and is
+detected. In `stride_0x10` the displaced SIPOLL, SICOMCSR and SISR registers are dropped, so it is a crude
+layout mutant; its detection shows the offsets are checked, not that each register moved in isolation.
+`trigger_click_swap` exchanges the two analog trigger bytes and the two digital click bits together.
 
 ## Sources
 

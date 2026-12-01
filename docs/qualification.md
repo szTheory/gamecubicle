@@ -25,6 +25,12 @@ installed surface-output route and one installed raw-video route:
   compares 2,457,600 raw YUYV bytes with its own literal band specification. These are
   field-end snapshots copied from guest RAM, not a display, GX or timing result (see
   Installed VI qualification).
+- `homebrew-si-1` (capability 7735, the other three values unchanged): a serial-interface register
+  file with four ports and standard-pad transfers, has native evidence only (no installed consumer route), checked by two private-seam test programs against
+  an independent register table and a seeded stream fuzz. It is spec-derived and hardware-unverified:
+  agreement shows rule-following, not hardware accuracy, and no libogc or retail compatibility is
+  claimed. Poll scheduling and a public pad API are not part of this profile in this release. Details
+  and the scratch-copy mutation tables are in [the profile document](homebrew-si-profile.md).
 
 The project-assembled homebrew reaches an ordinary idle loop after32steps; a 64-instruction caller budget
 retires 64 and reports exhaustion, not console/OS exit. Flat 24 MiB startup, zero
@@ -323,7 +329,8 @@ The ELF address-pair policy and DOL overlap policy are explicit project choices.
 No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
 Gekko FPU/paired-single/MMU/cache, GX, tear-accurate or hardware-timed VI scanout,
 color calibration, interrupt delivery, PAL,
-DSP/ARAM/audio, SI, DI, EXI/cards, snapshots,
+DSP/ARAM/audio, SI beyond the project-defined `homebrew-si-1` register file and
+standard-pad transfers, DI, EXI/cards, snapshots,
 durable persistence, physical controllers or game qualification is claimed. The
 polled VI register file, model clock and field-end frame latch of `homebrew-vi-1` are
 project-defined and hardware-unverified. Native
