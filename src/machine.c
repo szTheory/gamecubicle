@@ -49,7 +49,7 @@ struct gc_machine {
     gc_stop terminal;
     uint32_t fault_instruction;
     /* Set once from the profile descriptor; behavior reads these flags, never profile ids. */
-    uint8_t timed, windows;
+    uint8_t timed, windows, input;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
     gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
     /* Field-end latch (profiles with GC_CAP_VIDEO only; NULL and zero elsewhere, the machine is calloc'd).
@@ -124,26 +124,47 @@ static int alias_offset(uint32_t ea, uint32_t size, uint32_t *off) {
     *off = o;
     return 1;
 }
-/* A 32-bit access inside the hardware window (ea is word aligned): two 16-bit halves, the lower
+/* Region table of the hardware window (32-bit accesses only). A row maps an address span to one
+ * device's read32/write32 handlers, which receive the offset from the row base; there are no 16-bit
+ * handlers, the 16-bit slow paths below stay VI-only. A row with needs_input set is skipped unless
+ * the machine's input flag is set. An address no enabled row covers faults with no state change.
+ * A new device needs one row here. */
+typedef struct gc_region {
+    uint32_t base, span;
+    uint8_t needs_input;
+    int (*read32)(gc_machine *m, uint32_t off, uint32_t *out);
+    int (*write32)(gc_machine *m, uint32_t off, uint32_t value);
+} gc_region;
+/* A 32-bit access in the video-interface row (off is word aligned): two 16-bit halves, the lower
  * address first and supplying the high 16 bits. Both halves are looked up before either is
  * accessed, so a hole in either half faults with no partial effect. The order and the 32-bit form
  * itself are project-defined (hardware-unverified); no register here depends on the order yet. */
-static int hw_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
-    const uint32_t off = ea - GC_VI_BASE;
+static int vi_region_r32(gc_machine *m, uint32_t off, uint32_t *out) {
     uint32_t high, low;
     if (off >= GC_VI_SPAN || !vi_lookup(off) || !vi_lookup(off + 2u)) return 1;
     if (vi_read16(&m->vi, off, m->ticks, &high) || vi_read16(&m->vi, off + 2u, m->ticks, &low)) return 1;
     *out = (high << 16) | low;
     return 0;
 }
-static int hw_write32(gc_machine *m, uint32_t ea, uint32_t value) {
-    const uint32_t off = ea - GC_VI_BASE;
+static int vi_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
     if (off >= GC_VI_SPAN || !vi_lookup(off) || !vi_lookup(off + 2u)) return 1;
     return vi_write16(&m->vi, off, value >> 16) || vi_write16(&m->vi, off + 2u, value);
 }
+static const gc_region regions[] = {
+    {GC_VI_BASE, GC_VI_SPAN, 0, vi_region_r32, vi_region_w32},
+};
+/* The enabled row covering ea, or NULL. Linear search over the rows. */
+static const gc_region *region_find(const gc_machine *m, uint32_t ea) {
+    for (size_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {
+        const gc_region *r = &regions[i];
+        if (ea - r->base < r->span && (!r->needs_input || m->input)) return r;
+    }
+    return NULL;
+}
 /* Guest data accesses. The fast path is the aligned RAM window test; every other
  * address takes a separate non-inlined path: refusal on profiles without windows,
- * otherwise the uncached alias, then the video-interface block.
+ * otherwise the uncached alias, then the hardware window (32-bit accesses through the region
+ * table; 16-bit accesses stay video-interface only and do not use it).
  * Both return nonzero for a fault, which callers map to GC_MEMORY_FAULT before
  * any destination, address-update register or PC changes. Instruction fetch and
  * the gc_read_memory inspector deliberately do not use these accessors. */
@@ -154,7 +175,10 @@ static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out
         *out = read_word(m->ram + off);
         return 0;
     }
-    if (ea - GC_HW_BASE < GC_HW_SPAN) return hw_read32(m, ea, out);
+    if (ea - GC_HW_BASE < GC_HW_SPAN) {
+        const gc_region *r = region_find(m, ea);
+        return r ? r->read32(m, ea - r->base, out) : 1;
+    }
     return 1;
 }
 static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t value) {
@@ -164,7 +188,10 @@ static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t val
         write_word(m->ram + off, value);
         return 0;
     }
-    if (ea - GC_HW_BASE < GC_HW_SPAN) return hw_write32(m, ea, value);
+    if (ea - GC_HW_BASE < GC_HW_SPAN) {
+        const gc_region *r = region_find(m, ea);
+        return r ? r->write32(m, ea - r->base, value) : 1;
+    }
     return 1;
 }
 static int mem_read32(gc_machine *m, uint32_t ea, uint32_t *out) {
