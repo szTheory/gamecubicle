@@ -48,7 +48,7 @@ remote provisioning and physical testing retain their separate authority gates.
   4. Manual transfers of commands 0x00, 0x40 (analog mode 3) and 0x41 return the documented byte layouts for each port, unknown commands and non-mode-3 0x40 give a distinct documented no-response, and a disconnected port reports no-response with error flags; INBUF H-read lock, RDST/TCINT, write-1-to-clear and synchronous TSTART/TCINT match the independent `tools/si_reference.py` tables, whose source conflicts are logged rather than silently resolved.
   5. The canonical check runs ctest in parallel bounded at `min(4, cpu_count)` with a `GC_CTEST_SERIAL=1` fallback, three consecutive green runs per lane, after one batched `tools/check.py` edit and one reviewed admission.
 
-**Plans:** 7/8 plans executed
+**Plans:** 8/8 plans executed
 
 Plans:
 **Wave 1**
@@ -71,7 +71,7 @@ Plans:
 - [x] 16-07-PLAN.md — Standard-pad transfers, poll delivery, INBUF lock and `si_transfer_api` (enrollment stage 16b lands in its final landing commit) (wave 6)
 
 **Wave 7** *(blocked on Wave 6 completion)*
-- [ ] 16-08-PLAN.md — Register-file and transfer mutant campaigns (moved from 16-06/16-07, including the region fall-through), then phase close: public wording, repeated green runs, pinned-stage comparison, frozen-file and symbol diffs, cost record (wave 7)
+- [x] 16-08-PLAN.md — Register-file and transfer mutant campaigns (moved from 16-06/16-07, including the region fall-through), then phase close: public wording, repeated green runs, pinned-stage comparison, frozen-file and symbol diffs, cost record (wave 7)
 
 **Planning notes**:
   - Plan order: 16-01 runs the real-guest probe and records the gate decision first. 16-03 measures the fresh baseline. 16-04 makes the `ctest -j` change and the single batched `tools/check.py` edit with its one admission, so no later phase needs a new admission. If one proves unavoidable, it is a new reviewed admission. 16-04 also pre-enrolls the Phase 17/18 stages and the DEBT-01 gate items as inert data; DEBT-01 itself is verified in Phase 18.
@@ -116,7 +116,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 16. Probe, device seam and SI register file | 7/8 | In Progress | - |
+| 16. Probe, device seam and SI register file | 8/8 | In Progress | - |
 | 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
