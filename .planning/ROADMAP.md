@@ -51,13 +51,26 @@ remote provisioning and physical testing retain their separate authority gates.
 **Plans:** 8 plans
 
 Plans:
+**Wave 1**
 - [ ] 16-01-PLAN.md — Frozen-rule SI probe tool (copied helpers), draft final guest, pinned probe and SEAM-02 gate decision (wave 1)
 - [ ] 16-02-PLAN.md — Independent SI oracle `tools/si_reference.py` (tables T1-T8, row-source check, conflict log, import gate) and profile document (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 16-03-PLAN.md — Fresh interleaved baseline and `ctest -j` flake probe, measurement only (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 16-04-PLAN.md — Single stage-gated `tools/check.py` edit (`ctest -j`, stages 16a-18m, phrase reword), one admission, three green runs per lane, pinned stage expectations (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 16-05-PLAN.md — Region-table MMIO seam (32-bit paths only), `input` flag and the `homebrew-si-1` profile row (capability 7735), VI-observable region mutants (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 16-06-PLAN.md — SI register file, private state seams and `si_api` (enrollment stage 16a lands in its final landing commit) (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 16-07-PLAN.md — Standard-pad transfers, poll delivery, INBUF lock and `si_transfer_api` (enrollment stage 16b lands in its final landing commit) (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
 - [ ] 16-08-PLAN.md — Register-file and transfer mutant campaigns (moved from 16-06/16-07, including the region fall-through), then phase close: public wording, repeated green runs, pinned-stage comparison, frozen-file and symbol diffs, cost record (wave 7)
 
 **Planning notes**:
