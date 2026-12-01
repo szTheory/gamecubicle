@@ -33,7 +33,7 @@ The frame API is a native one and carries its limits with it, each on one line:
 - XFB scanout, not GX/EFB
 - no calibrated color
 - no hardware timing
-- no interrupts, SI, audio or PAL
+- no interrupts, audio or PAL
 
 ## Boundary matrix
 

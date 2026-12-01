@@ -192,7 +192,7 @@ profile's, each on one line here:
 - XFB scanout, not GX/EFB
 - no calibrated color
 - no hardware timing
-- no interrupts, SI, audio or PAL
+- no interrupts, audio or PAL
 
 Every latch, geometry and blank rule is project-defined and hardware-unverified, and the
 route is not a display, GX, color or timing result. See [the profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).

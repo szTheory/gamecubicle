@@ -205,7 +205,7 @@ gc_status gc_read_guest_time(const gc_machine *machine, gc_guest_time *out);
  * XFB scanout, not GX/EFB;
  * no calibrated color;
  * no hardware timing;
- * no interrupts, SI, audio or PAL. */
+ * no interrupts, audio or PAL. */
 #define GC_VIDEO_BLANK UINT32_C(1)   /* flags bit: no readable picture; other flag bits are reserved, always 0 */
 #define GC_VIDEO_YUYV422 UINT32_C(1) /* format: packed bytes Y0 Cb Y1 Cr, two samples per four bytes */
 typedef struct gc_video_info {

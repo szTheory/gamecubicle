@@ -22,8 +22,8 @@ has been compared with hardware. What it does not do:
 
 - No interrupt or exception delivery: the VI status bits are polled; nothing is raised.
 - No decrementer, no time-base writes, no `mtspr` beyond the existing link and count registers.
-- No SI, audio, DSP, EXI, DI or GX, no PAL, no horizontal scaling behavior, no progressive or 54 MHz
-  mode, no light-gun latches.
+- No SI (it exists only on `homebrew-si-1`), audio, DSP, EXI, DI or GX, no PAL, no horizontal scaling
+  behavior, no progressive or 54 MHz mode, no light-gun latches.
 - No scanout beyond one snapshot of the programmed picture at each field end: there is no per-half-line
   or tearing model, no weaving, no color conversion and no file output in the core (see
   [XFB latch and frame API](#xfb-latch-and-frame-api) and [Frame limits](#frame-limits)).
@@ -269,7 +269,7 @@ project-defined and hardware-unverified. The contract in one line each:
 - XFB scanout, not GX/EFB: the picture is an external frame buffer in RAM that the guest wrote itself.
 - no calibrated color: sample values carry no gamma, range or matrix claim.
 - no hardware timing: the latch tick is a model tick, never a hardware time.
-- no interrupts, SI, audio or PAL: none of these exists on this profile.
+- no interrupts, audio or PAL: none of these exists on this profile.
 
 **When the latch runs.**
 
@@ -379,7 +379,7 @@ provided:
   and the host's conversion to any display is its own policy.
 - no hardware timing: ticks are model ticks of retired work and carry `model_version`; the field rate is the
   NTSC closed form and no claim ties it to a console, a display or a wall clock.
-- no interrupts, SI, audio or PAL: the display-interrupt status is polled and nothing is raised; no
+- no interrupts, audio or PAL: the display-interrupt status is polled and nothing is raised; no
   controller, DSP, audio or 50 Hz mode exists.
 - No per-half-line scanout and no tearing model: a store after a field end never alters a latched frame,
   and nothing a guest writes during a field is split across fields.

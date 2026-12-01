@@ -3,6 +3,19 @@
 
 Literal source: thirteen independently documented PowerPC instruction words.
 No decoder or interpreter code is imported to derive the expected guest result.
+
+Phase 16 batched enrollment (one edit of this file, one reviewed admission). The canonical inventories are exact sets, so
+the SI stages of Phases 16 to 18 are enrolled as marker-gated data in SI_STAGES: a stage is landed if and only if its
+marker file exists in the tree. Landed stages add their CTest names, case inventories, exit-42 controls, reference
+checks, private symbols, evidence sources and artifacts, document headings and phrases, package names, receipt keys and
+tool hooks to the base sets through generic helpers. Rules: a landed stage whose required stage is not landed raises
+"SI stage order", and a landed stage with a listed evidence source missing raises "SI stage incomplete". Stages 17, 18,
+18g and 18m are inert data until their marker exists; the table keeps the 18g row even if the SEAM-02 outcome moves
+the guest to v0.7 (it then becomes v0.7 data). Phase 17 and 18 rows and the DEBT-01 gate items (the libfuturo-fit
+phrase gate, the probe self-test enrollment and the consumer_guest_time package name) are pre-enrolled data only:
+DEBT-01 is closed and verified in Phase 18. Known weakness: deleting a marker file silently drops that stage.
+Mitigation: 16-BASELINE.md pins the expected landed-stage set per phase close and each phase close compares it with
+the receipt key si_stages_landed. A later change of any name here is a new reviewed admission.
 """
 import argparse
 import copy
@@ -27,9 +40,9 @@ import build_compiled
 import build_surface
 import build_vi
 
-CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
+BASE_CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
                   "compiled_controls", "surface_api", "surface_controls", "forms_api", "time_mmio_api", "video_api"}
-PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
+BASE_PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
     "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
     "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
     "missing_dol_refused", "missing_elf_refused", "wrong_dol_refused", "wrong_elf_refused",
@@ -91,7 +104,7 @@ VI_TOOL = ROOT / "tools/build_vi.py"
 VI_SELF_TEST = re.compile(r"VI_SELFTEST_PASS cases=([1-9][0-9]*)")
 VI_SELF_TEST_CASES = 25
 VIDEO_PHRASES = ("field-end snapshot, not tear-accurate", "no color conversion", "XFB scanout, not GX/EFB",
-                 "no calibrated color", "no hardware timing", "no interrupts, SI, audio or PAL")
+                 "no calibrated color", "no hardware timing", "no interrupts, audio or PAL")
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -103,6 +116,599 @@ RIGHTS = {"instruction_source": "Original project-authored literal instruction s
 COMMANDS = {"generate": "python3 tools/check.py --build-dir build --generate",
             "check": "python3 tools/check.py --build-dir build --check-provenance"}
 REGRESSION_COMMAND = "python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers"
+
+
+SI_REQUIRED = {"si_profile_caps", "si_region_seam", "si_register_table", "si_width_matrix",
+               "si_fault_postconditions", "si_status_w1c"}
+SI_TRANSFER_REQUIRED = {"si_command_vectors", "si_refusals", "si_disconnected", "si_lock_rdst",
+                        "si_tstart_sync", "si_stream_fuzz"}
+PAD_REQUIRED = {"pad_set_contract", "pad_set_refusals", "pad_port_isolation", "poll_schedule_nominal",
+                "poll_schedule_reprogrammed", "poll_short_field_clamp", "poll_sampling_rule",
+                "poll_split_invariance", "poll_wrong_split", "pad_output_motor", "pad_output_refusals",
+                "pad_lifecycle", "pad_alloc_counts"}
+SI_GUEST_REQUIRED = {"si_guest_layout", "si_guest_tape_neutral", "si_guest_tape_corners",
+                     "si_guest_tape_trigger_click", "si_guest_tape_buttons", "si_guest_tape_four_ports",
+                     "si_guest_tape_disconnect", "si_guest_rumble", "si_guest_split_invariance",
+                     "si_guest_controls"}
+SI_MUTANT_REQUIRED = {"unmutated_control", "latch_point", "ge_vs_gt", "port_stride", "stick_xy_swap",
+                      "trigger_vs_click", "rumble_polarity", "write1_clear", "region_fall_through"}
+SI_PAD_PACKAGE = ("initial_pad", "relocated_pad", "pad_native_inventory", "pad_offline_generation",
+                  "pad_fixture_identity", "pad_output_identity", "pad_input_refused", "pad_reader_bounds",
+                  "pad_wrong_result_refused", "pad_fixture_identity_refused", "pad_reset_keeps_pads",
+                  "pad_partition_replay", "pad_wrong_split_refused", "pad_refusal_matrix", "pad_tstart_control")
+SI_PHRASES = ("spec-derived, hardware-unverified", "rule-following, not hardware accuracy",
+              "no SI interrupt delivery", "no libogc or retail compatibility claim")
+SI_PROFILE_DOC = "docs/homebrew-si-profile.md"
+SI_PROFILE_HEADINGS = ("Scope and non-claims", "Register file", "Standard-pad commands",
+                       "Transfers, status and the read lock", "Oracle and independence",
+                       "Project-defined choices and conflicts", "Verification inventory", "Sources")
+SI_HEADER = "include/gamecubicle/gamecubicle.h"
+SI_REFERENCE = ROOT / "tools/si_reference.py"
+SI_REFERENCE_CHECK = re.compile(r"SI_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)")
+SI_REFERENCE_SELF_TEST = re.compile(r"SI_REF_SELFTEST_PASS cases=([1-9][0-9]*) known_answers=([1-9][0-9]*)")
+SI_REFERENCE_DOC = re.compile(r"SI_REF_DOC_PASS conflicts=([1-9][0-9]*)")
+SI_PROBE = ROOT / "tools/probe_si.py"
+SI_PROBE_CHECK = re.compile(r"PROBE_SI_CHECK_PASS (\{.*\})")
+SI_PROBE_SELF_TEST = re.compile(r"PROBE_SI_SELFTEST_PASS cases=([1-9][0-9]*)")
+SI_MUTANTS_LINE = re.compile(r"SI_MUTANTS_PASS (\{.*\})")
+SI_BUILD_SELF_TEST = re.compile(r"SI_BUILD_SELFTEST_PASS cases=([1-9][0-9]*)")
+SI_GATE_DECISION = ".planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md"
+SI_VERDICTS = {"within-cut": "within-cut", "constrained-reprobed": "within-cut", "moved-to-v0.7": "over-cut"}
+# Load-bearing evidence sources that exist from Phase 16 on, whatever stage has landed.
+SI_BASE_SOURCES = ("tools/probe_si.py", "tools/si_reference.py", "fixtures/si-probe/probe-report.json",
+                   "fixtures/si-probe/si_guest.c", "docs/homebrew-si-profile.md")
+
+
+def si_stage(id, marker, requires=None, ctest=(), inventories=None, exit42=(), reference=(),
+             private_symbols=(), sources=(), artifacts=(), docs=None, phrases=None, package=(),
+             receipt_keys=(), fixture_products=(), hooks=(), mutants=None):
+    return {"id": id, "marker": marker, "requires": requires, "ctest": tuple(ctest),
+            "inventories": dict(inventories or {}), "exit42": tuple(exit42), "reference": tuple(reference),
+            "private_symbols": tuple(private_symbols), "sources": tuple(sources), "artifacts": tuple(artifacts),
+            "docs": dict(docs or {}), "phrases": dict(phrases or {}), "package": tuple(package),
+            "receipt_keys": tuple(receipt_keys), "fixture_products": tuple(fixture_products),
+            "hooks": tuple(hooks), "mutants": mutants}
+
+
+def si_regex_controls(*flags_and_tags):
+    return tuple({"exe": exe, "flag": flag, "mode": "regex", "text": tag} for exe, flag, tag in flags_and_tags)
+
+
+SI_STAGES = (
+    si_stage("16a", "tests/si_api.c", ctest=("si_api",), inventories={"si_api": SI_REQUIRED},
+             exit42=({"exe": "si_api", "flag": "--wrong-result", "mode": "exact",
+                      "text": "EXPECTED_SI_WRONG_RESULT observed=7735 expected=7736"},),
+             reference=("tests/si_api.c",), private_symbols=("gc_test_si_set_pad", "gc_test_si_state_hash"),
+             sources=("src/si.h", "src/test_si.h", "tests/si_api.c"), artifacts=("si_api",)),
+    si_stage("16b", "tests/si_transfer_api.c", requires="16a", ctest=("si_transfer_api",),
+             inventories={"si_transfer_api": SI_TRANSFER_REQUIRED},
+             exit42=({"exe": "si_transfer_api", "flag": "--wrong-result", "mode": "id_word",
+                      "file": "si_transfer_api.c", "tag": "id_word_port0"},),
+             reference=("tests/si_transfer_api.c",), private_symbols=("gc_test_si_poll",),
+             sources=("tests/si_transfer_api.c",), artifacts=("si_transfer_api",)),
+    si_stage("17", "tests/pad_api.c", requires="16b", ctest=("pad_api",), inventories={"pad_api": PAD_REQUIRED},
+             exit42=si_regex_controls(("pad_api", "--wrong-result", "PAD_WRONG_RESULT"),
+                                      ("pad_api", "--wrong-split", "PAD_WRONG_SPLIT")),
+             reference=("tests/pad_api.c",), sources=("tests/pad_api.c",), artifacts=("pad_api",),
+             docs={SI_PROFILE_DOC: ("Poll schedule", "Host pad API and lifecycle", "Rumble output")},
+             phrases={SI_HEADER: (SI_PHRASES[0], SI_PHRASES[2])}),
+    si_stage("18", "docs/si-deviations.md", requires="17", sources=("docs/si-deviations.md",),
+             docs={"docs/si-deviations.md": ("Deviations", "Source-reading log", "libogc PAD_Init first contact",
+                                             "Interrupt re-run in v0.7"),
+                   "docs/qualification.md": ("SI qualification", "SI limits"),
+                   "docs/libfuturo-fit.md": ("Input contract gaps",)},
+             phrases={"docs/si-deviations.md": SI_PHRASES, "docs/qualification.md": SI_PHRASES},
+             package=("consumer_guest_time",)),
+    si_stage("18g", "fixtures/si/admission.json", requires="17", ctest=("si_guest_api",),
+             inventories={"si_guest_api": SI_GUEST_REQUIRED},
+             exit42=si_regex_controls(("si_guest_api", "--wrong-byte", "SI_GUEST_WRONG_BYTE"),
+                                      ("si_guest_api", "--wrong-port", "SI_GUEST_WRONG_PORT"),
+                                      ("si_guest_api", "--swap-trigger-click", "SI_GUEST_SWAP_TRIGGER_CLICK"),
+                                      ("si_guest_api", "--swap-word", "SI_GUEST_SWAP_WORD")),
+             reference=("tests/si_guest_api.c",),
+             sources=("fixtures/si/si_guest.c", "fixtures/si/start.s", "fixtures/si/link.ld",
+                      "fixtures/si/recipe.json", "fixtures/si/oracle.json", "fixtures/si/admission.json",
+                      "tools/build_si.py", "tests/si_guest_api.c"),
+             artifacts=("si_guest_api", "generated/si.elf", "generated/si_fixture.h", "si-proof.json"),
+             docs={"docs/qualification.md": ("Installed pad qualification",)},
+             package=SI_PAD_PACKAGE, receipt_keys=("pad_output",),
+             fixture_products=(("si.elf", "fixtures/si/admission.json", "product.sha256"),),
+             hooks=({"script": "tools/build_si.py", "when": "prepare", "args": ("--build-dir", "{B}", "--prepare")},
+                    {"script": "tools/build_si.py", "when": "generate",
+                     "args": ("--build-dir", "{B}", "--generate-outputs")},
+                    {"script": "tools/build_si.py", "when": "check", "args": ("--build-dir", "{B}", "--check")},
+                    {"script": "tools/build_si.py", "when": "self_test", "args": ("--self-test",),
+                     "pattern": SI_BUILD_SELF_TEST})),
+    si_stage("18m", "tools/si_mutants.py", requires="17", sources=("tools/si_mutants.py",),
+             mutants=SI_MUTANT_REQUIRED,
+             hooks=({"script": "tools/si_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
+                     "args": ("--build-dir", "{B}", "--campaign")},)),
+)
+SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
+
+
+def si_stage_table_problems(stages=SI_STAGES):
+    problems = []
+    seen = []
+    for stage in stages:
+        label = str(stage.get("id"))
+        if stage.get("id") in seen:
+            problems.append("duplicate stage " + label)
+        if stage.get("requires") is not None and stage["requires"] not in seen:
+            problems.append("stage %s requires a later or unknown stage" % label)
+        if stage["marker"] not in stage["sources"]:
+            problems.append("stage %s marker is not an evidence source" % label)
+        if not set(stage["inventories"]) <= set(stage["ctest"]):
+            problems.append("stage %s inventory without a CTest name" % label)
+        if any(entry["exe"] not in stage["ctest"] for entry in stage["exit42"]):
+            problems.append("stage %s exit-42 control without a CTest name" % label)
+        if any(hook["when"] not in SI_HOOK_WHEN for hook in stage["hooks"]):
+            problems.append("stage %s hook without a known phase" % label)
+        seen.append(stage.get("id"))
+    return problems
+
+
+def si_stages_landed(root=ROOT, stages=SI_STAGES):
+    # A stage is landed if and only if its marker file exists. Deleting a marker drops the stage (documented
+    # weakness); 16-BASELINE.md pins the expected set per phase close and each close compares the receipt.
+    root = Path(root)
+    landed = []
+    for stage in stages:
+        if not (root / stage["marker"]).exists():
+            continue
+        if stage["requires"] is not None and stage["requires"] not in landed:
+            raise ValueError("SI stage order: %s requires %s" % (stage["id"], stage["requires"]))
+        if any(not (root / name).exists() for name in stage["sources"]):
+            raise ValueError("SI stage incomplete: " + stage["id"])
+        landed.append(stage["id"])
+    return landed
+
+
+def si_requirements(root=ROOT, landed=None, stages=SI_STAGES):
+    landed = si_stages_landed(root, stages) if landed is None else list(landed)
+    merged = {"ids": landed, "ctest": set(), "inventories": {}, "exit42": [], "reference": [],
+              "private_symbols": set(), "sources": [], "artifacts": [], "docs": {}, "phrases": {},
+              "package": set(), "receipt_keys": set(), "fixture_products": [], "hooks": [], "mutants": None}
+    for stage in stages:
+        if stage["id"] not in landed:
+            continue
+        merged["ctest"].update(stage["ctest"])
+        merged["inventories"].update(stage["inventories"])
+        merged["exit42"].extend(stage["exit42"])
+        merged["reference"].extend(stage["reference"])
+        merged["private_symbols"].update(stage["private_symbols"])
+        merged["sources"].extend(stage["sources"])
+        merged["artifacts"].extend(stage["artifacts"])
+        merged["package"].update(stage["package"])
+        merged["receipt_keys"].update(stage["receipt_keys"])
+        merged["fixture_products"].extend(stage["fixture_products"])
+        merged["hooks"].extend(stage["hooks"])
+        for name, headings in stage["docs"].items():
+            merged["docs"].setdefault(name, set()).update(headings)
+        for name, phrases in stage["phrases"].items():
+            have = merged["phrases"].setdefault(name, ())
+            merged["phrases"][name] = have + tuple(p for p in phrases if p not in have)
+        if stage["mutants"] is not None:
+            merged["mutants"] = set(stage["mutants"])
+    return merged
+
+
+def si_case_names(merged):
+    return set().union(*merged["inventories"].values()) if merged["inventories"] else set()
+
+
+try:
+    _SI_STAGE_PROBLEMS = si_stage_table_problems()
+    if _SI_STAGE_PROBLEMS:
+        raise ValueError("SI stage table malformed: " + "; ".join(_SI_STAGE_PROBLEMS))
+    _SI_AT_IMPORT = si_requirements(ROOT)
+except ValueError as _error:  # computed at import: a red stage must fail as one reportable line, not a traceback
+    print("FAIL: " + str(_error), file=sys.stderr)
+    sys.exit(1)
+CTEST_REQUIRED = BASE_CTEST_REQUIRED | _SI_AT_IMPORT["ctest"]
+PACKAGE_REQUIRED = BASE_PACKAGE_REQUIRED | _SI_AT_IMPORT["package"]
+
+
+def ctest_jobs(environ=None, cpus=None):
+    environ = os.environ if environ is None else environ
+    flag = environ.get("GC_CTEST_SERIAL")
+    if flag not in (None, "", "0", "1"):
+        raise ValueError("GC_CTEST_SERIAL must be 1, 0, empty or unset")
+    if flag == "1":
+        return 1
+    count = (os.cpu_count() or 1) if cpus is None else cpus
+    return max(1, min(4, count))
+
+
+def ctest_jobs_controls():
+    checks = 0
+    for environ in ({}, {"GC_CTEST_SERIAL": ""}, {"GC_CTEST_SERIAL": "0"}):
+        for cpus in (None, 0, 1, 2, 3, 4, 5, 64):
+            expected = max(1, min(4, (os.cpu_count() or 1) if cpus is None else cpus))
+            if ctest_jobs(environ, cpus) != expected:
+                raise ValueError("ctest job bound control failed: %r %r" % (environ, cpus))
+            checks += 1
+    for cpus in (None, 0, 1, 2, 64):
+        if ctest_jobs({"GC_CTEST_SERIAL": "1"}, cpus) != 1:
+            raise ValueError("serial ctest control failed")
+        checks += 1
+    for bad in ("2", "true", " 1", "01", "-1", "yes", "1 "):
+        try: ctest_jobs({"GC_CTEST_SERIAL": bad}, 8)
+        except ValueError as error:
+            if str(error) != "GC_CTEST_SERIAL must be 1, 0, empty or unset":
+                raise ValueError("ctest serial control rejected for wrong reason: " + str(error))
+            checks += 1
+        else:
+            raise ValueError("invalid GC_CTEST_SERIAL accepted: " + bad)
+    return checks
+
+
+def run_si_reference(arguments, script=None):
+    script = SI_REFERENCE if script is None else script
+    return run_process([sys.executable, "-I", script] + [str(item) for item in arguments],
+                       timeout=30, separate_stderr=True)
+
+
+def validate_si_reference(result, pattern):
+    # Exit 0, an empty stderr and exactly one line that is the nonzero pass inventory; anything else
+    # (a mismatch, a missing script, a pass over zero vectors) is not evidence.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        reason = (lines[0] if lines else (result.stderr or "").strip() or "no output")[:200]
+        raise ValueError("independent SI derivation did not pass: " + reason)
+    return tuple(int(value) for value in match.groups())
+
+
+def si_tag_value(group, tag):
+    result = run_si_reference(["--tags", "--file", group])
+    if result.returncode != 0 or (result.stderr or "").strip():
+        raise ValueError("independent SI tag table unavailable: " + group)
+    for line in result.stdout.splitlines():
+        name, _, literal = line.partition("=")
+        if name == tag:
+            match = re.fullmatch(r"(?:UINT32_C\()?(0[xX][0-9A-Fa-f]+|[0-9]+)\)?[uU]?", literal.strip())
+            if match is None:
+                raise ValueError("independent SI tag is not a plain literal: " + tag)
+            return int(match[1], 16 if match[1][:2] in ("0x", "0X") else 10)
+    raise ValueError("independent SI tag missing: " + tag)
+
+
+def validate_si_exit42(result, entry):
+    # Exit 42, an empty stdout and the exact stderr marker (the tag-derived marker for mode id_word).
+    line = result.stderr.strip() if isinstance(result.stderr, str) else None
+    ok = result.returncode == 42 and not result.stdout and line is not None
+    if ok and entry["mode"] == "exact":
+        ok = line == entry["text"]
+    elif ok and entry["mode"] == "regex":
+        ok = re.fullmatch("EXPECTED_" + entry["text"] + r"( [a-z_]+=[0-9A-Za-z_]+)+", line) is not None
+    elif ok and entry["mode"] == "id_word":
+        value = si_tag_value(entry["file"], entry["tag"])
+        ok = line == "EXPECTED_SI_TRANSFER_WRONG_RESULT observed=0x%08x expected=0x%08x" % (value, value + 1)
+    elif ok:
+        ok = False
+    if not ok:
+        raise ValueError("SI failing control failed for unexpected reason: %s %s" % (entry["exe"], entry["flag"]))
+
+
+def si_reference_controls(reference_files):
+    # Validator-only controls first: none of these may be accepted as a passing derivation.
+    passing = subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=1 tags=1\n", "")
+    validate_si_reference(passing, SI_REFERENCE_CHECK)
+    for bad in (subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=0 tags=0\n", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=1 tags=1\n", "warning"),
+                subprocess.CompletedProcess([], 1, "SI_REF_PASS vectors=1 tags=1\n", ""),
+                subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=1 tags=1\nextra\n", ""),
+                subprocess.CompletedProcess([], 0, "SI_REF_SELFTEST_PASS cases=1 known_answers=1\n", "")):
+        try: validate_si_reference(bad, SI_REFERENCE_CHECK)
+        except ValueError: continue
+        raise ValueError("SI derivation validator accepted a non-pass result")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-reference-controls-") as directory:
+        temporary = Path(directory)
+        # A profile document missing a conflict id fails for its own reason.
+        document = (ROOT / SI_PROFILE_DOC).read_text()
+        conflict = "rdst_polarity"
+        if conflict not in document:
+            raise ValueError("SI document control needs the conflict id " + conflict)
+        (temporary / "profile.md").write_text(document.replace(conflict, "dropped_id"))
+        result = run_si_reference(["--check-doc", temporary / "profile.md"])
+        if result.returncode != 1 or not result.stdout.startswith("SI_REF_DOC_MISSING"):
+            raise ValueError("SI document control failed for unexpected reason")
+        try: validate_si_reference(result, SI_REFERENCE_DOC)
+        except ValueError: pass
+        else: raise ValueError("a profile document missing a conflict id was accepted")
+        # Real runs against a changed literal and a dropped tag of each landed C file fail for their own reasons.
+        for name in reference_files:
+            text = (ROOT / name).read_text()
+            flipped, count = re.subn(r"(0[xX][0-9A-Fa-f]*)([0-9A-Fa-f])(\)?[uU]?\s*/\*\s*ref:)",
+                                     lambda m: m[1] + "%x" % (int(m[2], 16) ^ 1) + m[3], text, count=1)
+            dropped = text.replace("/* ref:", "/* xref:", 1)
+            if count != 1 or dropped == text:
+                raise ValueError("SI derivation control could not build a mutation of " + name)
+            mutated = temporary / Path(name).name
+            for marker, changed in (("SI_REF_MISMATCH", flipped), ("SI_REF_MISSING", dropped)):
+                mutated.write_text(changed)
+                result = run_si_reference(["--check", mutated])
+                if result.returncode != 1 or not result.stdout.startswith(marker):
+                    raise ValueError("SI derivation control failed for unexpected reason: %s %s" % (name, marker))
+                try: validate_si_reference(result, SI_REFERENCE_CHECK)
+                except ValueError: continue
+                raise ValueError("changed SI literal accepted: %s %s" % (name, marker))
+        absent = run_si_reference(["--self-test"], temporary / "absent.py")
+        try: validate_si_reference(absent, SI_REFERENCE_SELF_TEST)
+        except ValueError: return
+        raise ValueError("missing SI derivation script accepted")
+
+
+def si_reference_stage(merged=None):
+    # Python-only and independent of the build: the SI oracle's own self-test, the profile document tie and a
+    # re-derivation of every tagged literal and word row of each landed C test file, then the stage refusals.
+    merged = si_requirements() if merged is None else merged
+    cases, known_answers = validate_si_reference(run_si_reference(["--self-test"]), SI_REFERENCE_SELF_TEST)
+    (conflicts,) = validate_si_reference(run_si_reference(["--check-doc", ROOT / SI_PROFILE_DOC]), SI_REFERENCE_DOC)
+    checks = {}
+    for name in merged["reference"]:
+        vectors, tags = validate_si_reference(run_si_reference(["--check", ROOT / name]), SI_REFERENCE_CHECK)
+        checks[name] = {"vectors": vectors, "tags": tags}
+    si_reference_controls(merged["reference"])
+    return {"self_test_cases": cases, "known_answers": known_answers, "doc_conflicts": conflicts, "checks": checks}
+
+
+def gate_outcome(root=ROOT):
+    match = re.search(r"^outcome: (\S+)$", (Path(root) / SI_GATE_DECISION).read_text(), re.M)
+    if match is None or match[1] not in SI_VERDICTS:
+        raise ValueError("SEAM-02 gate decision outcome missing or unknown")
+    return match[1]
+
+
+def run_probe_si(arguments, script=None):
+    script = SI_PROBE if script is None else script
+    return run_process([sys.executable, "-I", script] + [str(item) for item in arguments],
+                       timeout=60, separate_stderr=True)
+
+
+def validate_probe_si_check(result, verdict):
+    # Exit 0, an empty stderr and exactly one line carrying the report; the producer never ran and the verdict is
+    # the one the recorded SEAM-02 outcome class requires.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = SI_PROBE_CHECK.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        reason = (lines[0] if lines else (result.stderr or "").strip() or "no output")[:200]
+        raise ValueError("SI guest probe check did not pass: " + reason)
+    report = strict_json(match[1])
+    if (not isinstance(report, dict) or type(report.get("guest_producer_invocations")) is not int
+            or report["guest_producer_invocations"] != 0 or report.get("cut_verdict") != verdict):
+        raise ValueError("SI guest probe report does not match the recorded gate decision")
+    return report
+
+
+def validate_probe_si_self_test(result):
+    # Exit 0, an empty stderr and a last line that is the pass marker over a nonzero case count.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = SI_PROBE_SELF_TEST.fullmatch(lines[-1]) if lines else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        reason = (lines[-1] if lines else (result.stderr or "").strip() or "no output")[:200]
+        raise ValueError("SI guest probe self-test did not pass: " + reason)
+    return int(match[1])
+
+
+def probe_si_controls(verdict):
+    other = "over-cut" if verdict == "within-cut" else "within-cut"
+    line = 'PROBE_SI_CHECK_PASS {"cut_verdict": "%s", "guest_producer_invocations": %s}\n'
+    validate_probe_si_check(subprocess.CompletedProcess([], 0, line % (verdict, 0), ""), verdict)
+    for bad in (subprocess.CompletedProcess([], 0, line % (other, 0), ""),
+                subprocess.CompletedProcess([], 0, line % (verdict, 1), ""),
+                subprocess.CompletedProcess([], 0, line % (verdict, "true"), ""),
+                subprocess.CompletedProcess([], 0, line % (verdict, 0), "warning"),
+                subprocess.CompletedProcess([], 1, line % (verdict, 0), ""),
+                subprocess.CompletedProcess([], 0, line % (verdict, 0) + "extra\n", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "PROBE_SI_CHECK_PASS {not json}\n", "")):
+        try: validate_probe_si_check(bad, verdict)
+        except ValueError: continue
+        raise ValueError("SI probe check validator accepted a non-pass result")
+    validate_probe_si_self_test(subprocess.CompletedProcess([], 0, "PROBE_SI_CASE a\nPROBE_SI_SELFTEST_PASS cases=1\n", ""))
+    for bad in (subprocess.CompletedProcess([], 0, "PROBE_SI_SELFTEST_PASS cases=0\n", ""),
+                subprocess.CompletedProcess([], 0, "PROBE_SI_CASE a\n", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "PROBE_SI_SELFTEST_PASS cases=1\n", "warning"),
+                subprocess.CompletedProcess([], 1, "PROBE_SI_SELFTEST_PASS cases=1\n", "")):
+        try: validate_probe_si_self_test(bad)
+        except ValueError: continue
+        raise ValueError("SI probe self-test validator accepted a non-pass result")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-probe-controls-") as directory:
+        failing = Path(directory) / "failing.py"
+        failing.write_text("import sys\nsys.exit(3)\n")
+        for script in (failing, Path(directory) / "absent.py"):
+            for arguments, validator in ((["--check"], lambda r: validate_probe_si_check(r, verdict)),
+                                         (["--self-test"], validate_probe_si_self_test)):
+                try: validator(run_probe_si(arguments, script))
+                except ValueError: continue
+                raise ValueError("missing or failing SI probe script accepted: " + script.name)
+
+
+def probe_si_stage():
+    # The SI guest probe is recomputed offline (the producer never runs): the recorded report must match the
+    # SEAM-02 decision, and the probe's own self-test must pass. Pre-enrolls the DEBT-01 probe self-test item.
+    verdict = SI_VERDICTS[gate_outcome()]
+    validate_probe_si_check(run_probe_si(["--check"]), verdict)
+    cases = validate_probe_si_self_test(run_probe_si(["--self-test"]))
+    probe_si_controls(verdict)
+    return {"self_test_cases": cases, "verdict": verdict}
+
+
+def run_si_hook(hook, build):
+    arguments = [str(build) if item == "{B}" else item for item in hook["args"]]
+    command = [sys.executable] + (["-I"] if hook.get("isolated") else []) + [ROOT / hook["script"]] + arguments
+    return run_process(command, timeout=hook.get("timeout", 120), separate_stderr=True)
+
+
+def validate_si_hook(result, hook):
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    pattern = hook.get("pattern")
+    ok = result.returncode == 0
+    if ok and pattern is not None:
+        ok = not (result.stderr or "").strip() and bool(lines) and pattern.fullmatch(lines[-1]) is not None
+    if not ok:
+        raise ValueError("SI tool hook did not pass: %s %s" % (hook["script"], hook["when"]))
+
+
+def run_si_hooks(when, merged, build):
+    for hook in merged["hooks"]:
+        if hook["when"] == when:
+            validate_si_hook(run_si_hook(hook, build), hook)
+
+
+def validate_si_mutants(result, required, case_names):
+    # Exactly one stdout line carrying the campaign; the unmutated control passed and every mutant was detected by a
+    # named case of a landed inventory. A timeout, build error or survivor is never a detection.
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = SI_MUTANTS_LINE.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        raise ValueError("SI mutant campaign did not pass")
+    report = strict_json(match[1])
+    outcomes = report.get("outcomes") if isinstance(report, dict) else None
+    if type(outcomes) is not dict or set(outcomes) != set(required) or outcomes.get("unmutated_control") != "passed":
+        raise ValueError("SI mutant campaign inventory or unmutated control wrong")
+    for name, outcome in outcomes.items():
+        if name != "unmutated_control" and not (
+                type(outcome) is str and outcome.startswith("detected:") and outcome[len("detected:"):] in case_names):
+            raise ValueError("SI mutant not detected by a landed case: " + name)
+    return outcomes
+
+
+def si_pad_output_expected():
+    result = run_si_reference(["--tape-digest"])
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    if result.returncode != 0 or (result.stderr or "").strip() or len(lines) != 1:
+        raise ValueError("independent SI tape digest unavailable")
+    value = strict_json(lines[0])
+    if not isinstance(value, dict) or set(value) != {"fields", "bytes", "fnv1a64", "rumble_fnv1a64"}:
+        raise ValueError("independent SI tape digest malformed")
+    return value
+
+
+def si_stage_controls():
+    checks = 0
+    def expect(label, condition):
+        nonlocal checks
+        if not condition:
+            raise ValueError("SI stage control failed: " + label)
+        checks += 1
+    def expect_error(label, action, message):
+        nonlocal checks
+        try: action()
+        except ValueError as error:
+            if str(error) != message:
+                raise ValueError("SI stage control rejected for wrong reason: %s: %s" % (label, error))
+            checks += 1
+        else:
+            raise ValueError("SI stage control accepted: " + label)
+    def populate(root, stage_ids):
+        for stage in SI_STAGES:
+            if stage["id"] in stage_ids:
+                for name in stage["sources"]:
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text("stub\n")
+    ids = [stage["id"] for stage in SI_STAGES]
+    expect("stage ids", ids == ["16a", "16b", "17", "18", "18g", "18m"])
+    expect("table is well formed", si_stage_table_problems() == [])
+    for label, mutate in (("marker not a source", lambda s: s.update(sources=())),
+                          ("unknown requirement", lambda s: s.update(requires="zz")),
+                          ("inventory without CTest name", lambda s: s.update(inventories={"zz": {"a"}}))):
+        broken = [dict(stage) for stage in SI_STAGES]
+        mutate(broken[1])
+        expect("malformed table: " + label, si_stage_table_problems(broken) != [])
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-stages-") as directory:
+        root = Path(directory)
+        expect("no marker gives no stage", si_stages_landed(root) == [])
+        empty = si_requirements(root)
+        expect("no stage adds nothing", not empty["ctest"] and not empty["package"] and not empty["sources"])
+        populate(root, {"16a"})
+        expect("16a landed", si_stages_landed(root) == ["16a"])
+        expect("16a CTest name", si_requirements(root)["ctest"] == {"si_api"})
+        (root / "src/si.h").unlink()
+        expect_error("16a missing source", lambda: si_stages_landed(root), "SI stage incomplete: 16a")
+        (root / "src/si.h").write_text("stub\n")
+        for name in ("src/si.h", "src/test_si.h", "tests/si_api.c"):
+            (root / name).unlink()
+        populate(root, {"16b"})
+        expect_error("16b without 16a", lambda: si_stages_landed(root), "SI stage order: 16b requires 16a")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-stages-") as directory:
+        root = Path(directory)
+        populate(root, set(ids))
+        expect("all stages landed", si_stages_landed(root) == ids)
+        merged = si_requirements(root)
+        expect("merged CTest set", merged["ctest"] == {"si_api", "si_transfer_api", "pad_api", "si_guest_api"})
+        expect("merged package set", merged["package"] == {"consumer_guest_time"} | set(SI_PAD_PACKAGE))
+        expect("merged receipt key", merged["receipt_keys"] == {"pad_output"})
+        expect("merged mutants", merged["mutants"] == SI_MUTANT_REQUIRED)
+        expect("merged case names", si_case_names(merged) == SI_REQUIRED | SI_TRANSFER_REQUIRED | PAD_REQUIRED
+               | SI_GUEST_REQUIRED)
+        (root / "tests/pad_api.c").unlink()
+        expect_error("17 marker deleted under 18", lambda: si_stages_landed(root), "SI stage order: 18 requires 17")
+    expect("base sets unchanged without markers", CTEST_REQUIRED >= BASE_CTEST_REQUIRED)
+    # Exit-42 marker controls (the tag-derived marker of the transfer test comes from the independent oracle).
+    def completed(code, err, out=""):
+        return subprocess.CompletedProcess([], code, out, err)
+    exact = SI_STAGES[0]["exit42"][0]
+    expect("exact marker accepted", validate_si_exit42(completed(42, exact["text"] + "\n"), exact) is None)
+    for label, bad in (("wrong code", completed(1, exact["text"])), ("stdout", completed(42, exact["text"], "x")),
+                       ("wrong text", completed(42, "EXPECTED_SI_WRONG_RESULT observed=7735 expected=7737"))):
+        expect_error("exact marker " + label, lambda: validate_si_exit42(bad, exact),
+                     "SI failing control failed for unexpected reason: si_api --wrong-result")
+    regex = {"exe": "pad_api", "flag": "--wrong-split", "mode": "regex", "text": "PAD_WRONG_SPLIT"}
+    expect("regex marker accepted",
+           validate_si_exit42(completed(42, "EXPECTED_PAD_WRONG_SPLIT serial=1 offset=12\n"), regex) is None)
+    for label, text in (("no field", "EXPECTED_PAD_WRONG_SPLIT"), ("upper-case field", "EXPECTED_PAD_WRONG_SPLIT A=1"),
+                        ("other tag", "EXPECTED_PAD_WRONG_RESULT a=1"), ("trailing text", "EXPECTED_PAD_WRONG_SPLIT a=1 !")):
+        expect_error("regex marker " + label, lambda: validate_si_exit42(completed(42, text), regex),
+                     "SI failing control failed for unexpected reason: pad_api --wrong-split")
+    identity = SI_STAGES[1]["exit42"][0]
+    value = si_tag_value(identity["file"], identity["tag"])
+    expect("id word marker accepted",
+           validate_si_exit42(completed(42, "EXPECTED_SI_TRANSFER_WRONG_RESULT observed=0x%08x expected=0x%08x\n"
+                                        % (value, value + 1)), identity) is None)
+    for label, text in (("same value", "observed=0x%08x expected=0x%08x" % (value, value)),
+                        ("short digits", "observed=0x%x expected=0x%x" % (value, value + 1))):
+        expect_error("id word marker " + label,
+                     lambda: validate_si_exit42(completed(42, "EXPECTED_SI_TRANSFER_WRONG_RESULT " + text), identity),
+                     "SI failing control failed for unexpected reason: si_transfer_api --wrong-result")
+    # The 18m campaign line: every mutant detected by a landed case passes; the rest never does.
+    cases = {"si_status_w1c", "si_command_vectors"}
+    outcomes = {name: "detected:si_status_w1c" for name in SI_MUTANT_REQUIRED if name != "unmutated_control"}
+    outcomes["unmutated_control"] = "passed"
+    line = lambda value: "SI_MUTANTS_PASS " + json.dumps({"outcomes": value}) + "\n"
+    expect("campaign accepted", validate_si_mutants(completed(0, "", line(outcomes)), SI_MUTANT_REQUIRED, cases) == outcomes)
+    for label, changed in (("timeout", {**outcomes, "latch_point": "timeout"}),
+                           ("build error", {**outcomes, "latch_point": "build_error"}),
+                           ("survivor", {**outcomes, "ge_vs_gt": "survived"}),
+                           ("unknown case", {**outcomes, "ge_vs_gt": "detected:zz"}),
+                           ("missing control", {k: v for k, v in outcomes.items() if k != "unmutated_control"}),
+                           ("control not passed", {**outcomes, "unmutated_control": "failed"}),
+                           ("extra mutant", {**outcomes, "extra": "detected:si_status_w1c"})):
+        expect_error("campaign " + label,
+                     lambda: validate_si_mutants(completed(0, "", line(changed)), SI_MUTANT_REQUIRED, cases),
+                     "SI mutant campaign inventory or unmutated control wrong" if label in (
+                         "missing control", "control not passed", "extra mutant")
+                     else "SI mutant not detected by a landed case: " + {"timeout": "latch_point",
+                     "build error": "latch_point", "survivor": "ge_vs_gt", "unknown case": "ge_vs_gt"}[label])
+    expect_error("campaign second line", lambda: validate_si_mutants(completed(0, "", line(outcomes) + "extra\n"),
+                 SI_MUTANT_REQUIRED, cases), "SI mutant campaign did not pass")
+    # Tool hooks: a failing exit and a wrong or missing self-test marker are refused.
+    plain = {"script": "tools/build_si.py", "when": "check", "args": ()}
+    selftest = {"script": "tools/build_si.py", "when": "self_test", "args": (), "pattern": SI_BUILD_SELF_TEST}
+    expect("hook accepted", validate_si_hook(completed(0, "", "done\n"), plain) is None)
+    expect("self-test hook accepted",
+           validate_si_hook(completed(0, "", "SI_BUILD_SELFTEST_PASS cases=3\n"), selftest) is None)
+    for label, hook, result in (("failing exit", plain, completed(1, "", "")),
+                                ("zero cases", selftest, completed(0, "", "SI_BUILD_SELFTEST_PASS cases=0\n")),
+                                ("no marker", selftest, completed(0, "", "done\n")),
+                                ("stderr", selftest, completed(0, "warning", "SI_BUILD_SELFTEST_PASS cases=3\n"))):
+        expect_error("hook " + label, lambda: validate_si_hook(result, hook),
+                     "SI tool hook did not pass: tools/build_si.py " + hook["when"])
+    return checks
 
 
 def digest(data):
@@ -198,7 +804,8 @@ def provenance(build):
 TIME_PHRASES = ("never hardware cycles", "model_version")
 
 
-def docs(root=ROOT):
+def docs(root=ROOT, landed=None):
+    merged = si_requirements(root, landed)
     required = {"README.md": {"Build and check", "Evidence limits", "Reproduce the fixture"},
                 "docs/synthetic-profile.md": {"Initial state", "Instruction subset", "Oracle and provenance",
                                               "API contract", "Qualification", "Edge dispositions", "Sources"},
@@ -215,6 +822,9 @@ def docs(root=ROOT):
     required["docs/homebrew-vi-profile.md"] = {"Scope and non-claims", "Guest time model", "Address windows",
         "VI register table", "Polled timing", "XFB latch and frame API", "Frame limits",
         "Project-defined choices and conflicts", "Verification inventory", "Sources"}
+    required[SI_PROFILE_DOC] = set(SI_PROFILE_HEADINGS)
+    for name, headings in merged["docs"].items():
+        required.setdefault(name, set()).update(headings)
     for name, headings in required.items():
         text = (Path(root) / name).read_text()
         actual = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
@@ -228,9 +838,19 @@ def docs(root=ROOT):
             raise ValueError("missing documented boundary in " + name)
     # FRAME-02 wording: the two contract phrases and the four non-claim phrases of the frame API stay in the
     # public header, the profile document and the qualification document, each on one line.
-    for name in ("include/gamecubicle/gamecubicle.h", "docs/homebrew-vi-profile.md", "docs/qualification.md"):
+    # docs/libfuturo-fit.md carries the same frame non-claims (DEBT-01 mechanical phrase gate, pre-enrolled).
+    for name in ("include/gamecubicle/gamecubicle.h", "docs/homebrew-vi-profile.md", "docs/qualification.md",
+                 "docs/libfuturo-fit.md"):
         text = (Path(root) / name).read_text()
         if not all(phrase in text for phrase in VIDEO_PHRASES):
+            raise ValueError("missing documented boundary in " + name)
+    # SI wording: the four profile phrases stay in the SI profile document; landed stages add their own files.
+    text = (Path(root) / SI_PROFILE_DOC).read_text()
+    if not all(phrase in text for phrase in SI_PHRASES):
+        raise ValueError("missing documented boundary in " + SI_PROFILE_DOC)
+    for name, phrases in merged["phrases"].items():
+        text = (Path(root) / name).read_text()
+        if not all(phrase in text for phrase in phrases):
             raise ValueError("missing documented boundary in " + name)
     # Section checks prove document inventory only. Internal review checks claim accuracy.
 
@@ -244,10 +864,16 @@ def docs_controls():
                                   "VI/GX prerequisites", "Installed VI qualification"},
         "docs/homebrew-vi-profile.md": {"Guest time model", "Polled timing", "XFB latch and frame API",
                                         "Frame limits"},
+        SI_PROFILE_DOC: set(SI_PROFILE_HEADINGS),
     }
     header = "include/gamecubicle/gamecubicle.h"
+    landed = si_stages_landed()
+    merged = si_requirements(ROOT, landed)
+    for name, headings in merged["docs"].items():
+        controlled.setdefault(name, set()).update(headings)
     all_docs = {"README.md", "docs/synthetic-profile.md", "docs/libfuturo-fit.md",
-                "docs/homebrew-profile.md", "docs/qualification.md", "docs/homebrew-vi-profile.md", header}
+                "docs/homebrew-profile.md", "docs/qualification.md", "docs/homebrew-vi-profile.md", header,
+                SI_PROFILE_DOC} | set(merged["docs"]) | set(merged["phrases"])
     checks = 0
     with tempfile.TemporaryDirectory(prefix="gamecubicle-doc-controls-") as directory:
         temporary = Path(directory)
@@ -255,7 +881,7 @@ def docs_controls():
             target = temporary / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
-        docs(temporary)
+        docs(temporary, landed)
         for name, headings in controlled.items():
             target = temporary / name
             original = target.read_text()
@@ -263,7 +889,7 @@ def docs_controls():
                 target.write_text("\n".join(line for line in original.splitlines()
                                               if line.strip() != "## " + heading) + "\n")
                 try:
-                    docs(temporary)
+                    docs(temporary, landed)
                 except ValueError as error:
                     if str(error) != "missing documented boundary in " + name:
                         raise ValueError("documentation control rejected for wrong reason: " + str(error))
@@ -277,7 +903,7 @@ def docs_controls():
             raise ValueError("documentation control needs the TIME-03 phrases in the public header")
         target.write_text(original.replace(TIME_PHRASES[0], "never hardware"))
         try:
-            docs(temporary)
+            docs(temporary, landed)
         except ValueError as error:
             if str(error) != "missing documented boundary in " + header:
                 raise ValueError("documentation control rejected for wrong reason: " + str(error))
@@ -289,7 +915,7 @@ def docs_controls():
             raise ValueError("documentation control needs the FRAME-02 phrases in the public header")
         target.write_text(original.replace(VIDEO_PHRASES[0], "field-end snapshot"))
         try:
-            docs(temporary)
+            docs(temporary, landed)
         except ValueError as error:
             if str(error) != "missing documented boundary in " + header:
                 raise ValueError("documentation control rejected for wrong reason: " + str(error))
@@ -297,6 +923,25 @@ def docs_controls():
         else:
             raise ValueError("missing FRAME-02 phrase accepted: " + header)
         target.write_text(original)
+        # One removal control per added phrase gate: the SI profile phrases, the LibFuturo note's frame non-claims
+        # and the first phrase of every landed stage file.
+        removals = [(SI_PROFILE_DOC, SI_PHRASES[0], "SI"), ("docs/libfuturo-fit.md", VIDEO_PHRASES[5], "FRAME-02")]
+        removals += [(name, phrases[0], "stage") for name, phrases in merged["phrases"].items()]
+        for name, phrase, label in removals:
+            target = temporary / name
+            original = target.read_text()
+            if phrase not in original:
+                raise ValueError("documentation control needs the %s phrase in %s" % (label, name))
+            target.write_text(original.replace(phrase, phrase.rsplit(" ", 1)[0]))
+            try:
+                docs(temporary, landed)
+            except ValueError as error:
+                if str(error) != "missing documented boundary in " + name:
+                    raise ValueError("documentation control rejected for wrong reason: " + str(error))
+                checks += 1
+            else:
+                raise ValueError("missing %s phrase accepted: %s" % (label, name))
+            target.write_text(original)
     return checks
 
 
@@ -795,10 +1440,16 @@ def regression_controls():
 
 
 def package_fixture_products():
-    return {**strict_json(build_dol.ADMISSION.read_text())["products"],
-            "compiled.elf": build_compiled.PRODUCT_SHA,
-            "surface.elf": build_surface.PRODUCT_SHA,
-            "vi.elf": build_vi.PRODUCT_SHA}
+    products = {**strict_json(build_dol.ADMISSION.read_text())["products"],
+                "compiled.elf": build_compiled.PRODUCT_SHA,
+                "surface.elf": build_surface.PRODUCT_SHA,
+                "vi.elf": build_vi.PRODUCT_SHA}
+    for name, path, key in si_requirements()["fixture_products"]:
+        value = strict_json((ROOT / path).read_text())
+        for part in key.split("."):
+            value = value[part]
+        products[name] = value
+    return products
 
 
 SURFACE_PGM_HEADER = b"P5\n64 48\n255\n"
@@ -844,6 +1495,7 @@ def read_surface_pgm(path):
 
 def validate_package_receipt(package,build):
     keys={"status","evidence","archive_sha256","header_sha256","fixture_sha256","producer_builds","consumer_builds","surface_output","vi_output"}
+    keys|=si_requirements()["receipt_keys"]
     if (type(package) is not dict or set(package)!=keys or package["status"]!="passed" or type(package["evidence"]) is not list
         or any(type(name) is not str for name in package["evidence"]) or len(package["evidence"])!=len(PACKAGE_REQUIRED)
         or set(package["evidence"])!=PACKAGE_REQUIRED or type(package["producer_builds"]) is not int or package["producer_builds"]!=0
@@ -867,6 +1519,8 @@ def validate_package_receipt(package,build):
         or type(vi["bytes"]) is not int or vi["bytes"]!=2457600 or type(vi["fnv1a64"]) is not str
         or vi["fnv1a64"]!=expected_vi_digest()):
         raise ValueError("VI output receipt malformed or not equal to the independent derivation")
+    if "pad_output" in keys and not same_value(package["pad_output"],si_pad_output_expected()):
+        raise ValueError("pad output receipt malformed or not equal to the independent derivation")
 
 
 def package_receipt_controls(package,build):
@@ -895,6 +1549,11 @@ def package_receipt_controls(package,build):
         x=copy.deepcopy(package);x["vi_output"][field]=value;bad.append(x)
     x=copy.deepcopy(package);x["vi_output"]["extra"]=1;bad.append(x)
     x=copy.deepcopy(package);x["vi_output"].pop("fnv1a64");bad.append(x)
+    if "pad_output" in package:
+        x=copy.deepcopy(package);x["pad_output"]["extra"]=1;bad.append(x)
+        for field in package["pad_output"]:
+            x=copy.deepcopy(package);x["pad_output"].pop(field);bad.append(x)
+            x=copy.deepcopy(package);x["pad_output"][field]=0;bad.append(x)
     for sample in bad:
         try:validate_package_receipt(sample,build)
         except ValueError:continue
@@ -925,6 +1584,8 @@ def producer_evidence(build):
                "tools/producer.py", "tools/forms_reference.py", "fixtures/vi-probe/probe-report.json",
                "fixtures/vi/vi_guest.c", "fixtures/vi/start.s", "fixtures/vi/link.ld", "fixtures/vi/recipe.json",
                "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
+    merged = si_requirements()
+    sources = tuple(dict.fromkeys(sources + SI_BASE_SOURCES + tuple(merged["sources"])))
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
@@ -934,6 +1595,7 @@ def producer_evidence(build):
                  "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
                  "surface-api-report.json", "surface-controls-report.json", "forms_api", "time_mmio_api",
                  "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json")
+    artifacts = tuple(dict.fromkeys(artifacts + tuple(merged["artifacts"])))
     return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
             "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
 
@@ -941,6 +1603,12 @@ def producer_evidence(build):
 def validate_producer_evidence(actual, expected):
     if not same_value(actual, expected):
         raise ValueError("producer evidence missing or stale; rerun tools/check.py")
+
+
+def si_evidence_controls():
+    merged = si_requirements()
+    return (tuple(("sources", name) for name in SI_BASE_SOURCES + tuple(merged["sources"]))
+            + tuple(("artifacts", name) for name in merged["artifacts"]))
 
 
 def producer_evidence_controls(expected):
@@ -976,7 +1644,7 @@ def producer_evidence_controls(expected):
                            ("sources", "fixtures/vi/admission.json"), ("sources", "fixtures/vi/oracle.json"),
                            ("sources", "fixtures/vi/fixture.elf"), ("artifacts", "video_api"),
                            ("artifacts", "generated/vi.elf"), ("artifacts", "generated/vi_fixture.h"),
-                           ("artifacts", "vi-proof.json")):
+                           ("artifacts", "vi-proof.json")) + si_evidence_controls():
         changed = copy.deepcopy(expected)
         changed[category][name] = "0" * 64
         try: validate_producer_evidence(changed, expected)
@@ -1035,6 +1703,15 @@ def package_stale_control(build, expected):
             "fixtures/vi/oracle.json", "tests/video_api.c", "tools/build_vi.py")]
         probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api","forms_api","time_mmio_api","video_api")]
         probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
+        # SI evidence: the always-on sources, then every landed stage source and artifact.
+        merged = si_requirements()
+        si_exes = tuple(merged["ctest"])
+        json_rules = ("recipe.json", "oracle.json", "admission.json", "probe-report.json")
+        probes += [(source/name, "stale") for name in SI_BASE_SOURCES]
+        probes += [(source/name, "stale") for name in merged["sources"]
+                   if name not in SI_BASE_SOURCES and (not name.endswith(".json") or Path(name).name in json_rules)
+                   and name != "fixtures/si/admission.json"]
+        probes += [(copied/name, "stale" if name in si_exes else "missing") for name in merged["artifacts"]]
 
         def mutate_stale(target, original):
             if target.suffix == ".py":
@@ -1051,6 +1728,8 @@ def package_stale_control(build, expected):
                     rights = value["rights"]
                     key = next(key for key, item in rights.items() if isinstance(item, str))
                     rights[key] += " Stale probe."
+                elif target.name == "probe-report.json":
+                    value["stale_probe"] = True
                 elif target.name == "original-sum.json":
                     value["source_sha256"] = "0" * 64
                 elif target.name == "config.json":
@@ -1063,7 +1742,7 @@ def package_stale_control(build, expected):
             elif target.name == "fixture.elf":
                 changed = bytearray(original); changed[400] ^= 1
                 target.write_bytes(changed)
-            elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api", "video_api"):
+            elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api", "video_api") + si_exes:
                 target.write_bytes(original + b"stale-artifact-probe")
             else:
                 target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
@@ -1127,7 +1806,7 @@ def validate_private_build(build):
         return found
     normal = exports("libgamecubicle.a"); private = exports("libgamecubicle_alloc_test.a")
     expected = {"gc_test_alloc_fail_at","gc_test_alloc_attempts","gc_test_alloc_outstanding",
-                "gc_test_time_set_ticks","gc_test_vi_consistent"}
+                "gc_test_time_set_ticks","gc_test_vi_consistent"} | si_requirements()["private_symbols"]
     if not expected<=private or any(name.startswith("gc_test_") for name in normal):
         raise ValueError("private control symbol inclusion/exclusion failed")
     if re.search(r"\bgc_test_\w+\b",(ROOT/"include/gamecubicle/gamecubicle.h").read_text()):
@@ -1135,8 +1814,11 @@ def validate_private_build(build):
 
 
 def canonical(build, sanitizers=False):
+    jobs = ctest_jobs()  # a bad GC_CTEST_SERIAL fails here, before any generation or build
     started = time.perf_counter()
     timings = {}
+    landed = si_stages_landed()
+    si = si_requirements(ROOT, landed)
     receipt_path = build / "check-report.json"
     receipt_path.unlink(missing_ok=True)
     (build / "producer-evidence.json").unlink(missing_ok=True)
@@ -1148,6 +1830,7 @@ def canonical(build, sanitizers=False):
     else:
         generation(build, True)
     provenance(build); docs(); docs_controls()
+    ctest_jobs_controls(); si_stage_controls()
     stamp = time.perf_counter()
     forms_reference = forms_reference_stage()
     timings["forms_reference_seconds"] = time.perf_counter() - stamp
@@ -1160,12 +1843,18 @@ def canonical(build, sanitizers=False):
     stamp = time.perf_counter()
     vi_self_test = vi_self_test_stage()
     timings["vi_self_test_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()
+    si_probe = probe_si_stage()
+    si_oracle = si_reference_stage(si)
+    run_si_hooks("self_test", si, build)
+    timings["si_stage_seconds"] = time.perf_counter() - stamp
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
     build_dol.validate_provenance(strict_json(build_dol.ADMISSION.read_text()))
     build_compiled.prepare(build)
     build_surface.prepare(build)
     build_vi.prepare(build)
+    run_si_hooks("prepare", si, build)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
@@ -1180,13 +1869,14 @@ def canonical(build, sanitizers=False):
     build_compiled.generation(build)
     build_surface.generation(build)
     build_vi.generation(build)
+    run_si_hooks("generate", si, build)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
                       ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api",
-                       "video_api")]
+                       "video_api") + tuple(sorted(si["ctest"]))]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
@@ -1196,9 +1886,9 @@ def canonical(build, sanitizers=False):
         raise ValueError("CTest required inventory mismatch")
     report_path = build / "ctest-results.xml"
     report_path.unlink(missing_ok=True)
-    result = run(["ctest", "--test-dir", build, "--output-on-failure", "--no-tests=error",
+    result = run(["ctest", "--test-dir", build, "-j", str(jobs), "--output-on-failure", "--no-tests=error",
                   "--test-output-size-passed", "1048576",
-                  "--output-junit", report_path])
+                  "--output-junit", report_path], timeout=180)
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
     if (len(cases) != len(CTEST_REQUIRED) or {c.get("name") for c in cases} != CTEST_REQUIRED
@@ -1220,6 +1910,11 @@ def canonical(build, sanitizers=False):
     validate_report(time_report, TIME_MMIO_REQUIRED); report_controls(time_report, TIME_MMIO_REQUIRED)
     video_report = strict_json(next(c for c in cases if c.get("name") == "video_api").findtext("system-out", ""))
     validate_report(video_report, VIDEO_REQUIRED); report_controls(video_report, VIDEO_REQUIRED)
+    si_inventories = {}
+    for name, required in sorted(si["inventories"].items()):
+        si_report = strict_json(next(c for c in cases if c.get("name") == name).findtext("system-out", ""))
+        validate_report(si_report, required); report_controls(si_report, required)
+        si_inventories[name] = len(si_report["cases"])
     compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
@@ -1234,6 +1929,7 @@ def canonical(build, sanitizers=False):
     (build / "surface-controls-report.json").write_text(json.dumps(surface_controls, indent=2) + "\n")
     run([sys.executable, ROOT / "tools/build_surface.py", "--build-dir", build, "--check"])
     run([sys.executable, ROOT / "tools/build_vi.py", "--build-dir", build, "--check"])
+    run_si_hooks("check", si, build)
     compiled_exe = build / "compiled_api"
     for flag, marker in (("--wrong-result", "EXPECTED_COMPILED_WRONG_RESULT observed=29 expected=30"),
                          ("--short-budget", "EXPECTED_COMPILED_SHORT_BUDGET result_missing")):
@@ -1254,6 +1950,15 @@ def canonical(build, sanitizers=False):
         negative = run_process([video_exe, flag], timeout=10, separate_stderr=True)
         if negative.returncode != 42 or negative.stdout or negative.stderr.strip() != marker:
             raise ValueError("video failing control failed for unexpected reason: " + flag)
+    for si_case in si["exit42"]:
+        negative = run_process([build / si_case["exe"], si_case["flag"]], timeout=10, separate_stderr=True)
+        validate_si_exit42(negative, si_case)
+    si_mutants = None
+    if si["mutants"] is not None:
+        # The planted-mutant campaign runs outside ctest and serial (never under -j); a timeout is never a detection.
+        for hook in si["hooks"]:
+            if hook["when"] == "campaign":
+                si_mutants = validate_si_mutants(run_si_hook(hook, build), si["mutants"], si_case_names(si))
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -1303,7 +2008,11 @@ def canonical(build, sanitizers=False):
                "vi_product_sha256": build_vi.PRODUCT_SHA,
                "guest_producer_invocations": 0, "compiled_product_sha256": build_compiled.PRODUCT_SHA,
                "campaign": homebrew["campaign"],
-               "host_controls": 10, "package": package, "hosted_ci": "unavailable"}
+               "host_controls": 10, "package": package, "hosted_ci": "unavailable",
+               "ctest_jobs": jobs, "si_stages_landed": landed, "probe_si": si_probe, "si_reference": si_oracle,
+               "si_inventories": si_inventories}
+    if si_mutants is not None:
+        receipt["si_mutants"] = si_mutants
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
@@ -1314,6 +2023,7 @@ def canonical(build, sanitizers=False):
     print("PASS: required time, MMIO and VI inventory, independent re-derivation of every tagged time_mmio_api literal with changed-literal, missing-tag and missing-script controls and wrong-result rejection")
     print("PASS: required video inventory, independent re-derivation of every tagged video_api literal with changed-literal, missing-tag and missing-script controls, the offline guest check and three exit-42 failing controls")
     print("PASS: offline VI admission self-test over %d planted drifts with failing-result, accepting-validator and missing-script controls" % VI_SELF_TEST_CASES)
+    print("PASS: SI stage table (landed %s), ctest -j%d bound, SI guest probe recomputed offline, SI oracle self-test and profile document with refusal controls" % (landed or "none", jobs))
     print("PASS: required surface documentation sections and missing-section controls")
     if sanitizers: print("PASS: actual ASan+UBSan compile/link and full native execution")
     else: print("PASS: independent installed/relocated consumer and package identity controls")
