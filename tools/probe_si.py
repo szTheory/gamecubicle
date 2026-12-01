@@ -751,6 +751,36 @@ def check(root):
             'margins': margins(report), 'report_sha256': sha(committed)}
 
 
+GATE_DECISION = '.planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md'
+PIN_NAMES = ('probe_report_sha256', 'probe_elf_sha256', 'deciding_source_sha256')
+
+
+def decision_pins(text):
+    front = re.match(r'---\n(.*?)\n---\n', text, re.S)
+    require(front is not None, 'SEAM-02 pin: decision front matter')
+    found = dict(re.findall(r'^(\w+): ([0-9a-f]{64})$', front[1], re.M))
+    for name in PIN_NAMES:
+        require(name in found, 'SEAM-02 pin: %s missing' % name)
+    return found
+
+
+def verify_pins(text, report_bytes, elf_bytes, guest_bytes):
+    """Compare the SEAM-02 decision pins with the committed report, ELF and deciding guest source."""
+    pins = decision_pins(text)
+    actual = {'probe_report_sha256': sha(report_bytes), 'probe_elf_sha256': sha(elf_bytes),
+              'deciding_source_sha256': sha(guest_bytes)}
+    for name in PIN_NAMES:
+        require(pins[name] == actual[name], 'SEAM-02 pin mismatch: %s' % name)
+
+
+def check_pins(root):
+    root = Path(root)
+    fixture = root / FIXTURE_DIR
+    verify_pins(read_bounded(root / GATE_DECISION, JSON_LIMIT).decode('utf-8', 'replace'),
+                read_bounded(fixture / REPORT_NAME, JSON_LIMIT), read_bounded(fixture / PRODUCT_NAME, ELF_LIMIT),
+                read_bounded(fixture / 'si_guest.c', SOURCE_LIMIT))
+
+
 def producer_build(archive, sidecar, openssl):
     """Verify the archive, extract the same bytes and run the pinned compile and link."""
     openssl = resolve_openssl(openssl)
@@ -1086,6 +1116,31 @@ def self_test():
             (mutated / FIXTURE_DIR / PRODUCT_NAME).write_bytes(elf)
             expect_marker(lambda: check(mutated), 'product sha256', 'stale product beside unlinked report')
 
+    @case('gate_decision_pins_enforced')
+    def _():
+        report, elf, guest = b'{"report": 1}\n', b'\x7fELF-synthetic', b'int probe_main(void);\n'
+        good = ('---\n' + ''.join('%s: %s\n' % (name, sha(blob)) for name, blob in zip(
+            PIN_NAMES, (report, elf, guest))) + 'outcome: within-cut\n---\nbody\n')
+        verify_pins(good, report, elf, guest)
+        expect_marker(lambda: verify_pins(good, report + b' ', elf, guest),
+                      'SEAM-02 pin mismatch: probe_report_sha256', 'tampered report byte')
+        expect_marker(lambda: verify_pins(good, report, elf[:-1] + b'x', guest),
+                      'SEAM-02 pin mismatch: probe_elf_sha256', 'tampered elf byte')
+        expect_marker(lambda: verify_pins(good, report, elf, guest + b' '),
+                      'SEAM-02 pin mismatch: deciding_source_sha256', 'tampered guest source byte')
+        tampered = good.replace(sha(elf), '0' * 64)
+        expect_marker(lambda: verify_pins(tampered, report, elf, guest),
+                      'SEAM-02 pin mismatch: probe_elf_sha256', 'tampered pin')
+        expect_marker(lambda: verify_pins(good.replace('probe_elf_sha256', 'other_elf_sha256'), report, elf, guest),
+                      'SEAM-02 pin: probe_elf_sha256 missing', 'missing pin')
+        with tempfile.TemporaryDirectory(prefix='gamecubicle-probe-si-selftest-') as base:
+            root = synthetic_root(base, 'pins')
+            try:
+                check_pins(root)
+            except OSError:
+                return
+            raise SelfTestFailure('absent decision file passed the pin check')
+
     @case('link_failure_without_helper_is_a_failed_bound')
     def _():
         obj = build_elf(1, [addi, blr], [('probe_main', True)])
@@ -1183,7 +1238,9 @@ def main(argv=None):
         return self_test()
     root = args.root.resolve()
     if args.check:
-        print('PROBE_SI_CHECK_PASS ' + json.dumps(check(root), sort_keys=True))
+        result = check(root)
+        check_pins(root)
+        print('PROBE_SI_CHECK_PASS ' + json.dumps(result, sort_keys=True))
         return 0
     require(args.archive is not None, 'explicit archive required')
     sidecar = args.sidecar or args.archive.with_name(args.archive.name + '.minisig')
