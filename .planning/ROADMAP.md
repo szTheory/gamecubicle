@@ -48,7 +48,7 @@ remote provisioning and physical testing retain their separate authority gates.
   4. Manual transfers of commands 0x00, 0x40 (analog mode 3) and 0x41 return the documented byte layouts for each port, unknown commands and non-mode-3 0x40 give a distinct documented no-response, and a disconnected port reports no-response with error flags; INBUF H-read lock, RDST/TCINT, write-1-to-clear and synchronous TSTART/TCINT match the independent `tools/si_reference.py` tables, whose source conflicts are logged rather than silently resolved.
   5. The canonical check runs ctest in parallel bounded at `min(4, cpu_count)` with a `GC_CTEST_SERIAL=1` fallback, three consecutive green runs per lane, after one batched `tools/check.py` edit and one reviewed admission.
 
-**Plans:** 5/8 plans executed
+**Plans:** 6/8 plans executed
 
 Plans:
 **Wave 1**
@@ -65,7 +65,7 @@ Plans:
 - [x] 16-05-PLAN.md — Region-table MMIO seam (32-bit paths only), `input` flag and the `homebrew-si-1` profile row (capability 7735), VI-observable region mutants (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 16-06-PLAN.md — SI register file, private state seams and `si_api` (enrollment stage 16a lands in its final landing commit) (wave 5)
+- [x] 16-06-PLAN.md — SI register file, private state seams and `si_api` (enrollment stage 16a lands in its final landing commit) (wave 5)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 16-07-PLAN.md — Standard-pad transfers, poll delivery, INBUF lock and `si_transfer_api` (enrollment stage 16b lands in its final landing commit) (wave 6)
@@ -116,7 +116,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 16. Probe, device seam and SI register file | 5/8 | In Progress | - |
+| 16. Probe, device seam and SI register file | 6/8 | In Progress | - |
 | 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
