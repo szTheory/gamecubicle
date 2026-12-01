@@ -415,3 +415,14 @@ was seen, not a general rule about other hosts.
   needed one plan earlier than planned because two oracle vectors carry a poll host operation, and the fuzz counters
   needed a second private seam (`gc_test_si_events`) because the C test cannot see poll outcomes otherwise. Both seams
   exist only in the allocation-test archive; the exported symbols of the normal archive equal the pre-phase list.
+- Deferred to the Phase 18 admission (Phase 16 code review, `check.py` frozen by the spent admission). The review fixes
+  WR-01 (pin comparison, now in `probe_si.py --check`) and WR-03 (private-seam wording) landed without touching
+  `tools/check.py` or `fixtures/original-sum.json`. These four need a new reviewed `check.py` admission:
+  - WR-02: marker-deletion protection for the Phase 17/18 stages. Read pinned stage expectations (the
+    `16-BASELINE.md` list or an `--expect-stages` argument) in the gate so a deleted marker such as `tests/pad_api.c`
+    cannot silently shorten `si_stages_landed`; 16a and 16b are already protected by the CMake `add_executable`.
+  - IN-01: `validate_si_hook` accepts any exit-0 hook without a `pattern`. Require an explicit pass-marker pattern and an
+    empty stderr for the `build_si.py` hooks before stage 18g lands.
+  - IN-02: add `gc_test_si_events` to the enrolled `private_symbols` of the 16b stage.
+  - WR-01 remainder: add `fixtures/si-probe/probe.elf` to `SI_BASE_SOURCES`; until then the `probe_si.py` pin
+    comparison is the only coverage of the ELF.
