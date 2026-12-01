@@ -351,6 +351,11 @@ int gc_test_si_poll(gc_machine *m, unsigned port) {
     si_poll_port(&m->si, &m->si_host, port);
     return 1;
 }
+int gc_test_si_events(const gc_machine *m, uint32_t out[5]) {
+    if (!m || !out || !m->input) return 0;
+    for (unsigned i = 0; i < GC_SI_EVENTS; ++i) out[i] = m->si.events[i];
+    return 1;
+}
 int gc_test_vi_consistent(const gc_machine *m) {
     if (!m || !m->timed) return 0;
     const gc_vi *v = &m->vi;

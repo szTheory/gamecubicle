@@ -1,6 +1,7 @@
 #ifndef GC_SI_H
 #define GC_SI_H
 #include "gamecubicle/gamecubicle.h"
+#include <string.h>
 
 /* Serial-interface (SI) register file of homebrew-si-1 (private; all static, no exported symbol).
  * The block sits at GC_SI_BASE and spans GC_SI_SPAN bytes of 32-bit registers reached by aligned
@@ -57,16 +58,21 @@ typedef struct gc_si_host {
     uint8_t axes[GC_SI_PORTS][6];
 } gc_si_host;
 
+/* Diagnostic event counters read by the private test seam; they never influence behavior. */
+enum { GC_SI_EV_NOREP = 0, GC_SI_EV_UNRUN, GC_SI_EV_LOCKS, GC_SI_EV_RDST, GC_SI_EV_TSTART, GC_SI_EVENTS };
+
 /* Guest-visible SI state. Explicit-width fields only; sisr[ch] holds the six-bit channel field. */
 typedef struct gc_si {
     uint32_t outbuf[GC_SI_PORTS];
     uint32_t inbuf[GC_SI_PORTS][2];   /* [0] data bits of INBUFH (bits 29:0), [1] INBUFL */
     uint8_t errstat[GC_SI_PORTS], errlatch[GC_SI_PORTS], lock[GC_SI_PORTS];
+    uint8_t motor[GC_SI_PORTS];       /* motor level per channel: 0 stop, 1 run, 2 stop-hard (guest state, hashed) */
     uint8_t sisr[GC_SI_PORTS];
     uint8_t tcint, tcintmsk, comerr, rdstintmsk;
     uint8_t outlngth, inlngth, channel; /* stored fields: 7, 7 and 2 bits */
     uint32_t sipoll, siexilk;
     uint8_t sibuf[GC_SI_SIBUF_BYTES];
+    uint32_t events[GC_SI_EVENTS];    /* private diagnostic counters of the test seam: not guest visible, not hashed */
 } gc_si;
 
 /* Row kinds. A hole faults on every access. Every reset value is 0, so a row carries only its kind,
@@ -135,25 +141,51 @@ static inline uint32_t si_comcsr_word(const gc_si *s) {
 _Static_assert(0x7Fu + 1u == GC_SI_SIBUF_BYTES, "a zero length encodes the 128-byte SIBUF size");
 static inline unsigned si_length(unsigned encoded) { return ((encoded - 1u) & 0x7Fu) + 1u; }
 
-/* Outcome of one command (both paths), and its response bytes. */
-enum { GC_SI_OK = 0, GC_SI_NOREP, GC_SI_REFUSED };
-typedef struct gc_si_reply { uint8_t bytes[10]; uint8_t len; } gc_si_reply;
+/* Outcome of one command or poll instant (the numbering is the oracle's outcome byte), and the response. */
+enum { GC_SI_OK = 0, GC_SI_SKIPPED, GC_SI_NOREP, GC_SI_REFUSED };
+typedef struct gc_si_reply { uint8_t bytes[10]; uint8_t len, motor_set, motor; } gc_si_reply;
 
-/* The command core. Pure over its inputs: the host store of the channel, the three command bytes
- * (command, mode, motor) and the output length. A port with no pad never responds (no-response). Every
- * command byte has a defined outcome: 0x00 and its alias 0xFF answer with the identity bytes, anything
- * else is refused. Tables T5 and T6 of the oracle fix the byte values. */
+/* Motor byte of a 0x40 command: 1 runs, 2 stops hard, every other value (the reserved 3 included) stops. */
+static inline uint8_t si_motor_level(uint8_t byte) { return byte == 1u ? 1u : byte == 2u ? 2u : 0u; }
+
+/* The command core, shared by the manual transfer and the poll. Pure over its inputs: the host store of the
+ * channel, the three command bytes (command, mode, motor), the output length and the path. A port with no
+ * pad never responds (no-response). Every command byte and every mode byte has a defined outcome:
+ *   0x00 and its alias 0xFF: identity bytes (manual path only);
+ *   0x40 with mode 3: the eight-byte standard-pad response and the motor level;
+ *   0x41: the ten neutral-origin bytes (manual path only);
+ *   everything else, including 0x42 and 0x40 with any mode but 3, and any output length shorter than the
+ *   command: refused. The poll path takes only 0x40 with mode 3.
+ * Tables T3 to T8 of the oracle fix the byte values. */
 static inline int si_command(const gc_si_host *host, unsigned ch, const uint8_t tx[3], unsigned out_len,
-                             gc_si_reply *reply) {
-    reply->len = 0;
+                             int poll_path, gc_si_reply *reply) {
+    reply->len = reply->motor_set = reply->motor = 0;
     if (host->device[ch] != 1u) return GC_SI_NOREP;
     switch (tx[0]) {
     case 0x00:
     case 0xFF:
-        if (out_len < 1u) return GC_SI_REFUSED;
+        if (poll_path || out_len < 1u) return GC_SI_REFUSED;
         reply->bytes[0] = 0x09; reply->bytes[1] = 0x00; reply->bytes[2] = 0x00;
         reply->len = 3;
         return GC_SI_OK;
+    case 0x41: {
+        static const uint8_t origin[10] = {0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00};
+        if (poll_path || out_len < 1u) return GC_SI_REFUSED;
+        memcpy(reply->bytes, origin, sizeof(origin));
+        reply->len = 10;
+        return GC_SI_OK;
+    }
+    case 0x40: {
+        if (out_len < 3u || tx[1] != 3u) return GC_SI_REFUSED;
+        const uint32_t buttons = host->buttons[ch] & GC_SI_HOST_BUTTON_MASK;
+        reply->bytes[0] = (uint8_t)((buttons >> 8) & 0x1Fu);          /* the N bit is forced 0 */
+        reply->bytes[1] = (uint8_t)((buttons & 0x7Fu) | 0x80u);       /* bit 7 is forced 1 */
+        memcpy(reply->bytes + 2, host->axes[ch], 6);
+        reply->len = 8;
+        reply->motor_set = 1;
+        reply->motor = si_motor_level(tx[2]);
+        return GC_SI_OK;
+    }
     default: return GC_SI_REFUSED;
     }
 }
@@ -166,26 +198,31 @@ static inline void si_transfer(gc_si *s, const gc_si_host *host) {
     const unsigned ch = s->channel & 3u, out_len = si_length(s->outlngth), in_len = si_length(s->inlngth);
     const uint8_t tx[3] = {s->sibuf[0], s->sibuf[1], s->sibuf[2]};
     gc_si_reply reply;
+    ++s->events[GC_SI_EV_TSTART];
     s->comerr = 0;
-    const int outcome = si_command(host, ch, tx, out_len, &reply);
+    const int outcome = si_command(host, ch, tx, out_len, 0, &reply);
     if (outcome == GC_SI_NOREP) {
         s->sisr[ch] |= GC_SISR_NOREP;
         s->errstat[ch] = 1;
         s->errlatch[ch] = 1;
         s->comerr = 1;
+        ++s->events[GC_SI_EV_NOREP];
     } else if (outcome == GC_SI_REFUSED) {
         s->sisr[ch] |= GC_SISR_UNRUN; /* the refusal marker: nothing else changes */
         s->comerr = 1;
+        ++s->events[GC_SI_EV_UNRUN];
     } else {
         for (unsigned i = 0; i < in_len; ++i) s->sibuf[i] = i < reply.len ? reply.bytes[i] : 0;
         s->errstat[ch] = 0;
+        if (reply.motor_set) s->motor[ch] = reply.motor;
     }
     s->tcint = 1;
 }
 
 /* Read one 32-bit register at a block offset. Returns nonzero for a hole, a misaligned offset or an
  * offset past the block (nothing written to *out, no state touched). The offset row is validated first.
- * The state pointer is not const because the INBUF read side effects of the transfer plan act here. */
+ * The state pointer is not const because the INBUF read side effects act here: an INBUFH read sets the
+ * channel lock and clears RDST, an INBUFL read clears both. They run after the offset validated. */
 static inline int si_read32(gc_si *s, const gc_si_host *host, uint32_t offset, uint32_t *out) {
     uint32_t word = 0;
     const gc_si_row *row = si_lookup(offset, &word);
@@ -196,8 +233,14 @@ static inline int si_read32(gc_si *s, const gc_si_host *host, uint32_t offset, u
     case GC_SI_INBUFH:
         *out = ((uint32_t)s->errstat[row->channel] << 31) | ((uint32_t)s->errlatch[row->channel] << 30) |
                (s->inbuf[row->channel][0] & GC_SI_INBUFH_DATA);
+        s->lock[row->channel] = 1; /* the high word locks the pair against a poll until the low word is read */
+        s->sisr[row->channel] &= (uint8_t)~GC_SISR_RDST;
         break;
-    case GC_SI_INBUFL: *out = s->inbuf[row->channel][1]; break;
+    case GC_SI_INBUFL:
+        *out = s->inbuf[row->channel][1];
+        s->lock[row->channel] = 0;
+        s->sisr[row->channel] &= (uint8_t)~GC_SISR_RDST;
+        break;
     case GC_SI_SIPOLL: *out = s->sipoll; break;
     case GC_SI_SICOMCSR: *out = si_comcsr_word(s); break;
     case GC_SI_SISR: *out = si_sisr_word(s); break;
@@ -250,30 +293,37 @@ static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, 
     return 0;
 }
 
-/* Poll delivery of one port, the host side of the standard-pad poll. A poll during the INBUF lock is
- * skipped. A port without a pad sets NOREP, ERRSTAT and ERRLATCH. A command word that is not command
- * 0x40 with mode 3 sets UNRUN and nothing else. Otherwise the mode-3 response is packed into the two
- * INBUF words from the host store, ERRSTAT clears and RDST sets. The poll never touches SIBUF. */
-static inline void si_poll_port(gc_si *s, const gc_si_host *host, unsigned port) {
-    if (port >= GC_SI_PORTS || s->lock[port]) return;
-    if (host->device[port] != 1u) {
+/* Poll delivery of one port, the host side of the standard-pad poll (Phase 17 calls this from VI boundary
+ * processing). The result is written at the call, never lazily at read time. A poll during the INBUF lock
+ * is skipped (nothing written, no queue). The command word comes from OUTBUF of the channel and goes through
+ * the same command core as a manual transfer: a port without a pad sets NOREP, ERRSTAT and ERRLATCH, any
+ * word that is not command 0x40 with mode 3 sets UNRUN and nothing else, otherwise the response bytes 0..7
+ * fill INBUFH and INBUFL, RDST sets and ERRSTAT clears. The poll never touches SIBUF. Returns the outcome. */
+static inline int si_poll_port(gc_si *s, const gc_si_host *host, unsigned port) {
+    if (port >= GC_SI_PORTS) return GC_SI_REFUSED;
+    if (s->lock[port]) { ++s->events[GC_SI_EV_LOCKS]; return GC_SI_SKIPPED; }
+    const uint32_t word = s->outbuf[port];
+    const uint8_t tx[3] = {(uint8_t)(word >> 16), (uint8_t)(word >> 8), (uint8_t)word};
+    gc_si_reply reply;
+    const int outcome = si_command(host, port, tx, 3u, 1, &reply);
+    if (outcome == GC_SI_NOREP) {
         s->sisr[port] |= GC_SISR_NOREP;
         s->errstat[port] = 1;
         s->errlatch[port] = 1;
-        return;
-    }
-    const uint32_t word = s->outbuf[port];
-    if (((word >> 16) & 0xFFu) != 0x40u || ((word >> 8) & 0xFFu) != 3u) {
+        ++s->events[GC_SI_EV_NOREP];
+    } else if (outcome == GC_SI_REFUSED) {
         s->sisr[port] |= GC_SISR_UNRUN;
-        return;
+        ++s->events[GC_SI_EV_UNRUN];
+    } else {
+        const uint8_t *r = reply.bytes;
+        s->inbuf[port][0] = ((uint32_t)(r[0] & 0x3Fu) << 24) | ((uint32_t)r[1] << 16) | ((uint32_t)r[2] << 8) | r[3];
+        s->inbuf[port][1] = ((uint32_t)r[4] << 24) | ((uint32_t)r[5] << 16) | ((uint32_t)r[6] << 8) | r[7];
+        s->sisr[port] |= GC_SISR_RDST;
+        s->errstat[port] = 0;
+        s->motor[port] = reply.motor;
+        ++s->events[GC_SI_EV_RDST];
     }
-    const uint32_t buttons = host->buttons[port] & GC_SI_HOST_BUTTON_MASK;
-    const uint8_t *a = host->axes[port];
-    const uint32_t byte0 = (buttons >> 8) & 0x1Fu, byte1 = (buttons & 0x7Fu) | 0x80u;
-    s->inbuf[port][0] = (byte0 << 24) | (byte1 << 16) | ((uint32_t)a[0] << 8) | (uint32_t)a[1];
-    s->inbuf[port][1] = ((uint32_t)a[2] << 24) | ((uint32_t)a[3] << 16) | ((uint32_t)a[4] << 8) | (uint32_t)a[5];
-    s->sisr[port] |= GC_SISR_RDST;
-    s->errstat[port] = 0;
+    return outcome;
 }
 
 /* FNV-1a-64 over every guest and host field, field by field in a fixed order and at explicit width
@@ -291,6 +341,7 @@ static inline uint64_t si_hash(const gc_si *s, const gc_si_host *host) {
         h = si_hash_value(h, s->errstat[ch], 1);
         h = si_hash_value(h, s->errlatch[ch], 1);
         h = si_hash_value(h, s->lock[ch], 1);
+        h = si_hash_value(h, s->motor[ch], 1);
         h = si_hash_value(h, s->sisr[ch], 1);
     }
     h = si_hash_value(h, s->tcint, 1);

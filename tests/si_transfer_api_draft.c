@@ -82,10 +82,13 @@ static size_t dol_image(const uint32_t *words, size_t count, uint8_t *bytes) {
 #define MAX_IMAGE_WORDS 24000u
 static uint8_t image_bytes[256 + 4 * MAX_IMAGE_WORDS];
 
-static int build(const uint32_t *words, size_t count, gc_machine **out) {
+static int build_profile(const uint32_t *words, size_t count, gc_profile_id profile, gc_machine **out) {
     if (!count || count > MAX_IMAGE_WORDS) return 0;
-    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_SI, GC_CONTENT_DOL};
+    const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
     return gc_create_homebrew_ex(&options, image_bytes, dol_image(words, count, image_bytes), out) == GC_OK;
+}
+static int build(const uint32_t *words, size_t count, gc_machine **out) {
+    return build_profile(words, count, GC_PROFILE_HOMEBREW_SI, out);
 }
 
 /* The host pad stores: four distinct ones for the four ports and one replacement. buttons is the 16-bit
@@ -179,6 +182,284 @@ static const uint32_t expect_tstart_sync[] = {
 #define X_TSTART_SYNC_WIDE_BUF1 7
 #define X_TSTART_SYNC_WIDE_BUF31 8
 
+/* cmd_id: index of each traced read */
+static const uint32_t expect_cmd_id[] = {
+    UINT32_C(0x80010300) /* ref:cmd_id_p0_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_id_p0_buf0 */,
+    UINT32_C(0x80010302) /* ref:cmd_id_p1_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_id_p1_buf0 */,
+    UINT32_C(0x80010304) /* ref:cmd_id_p2_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_id_p2_buf0 */,
+    UINT32_C(0x80010306) /* ref:cmd_id_p3_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_id_p3_buf0 */,
+    UINT32_C(0x00000000) /* ref:cmd_id_sisr_end */,
+};
+#define X_CMD_ID_P0_CSR 0
+#define X_CMD_ID_P0_BUF0 1
+#define X_CMD_ID_P1_CSR 2
+#define X_CMD_ID_P1_BUF0 3
+#define X_CMD_ID_P2_CSR 4
+#define X_CMD_ID_P2_BUF0 5
+#define X_CMD_ID_P3_CSR 6
+#define X_CMD_ID_P3_BUF0 7
+#define X_CMD_ID_SISR_END 8
+
+/* cmd_alias: index of each traced read */
+static const uint32_t expect_cmd_alias[] = {
+    UINT32_C(0x80010300) /* ref:cmd_alias_p0_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_alias_p0_buf0 */,
+    UINT32_C(0x80010302) /* ref:cmd_alias_p1_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_alias_p1_buf0 */,
+    UINT32_C(0x80010304) /* ref:cmd_alias_p2_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_alias_p2_buf0 */,
+    UINT32_C(0x80010306) /* ref:cmd_alias_p3_csr */,
+    UINT32_C(0x090000A5) /* ref:cmd_alias_p3_buf0 */,
+};
+#define X_CMD_ALIAS_P0_CSR 0
+#define X_CMD_ALIAS_P0_BUF0 1
+#define X_CMD_ALIAS_P1_CSR 2
+#define X_CMD_ALIAS_P1_BUF0 3
+#define X_CMD_ALIAS_P2_CSR 4
+#define X_CMD_ALIAS_P2_BUF0 5
+#define X_CMD_ALIAS_P3_CSR 6
+#define X_CMD_ALIAS_P3_BUF0 7
+
+/* cmd_poll: index of each traced read */
+static const uint32_t expect_cmd_poll[] = {
+    UINT32_C(0x80030800) /* ref:cmd_poll_p0_csr */,
+    UINT32_C(0x01811020) /* ref:cmd_poll_p0_buf0 */,
+    UINT32_C(0x30405060) /* ref:cmd_poll_p0_buf1 */,
+    UINT32_C(0x80030802) /* ref:cmd_poll_p1_csr */,
+    UINT32_C(0x1FFFFF00) /* ref:cmd_poll_p1_buf0 */,
+    UINT32_C(0x7F81FF00) /* ref:cmd_poll_p1_buf1 */,
+    UINT32_C(0x80030804) /* ref:cmd_poll_p2_csr */,
+    UINT32_C(0x00C08080) /* ref:cmd_poll_p2_buf0 */,
+    UINT32_C(0x808001FE) /* ref:cmd_poll_p2_buf1 */,
+    UINT32_C(0x80030806) /* ref:cmd_poll_p3_csr */,
+    UINT32_C(0x0AA801FE) /* ref:cmd_poll_p3_buf0 */,
+    UINT32_C(0x02FD03FC) /* ref:cmd_poll_p3_buf1 */,
+};
+#define X_CMD_POLL_P0_CSR 0
+#define X_CMD_POLL_P0_BUF0 1
+#define X_CMD_POLL_P0_BUF1 2
+#define X_CMD_POLL_P1_CSR 3
+#define X_CMD_POLL_P1_BUF0 4
+#define X_CMD_POLL_P1_BUF1 5
+#define X_CMD_POLL_P2_CSR 6
+#define X_CMD_POLL_P2_BUF0 7
+#define X_CMD_POLL_P2_BUF1 8
+#define X_CMD_POLL_P3_CSR 9
+#define X_CMD_POLL_P3_BUF0 10
+#define X_CMD_POLL_P3_BUF1 11
+
+/* cmd_origin: index of each traced read */
+static const uint32_t expect_cmd_origin[] = {
+    UINT32_C(0x80010A00) /* ref:cmd_origin_p0_csr */,
+    UINT32_C(0x00808080) /* ref:cmd_origin_p0_buf0 */,
+    UINT32_C(0x80800000) /* ref:cmd_origin_p0_buf1 */,
+    UINT32_C(0x0000A5A5) /* ref:cmd_origin_p0_buf2 */,
+    UINT32_C(0x80010A02) /* ref:cmd_origin_p1_csr */,
+    UINT32_C(0x00808080) /* ref:cmd_origin_p1_buf0 */,
+    UINT32_C(0x80800000) /* ref:cmd_origin_p1_buf1 */,
+    UINT32_C(0x0000A5A5) /* ref:cmd_origin_p1_buf2 */,
+    UINT32_C(0x80010A04) /* ref:cmd_origin_p2_csr */,
+    UINT32_C(0x00808080) /* ref:cmd_origin_p2_buf0 */,
+    UINT32_C(0x80800000) /* ref:cmd_origin_p2_buf1 */,
+    UINT32_C(0x0000A5A5) /* ref:cmd_origin_p2_buf2 */,
+    UINT32_C(0x80010A06) /* ref:cmd_origin_p3_csr */,
+    UINT32_C(0x00808080) /* ref:cmd_origin_p3_buf0 */,
+    UINT32_C(0x80800000) /* ref:cmd_origin_p3_buf1 */,
+    UINT32_C(0x0000A5A5) /* ref:cmd_origin_p3_buf2 */,
+};
+#define X_CMD_ORIGIN_P0_CSR 0
+#define X_CMD_ORIGIN_P0_BUF0 1
+#define X_CMD_ORIGIN_P0_BUF1 2
+#define X_CMD_ORIGIN_P0_BUF2 3
+#define X_CMD_ORIGIN_P1_CSR 4
+#define X_CMD_ORIGIN_P1_BUF0 5
+#define X_CMD_ORIGIN_P1_BUF1 6
+#define X_CMD_ORIGIN_P1_BUF2 7
+#define X_CMD_ORIGIN_P2_CSR 8
+#define X_CMD_ORIGIN_P2_BUF0 9
+#define X_CMD_ORIGIN_P2_BUF1 10
+#define X_CMD_ORIGIN_P2_BUF2 11
+#define X_CMD_ORIGIN_P3_CSR 12
+#define X_CMD_ORIGIN_P3_BUF0 13
+#define X_CMD_ORIGIN_P3_BUF1 14
+#define X_CMD_ORIGIN_P3_BUF2 15
+
+/* zero_fill: index of each traced read */
+static const uint32_t expect_zero_fill[] = {
+    UINT32_C(0x09000000) /* ref:zero_fill_wide_buf0 */,
+    UINT32_C(0x00000000) /* ref:zero_fill_wide_buf1 */,
+    UINT32_C(0xA5A5A5A5) /* ref:zero_fill_wide_buf2 */,
+    UINT32_C(0x00808080) /* ref:zero_fill_trunc_buf0 */,
+    UINT32_C(0xA5A5A5A5) /* ref:zero_fill_trunc_buf1 */,
+    UINT32_C(0x80070306) /* ref:zero_fill_outlong_csr */,
+    UINT32_C(0x090000A5) /* ref:zero_fill_outlong_buf0 */,
+};
+#define X_ZERO_FILL_WIDE_BUF0 0
+#define X_ZERO_FILL_WIDE_BUF1 1
+#define X_ZERO_FILL_WIDE_BUF2 2
+#define X_ZERO_FILL_TRUNC_BUF0 3
+#define X_ZERO_FILL_TRUNC_BUF1 4
+#define X_ZERO_FILL_OUTLONG_CSR 5
+#define X_ZERO_FILL_OUTLONG_BUF0 6
+
+/* refusals: index of each traced read */
+static const uint32_t expect_refusals[] = {
+    UINT32_C(0xA0010300) /* ref:refusals_unk7e_csr */,
+    UINT32_C(0x01000000) /* ref:refusals_unk7e_sisr */,
+    UINT32_C(0x7E0000A5) /* ref:refusals_unk7e_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_unk7e_clr */,
+    UINT32_C(0xA0030A02) /* ref:refusals_c42_csr */,
+    UINT32_C(0x00010000) /* ref:refusals_c42_sisr */,
+    UINT32_C(0x420300A5) /* ref:refusals_c42_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_c42_clr */,
+    UINT32_C(0xA0030804) /* ref:refusals_mode0_csr */,
+    UINT32_C(0x00000100) /* ref:refusals_mode0_sisr */,
+    UINT32_C(0x400000A5) /* ref:refusals_mode0_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_mode0_clr */,
+    UINT32_C(0xA0030806) /* ref:refusals_mode1_csr */,
+    UINT32_C(0x00000001) /* ref:refusals_mode1_sisr */,
+    UINT32_C(0x400100A5) /* ref:refusals_mode1_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_mode1_clr */,
+    UINT32_C(0xA0030800) /* ref:refusals_mode2_csr */,
+    UINT32_C(0x01000000) /* ref:refusals_mode2_sisr */,
+    UINT32_C(0x400200A5) /* ref:refusals_mode2_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_mode2_clr */,
+    UINT32_C(0xA0030802) /* ref:refusals_mode4_csr */,
+    UINT32_C(0x00010000) /* ref:refusals_mode4_sisr */,
+    UINT32_C(0x400400A5) /* ref:refusals_mode4_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_mode4_clr */,
+    UINT32_C(0xA0030804) /* ref:refusals_mode7_csr */,
+    UINT32_C(0x00000100) /* ref:refusals_mode7_sisr */,
+    UINT32_C(0x400700A5) /* ref:refusals_mode7_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_mode7_clr */,
+    UINT32_C(0xA0030806) /* ref:refusals_mode8_csr */,
+    UINT32_C(0x00000001) /* ref:refusals_mode8_sisr */,
+    UINT32_C(0x400800A5) /* ref:refusals_mode8_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_mode8_clr */,
+    UINT32_C(0xA0030800) /* ref:refusals_modeff_csr */,
+    UINT32_C(0x01000000) /* ref:refusals_modeff_sisr */,
+    UINT32_C(0x40FF00A5) /* ref:refusals_modeff_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_modeff_clr */,
+    UINT32_C(0xA0020802) /* ref:refusals_short_csr */,
+    UINT32_C(0x00010000) /* ref:refusals_short_sisr */,
+    UINT32_C(0x400300A5) /* ref:refusals_short_buf0 */,
+    UINT32_C(0x00000000) /* ref:refusals_short_clr */,
+};
+#define X_REFUSALS_UNK7E_CSR 0
+#define X_REFUSALS_UNK7E_SISR 1
+#define X_REFUSALS_UNK7E_BUF0 2
+#define X_REFUSALS_UNK7E_CLR 3
+#define X_REFUSALS_C42_CSR 4
+#define X_REFUSALS_C42_SISR 5
+#define X_REFUSALS_C42_BUF0 6
+#define X_REFUSALS_C42_CLR 7
+#define X_REFUSALS_MODE0_CSR 8
+#define X_REFUSALS_MODE0_SISR 9
+#define X_REFUSALS_MODE0_BUF0 10
+#define X_REFUSALS_MODE0_CLR 11
+#define X_REFUSALS_MODE1_CSR 12
+#define X_REFUSALS_MODE1_SISR 13
+#define X_REFUSALS_MODE1_BUF0 14
+#define X_REFUSALS_MODE1_CLR 15
+#define X_REFUSALS_MODE2_CSR 16
+#define X_REFUSALS_MODE2_SISR 17
+#define X_REFUSALS_MODE2_BUF0 18
+#define X_REFUSALS_MODE2_CLR 19
+#define X_REFUSALS_MODE4_CSR 20
+#define X_REFUSALS_MODE4_SISR 21
+#define X_REFUSALS_MODE4_BUF0 22
+#define X_REFUSALS_MODE4_CLR 23
+#define X_REFUSALS_MODE7_CSR 24
+#define X_REFUSALS_MODE7_SISR 25
+#define X_REFUSALS_MODE7_BUF0 26
+#define X_REFUSALS_MODE7_CLR 27
+#define X_REFUSALS_MODE8_CSR 28
+#define X_REFUSALS_MODE8_SISR 29
+#define X_REFUSALS_MODE8_BUF0 30
+#define X_REFUSALS_MODE8_CLR 31
+#define X_REFUSALS_MODEFF_CSR 32
+#define X_REFUSALS_MODEFF_SISR 33
+#define X_REFUSALS_MODEFF_BUF0 34
+#define X_REFUSALS_MODEFF_CLR 35
+#define X_REFUSALS_SHORT_CSR 36
+#define X_REFUSALS_SHORT_SISR 37
+#define X_REFUSALS_SHORT_BUF0 38
+#define X_REFUSALS_SHORT_CLR 39
+
+/* disconnected: index of each traced read */
+static const uint32_t expect_disconnected[] = {
+    UINT32_C(0xA0010304) /* ref:disconnected_p2_csr */,
+    UINT32_C(0x00000800) /* ref:disconnected_p2_sisr */,
+    UINT32_C(0x000000A5) /* ref:disconnected_p2_buf0 */,
+    UINT32_C(0xC0000000) /* ref:disconnected_p2_inh */,
+    UINT32_C(0x00000000) /* ref:disconnected_p2_inl */,
+    UINT32_C(0x00000000) /* ref:disconnected_p2_sisr_clr */,
+    UINT32_C(0x80000000) /* ref:disconnected_p2_inh_clr */,
+    UINT32_C(0x00000000) /* ref:disconnected_p2_inl_clr */,
+    UINT32_C(0xA0010306) /* ref:disconnected_p3_csr */,
+    UINT32_C(0x00000008) /* ref:disconnected_p3_sisr */,
+    UINT32_C(0x000000A5) /* ref:disconnected_p3_buf0 */,
+    UINT32_C(0xC0000000) /* ref:disconnected_p3_inh */,
+    UINT32_C(0x00000000) /* ref:disconnected_p3_inl */,
+    UINT32_C(0x00000000) /* ref:disconnected_p3_sisr_clr */,
+    UINT32_C(0x80000000) /* ref:disconnected_p3_inh_clr */,
+    UINT32_C(0x00000000) /* ref:disconnected_p3_inl_clr */,
+};
+#define X_DISCONNECTED_P2_CSR 0
+#define X_DISCONNECTED_P2_SISR 1
+#define X_DISCONNECTED_P2_BUF0 2
+#define X_DISCONNECTED_P2_INH 3
+#define X_DISCONNECTED_P2_INL 4
+#define X_DISCONNECTED_P2_SISR_CLR 5
+#define X_DISCONNECTED_P2_INH_CLR 6
+#define X_DISCONNECTED_P2_INL_CLR 7
+#define X_DISCONNECTED_P3_CSR 8
+#define X_DISCONNECTED_P3_SISR 9
+#define X_DISCONNECTED_P3_BUF0 10
+#define X_DISCONNECTED_P3_INH 11
+#define X_DISCONNECTED_P3_INL 12
+#define X_DISCONNECTED_P3_SISR_CLR 13
+#define X_DISCONNECTED_P3_INH_CLR 14
+#define X_DISCONNECTED_P3_INL_CLR 15
+
+/* lock_rdst: index of each traced read */
+static const uint32_t expect_lock_rdst[] = {
+    UINT32_C(0x00000000) /* ref:lock_rdst_quiet */,
+    UINT32_C(0x20200000) /* ref:lock_rdst_both_rdst */,
+    UINT32_C(0x10000000) /* ref:lock_rdst_rdstint_both */,
+    UINT32_C(0x01811020) /* ref:lock_rdst_p0_inh */,
+    UINT32_C(0x00200000) /* ref:lock_rdst_p1_rdst_only */,
+    UINT32_C(0x10000000) /* ref:lock_rdst_rdstint_p1 */,
+    UINT32_C(0x7F81FF00) /* ref:lock_rdst_p1_inl_clears */,
+    UINT32_C(0x00000000) /* ref:lock_rdst_rdstint_none */,
+    UINT32_C(0x00000000) /* ref:lock_rdst_skipped_poll_no_rdst */,
+    UINT32_C(0x30405060) /* ref:lock_rdst_p0_inl_old */,
+    UINT32_C(0x01811020) /* ref:lock_rdst_p0_inh_again */,
+    UINT32_C(0x30405060) /* ref:lock_rdst_p0_inl_unlock */,
+    UINT32_C(0x20000000) /* ref:lock_rdst_redelivered */,
+    UINT32_C(0x1080AABB) /* ref:lock_rdst_p0_inh_new */,
+    UINT32_C(0xCCDDEE11) /* ref:lock_rdst_p0_inl_new */,
+};
+#define X_LOCK_RDST_QUIET 0
+#define X_LOCK_RDST_BOTH_RDST 1
+#define X_LOCK_RDST_RDSTINT_BOTH 2
+#define X_LOCK_RDST_P0_INH 3
+#define X_LOCK_RDST_P1_RDST_ONLY 4
+#define X_LOCK_RDST_RDSTINT_P1 5
+#define X_LOCK_RDST_P1_INL_CLEARS 6
+#define X_LOCK_RDST_RDSTINT_NONE 7
+#define X_LOCK_RDST_SKIPPED_POLL_NO_RDST 8
+#define X_LOCK_RDST_P0_INL_OLD 9
+#define X_LOCK_RDST_P0_INH_AGAIN 10
+#define X_LOCK_RDST_P0_INL_UNLOCK 11
+#define X_LOCK_RDST_REDELIVERED 12
+#define X_LOCK_RDST_P0_INH_NEW 13
+#define X_LOCK_RDST_P0_INL_NEW 14
+
 static const struct vector vectors[] = {
     /* pre: pad,0,store; segments: 9 */
     { "id_clean", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C808001, 0x60840301, 0x90830034, 0x80A30080, 0x90A60000, 0x48000000 },
@@ -188,6 +469,38 @@ static const struct vector vectors[] = {
     { "tstart_sync", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C800000, 0x60840000, 0x90830080, 0x3C808001, 0x60840301, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30080, 0x90A60004, 0x3C808001, 0x60840300, 0x90830034, 0x80A30034, 0x90A60008, 0x3C800000, 0x60840000, 0x90830080, 0x3C808001, 0x60840303, 0x90830034, 0x80A30034, 0x90A6000C, 0x3C800000, 0x60840000, 0x90830080, 0x3C808001, 0x60840301, 0x90830034, 0x80A30034, 0x90A60010, 0x3C80C801, 0x60840301, 0x90830034, 0x80A30034, 0x90A60014, 0x3C80A5A5, 0x6084A5A5, 0x908300FC, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C800000, 0x60840000, 0x90830080, 0x3C808000, 0x60840001, 0x90830034, 0x80A30080, 0x90A60018, 0x80A30084, 0x90A6001C, 0x80A300FC, 0x90A60020, 0x48000000 },
       59 /* ref:tstart_sync_words */, { 58 /* ref:tstart_sync_seg0_words */ },
       expect_tstart_sync, COUNT(expect_tstart_sync) },
+    /* pre: pad,0,store; pad,1,store; pad,2,store; pad,3,store; segments: 82 */
+    { "cmd_id", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840301, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30080, 0x90A60004, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840303, 0x90830034, 0x80A30034, 0x90A60008, 0x80A30080, 0x90A6000C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840305, 0x90830034, 0x80A30034, 0x90A60010, 0x80A30080, 0x90A60014, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840307, 0x90830034, 0x80A30034, 0x90A60018, 0x80A30080, 0x90A6001C, 0x80A30038, 0x90A60020, 0x48000000 },
+      83 /* ref:cmd_id_words */, { 82 /* ref:cmd_id_seg0_words */ },
+      expect_cmd_id, COUNT(expect_cmd_id) },
+    /* pre: pad,0,store; pad,1,store; pad,2,store; pad,3,store; segments: 80 */
+    { "cmd_alias", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C80FF00, 0x608400A5, 0x90830080, 0x3C808001, 0x60840301, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30080, 0x90A60004, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C80FF00, 0x608400A5, 0x90830080, 0x3C808001, 0x60840303, 0x90830034, 0x80A30034, 0x90A60008, 0x80A30080, 0x90A6000C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C80FF00, 0x608400A5, 0x90830080, 0x3C808001, 0x60840305, 0x90830034, 0x80A30034, 0x90A60010, 0x80A30080, 0x90A60014, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C80FF00, 0x608400A5, 0x90830080, 0x3C808001, 0x60840307, 0x90830034, 0x80A30034, 0x90A60018, 0x80A30080, 0x90A6001C, 0x48000000 },
+      81 /* ref:cmd_alias_words */, { 80 /* ref:cmd_alias_seg0_words */ },
+      expect_cmd_alias, COUNT(expect_cmd_alias) },
+    /* pre: pad,0,store; pad,1,store; pad,2,store; pad,3,store; segments: 88 */
+    { "cmd_poll", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804003, 0x608400A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30080, 0x90A60004, 0x80A30084, 0x90A60008, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840803, 0x90830034, 0x80A30034, 0x90A6000C, 0x80A30080, 0x90A60010, 0x80A30084, 0x90A60014, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804003, 0x608402A5, 0x90830080, 0x3C808003, 0x60840805, 0x90830034, 0x80A30034, 0x90A60018, 0x80A30080, 0x90A6001C, 0x80A30084, 0x90A60020, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804003, 0x608403A5, 0x90830080, 0x3C808003, 0x60840807, 0x90830034, 0x80A30034, 0x90A60024, 0x80A30080, 0x90A60028, 0x80A30084, 0x90A6002C, 0x48000000 },
+      89 /* ref:cmd_poll_words */, { 88 /* ref:cmd_poll_seg0_words */ },
+      expect_cmd_poll, COUNT(expect_cmd_poll) },
+    /* pre: pad,0,store; pad,1,store; pad,2,store; pad,3,store; segments: 96 */
+    { "cmd_origin", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804100, 0x608400A5, 0x90830080, 0x3C808001, 0x60840A01, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30080, 0x90A60004, 0x80A30084, 0x90A60008, 0x80A30088, 0x90A6000C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804100, 0x608400A5, 0x90830080, 0x3C808001, 0x60840A03, 0x90830034, 0x80A30034, 0x90A60010, 0x80A30080, 0x90A60014, 0x80A30084, 0x90A60018, 0x80A30088, 0x90A6001C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804100, 0x608400A5, 0x90830080, 0x3C808001, 0x60840A05, 0x90830034, 0x80A30034, 0x90A60020, 0x80A30080, 0x90A60024, 0x80A30084, 0x90A60028, 0x80A30088, 0x90A6002C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804100, 0x608400A5, 0x90830080, 0x3C808001, 0x60840A07, 0x90830034, 0x80A30034, 0x90A60030, 0x80A30080, 0x90A60034, 0x80A30084, 0x90A60038, 0x80A30088, 0x90A6003C, 0x48000000 },
+      97 /* ref:cmd_origin_words */, { 96 /* ref:cmd_origin_seg0_words */ },
+      expect_cmd_origin, COUNT(expect_cmd_origin) },
+    /* pre: pad,0,store; pad,1,store; pad,2,store; pad,3,store; segments: 63 */
+    { "zero_fill", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840803, 0x90830034, 0x80A30080, 0x90A60000, 0x80A30084, 0x90A60004, 0x80A30088, 0x90A60008, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804100, 0x608400A5, 0x90830080, 0x3C808001, 0x60840405, 0x90830034, 0x80A30080, 0x90A6000C, 0x80A30084, 0x90A60010, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808007, 0x60840307, 0x90830034, 0x80A30034, 0x90A60014, 0x80A30080, 0x90A60018, 0x48000000 },
+      64 /* ref:zero_fill_words */, { 63 /* ref:zero_fill_seg0_words */ },
+      expect_zero_fill, COUNT(expect_zero_fill) },
+    /* pre: pad,0,store; pad,1,store; pad,2,store; pad,3,store; segments: 264 */
+    { "refusals", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C807E00, 0x608400A5, 0x90830080, 0x3C808001, 0x60840301, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30038, 0x90A60004, 0x80A30080, 0x90A60008, 0x3C800100, 0x60840000, 0x90830038, 0x80A30038, 0x90A6000C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804203, 0x608400A5, 0x90830080, 0x3C808003, 0x60840A03, 0x90830034, 0x80A30034, 0x90A60010, 0x80A30038, 0x90A60014, 0x80A30080, 0x90A60018, 0x3C800001, 0x60840000, 0x90830038, 0x80A30038, 0x90A6001C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804000, 0x608400A5, 0x90830080, 0x3C808003, 0x60840805, 0x90830034, 0x80A30034, 0x90A60020, 0x80A30038, 0x90A60024, 0x80A30080, 0x90A60028, 0x3C800000, 0x60840100, 0x90830038, 0x80A30038, 0x90A6002C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804001, 0x608400A5, 0x90830080, 0x3C808003, 0x60840807, 0x90830034, 0x80A30034, 0x90A60030, 0x80A30038, 0x90A60034, 0x80A30080, 0x90A60038, 0x3C800000, 0x60840001, 0x90830038, 0x80A30038, 0x90A6003C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804002, 0x608400A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30034, 0x90A60040, 0x80A30038, 0x90A60044, 0x80A30080, 0x90A60048, 0x3C800100, 0x60840000, 0x90830038, 0x80A30038, 0x90A6004C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804004, 0x608400A5, 0x90830080, 0x3C808003, 0x60840803, 0x90830034, 0x80A30034, 0x90A60050, 0x80A30038, 0x90A60054, 0x80A30080, 0x90A60058, 0x3C800001, 0x60840000, 0x90830038, 0x80A30038, 0x90A6005C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804007, 0x608400A5, 0x90830080, 0x3C808003, 0x60840805, 0x90830034, 0x80A30034, 0x90A60060, 0x80A30038, 0x90A60064, 0x80A30080, 0x90A60068, 0x3C800000, 0x60840100, 0x90830038, 0x80A30038, 0x90A6006C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804008, 0x608400A5, 0x90830080, 0x3C808003, 0x60840807, 0x90830034, 0x80A30034, 0x90A60070, 0x80A30038, 0x90A60074, 0x80A30080, 0x90A60078, 0x3C800000, 0x60840001, 0x90830038, 0x80A30038, 0x90A6007C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C8040FF, 0x608400A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30034, 0x90A60080, 0x80A30038, 0x90A60084, 0x80A30080, 0x90A60088, 0x3C800100, 0x60840000, 0x90830038, 0x80A30038, 0x90A6008C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C804003, 0x608400A5, 0x90830080, 0x3C808002, 0x60840803, 0x90830034, 0x80A30034, 0x90A60090, 0x80A30038, 0x90A60094, 0x80A30080, 0x90A60098, 0x3C800001, 0x60840000, 0x90830038, 0x80A30038, 0x90A6009C, 0x48000000 },
+      265 /* ref:refusals_words */, { 264 /* ref:refusals_seg0_words */ },
+      expect_refusals, COUNT(expect_refusals) },
+    /* pre: pad,0,store; pad,1,store; segments: 72 */
+    { "disconnected", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840305, 0x90830034, 0x80A30034, 0x90A60000, 0x80A30038, 0x90A60004, 0x80A30080, 0x90A60008, 0x80A3001C, 0x90A6000C, 0x80A30020, 0x90A60010, 0x3C800000, 0x60840800, 0x90830038, 0x80A30038, 0x90A60014, 0x80A3001C, 0x90A60018, 0x80A30020, 0x90A6001C, 0x3C80A5A5, 0x6084A5A5, 0x90830084, 0x3C80A5A5, 0x6084A5A5, 0x90830088, 0x3C80A5A5, 0x6084A5A5, 0x9083008C, 0x3C800000, 0x608400A5, 0x90830080, 0x3C808001, 0x60840307, 0x90830034, 0x80A30034, 0x90A60020, 0x80A30038, 0x90A60024, 0x80A30080, 0x90A60028, 0x80A30028, 0x90A6002C, 0x80A3002C, 0x90A60030, 0x3C800000, 0x60840008, 0x90830038, 0x80A30038, 0x90A60034, 0x80A30028, 0x90A60038, 0x80A3002C, 0x90A6003C, 0x48000000 },
+      73 /* ref:disconnected_words */, { 72 /* ref:disconnected_seg0_words */ },
+      expect_disconnected, COUNT(expect_disconnected) },
+    /* pre: pad,0,store; pad,1,store; poll,0; poll,1; pad,0,store; poll,0; poll,0; segments: 12,14,8,6 */
+    { "lock_rdst", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840300, 0x9083000C, 0x80A30034, 0x90A60000, 0x80A30038, 0x90A60004, 0x80A30034, 0x90A60008, 0x80A30004, 0x90A6000C, 0x80A30038, 0x90A60010, 0x80A30034, 0x90A60014, 0x80A30014, 0x90A60018, 0x80A30034, 0x90A6001C, 0x80A30038, 0x90A60020, 0x80A30008, 0x90A60024, 0x80A30004, 0x90A60028, 0x80A30008, 0x90A6002C, 0x80A30038, 0x90A60030, 0x80A30004, 0x90A60034, 0x80A30008, 0x90A60038, 0x48000000 },
+      41 /* ref:lock_rdst_words */, { 12 /* ref:lock_rdst_seg0_words */, 14 /* ref:lock_rdst_seg1_words */, 8 /* ref:lock_rdst_seg2_words */, 6 /* ref:lock_rdst_seg3_words */ },
+      expect_lock_rdst, COUNT(expect_lock_rdst) },
 };
 
 
@@ -274,8 +587,290 @@ static int si_tstart_sync(void) {
     return 0;
 }
 
+
+/* The two words of a program run: build it, put the four host stores on the first `pads` ports. The
+ * program ends in a branch to itself after `total` instructions. */
+static int start_machine(struct prog *p, unsigned pads, gc_machine **m) {
+    p_emit(p, B_SELF);
+    CHECK(build(p->w, p->n, m));
+    for (unsigned port = 0; port < pads; ++port) RUN(set_pad(*m, port, &stores[port]));
+    return 0;
+}
+
+/* The state hash after a pad 0 command with the given motor byte, by the manual path or the poll path (the
+ * poll path rewrites OUTBUF with the neutral word afterwards, so only the motor level can differ). */
+static int motor_hash(int poll_path, uint8_t value, uint64_t *hash) {
+    static struct prog p;
+    memset(&p, 0, sizeof(p));
+    p_prologue(&p);
+    uint32_t first = 0;
+    if (!poll_path) {
+        p_write(&p, OFF_SIBUF(0), UINT32_C(0x40030000) | ((uint32_t)value << 8));
+        p_write(&p, OFF_SICOMCSR, csr_word(0, 3, 8, 1, 1, 0, 0));
+    } else {
+        p_write(&p, OFF_OUTBUF(0), UINT32_C(0x00400300) | value);
+        first = (uint32_t)p.n;
+        p_write(&p, OFF_OUTBUF(0), UINT32_C(0x00400300));
+    }
+    const uint32_t total = (uint32_t)p.n;
+    gc_machine *m = NULL;
+    RUN(start_machine(&p, 1, &m));
+    if (poll_path) {
+        RUN(run_n(m, first));
+        CHECK(gc_test_si_poll(m, 0) == 1);
+        RUN(run_n(m, total - first));
+    } else {
+        RUN(run_n(m, total));
+    }
+    *hash = gc_test_si_state_hash(m);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The motor byte of a 0x40 command is decoded into guest state (1 run, 2 stop-hard, every other value
+ * stop): after otherwise identical transfers two motor bytes give equal hashes exactly when the decoded
+ * levels are equal. The key is the motor byte, the tagged value its decoded level. */
+static const struct { uint8_t value; unsigned level; } motor_cases[] = {
+    {0, 0 /* ref:motor_decode_v0 */}, {1, 1 /* ref:motor_decode_v1 */}, {2, 2 /* ref:motor_decode_v2 */},
+    {3, 0 /* ref:motor_decode_v3 */}, {4, 0 /* ref:motor_decode_v4 */}, {255, 0 /* ref:motor_decode_v255 */},
+};
+
+static int motor_decode(void) {
+    for (int poll_path = 0; poll_path < 2; ++poll_path) {
+        uint64_t h[COUNT(motor_cases)];
+        for (size_t i = 0; i < COUNT(motor_cases); ++i) RUN(motor_hash(poll_path, motor_cases[i].value, &h[i]));
+        for (size_t i = 0; i < COUNT(motor_cases); ++i)
+            for (size_t j = i + 1; j < COUNT(motor_cases); ++j)
+                CHECK((h[i] == h[j]) == (motor_cases[i].level == motor_cases[j].level));
+    }
+    return 0;
+}
+
+/* si_command_vectors: manual transfers of 0x00, its alias 0xFF, 0x40 mode 3 and 0x41 on four ports holding
+ * four different host stores, every response byte and the zero-filled tail against tags, the poisoned
+ * SIBUF showing no stale byte, the motor decode, and the rule that a manual response never touches INBUF. */
+static int si_command_vectors(void) {
+    static const char *const names[] = {"cmd_id", "cmd_alias", "cmd_poll", "cmd_origin", "zero_fill"};
+    for (size_t i = 0; i < COUNT(names); ++i) RUN(run_vector(names[i], NULL));
+    for (unsigned p = 0; p < 4; ++p) {
+        const uint32_t id = expect_cmd_id[2 * p + 1];
+        CHECK(id == expect_cmd_alias[2 * p + 1] && expect_cmd_id[2 * p] == expect_cmd_alias[2 * p]);
+        CHECK((id & ~UINT32_C(0xFF)) == ID_WORD_PORT0 && (id & UINT32_C(0xFF)) == (POISON & UINT32_C(0xFF)));
+        /* The four ports answer a poll command with four different pairs, the origin is the same everywhere. */
+        for (unsigned q = p + 1; q < 4; ++q)
+            CHECK(expect_cmd_poll[3 * p + 1] != expect_cmd_poll[3 * q + 1] || expect_cmd_poll[3 * p + 2] != expect_cmd_poll[3 * q + 2]);
+        for (unsigned w = 1; w < 4; ++w) CHECK(expect_cmd_origin[4 * p + w] == expect_cmd_origin[w]);
+    }
+    CHECK(expect_zero_fill[X_ZERO_FILL_WIDE_BUF0] == ID_WORD_PORT0 && expect_zero_fill[X_ZERO_FILL_WIDE_BUF1] == 0);
+    CHECK(expect_zero_fill[X_ZERO_FILL_WIDE_BUF2] == POISON && expect_zero_fill[X_ZERO_FILL_TRUNC_BUF1] == POISON);
+    RUN(motor_decode());
+
+    /* A manual 0x40 transfer on channel 1 fills SIBUF and leaves INBUF, the lock and every status bit alone. */
+    static struct prog p;
+    memset(&p, 0, sizeof(p));
+    p_prologue(&p);
+    p_write(&p, OFF_SIBUF(0), UINT32_C(0x40030000));
+    p_write(&p, OFF_SICOMCSR, csr_word(1, 3, 8, 1, 1, 0, 0));
+    p_read(&p, OFF_SIBUF(0)); p_read(&p, OFF_SIBUF(1));
+    p_read(&p, OFF_INBUFH(1)); p_read(&p, OFF_INBUFL(1)); p_read(&p, OFF_SISR);
+    const uint32_t total = (uint32_t)p.n;
+    gc_machine *m = NULL; uint32_t trace[5];
+    RUN(start_machine(&p, 4, &m));
+    RUN(run_n(m, total));
+    RUN(read_trace(m, 5, trace));
+    CHECK(trace[0] == expect_cmd_poll[X_CMD_POLL_P1_BUF0] && trace[1] == expect_cmd_poll[X_CMD_POLL_P1_BUF1]);
+    CHECK(trace[2] == 0 && trace[3] == 0 && trace[4] == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+/* One program on a fresh machine with the four host stores: the stores of segment A, then the host poll of
+ * `port` (when poll is nonzero), then the reads. Used by the refusal and disconnected cases. */
+static int machine_after(struct prog *p, uint32_t first, int poll, unsigned port, gc_machine **m) {
+    const uint32_t total = (uint32_t)p->n;
+    RUN(start_machine(p, 4, m));
+    RUN(run_n(*m, first));
+    if (poll) CHECK(gc_test_si_poll(*m, port) == 1);
+    RUN(run_n(*m, total - first));
+    return 0;
+}
+
+/* The refusal marker: UNRUN for the channel, COMERR and TCINT on the manual path, with NOREP, ERRSTAT,
+ * ERRLATCH, INBUF, RDST and SIBUF untouched. Both paths, every refusal of the oracle's catalogue. */
+static int si_refusals(void) {
+    RUN(run_vector("refusals", NULL));
+    static const unsigned refusal_count = 10;
+    const uint32_t *r = expect_refusals;
+    for (unsigned i = 0; i < refusal_count; ++i) {
+        const unsigned port = i % 4, base = 4 * i;
+        const uint32_t csr = r[base], sisr = r[base + 1], staged = r[base + 2];
+        CHECK((csr & CSR_TCINT) != 0 && (csr & CSR_COMERR) != 0 && (csr & CSR_TSTART) == 0);
+        CHECK(sisr != 0 && r[base + 3] == 0);
+        /* Manual path, replayed from the tagged command word and control word. */
+        static struct prog p;
+        memset(&p, 0, sizeof(p));
+        p_prologue(&p);
+        for (unsigned w = 1; w < 4; ++w) p_write(&p, OFF_SIBUF(w), POISON);
+        p_write(&p, OFF_SIBUF(0), staged);
+        p_write(&p, OFF_SICOMCSR, csr | CSR_TSTART);
+        p_read(&p, OFF_SISR); p_read(&p, OFF_SICOMCSR);
+        p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port));
+        for (unsigned w = 0; w < 4; ++w) p_read(&p, OFF_SIBUF(w));
+        gc_machine *m = NULL; uint32_t trace[8];
+        RUN(machine_after(&p, (uint32_t)p.n, 0, 0, &m));
+        RUN(read_trace(m, 8, trace));
+        CHECK(trace[0] == sisr && trace[1] == csr && trace[2] == 0 && trace[3] == 0);
+        CHECK(trace[4] == staged && trace[5] == POISON && trace[6] == POISON && trace[7] == POISON);
+        gc_destroy(m);
+    }
+    /* Poll path: the command word is the staged word without its tail byte. The last catalogue entry (a
+     * short output length) is a manual-only refusal, so it is left out; the commands that only a manual
+     * transfer answers (identity and origin) are refused on this path as well. */
+    const unsigned poll_refusals = refusal_count - 1u;
+    uint32_t words[10 + 2];
+    for (unsigned i = 0; i < poll_refusals; ++i) words[i] = r[4 * i + 2] >> 8;
+    words[poll_refusals] = UINT32_C(0x00000000); /* identity */
+    words[poll_refusals + 1] = UINT32_C(0x00410000); /* origin */
+    for (unsigned i = 0; i < poll_refusals + 2; ++i) {
+        const unsigned port = i < poll_refusals ? i % 4 : 0, ok_index = i < poll_refusals ? 4 * i + 1 : 1;
+        static struct prog p;
+        memset(&p, 0, sizeof(p));
+        p_prologue(&p);
+        p_write(&p, OFF_SIBUF(0), POISON);
+        p_write(&p, OFF_OUTBUF(port), words[i]);
+        const uint32_t first = (uint32_t)p.n;
+        p_read(&p, OFF_SISR); p_read(&p, OFF_SICOMCSR);
+        p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); p_read(&p, OFF_SIBUF(0));
+        gc_machine *m = NULL; uint32_t trace[5];
+        RUN(machine_after(&p, first, 1, port, &m));
+        RUN(read_trace(m, 5, trace));
+        CHECK(trace[0] == r[ok_index] && trace[1] == expect_lock_rdst[X_LOCK_RDST_QUIET]);
+        CHECK(trace[2] == 0 && trace[3] == 0 && trace[4] == POISON);
+        gc_destroy(m);
+    }
+
+    /* The poll seam refuses a NULL machine, a machine without input and a port of 4 or more, changing nothing. */
+    const uint32_t spin[] = {B_SELF};
+    gc_machine *m = NULL, *vi = NULL; uint32_t events[5] = {0};
+    CHECK(build(spin, COUNT(spin), &m) && build_profile(spin, COUNT(spin), GC_PROFILE_HOMEBREW_VI, &vi));
+    RUN(set_pad(m, 0, &stores[0]));
+    const uint64_t before = gc_test_si_state_hash(m);
+    CHECK(gc_test_si_poll(NULL, 0) == 0 && gc_test_si_poll(m, 4) == 0 && gc_test_si_poll(m, 255) == 0);
+    CHECK(gc_test_si_poll(vi, 0) == 0 && gc_test_si_state_hash(m) == before);
+    CHECK(gc_test_si_events(NULL, events) == 0 && gc_test_si_events(m, NULL) == 0 && gc_test_si_events(vi, events) == 0);
+    CHECK(gc_test_si_events(m, events) == 1 && events[0] == 0 && events[1] == 0 && events[2] == 0 && events[3] == 0 && events[4] == 0);
+    CHECK(gc_test_si_poll(m, 0) == 1 && gc_test_si_state_hash(m) != before); /* a real poll of a port without a command word: refusal marker */
+    gc_destroy(vi);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The no-response marker: NOREP, ERRSTAT and ERRLATCH for the channel (INBUFH reads them in its top two
+ * bits), COMERR and TCINT on the manual path only, never RDST; a SISR write-1-clear of NOREP clears
+ * ERRLATCH and leaves ERRSTAT. The poll path gives the same SISR and INBUF bits. */
+static int si_disconnected(void) {
+    RUN(run_vector("disconnected", NULL));
+    static const struct { unsigned sisr, inh, inl, sisr_clr, inh_clr, inl_clr; } d[2] = {
+        {X_DISCONNECTED_P2_SISR, X_DISCONNECTED_P2_INH, X_DISCONNECTED_P2_INL, X_DISCONNECTED_P2_SISR_CLR,
+         X_DISCONNECTED_P2_INH_CLR, X_DISCONNECTED_P2_INL_CLR},
+        {X_DISCONNECTED_P3_SISR, X_DISCONNECTED_P3_INH, X_DISCONNECTED_P3_INL, X_DISCONNECTED_P3_SISR_CLR,
+         X_DISCONNECTED_P3_INH_CLR, X_DISCONNECTED_P3_INL_CLR},
+    };
+    const uint32_t *t = expect_disconnected;
+    for (unsigned k = 0; k < 2; ++k) {
+        const unsigned port = 2 + k;
+        const uint32_t csr = t[8 * k], sisr = t[d[k].sisr];
+        CHECK((csr & CSR_TCINT) != 0 && (csr & CSR_COMERR) != 0 && sisr != 0);
+        static struct prog p;
+        memset(&p, 0, sizeof(p));
+        p_prologue(&p);
+        const uint32_t first = (uint32_t)p.n;
+        p_read(&p, OFF_SISR); p_read(&p, OFF_SICOMCSR);
+        p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port));
+        p_write(&p, OFF_SISR, sisr); /* write-1-clear of the same bits */
+        p_read(&p, OFF_SISR); p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port));
+        gc_machine *m = NULL; uint32_t trace[7];
+        p_emit(&p, B_SELF);
+        const uint32_t total = (uint32_t)p.n - 1u;
+        CHECK(build(p.w, p.n, &m));
+        RUN(set_pad(m, 0, &stores[0])); RUN(set_pad(m, 1, &stores[1]));
+        RUN(run_n(m, first));
+        CHECK(gc_test_si_poll(m, port) == 1);
+        RUN(run_n(m, total - first));
+        RUN(read_trace(m, 7, trace));
+        CHECK(trace[0] == sisr && trace[1] == expect_lock_rdst[X_LOCK_RDST_QUIET]);
+        CHECK(trace[2] == t[d[k].inh] && trace[3] == t[d[k].inl]);
+        CHECK(trace[4] == t[d[k].sisr_clr] && trace[5] == t[d[k].inh_clr] && trace[6] == t[d[k].inl_clr]);
+        gc_destroy(m);
+    }
+    return 0;
+}
+
+/* One channel's RDST bit as SISR carries it: the channel fields are a byte apart. */
+#define SISR_CHANNEL_STRIDE 8u
+
+/* si_lock_rdst: a poll sets RDST (and RDSTINT), an INBUFH read sets the lock and clears RDST, a poll during
+ * the lock is skipped and never torn, an INBUFL read clears the lock and RDST, ports do not affect each
+ * other, and a poll never touches SIBUF. */
+static int si_lock_rdst(void) {
+    RUN(run_vector("lock_rdst", NULL));
+    const uint32_t *l = expect_lock_rdst;
+    const uint32_t rdst1 = l[X_LOCK_RDST_P1_RDST_ONLY], rdst0 = rdst1 << SISR_CHANNEL_STRIDE;
+    const uint32_t rdst2 = rdst1 >> SISR_CHANNEL_STRIDE, rdst3 = rdst2 >> SISR_CHANNEL_STRIDE;
+    CHECK(l[X_LOCK_RDST_BOTH_RDST] == (rdst0 | rdst1));
+
+    /* Four ports, four stores, one poll each, the stores rotated by one with port 2 locked in between. */
+    static struct prog p;
+    memset(&p, 0, sizeof(p));
+    p_prologue(&p);
+    for (unsigned w = 0; w < 4; ++w) p_write(&p, OFF_SIBUF(w), POISON);
+    for (unsigned port = 0; port < 4; ++port) p_write(&p, OFF_OUTBUF(port), UINT32_C(0x00400300) | port);
+    const uint32_t seg1 = (uint32_t)p.n;                       /* polls of ports 0..3 follow */
+    p_read(&p, OFF_SISR);                                      /* trace 0: all four RDST */
+    p_read(&p, OFF_INBUFH(2));                                 /* 1: locks port 2 */
+    p_read(&p, OFF_SISR);                                      /* 2: RDST of port 2 gone */
+    const uint32_t seg2 = (uint32_t)p.n;                       /* rotated stores, polls of ports 0..3 follow */
+    p_read(&p, OFF_SISR);                                      /* 3: ports 0, 1 and 3 delivered again, 2 skipped */
+    p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));      /* 4, 5 */
+    p_read(&p, OFF_INBUFH(1)); p_read(&p, OFF_INBUFL(1));      /* 6, 7 */
+    p_read(&p, OFF_INBUFH(3)); p_read(&p, OFF_INBUFL(3));      /* 8, 9 */
+    p_read(&p, OFF_INBUFH(2)); p_read(&p, OFF_INBUFL(2));      /* 10, 11: the old pair, then unlocked */
+    const uint32_t seg3 = (uint32_t)p.n;                       /* poll of port 2 follows */
+    p_read(&p, OFF_INBUFH(2)); p_read(&p, OFF_INBUFL(2));      /* 12, 13: the newest store */
+    for (unsigned w = 0; w < 4; ++w) p_read(&p, OFF_SIBUF(w)); /* 14..17: untouched by every poll */
+    const uint32_t total = (uint32_t)p.n;
+    gc_machine *m = NULL; uint32_t t[18], events[5];
+    RUN(start_machine(&p, 4, &m));
+    RUN(run_n(m, seg1));
+    for (unsigned port = 0; port < 4; ++port) CHECK(gc_test_si_poll(m, port) == 1);
+    RUN(run_n(m, seg2 - seg1));
+    for (unsigned port = 0; port < 4; ++port) RUN(set_pad(m, port, &stores[(port + 1) % 4]));
+    for (unsigned port = 0; port < 4; ++port) CHECK(gc_test_si_poll(m, port) == 1);
+    RUN(run_n(m, seg3 - seg2));
+    CHECK(gc_test_si_poll(m, 2) == 1);
+    RUN(run_n(m, total - seg3));
+    RUN(read_trace(m, 18, t));
+    const uint32_t all = rdst0 | rdst1 | rdst2 | rdst3;
+    CHECK(t[0] == all && t[2] == (all & ~rdst2) && t[3] == (all & ~rdst2));
+    /* Port p holds the store of port p + 1 after the rotation, except port 2 which kept its first one. */
+    CHECK(t[1] == expect_cmd_poll[X_CMD_POLL_P2_BUF0]);
+    CHECK(t[4] == expect_cmd_poll[X_CMD_POLL_P1_BUF0] && t[5] == expect_cmd_poll[X_CMD_POLL_P1_BUF1]);
+    CHECK(t[6] == expect_cmd_poll[X_CMD_POLL_P2_BUF0] && t[7] == expect_cmd_poll[X_CMD_POLL_P2_BUF1]);
+    CHECK(t[8] == expect_cmd_poll[X_CMD_POLL_P0_BUF0] && t[9] == expect_cmd_poll[X_CMD_POLL_P0_BUF1]);
+    CHECK(t[10] == expect_cmd_poll[X_CMD_POLL_P2_BUF0] && t[11] == expect_cmd_poll[X_CMD_POLL_P2_BUF1]);
+    CHECK(t[12] == expect_cmd_poll[X_CMD_POLL_P3_BUF0] && t[13] == expect_cmd_poll[X_CMD_POLL_P3_BUF1]);
+    for (unsigned w = 0; w < 4; ++w) CHECK(t[14 + w] == POISON);
+    CHECK(gc_test_si_events(m, events) == 1 && events[2] == 1 && events[3] == 4 + 3 + 1 && events[4] == 0);
+    gc_destroy(m);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
+        {"si_command_vectors", si_command_vectors},
+        {"si_refusals", si_refusals},
+        {"si_disconnected", si_disconnected},
+        {"si_lock_rdst", si_lock_rdst},
         {"si_tstart_sync", si_tstart_sync},
     };
     if (argc != 1) return 2;

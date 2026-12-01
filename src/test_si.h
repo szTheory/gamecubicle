@@ -20,4 +20,10 @@ uint64_t gc_test_si_state_hash(const gc_machine *machine);
  * INBUF lock. Returns 1 when the instant was processed and 0, with nothing changed, for a NULL machine,
  * a machine without the input capability or a port of 4 or more. */
 int gc_test_si_poll(gc_machine *machine, unsigned port);
+/* The five diagnostic counters since machine creation (a reset clears them with the guest state), in this
+ * order: no-response outcomes, refusals, polls skipped during the lock, polls delivered, TSTART transfers
+ * (both paths for the first two). They are not guest visible and not part of the state hash. Returns 1
+ * after filling out, and 0 with nothing written for a NULL machine or out, or a machine without the input
+ * capability. */
+int gc_test_si_events(const gc_machine *machine, uint32_t out[5]);
 #endif
