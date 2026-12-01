@@ -48,7 +48,7 @@ remote provisioning and physical testing retain their separate authority gates.
   4. Manual transfers of commands 0x00, 0x40 (analog mode 3) and 0x41 return the documented byte layouts for each port, unknown commands and non-mode-3 0x40 give a distinct documented no-response, and a disconnected port reports no-response with error flags; INBUF H-read lock, RDST/TCINT, write-1-to-clear and synchronous TSTART/TCINT match the independent `tools/si_reference.py` tables, whose source conflicts are logged rather than silently resolved.
   5. The canonical check runs ctest in parallel bounded at `min(4, cpu_count)` with a `GC_CTEST_SERIAL=1` fallback, three consecutive green runs per lane, after one batched `tools/check.py` edit and one reviewed admission.
 
-**Plans:** 2/8 plans executed
+**Plans:** 3/8 plans executed
 
 Plans:
 **Wave 1**
@@ -56,7 +56,7 @@ Plans:
 - [x] 16-02-PLAN.md — Independent SI oracle `tools/si_reference.py` (tables T1-T8, row-source check, conflict log, import gate) and profile document (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 16-03-PLAN.md — Fresh interleaved baseline and `ctest -j` flake probe, measurement only (wave 2)
+- [x] 16-03-PLAN.md — Fresh interleaved baseline and `ctest -j` flake probe, measurement only (wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 16-04-PLAN.md — Single stage-gated `tools/check.py` edit (`ctest -j`, stages 16a-18m, phrase reword), one admission, three green runs per lane, pinned stage expectations (wave 3)
@@ -116,7 +116,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 16. Probe, device seam and SI register file | 2/8 | In Progress | - |
+| 16. Probe, device seam and SI register file | 3/8 | In Progress | - |
 | 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 

@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 16
 current_phase_name: Probe, device seam and SI register file
-current_plan: 3
+current_plan: 4
 status: ready_to_plan
-stopped_at: Completed 16-02-PLAN.md
-last_updated: "2026-12-01T22:20:37.016Z"
+stopped_at: Completed 16-03-PLAN.md
+last_updated: "2026-12-01T22:35:20.047Z"
 last_activity: 2026-12-01
 last_activity_desc: v0.6 roadmap created (phases 16-18)
-state_head: 4f98fb25b40b53e2afb463e5eab28279c66c02f2
+state_head: a84ccf63645d97b988177e38862ebe923c79343b
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 8
-  completed_plans: 2
+  completed_plans: 3
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,7 +32,7 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 16 (Probe, device seam and SI register file) — IN PROGRESS
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 8
 Status: Plan 16-01 complete (SEAM-01, SEAM-02: within-cut); next plan 16-02
 Last activity: 2026-12-01 — 16-01 probe tool, draft SI guest and gate decision
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-01T22:20:36.974Z
-**Stopped at:** Completed 16-02-PLAN.md
+**Last session:** 2026-12-01T22:35:20.023Z
+**Stopped at:** Completed 16-03-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -146,6 +146,7 @@ No user action is needed.
 | Phase 15 P06 | 13 min | 2 tasks | 6 files |
 | Phase 16 P01 | 45 min | 3 tasks | 7 files |
 | Phase 16 P02 | 60min | 3 tasks | 2 files |
+| Phase 16 P03 | 40 min | 2 tasks | 1 files |
 
 ## Decisions
 
@@ -197,6 +198,7 @@ No user action is needed.
 - [Phase 15]: 15-06: the frozen-file gate exits 1 for one documented added line in tests/surface_controls.py (the vi_output key of its hand-built receipt, 15-05); everything else frozen equals the base revision; 15-VALIDATION.md signed off with that exception and the cost caveats stated
 - [Phase 16]: SEAM-02 within-cut: draft SI guest needs 3 new forms (bclr BO12, rlwimi, stwux), margin semantic=2 total=3; compiled guest stays in v0.6; Phase 18 must match deciding_source_sha256 210bc3e5 or re-probe
 - [Phase 16]: 16-02: SI oracle freezes manual transfers on SIBUF, poll path 0x40 mode 3 only, refusal marker UNRUN, lock-skip poll; all spec-derived, hardware-unverified
+- [Phase 16]: 16-03: baseline minima normal 18.48 s and sanitizer 21.70 s total_seconds (5 interleaved rounds); milestone bound +8 s = 26.48 s / 29.70 s; ctest -j4 stable here (zero failures); sanitizer video_api and time_mmio_api timeout headroom only 2.9x under -j4, no TIMEOUT changed
 
 ## Operator Next Steps
 
