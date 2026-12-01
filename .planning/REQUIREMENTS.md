@@ -76,15 +76,38 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SEAM-01..04, SI-01..03, ORACLE-01 | TBD | Pending |
-| POLL-01..03, PAD-01..03 | TBD | Pending |
-| ORACLE-02, GUEST-01..02, PKG-01..03, DEBT-01 | TBD | Pending |
+| SEAM-01 | Phase 16 | Pending |
+| SEAM-02 | Phase 16 | Pending |
+| SEAM-03 | Phase 16 | Pending |
+| SEAM-04 | Phase 16 | Pending |
+| SI-01 | Phase 16 | Pending |
+| SI-02 | Phase 16 | Pending |
+| SI-03 | Phase 16 | Pending |
+| ORACLE-01 | Phase 16 | Pending |
+| POLL-01 | Phase 17 | Pending |
+| POLL-02 | Phase 17 | Pending |
+| POLL-03 | Phase 17 | Pending |
+| PAD-01 | Phase 17 | Pending |
+| PAD-02 | Phase 17 | Pending |
+| PAD-03 | Phase 17 | Pending |
+| ORACLE-02 | Phase 18 | Pending |
+| GUEST-01 | Phase 18 | Pending |
+| GUEST-02 | Phase 18 | Pending |
+| PKG-01 | Phase 18 | Pending |
+| PKG-02 | Phase 18 | Pending |
+| PKG-03 | Phase 18 | Pending |
+| DEBT-01 | Phase 18 | Pending |
 
 **Coverage:**
 - v0.6 requirements: 21 total
-- Mapped to phases: 0
-- Unmapped: 21 ⚠️
+- Mapped to phases: 21 (Phase 16: 8, Phase 17: 6, Phase 18: 7)
+- Unmapped: 0
+
+Notes: ORACLE-02 is owned by Phase 18 (labeling, source-reading log and qualification close
+there), but its model-first rule is a Phase 17 plan-ordering constraint (the Python guest model
+precedes the poll code). If the SEAM-02 fallback fires, GUEST-01, GUEST-02 and PKG-01 move to v0.7
+with the roadmap updated.
 
 ---
 *Requirements defined: 2026-12-01*
-*Last updated: 2026-12-01 after initial definition*
+*Last updated: 2026-12-01 after roadmap creation (traceability mapped to phases 16-18)*

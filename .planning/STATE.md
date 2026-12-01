@@ -2,11 +2,11 @@
 gsd_state_version: "1.0"
 milestone: v0.6
 milestone_name: SI standard-pad input and rumble
-status: planning
-last_updated: "2026-12-01T20:13:18.960Z"
+status: ready_to_plan
+last_updated: "2026-12-01T20:40:00.000Z"
 last_activity: 2026-12-01
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -21,14 +21,17 @@ See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Awaiting the next milestone (v0.5 complete locally 2026-11-25)
+**Current focus:** Milestone v0.6 SI standard-pad input and rumble, Phase 16 (probe, device seam and SI register file)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Milestone: v0.6 (phases 16-18; 21 requirements mapped)
+Phase: 16 of 18 — Probe, device seam and SI register file (not started)
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-01 — Milestone v0.6 started
+Status: Roadmap created; ready to plan Phase 16
+Last activity: 2026-12-01 — v0.6 roadmap created (phases 16-18)
+
+Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -77,6 +80,15 @@ hardware cycles; one VI deadline scalar, no general event queue; capabilities st
 with `GC_NO_FRAME` for no frame yet; latch points, reset values and edge behavior without
 independent sources are labeled project-defined.
 
+v0.6 plan of record (selection: [synthesis](research/v0.6-SYNTHESIS.md), [adversarial](research/v0.6-ADVERSARIAL.md)):
+Phase 16 probes the real final SI guest first and decides the fallback gate (SEAM-02), adds the region-table
+seam, bounded `ctest -j` with one batched `tools/check.py` admission, `homebrew-si-1` (capability 7735) and the
+SI register file with `tools/si_reference.py`; Phase 17 adds VI-clocked polls, `gc_set_pad_port` /
+`gc_read_pad_output` and lifecycle; Phase 18 adds the compiled input-driven guest, the `--pad` route in the two
+existing installed consumers, canonical inventories and mutants, public limits and folded debt. SI behavior that
+no cited source fixes is project-defined and hardware-unverified. If the probe fails the gate, the compiled
+guest, consumer route and their requirements move to v0.7.
+
 ## Blockers and Limits
 
 No blocker. The pinned producer is cached outside the repo for replays. GX/EFB, interrupts, SI,
@@ -87,11 +99,12 @@ unqualified. License, visibility, publication, release and physical testing rema
 
 ## Deferred Items
 
-No selected v0.5 requirement is deferred. Accepted v0.5 tech debt ([audit](milestones/v0.5-MILESTONE-AUDIT.md)):
-`docs/libfuturo-fit.md` is not phrase-gated; Phase 13 tool self-tests are manual evidence; the
-sanitizer-lane cost margin is thin; the installed consumer does not call `gc_read_guest_time`;
-some historical "Phase N" wording remains in older public files. [ROADMAP.md](ROADMAP.md) preserves
-unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
+No selected v0.5 requirement is deferred. Accepted v0.5 tech debt ([audit](milestones/v0.5-MILESTONE-AUDIT.md)),
+folded into v0.6 as DEBT-01 and SEAM-04 where selected: `docs/libfuturo-fit.md` is not phrase-gated; Phase 13 tool
+self-tests are manual evidence; the sanitizer-lane cost margin is thin (v0.6 re-measures a baseline and uses bounded
+`ctest -j`); the installed consumer does not call `gc_read_guest_time`; some historical "Phase N" wording remains in
+older public files. [ROADMAP.md](ROADMAP.md) preserves rolling candidates (interrupts v0.7, AI audio v0.8, GX v0.9,
+libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
@@ -99,9 +112,9 @@ unselected rolling candidates (SI v0.6, GX v0.7) toward useful play.
 **Stopped at:** Session resumed, proceeding to resume
 **Resume file:** None
 
-Milestone v0.5 started 2026-11-23; roadmap written with phases 13-15.
+Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: GSD workflow — `/gsd-new-milestone` after `/clear`, which selects the next milestone from the rolling horizons and then `/gsd-autonomous`.
+Next actor: GSD workflow — discuss/plan Phase 16, then `/gsd-autonomous` per AUTONOMY.md.
 No user action is needed.
 
 ## Performance Metrics
@@ -177,4 +190,4 @@ No user action is needed.
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Plan Phase 16 with /gsd-plan-phase 16 (or continue with /gsd-autonomous)
