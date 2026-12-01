@@ -381,3 +381,37 @@ was seen, not a general rule about other hosts.
   negated or quiet check that cannot see its input reports success, so run such
   commands in the shell they were written for and confirm that a known difference
   makes them fail.
+
+## Phase 16 probe, device seam and SI register file lessons
+
+- Probe counts and margin. One pinned compile of the draft SI guest gave the outcome within-cut with a margin of
+  2 semantic and 3 total forms of the five allowed. The margin is small in absolute terms, so a code edit to the guest
+  should be re-probed instead of reasoned about. The probe measures compiled instruction forms only; nothing ran the guest.
+- Stage-gated enrollment. The gate admitted one edit of `tools/check.py` that enrolls stages by marker file: the marker and
+  the CTest registration for a stage land in one commit, and a draft test file under a non-marker name kept the canonical
+  lanes green at every intermediate commit (16a for `si_api`, 16b for `si_transfer_api`). The receipt key `si_stages_landed`
+  made each stage visible; the oracle's tag table existed before the C tests, so each case was written against an
+  independent expectation.
+- Residual risk of a deleted marker. A deleted tail marker silently drops a stage (the lanes stay green with fewer
+  stages), and only the receipt shows it. Mitigation: the expected set (`expected_stages_phase16_close`) is pinned in
+  `16-BASELINE.md` before any stage landed and compared with `si_stages_landed` of every close receipt; a deleted middle
+  marker also raises the stage-order error. At this close all eight receipts equal `["16a", "16b"]`.
+- Cost of `-j`. `ctest -j4` (bounded by `min(4, cpu_count)`) cut `native_controls_seconds` from 9.0 to 3.4-3.7 s (normal)
+  and from 19.0 to 8.1-8.9 s (sanitizer) at enrollment, and the serial fallback reproduced the old values. At close the
+  three-round minima were 16.85 s (normal) and 14.41 s (sanitizer) against baseline minima of 18.48 s and 21.70 s, so
+  bounds of 26.48 s and 29.70 s hold, with the host at one-minute load 12 to 18 and round spread up to 7.7 s. One serial
+  sanitizer run measured 31.87 s, above the bound for the serial fallback; it was a single run and is carried to Phase 18.
+  Hosted CI was unavailable, so the `-j` bound was measured locally only.
+- Mutant findings. Thirteen scratch-copy mutants (six register file, seven transfers) were each detected after an unmutated
+  control, and none survived; the region-fall-through mutant that 16-05 had to record as equivalent while the video block
+  was the only region became detectable once the SI region existed (`first_row_for_any`, caught by `si_region_seam`). One
+  mutant did not compile at first (an unused-parameter error under `-Werror`): a build error is never a detection, so it
+  was rewritten and the campaign rerun from its control. The `stride_0x10` mutant cannot move one register in isolation
+  with a table of fixed offsets; it displaces SIPOLL, SICOMCSR and SISR, so its detection is broad evidence, not
+  targeted evidence. Fix-attempt count: zero survivors, zero fixes.
+- Corrections an executor had to make. Plan verify commands carried defects several times (a grep for
+  `100% tests passed, 0 tests failed out of N` that this ctest never prints; list fields compared with the integer 0; the
+  frozen-file list needing bash word splitting; a rounded frontmatter minimum above the copied receipt). Poll delivery was
+  needed one plan earlier than planned because two oracle vectors carry a poll host operation, and the fuzz counters
+  needed a second private seam (`gc_test_si_events`) because the C test cannot see poll outcomes otherwise. Both seams
+  exist only in the allocation-test archive; the exported symbols of the normal archive equal the pre-phase list.

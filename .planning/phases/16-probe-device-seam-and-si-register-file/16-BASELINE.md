@@ -239,3 +239,61 @@ expected_stages_phase18_close: ["16a","16b","17","18","18g","18m"]
 
 Mitigation of the deleted-marker weakness: the receipt records `si_stages_landed`, so a dropped stage shows as a shorter
 list at close; a deleted tail marker is caught by this comparison, a deleted middle marker also raises "SI stage order".
+
+## Phase close
+
+**Measured:** 2026-12-01 (local), headless in the background, nothing else of mine running. Receipts are copied to the
+gitignored `build-phase16-baseline/close-<n>-{normal,sanitizers}.json` (rounds 1 to 3, `-j4`) and
+`close-serial-normal.json` and `close-serial-sanitizers.json` (`GC_CTEST_SERIAL=1`, `ctest_jobs` 1). Every run exited 0
+with receipt `status: passed` and the expected `sanitizers` flag. No file under `src`, `include`, `tests`, `tools`,
+`CMakeLists.txt`, `docs`, `README.md` or `fixtures` changed after the first close receipt was written.
+
+hosted CI unavailable; -j bound measured locally only
+
+| Run | Lane | Jobs | total_seconds | native_controls_seconds | package_seconds | Load before (1 5 15 min) | Load after |
+|-----|------|------|---------------|-------------------------|-----------------|--------------------------|------------|
+| round 1 | normal | 4 | 24.56 | 5.31 | 10.00 | 14.21 12.50 14.69 | 14.08 12.61 14.67 |
+| round 1 | sanitizer | 4 | 17.13 | 11.73 | 0.01 | 14.08 12.61 14.67 | 15.79 13.09 14.79 |
+| round 2 | normal | 4 | 21.68 | 6.92 | 8.65 | 15.79 13.09 14.79 | 18.14 13.86 15.03 |
+| round 2 | sanitizer | 4 | 14.92 | 10.52 | 0.01 | 18.14 13.86 15.03 | 17.46 13.91 15.03 |
+| round 3 | normal | 4 | 16.85 | 4.67 | 7.42 | 17.46 13.91 15.03 | 16.08 13.79 14.96 |
+| round 3 | sanitizer | 4 | 14.41 | 9.99 | 0.01 | 16.08 13.79 14.96 | 15.36 13.73 14.92 |
+| serial | normal | 1 | 23.80 | 9.09 | 10.37 | 15.36 13.73 14.92 | 13.06 13.33 14.74 |
+| serial | sanitizer | 1 | 31.87 | 25.71 | 0.03 | 13.06 13.33 14.74 | 11.74 12.96 14.56 |
+
+**Close minima against the baseline minima** (three `-j4` rounds per lane; baseline minima from the five-round series above):
+
+| Lane | Baseline minimum | Close minimum (3 rounds) | Delta | Bound (baseline + 8 s) |
+|------|------------------|--------------------------|-------|------------------------|
+| normal | 18.48 s | 16.85 s | -1.63 s | 26.48 s |
+| sanitizer | 21.70 s | 14.41 s | -7.29 s | 29.70 s |
+
+- Both close minima are below the milestone bounds. The milestone bound itself is checked in Phase 18, as the minimum of at
+  least five interleaved runs under the same method; this close record is a three-round check on a host at one-minute load
+  12 to 18 (the baseline minima came from load 10.6 to 16.8).
+- The normal lane's worst `-j4` round (24.56 s) is also under the bound. Its first round carries a rebuild after the
+  document edits (the package stage took 10.0 s against 5.8 to 7.4 s in the later rounds), and the three rounds spread by
+  7.7 s, so the spread is host noise as the baseline already found.
+- The serial controls are the fallback configuration, not the gated one: normal 23.80 s (+5.32 s over the baseline minimum,
+  +5.14 s over the 16-04 serial run) and sanitizer 31.87 s (+10.17 s over the baseline minimum, +7.70 s over the 16-04
+  serial run). The sanitizer serial run is above baseline plus 8 s. Its `native_controls_seconds` of 25.71 s is 4.69 s above the
+  16-04 serial value of 21.02 s; the two enrolled SI executables account for about 2.6 s of that under sanitizers (si_api about 2.1 s, si_transfer_api about 0.5 s, per the CMake comments), and the
+  remainder is not attributed (one run, load 12 to 13). This is recorded as an open measurement for Phase 18, which checks
+  the bound on the `-j` lanes; no CMake `TIMEOUT` fired and none was edited.
+- Legacy evidence: the normalized receipts (receipt minus `timings`, `ctest_jobs`, `si_stages_landed`, `probe_si`,
+  `si_reference`, `si_inventories` and the package archive and header digests) of all six `-j` rounds equal the 16-04
+  receipts of their lane.
+
+**Landed stages against the pinned set.** The pin `expected_stages_phase16_close: ["16a", "16b"]` is above and unchanged.
+Every one of the eight close receipts (six `-j4`, two serial) lists `si_stages_landed` equal to `["16a", "16b"]`, so no
+stage was dropped or added (T-16-12 and T-16-40).
+
+**Frozen files.** The bash check (`git diff --quiet 3795f13 -- <frozen list>` plus an untracked-file porcelain count over
+the same list) printed exit 0 and 0 untracked files. Its negative control, the same list with `tests/time_mmio_api.c`
+added (a file the phase edited), made `git diff --quiet` exit 1, so the check can fail. The tracked files that differ from
+`3795f13` outside the frozen list are exactly the declared edit list (`tools/check.py`, `fixtures/original-sum.json`,
+`CMakeLists.txt`, `src/machine.c`, `include/gamecubicle/gamecubicle.h`, `tests/time_mmio_api.c`, `docs/homebrew-vi-profile.md`,
+`docs/qualification.md`, `docs/libfuturo-fit.md`, `README.md`, and the new SI files). No earlier plan recorded a deviation
+touching a frozen file.
+
+**Exported symbols.** The defined global symbols of `build/libgamecubicle.a` equal `symbols-base.txt` (diff empty).
