@@ -2,23 +2,33 @@
 """Independent derivation behind every tagged literal of the homebrew-si-1 SI test files.
 
 This script derives the expected values of the SI register file and the standard-pad transfers from
-facts that exist outside the emulator: the documented SI register layouts and the project's stated
-freeze rules (docs/homebrew-si-profile.md), as literal tables in this file. It shares no code with
-src/, never reads build output and never runs the emulator. Independence is process-level, not
-source-level: the community document, the homebrew library and the emulator sources it draws on share
-one lineage, so agreement between this script and the C code shows rule-following, not hardware
-accuracy. Every project-defined rule is spec-derived, hardware-unverified. The only module it imports
-from the repository is tools/forms_reference.py, read-only, for the PowerPC field encoders.
+facts that exist outside the emulator: the documented SI register layouts, the wire protocol of the
+standard pad and the project's stated freeze rules (docs/homebrew-si-profile.md), written here as
+literal tables T1-T8. It shares no code with src/, never reads build output and never runs the
+emulator. Independence is process-level, not source-level: the community document, the homebrew
+library and the emulator sources it draws on share one lineage, so agreement between this script and
+the C code shows rule-following, not hardware accuracy. Every project-defined rule is spec-derived,
+hardware-unverified. The only module it imports from the repository is tools/forms_reference.py,
+read-only, for the PowerPC field encoders.
+
+Source letters: A community register document, B homebrew library code, C joybus header library,
+D emulator sources (facts only, corroboration).
+Each table row carries two or more source letters, or an explicit single-source or project-defined tier.
+The sources share one lineage, so a letter count is documentation consistency, not hardware evidence.
 
 A tag is a C literal followed by a comment `ref:<id>`. For every id derived here the C file must carry
 exactly one tag whose literal equals the derived value, and no tag this script does not define may
-appear.
+appear. A vector row is `{ "name", { word, ... } }`: the straight-line guest words the CPU executes.
 
+    python3 -I tools/si_reference.py --check tests/si_api.c [--as si_api.c]
     python3 -I tools/si_reference.py --self-test
-    python3 -I tools/si_reference.py --tags --file si_api.c
+    python3 -I tools/si_reference.py --check-doc docs/homebrew-si-profile.md
+    python3 -I tools/si_reference.py --tags --file si_transfer_api.c
+    python3 -I tools/si_reference.py --rows --file si_api.c
 """
 import argparse
 import ast
+import json
 import re
 import sys
 import tempfile
@@ -34,6 +44,13 @@ GROUPS = ("si_api.c", "si_transfer_api.c")
 ALLOWED_IMPORTS = frozenset({"argparse", "ast", "hashlib", "json", "pathlib", "re", "sys", "tempfile",
                              "struct", "fractions", "forms_reference"})
 M32 = 0xFFFFFFFF
+M64 = (1 << 64) - 1
+FNV_BASIS = 0xCBF29CE484222325                      # FNV-1a 64-bit, the standard offset basis
+FNV_PRIME = 0x100000001B3                           # and the standard prime
+TRACE_BASE = 0x80002000                             # guest RAM trace; project-defined test layout
+POISON = 0xA5A5A5A5
+SOURCE_LETTERS = "ABCD"
+TIERS = ("two-source", "single-source", "project-defined")
 
 
 def require(condition, message):
@@ -59,12 +76,787 @@ def check_imports(source_text):
     return problems
 
 
-# --- tables (tracer: one register row, SIPOLL) -----------------------------------------------------
+# --- tables T1-T8 ------------------------------------------------------------------------------
+# Facts only, in project words and the project's own table layout. A row names its sources by letter
+# and its tier. Anything the sources do not fix is tier project-defined: spec-derived, hardware-unverified.
 
-TABLES = {"T1": [
-    {"id": "sipoll", "off": 0x30, "access": "RW", "mask": 0x03FFFFFF, "reset": 0, "sources": ["A", "B", "D"],
-     "tier": "two-source"},
-]}
+def R(rid, sources, tier, **fields):
+    row = {"id": rid, "sources": list(sources), "tier": tier}
+    row.update(fields)
+    return row
+
+
+T1 = [  # register file: positions, access, masks, resets and the project's freeze rules
+    R("block", "ABD", "two-source", base=0xCC006400, span=0x100, width=32,
+      note="one 256-byte block of 32-bit registers"),
+    R("outbuf", "ABD", "two-source", off=0x00, stride=0x0C, count=4, access="RW", mask=0x00FFFFFF, reset=0,
+      note="per channel: 23:16 command, 15:8 output byte 0, 7:0 output byte 1"),
+    R("inbufh", "ABD", "two-source", off=0x04, stride=0x0C, count=4, access="RO", mask=0, reset=0,
+      note="per channel high input word; layout in T3"),
+    R("inbufl", "ABD", "two-source", off=0x08, stride=0x0C, count=4, access="RO", mask=0, reset=0,
+      note="per channel low input word"),
+    R("sipoll", "ABD", "two-source", off=0x30, stride=0, count=1, access="RW", mask=0x03FFFFFF, reset=0,
+      note="poll fields X 25:16, Y 15:8, EN 7:4, VBCPY 3:0; no scheduling in this phase"),
+    R("sicomcsr", "ABD", "two-source", off=0x34, stride=0, count=1, access="special", mask=0, reset=0,
+      note="field rules in T2"),
+    R("sisr", "ABD", "two-source", off=0x38, stride=0, count=1, access="special", mask=0, reset=0,
+      note="per channel status; rules in T2"),
+    R("siexilk", "AB", "two-source", off=0x3C, stride=0, count=1, access="RW", mask=0x80000000, reset=0,
+      note="lock bit 31; stored, no behavior; the bit-0 position of one source is logged"),
+    R("sibuf", "ABD", "two-source", off=0x80, stride=4, count=32, access="RW", mask=0xFFFFFFFF, reset=0,
+      note="128 bytes as 32 words"),
+    R("sibuf_byte_order", "ABD", "two-source", note="byte 0 of a response is the top byte of the word at the SIBUF base"),
+    R("width_rule", "AB", "two-source", note="aligned 32-bit access only; one source also allows 16-bit and is logged"),
+    R("reset_zero", "AD", "project-defined", note="every register, SIBUF, lock and status bit resets to 0; the SIPOLL reset conflict is logged"),
+    R("outbuf_reserved_zero", "AD", "project-defined", note="bits 31:24 of OUTBUF are not stored and read 0"),
+    R("inbuf_store_ignored", "AD", "project-defined", note="a store to an INBUF word is accepted and has no effect"),
+    R("inbuf_read_lock", "A", "single-source", note="reading INBUFH locks the pair until INBUFL is read; the no-lock alternative is logged"),
+    R("inbuf_read_rdst", "AD", "project-defined", note="a read of either INBUF word clears RDST of that channel"),
+    R("holes_fault", "AB", "project-defined", note="0x40..0x7C and every offset past the block fault with no state change"),
+    R("buffers", "ABD", "project-defined", note="manual transfers read command bytes from SIBUF byte 0 and write the response to SIBUF byte 0; INBUF words are written only by the poll path; OUTBUF is the poll command source"),
+]
+
+T2 = [  # SICOMCSR, SISR and SIPOLL fields and write rules
+    R("comcsr_tcint", "ABD", "two-source", lsb=31, width=1, note="transfer complete; write 1 clears"),
+    R("comcsr_tcintmsk", "ABD", "two-source", lsb=30, width=1, note="stored only, computes no line"),
+    R("comcsr_comerr", "ABD", "two-source", lsb=29, width=1, note="communication error, read-only"),
+    R("comcsr_rdstint", "AD", "two-source", lsb=28, width=1, note="read-only, the OR of the four RDST bits"),
+    R("comcsr_rdstintmsk", "ABD", "two-source", lsb=27, width=1, note="stored only, computes no line"),
+    R("comcsr_outlngth", "BD", "two-source", lsb=16, width=7, note="0 means 128"),
+    R("comcsr_inlngth", "BD", "two-source", lsb=8, width=7, note="0 means 128"),
+    R("comcsr_channel", "BD", "two-source", lsb=1, width=2, note="selects the port of a manual transfer"),
+    R("comcsr_tstart", "BD", "two-source", lsb=0, width=1, note="start a transfer"),
+    R("comcsr_other_bits", "A", "single-source", note="bits 26:24, 7 and 6 are listed with a question mark by one source; not stored"),
+    R("comcsr_writable", "BD", "project-defined", mask=0x487F7F06, note="stored fields: TCINTMSK, RDSTINTMSK, OUTLNGTH, INLNGTH, CHANNEL"),
+    R("comcsr_store_order", "BD", "project-defined", note="store order: clear TCINT if written 1, store the writable fields, then run the transfer when bit 0 is set"),
+    R("comcsr_tstart_sync", "BD", "project-defined", note="a transfer completes at the store; TSTART never reads set; TCINT reads 1 afterwards"),
+    R("comcsr_comerr_start", "BD", "project-defined", note="COMERR is cleared at the start of each TSTART"),
+    R("sisr_unrun", "ABD", "two-source", bit=0), R("sisr_ovrun", "ABD", "two-source", bit=1),
+    R("sisr_coll", "ABD", "two-source", bit=2), R("sisr_norep", "ABD", "two-source", bit=3),
+    R("sisr_wrst", "ABD", "two-source", bit=4), R("sisr_rdst", "ABD", "two-source", bit=5),
+    R("sisr_channel_shift", "ABD", "two-source", base=24, step=8, note="channel n field at shift 24 - 8n"),
+    R("sisr_error_w1c", "AD", "two-source", note="the four error bits are write-1-clear"),
+    R("sisr_ro_bits", "AD", "two-source", note="RDST and WRST ignore stores"),
+    R("sisr_bit31", "AD", "project-defined", note="bit 31 is accepted, reads 0 and has no effect"),
+    R("sisr_errlatch_clear", "A", "single-source", note="clearing NOREP of a channel also clears its ERRLATCH"),
+    R("sisr_refusal_marker", "AB", "project-defined", note="an attached device that gets an unusable request sets UNRUN; NOREP stays the disconnected signature"),
+    R("sipoll_x", "ABD", "two-source", lsb=16, width=10), R("sipoll_y", "ABD", "two-source", lsb=8, width=8),
+    R("sipoll_en", "ABD", "two-source", lsb=4, width=4), R("sipoll_vbcpy", "AD", "two-source", lsb=0, width=4),
+    R("sipoll_channel0", "BD", "two-source", note="channel 0 uses the top bit of EN and of VBCPY"),
+]
+
+T3 = [  # INBUFH and INBUFL, analog mode 3
+    R("inbufh_errstat", "AD", "two-source", lsb=31, width=1),
+    R("inbufh_errlatch", "AD", "two-source", lsb=30, width=1),
+    R("inbufh_byte0", "AD", "two-source", lsb=24, width=6, note="wire byte 0 bits 5:0"),
+    R("inbufh_byte1", "AD", "two-source", lsb=16, width=8),
+    R("inbufh_byte2", "AD", "two-source", lsb=8, width=8),
+    R("inbufh_byte3", "AD", "two-source", lsb=0, width=8),
+    R("inbufl_bytes", "ABD", "two-source", note="wire bytes 4..7 from the top byte down"),
+    R("mode3_byte0", "ABD", "two-source", note="0 0 N S Y X B A"),
+    R("mode3_byte1", "ABD", "two-source", note="1 L R Z U D Rt Lt"),
+    R("mode3_sticks", "ABD", "two-source", note="byte 2 stick X, byte 3 stick Y, byte 4 C-stick X, byte 5 C-stick Y"),
+    R("mode3_triggers", "ABD", "two-source", note="byte 6 left trigger, byte 7 right trigger"),
+    R("mode3_byte1_bit7", "BD", "two-source", note="always 1 in a response"),
+    R("mode3_n_forced0", "CD", "project-defined", note="the need-origin bit N is always 0 in a response"),
+]
+
+T4 = [  # refused modes of command 0x40 and the refusal rules
+    R("mode_0", "BD", "project-defined", modes=[0], note="packing documented, refused in this profile"),
+    R("mode_1", "BD", "project-defined", modes=[1], note="packing documented (one source line anomalous), refused"),
+    R("mode_2", "BD", "project-defined", modes=[2], note="packing documented, refused"),
+    R("mode_4", "BD", "project-defined", modes=[4], note="packing documented, refused"),
+    R("mode_5_7", "BD", "project-defined", modes=[5, 6, 7], note="documented as aliases of mode 0, refused"),
+    R("mode_8_255", "", "project-defined", modes=list(range(8, 256)), note="no source fixes these, refused"),
+    R("unknown_command", "", "project-defined", note="a command outside 0x00, 0xFF, 0x40 and 0x41 is refused"),
+]
+
+T5 = [  # command and length table
+    R("cmd_id", "BCD", "two-source", cmd=0x00, tx=1, rx=3, supported=True, kind="id"),
+    R("cmd_id_alias", "CD", "two-source", cmd=0xFF, tx=1, rx=3, supported=True, kind="id"),
+    R("cmd_poll", "BCD", "two-source", cmd=0x40, tx=3, rx=8, supported=True, kind="poll"),
+    R("cmd_origin", "BCD", "two-source", cmd=0x41, tx=1, rx=10, supported=True, kind="origin"),
+    R("cmd_calibrate", "BCD", "project-defined", cmd=0x42, tx=3, rx=10, supported=False, kind="refused"),
+    R("len_zero_128", "ABD", "two-source", note="a length field of 0 means 128"),
+    R("len_out_short", "", "project-defined", note="an out length shorter than the command refuses it"),
+    R("len_in_short", "", "project-defined", note="an in length shorter than the response truncates it"),
+    R("len_zero_fill", "", "project-defined", note="bytes from the response length to the in length are zero"),
+    R("len_out_long", "", "project-defined", note="an out length longer than needed is ignored"),
+    R("poll_mode3_only", "", "project-defined", note="the poll path accepts only 0x40 with mode 3; every other word is a refusal"),
+    R("poll_lock_skip", "A", "project-defined", note="a poll while the pair is locked is skipped: no write, no RDST, no queue, no replay slot"),
+]
+
+T6 = [  # ID and origin
+    R("id_type", "ABCD", "two-source", bytes=[0x09, 0x00], note="standard pad type word 0x0900"),
+    R("id_third_byte", "C", "project-defined", value=0x00, note="one source reports mode and error bits here; fixed at 0"),
+    R("origin_layout", "BCD", "two-source", length=10, note="2 button bytes, 4 stick bytes, 2 trigger bytes, 2 analog bytes"),
+    R("origin_neutral", "D", "project-defined", bytes=[0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00],
+      note="neutral origin by project rule: no buttons, bit 7 of byte 1 set, sticks centered, triggers 0"),
+]
+
+T7 = [  # motor encodings
+    R("motor_position", "ABCD", "two-source", note="the motor value is the third byte of a poll command"),
+    R("motor_0", "ABCD", "two-source", value=0, level=0, note="stop"),
+    R("motor_1", "ABCD", "two-source", value=1, level=1, note="run"),
+    R("motor_2", "ABCD", "two-source", value=2, level=2, note="stop-hard, distinct from stop"),
+    R("motor_3", "", "project-defined", value=3, level=0, note="no source fixes value 3; treated as stop"),
+    R("motor_decode", "BD", "project-defined", note="1 run, 2 stop-hard, every other value stop"),
+]
+
+T8 = [  # button wire map in the 16-bit word byte0 << 8 | byte1
+    R("btn_a", "ABCD", "two-source", mask=0x0100), R("btn_b", "ABCD", "two-source", mask=0x0200),
+    R("btn_x", "ABCD", "two-source", mask=0x0400), R("btn_y", "ABCD", "two-source", mask=0x0800),
+    R("btn_start", "ABCD", "two-source", mask=0x1000), R("btn_left", "ABCD", "two-source", mask=0x0001),
+    R("btn_right", "ABCD", "two-source", mask=0x0002), R("btn_down", "ABCD", "two-source", mask=0x0004),
+    R("btn_up", "ABCD", "two-source", mask=0x0008), R("btn_z", "ABCD", "two-source", mask=0x0010),
+    R("btn_r", "ABCD", "two-source", mask=0x0020), R("btn_l", "ABCD", "two-source", mask=0x0040),
+    R("byte1_bit7_forced1", "BCD", "two-source", mask=0x0080),
+    R("n_bit_forced0", "CD", "project-defined", mask=0x2000),
+    R("host_button_mask", "ABCD", "project-defined", mask=0x1F7F, note="the private host store keeps exactly these bits"),
+    R("stick_neutral", "ABD", "two-source", value=0x80, note="sticks are unsigned wire bytes centered at 0x80"),
+]
+
+TABLES = {"T1": T1, "T2": T2, "T3": T3, "T4": T4, "T5": T5, "T6": T6, "T7": T7, "T8": T8}
+
+
+def check_rows(tables):
+    """CONTEXT Amendment 4: two or more distinct source letters with tier two-source, or an explicit
+    single-source or project-defined tier. Raises on the first violation, then checks table coherence."""
+    for name in sorted(tables):
+        for row in tables[name]:
+            where = "%s/%s" % (name, row.get("id"))
+            require(row.get("tier") in TIERS, where + ": unknown tier")
+            letters = list(row.get("sources", []))
+            require(all(letter in SOURCE_LETTERS for letter in letters), where + ": source letter outside A-D")
+            if row["tier"] == "two-source":
+                require(len(set(letters)) >= 2, where + ": two-source needs two or more distinct letters")
+            elif row["tier"] == "single-source":
+                require(len(set(letters)) == 1, where + ": single-source needs exactly one letter")
+    modes = sorted(m for row in tables["T4"] if "modes" in row for m in row["modes"])
+    require(modes == [m for m in range(256) if m != 3], "T4 must refuse exactly every mode byte except 3")
+    buttons = 0
+    for row in tables["T8"]:
+        if row["id"].startswith("btn_"):
+            require(buttons & row["mask"] == 0, "button masks overlap")
+            buttons |= row["mask"]
+    host = next(r for r in tables["T8"] if r["id"] == "host_button_mask")["mask"]
+    require(host == buttons, "the host button mask must equal the union of the button map")
+
+
+# --- conflicts ---------------------------------------------------------------------------------
+
+CONFLICTS = [
+    {"id": "rdst_polarity", "positions": {"A": "prose reads inverted: a set bit means no new data", "B": "set means new data, cleared by the read", "D": "set means new data, cleared by the read"},
+     "choice": "set means new data and an INBUF read clears it", "label": "spec-derived, hardware-unverified"},
+    {"id": "inbuf_lock", "positions": {"A": "reading the high word locks both words until the low word is read", "B": "reads high then low with interrupts off, needs no lock", "D": "no lock; either word read clears RDST"},
+     "choice": "lock on a high read, released by a low read; a poll during the lock is skipped", "label": "spec-derived, hardware-unverified"},
+    {"id": "siexilk_bit", "positions": {"A": "lock is bit 31", "B": "init clears bit 31", "D": "uses bit 0"},
+     "choice": "bit 31 stored, no behavior", "label": "spec-derived, hardware-unverified"},
+    {"id": "stick_range", "positions": {"A": "sticks about 32..128..224, triggers about 32..224", "B": "host clamp regions of its own", "D": "center 0x80, radius 0x7F"},
+     "choice": "wire bytes carried unchanged, 0x80 neutral; range and clamps are host policy", "label": "spec-derived, hardware-unverified"},
+    {"id": "poll_y_unit", "positions": {"A": "Y polls per frame", "B": "writes 2 for the standard rate", "D": "ignores Y; comment fits per field"},
+     "choice": "Y stored only in this phase", "label": "spec-derived, hardware-unverified"},
+    {"id": "sicomcsr_channel_bits", "positions": {"A": "channel field unclear", "B": "bits 2:1", "D": "bits 2:1"},
+     "choice": "bits 2:1 select the port", "label": "spec-derived, hardware-unverified"},
+    {"id": "sipoll_reset", "positions": {"B": "init writes X 246, Y 2", "D": "resets X to 492"},
+     "choice": "every register resets to 0", "label": "spec-derived, hardware-unverified"},
+    {"id": "motor_value_3", "positions": {"B": "masks the value with 3", "D": "only the value 1 runs the motor"},
+     "choice": "1 run, 2 stop-hard, every other value including 3 stops", "label": "spec-derived, hardware-unverified"},
+    {"id": "mode1_cy_anomaly", "positions": {"B": "one mode-1 line takes the C-stick Y from a position inconsistent with the nibble layout", "C": "nibble layout", "D": "nibble layout"},
+     "choice": "mode 1 is refused in this profile, so no packing is adopted", "label": "spec-derived, hardware-unverified"},
+    {"id": "id_third_byte", "positions": {"C": "carries last analog mode, motor state and error bits", "D": "returns 0"},
+     "choice": "third byte fixed at 0x00", "label": "spec-derived, hardware-unverified"},
+]
+REQUIRED_CONFLICTS = ("rdst_polarity", "inbuf_lock", "siexilk_bit", "stick_range", "poll_y_unit", "sicomcsr_channel_bits")
+
+
+def conflict_problems(conflicts):
+    ids = [c.get("id") for c in conflicts]
+    problems = ["conflict missing: " + name for name in REQUIRED_CONFLICTS if name not in ids]
+    problems += ["conflict without positions or choice: %s" % c.get("id") for c in conflicts
+                 if not c.get("positions") or not c.get("choice") or not c.get("label")]
+    if len(set(ids)) != len(ids):
+        problems.append("duplicate conflict id")
+    return problems
+
+
+# --- parameters read from the tables -------------------------------------------------------------
+
+def find(rows, rid):
+    for row in rows:
+        if row["id"] == rid:
+            return row
+    raise ValueError("no table row " + rid)
+
+
+def params(tables):
+    t1, t2, t5, t6, t7, t8 = (tables[k] for k in ("T1", "T2", "T5", "T6", "T7", "T8"))
+    p = {"base": find(t1, "block")["base"], "span": find(t1, "block")["span"]}
+    for name in ("outbuf", "inbufh", "inbufl", "sipoll", "sicomcsr", "sisr", "siexilk", "sibuf"):
+        row = find(t1, name)
+        p[name] = (row["off"], row["stride"], row["count"])
+        p[name + "_mask"] = row["mask"]
+    p["comcsr_mask"] = find(t2, "comcsr_writable")["mask"]
+    p["comcsr_lsb"] = {n: find(t2, "comcsr_" + n)["lsb"] for n in
+                       ("tcint", "tcintmsk", "comerr", "rdstint", "rdstintmsk", "outlngth", "inlngth", "channel", "tstart")}
+    p["sisr_bit"] = {n: find(t2, "sisr_" + n)["bit"] for n in ("unrun", "ovrun", "coll", "norep", "wrst", "rdst")}
+    p["sisr_base"] = find(t2, "sisr_channel_shift")["base"]
+    p["sisr_step"] = find(t2, "sisr_channel_shift")["step"]
+    p["commands"] = {r["cmd"]: r for r in t5 if "cmd" in r}
+    p["id_bytes"] = list(find(t6, "id_type")["bytes"]) + [find(t6, "id_third_byte")["value"]]
+    p["origin"] = list(find(t6, "origin_neutral")["bytes"])
+    p["motor"] = {r["value"]: r["level"] for r in t7 if "value" in r}
+    p["btn_mask"] = find(t8, "host_button_mask")["mask"]
+    p["byte1_force"] = find(t8, "byte1_bit7_forced1")["mask"] & 0xFF
+    p["stick_neutral"] = find(t8, "stick_neutral")["value"]
+    p["modes_refused"] = {m for r in tables["T4"] if "modes" in r for m in r["modes"]}
+    return p
+
+
+# --- the register-level model, written from the tables ----------------------------------------------
+
+OUTCOME = {"ok": 0, "skipped": 1, "norep": 2, "refused": 3}
+
+
+class Model:
+    """Executes access lists with the frozen rules. Written from T1-T8, not from any C."""
+
+    def __init__(self, tables):
+        self.P = params(tables)
+        self.pad = [None] * 4                                  # the host store survives reset
+        self.slots = {}
+        P = self.P
+        for ch in range(4):
+            for name in ("outbuf", "inbufh", "inbufl"):
+                off, stride, _ = P[name]
+                self.slots[off + stride * ch] = (name, ch)
+        for name in ("sipoll", "sicomcsr", "sisr", "siexilk"):
+            self.slots[P[name][0]] = (name, 0)
+        off, stride, count = P["sibuf"]
+        for word in range(count):
+            self.slots[off + stride * word] = ("sibuf", word)
+        self.reset()
+
+    def reset(self):
+        self.outbuf = [0] * 4
+        self.inh = [0] * 4
+        self.inl = [0] * 4
+        self.sipoll = 0
+        self.tcint = self.tcintmsk = self.comerr = self.rdstmsk = 0
+        self.out_enc = self.in_enc = self.chan = 0
+        self.sisr = [{n: 0 for n in self.P["sisr_bit"]} for _ in range(4)]
+        self.errstat = [0] * 4
+        self.errlatch = [0] * 4
+        self.lock = [0] * 4
+        self.siexilk = 0
+        self.sibuf = bytearray(128)
+        self.motor = [0] * 4
+        self.events = {"norep": 0, "unrun": 0, "locks": 0, "rdst": 0, "tstart": 0}
+
+    # host side
+    def host(self, op):
+        if op[0] == "pad":
+            self.pad[op[1]] = dict(op[2], buttons=op[2]["buttons"] & self.P["btn_mask"])
+        elif op[0] == "clear":
+            self.pad[op[1]] = None
+        elif op[0] == "poll":
+            return self.poll(op[1])
+        else:
+            raise ValueError("unknown host op")
+
+    # guest side
+    def access(self, op, off, value=0):
+        """(ok, value). Only aligned 32-bit accesses inside the block reach a register."""
+        if op not in ("r32", "w32") or off % 4 or not 0 <= off < self.P["span"] or off not in self.slots:
+            return (False, 0)
+        kind, idx = self.slots[off]
+        if op == "r32":
+            return (True, self.read(kind, idx))
+        self.write(kind, idx, value & M32)
+        return (True, 0)
+
+    def read(self, kind, idx):
+        P = self.P
+        if kind == "outbuf":
+            return self.outbuf[idx]
+        if kind == "inbufh":
+            self.lock[idx] = 1
+            self.sisr[idx]["rdst"] = 0
+            return (self.errstat[idx] << 31) | (self.errlatch[idx] << 30) | self.inh[idx]
+        if kind == "inbufl":
+            self.lock[idx] = 0
+            self.sisr[idx]["rdst"] = 0
+            return self.inl[idx]
+        if kind == "sipoll":
+            return self.sipoll
+        if kind == "sicomcsr":
+            b = P["comcsr_lsb"]
+            rdstint = int(any(s["rdst"] for s in self.sisr))
+            return ((self.tcint << b["tcint"]) | (self.tcintmsk << b["tcintmsk"]) | (self.comerr << b["comerr"])
+                    | (rdstint << b["rdstint"]) | (self.rdstmsk << b["rdstintmsk"]) | (self.out_enc << b["outlngth"])
+                    | (self.in_enc << b["inlngth"]) | (self.chan << b["channel"]))
+        if kind == "sisr":
+            word = 0
+            for ch in range(4):
+                shift = P["sisr_base"] - P["sisr_step"] * ch
+                for name, bit in P["sisr_bit"].items():
+                    word |= self.sisr[ch][name] << (shift + bit)
+            return word
+        if kind == "siexilk":
+            return self.siexilk
+        return int.from_bytes(self.sibuf[4 * idx:4 * idx + 4], "big")
+
+    def write(self, kind, idx, v):
+        P = self.P
+        if kind == "outbuf":
+            self.outbuf[idx] = v & P["outbuf_mask"]
+        elif kind == "sipoll":
+            self.sipoll = v & P["sipoll_mask"]
+        elif kind == "siexilk":
+            self.siexilk = v & P["siexilk_mask"]
+        elif kind == "sibuf":
+            self.sibuf[4 * idx:4 * idx + 4] = v.to_bytes(4, "big")
+        elif kind == "sisr":
+            for ch in range(4):
+                shift = P["sisr_base"] - P["sisr_step"] * ch
+                field = (v >> shift) & 0x3F
+                for name in ("unrun", "ovrun", "coll", "norep"):
+                    if field >> P["sisr_bit"][name] & 1:
+                        self.sisr[ch][name] = 0
+                        if name == "norep":
+                            self.errlatch[ch] = 0
+        elif kind == "sicomcsr":
+            b = P["comcsr_lsb"]
+            if (v >> b["tcint"]) & 1:
+                self.tcint = 0
+            self.tcintmsk = (v >> b["tcintmsk"]) & 1
+            self.rdstmsk = (v >> b["rdstintmsk"]) & 1
+            self.out_enc = (v >> b["outlngth"]) & 0x7F
+            self.in_enc = (v >> b["inlngth"]) & 0x7F
+            self.chan = (v >> b["channel"]) & 3
+            if (v >> b["tstart"]) & 1:
+                self.transfer()
+        # inbufh and inbufl: the store is accepted and ignored
+
+    def mode3(self, pad):
+        P = self.P
+        buttons = pad["buttons"]
+        return [(buttons >> 8) & 0x1F, (buttons & 0x7F) | P["byte1_force"], pad["sx"], pad["sy"],
+                pad["cx"], pad["cy"], pad["tl"], pad["tr"]]
+
+    def decode_motor(self, value):
+        return self.P["motor"].get(value, 0)
+
+    def transfer(self):
+        """A manual transfer, run synchronously at the SICOMCSR store."""
+        self.events["tstart"] += 1
+        self.comerr = 0
+        ch = self.chan
+        out_len = ((self.out_enc - 1) & 0x7F) + 1
+        in_len = ((self.in_enc - 1) & 0x7F) + 1
+        if self.pad[ch] is None:
+            self.sisr[ch]["norep"] = 1
+            self.errstat[ch] = 1
+            self.errlatch[ch] = 1
+            self.comerr = 1
+            self.tcint = 1
+            self.events["norep"] += 1
+            return "norep"
+        cmd, mode, motor = self.sibuf[0], self.sibuf[1], self.sibuf[2]
+        spec = self.P["commands"].get(cmd)
+        refused = (spec is None or not spec["supported"] or out_len < spec["tx"]
+                   or (spec["kind"] == "poll" and mode in self.P["modes_refused"]))
+        if refused:
+            self.sisr[ch]["unrun"] = 1
+            self.comerr = 1
+            self.tcint = 1
+            self.events["unrun"] += 1
+            return "refused"
+        if spec["kind"] == "id":
+            response = self.P["id_bytes"]
+        elif spec["kind"] == "origin":
+            response = self.P["origin"]
+        else:
+            response = self.mode3(self.pad[ch])
+            self.motor[ch] = self.decode_motor(motor)
+        for i in range(in_len):
+            self.sibuf[i] = response[i] if i < len(response) else 0
+        self.errstat[ch] = 0
+        self.tcint = 1
+        return "ok"
+
+    def poll(self, ch):
+        """One poll of a port, sourced from OUTBUF. A poll during the INBUF lock is skipped."""
+        if self.lock[ch]:
+            self.events["locks"] += 1
+            return "skipped"
+        if self.pad[ch] is None:
+            self.sisr[ch]["norep"] = 1
+            self.errstat[ch] = 1
+            self.errlatch[ch] = 1
+            self.events["norep"] += 1
+            return "norep"
+        word = self.outbuf[ch]
+        cmd, mode, motor = (word >> 16) & 0xFF, (word >> 8) & 0xFF, word & 0xFF
+        spec = self.P["commands"].get(cmd)
+        if spec is None or spec["kind"] != "poll" or mode in self.P["modes_refused"]:
+            self.sisr[ch]["unrun"] = 1
+            self.events["unrun"] += 1
+            return "refused"
+        r = self.mode3(self.pad[ch])
+        self.inh[ch] = ((r[0] & 0x3F) << 24) | (r[1] << 16) | (r[2] << 8) | r[3]
+        self.inl[ch] = (r[4] << 24) | (r[5] << 16) | (r[6] << 8) | r[7]
+        self.sisr[ch]["rdst"] = 1
+        self.errstat[ch] = 0
+        self.motor[ch] = self.decode_motor(motor)
+        self.events["rdst"] += 1
+        return "ok"
+
+
+# --- hand-assembled vectors ------------------------------------------------------------------------
+
+def lis(rt, imm): return isa.d_form(15, rt, 0, imm)
+def ori(ra, rs, imm): return isa.d_form(24, rs, ra, imm)
+def stw(rs, d, ra): return isa.d_form(36, rs, ra, d)
+def lwz(rt, d, ra): return isa.d_form(32, rt, ra, d)
+
+
+B_SELF = 0x48000000                                          # b .
+
+
+def prologue(base):
+    # r3 = SI block base, r6 = guest RAM trace base
+    return [lis(3, base >> 16), ori(3, 3, base & 0xFFFF), lis(6, TRACE_BASE >> 16), ori(6, 6, TRACE_BASE & 0xFFFF)]
+
+
+def build_vector(tables, plan, name):
+    """plan: list of segments (pre host ops, accesses). An access is ("w", off, value) or ("r", off, label).
+    Returns the words, the per-segment retired counts, the labelled trace and the final model."""
+    model = Model(tables)
+    words = prologue(model.P["base"])
+    seg_words, trace, pre_log, seen = [], [], [], set()
+    for pre, accesses in plan:
+        for op in pre:
+            model.host(op)
+        pre_log.append(list(pre))
+        start = len(words) if seg_words else 0
+        for access in accesses:
+            if access[0] == "w":
+                _, off, value = access
+                words += [lis(4, value >> 16), ori(4, 4, value & 0xFFFF), stw(4, off, 3)]
+                ok, _ = model.access("w32", off, value)
+            else:
+                _, off, label = access
+                require(label not in seen, "%s: duplicate label %s" % (name, label))
+                seen.add(label)
+                ok, value = model.access("r32", off)
+                words += [lwz(5, off, 3), stw(5, 4 * len(trace), 6)]
+                trace.append((label, value))
+            require(ok, "%s: vector access faulted at 0x%X" % (name, off))
+        seg_words.append(len(words) - start)
+    words.append(B_SELF)
+    return {"name": name, "words": words, "seg_words": seg_words, "trace": trace, "pre": pre_log, "model": model}
+
+
+STORES = [
+    {"buttons": 0x0101, "sx": 0x10, "sy": 0x20, "cx": 0x30, "cy": 0x40, "tl": 0x50, "tr": 0x60},
+    {"buttons": 0x1F7F, "sx": 0xFF, "sy": 0x00, "cx": 0x7F, "cy": 0x81, "tl": 0xFF, "tr": 0x00},
+    {"buttons": 0x0040, "sx": 0x80, "sy": 0x80, "cx": 0x80, "cy": 0x80, "tl": 0x01, "tr": 0xFE},
+    {"buttons": 0x0A28, "sx": 0x01, "sy": 0xFE, "cx": 0x02, "cy": 0xFD, "tl": 0x03, "tr": 0xFC},
+]
+STORE_NEW = {"buttons": 0x1000, "sx": 0xAA, "sy": 0xBB, "cx": 0xCC, "cy": 0xDD, "tl": 0xEE, "tr": 0x11}
+
+
+def pads(ports=(0, 1, 2, 3)):
+    return [("pad", p, STORES[p]) for p in ports]
+
+
+def csr_word(ch, out_len, in_len, tstart=1, tcint=1, tcintmsk=0, rdstmsk=0):
+    return ((tcint << 31) | (tcintmsk << 30) | (rdstmsk << 27) | ((out_len & 0x7F) << 16)
+            | ((in_len & 0x7F) << 8) | (ch << 1) | tstart)
+
+
+def xfer(tables, tag, ch, cmd, out_len, in_len, reads, poison=True):
+    """Guest accesses for one manual transfer: poison the buffer, stage the command, TSTART, read back."""
+    P = params(tables)
+    sibuf, csr, sisr = P["sibuf"][0], P["sicomcsr"][0], P["sisr"][0]
+    acc = []
+    if poison:
+        for word in (1, 2, 3):
+            acc.append(("w", sibuf + 4 * word, POISON))
+    c = (list(cmd) + [0, 0, 0])[:3]
+    acc.append(("w", sibuf, (c[0] << 24) | (c[1] << 16) | (c[2] << 8) | (0xA5 if poison else 0)))
+    acc.append(("w", csr, csr_word(ch, out_len, in_len)))
+    for r in reads:
+        if r == "csr":
+            acc.append(("r", csr, tag + "_csr"))
+        elif r == "sisr":
+            acc.append(("r", sisr, tag + "_sisr"))
+        else:
+            acc.append(("r", sibuf + 4 * r, "%s_buf%d" % (tag, r)))
+    return acc
+
+
+def vectors_api(tables):
+    P = params(tables)
+    out_off = lambda ch: P["outbuf"][0] + P["outbuf"][1] * ch
+    inh = lambda ch: P["inbufh"][0] + P["inbufh"][1] * ch
+    inl = lambda ch: P["inbufl"][0] + P["inbufl"][1] * ch
+    sipoll, csr, sisr, exi = P["sipoll"][0], P["sicomcsr"][0], P["sisr"][0], P["siexilk"][0]
+    buf = lambda w: P["sibuf"][0] + 4 * w
+    v = {}
+    reads = [("r", out_off(c), "outbuf%d" % c) for c in range(4)] + [("r", inh(c), "inbufh%d" % c) for c in range(4)] \
+        + [("r", inl(c), "inbufl%d" % c) for c in range(4)] + [("r", sipoll, "sipoll"), ("r", csr, "sicomcsr"),
+        ("r", sisr, "sisr"), ("r", exi, "siexilk"), ("r", buf(0), "sibuf0"), ("r", buf(31), "sibuf31")]
+    v["reset_reads"] = [([], reads)]
+    ones = [("w", out_off(c), 0xFFFFFFFF) for c in range(4)] + [("w", sipoll, M32), ("w", exi, M32),
+            ("w", buf(0), M32), ("w", buf(31), M32)]
+    v["rw_ones"] = [([], ones + [r for r in reads if r[2] in ("outbuf0", "outbuf1", "outbuf2", "outbuf3", "sipoll",
+                                                              "siexilk", "sibuf0", "sibuf31")])]
+    pat = [("w", out_off(c), 0xA5C3E1F0 ^ c) for c in range(4)] + [("w", sipoll, 0xA5C3E1F0), ("w", exi, 0x5A3C1E0F),
+           ("w", buf(0), 0x01234567), ("w", buf(31), 0x89ABCDEF)]
+    v["rw_pattern"] = [([], pat + [r for r in reads if r[2] in ("outbuf0", "outbuf1", "outbuf2", "outbuf3", "sipoll",
+                                                               "siexilk", "sibuf0", "sibuf31")])]
+    ib = [("w", inh(c), M32) for c in range(4)] + [("w", inl(c), M32) for c in range(4)]
+    v["inbuf_store_ignored"] = [([], ib + [r for r in reads if r[2].startswith("inbuf")])]
+    v["comcsr_fields"] = [([], [
+        ("w", csr, 0x487F7F06), ("r", csr, "after_mask"),
+        ("w", csr, 0xFFFFFFFE), ("r", csr, "after_ones"),
+        ("w", csr, 0x80000000), ("r", csr, "after_tcint_only"),
+        ("w", csr, csr_word(2, 3, 8, tstart=0, tcint=0)), ("r", csr, "after_fields"),
+        ("w", csr, 0), ("r", csr, "after_zero")])]
+    v["siexilk_bit"] = [([], [("w", exi, 1), ("r", exi, "bit0_not_stored"), ("w", exi, 0x80000000), ("r", exi, "bit31_stored"),
+                              ("w", exi, 0), ("r", exi, "cleared")])]
+    v["sisr_w1c"] = [([("poll", 1), ("poll", 2)], [
+        ("r", sisr, "norep_set"), ("r", csr, "comcsr_quiet"),
+        ("w", sisr, 1 << (P["sisr_base"] - P["sisr_step"] + P["sisr_bit"]["norep"])), ("r", sisr, "after_clear_ch1"),
+        ("w", sisr, 0x3F3F3F3F), ("r", sisr, "after_clear_all"),
+        ("w", sisr, M32), ("r", sisr, "after_bit31")])]
+    v["sisr_rdst_ro"] = [
+        (pads((0,)), [("w", out_off(0), 0x00400300)]),
+        ([("poll", 0)], [
+            ("r", sisr, "rdst_set"), ("w", sisr, 0x3F000000), ("r", sisr, "rdst_survives_store"),
+            ("r", csr, "rdstint_set"), ("w", csr, 0x08000000), ("r", csr, "rdstintmsk_stored")])]
+    v["outbuf_stride"] = [([], [("w", out_off(c), 0x00112233 * (c + 1) & 0x00FFFFFF | 0x01000000) for c in range(4)]
+                          + [("r", out_off(c), "outbuf%d" % c) for c in range(4)])]
+    return v
+
+
+def vectors_transfer(tables):
+    P = params(tables)
+    sibuf, csr, sisr = P["sibuf"][0], P["sicomcsr"][0], P["sisr"][0]
+    out_off = lambda ch: P["outbuf"][0] + P["outbuf"][1] * ch
+    inh = lambda ch: P["inbufh"][0] + P["inbufh"][1] * ch
+    inl = lambda ch: P["inbufl"][0] + P["inbufl"][1] * ch
+    X = lambda *a, **k: xfer(tables, *a, **k)
+    v = {}
+    v["id_clean"] = [(pads((0,)), [("w", csr, csr_word(0, 1, 3)), ("r", sibuf, "buf0")])]
+    acc = []
+    for p in range(4):
+        acc += X("p%d" % p, p, [0x00], 1, 3, ["csr", 0])
+    v["cmd_id"] = [(pads(), acc + [("r", sisr, "sisr_end")])]
+    acc = []
+    for p in range(4):
+        acc += X("p%d" % p, p, [0xFF], 1, 3, ["csr", 0])
+    v["cmd_alias"] = [(pads(), acc)]
+    acc = []
+    for p in range(4):
+        acc += X("p%d" % p, p, [0x40, 3, p], 3, 8, ["csr", 0, 1])
+    v["cmd_poll"] = [(pads(), acc)]
+    acc = []
+    for p in range(4):
+        acc += X("p%d" % p, p, [0x41], 1, 10, ["csr", 0, 1, 2])
+    v["cmd_origin"] = [(pads(), acc)]
+    v["zero_fill"] = [(pads(), X("wide", 1, [0x00], 1, 8, [0, 1, 2]) + X("trunc", 2, [0x41], 1, 4, [0, 1])
+                       + X("outlong", 3, [0x00], 7, 3, ["csr", 0]))]
+    refusals = [("unk7e", [0x7E], 1, 3), ("c42", [0x42, 3, 0], 3, 10), ("mode0", [0x40, 0, 0], 3, 8),
+                ("mode1", [0x40, 1, 0], 3, 8), ("mode2", [0x40, 2, 0], 3, 8), ("mode4", [0x40, 4, 0], 3, 8),
+                ("mode7", [0x40, 7, 0], 3, 8), ("mode8", [0x40, 8, 0], 3, 8), ("modeff", [0x40, 0xFF, 0], 3, 8),
+                ("short", [0x40, 3, 0], 2, 8)]
+    acc = []
+    for i, (tag, cmd, out_len, in_len) in enumerate(refusals):
+        p = i % 4
+        acc += X(tag, p, cmd, out_len, in_len, ["csr", "sisr", 0])
+        acc += [("w", sisr, 1 << (P["sisr_base"] - P["sisr_step"] * p + P["sisr_bit"]["unrun"])),
+                ("r", sisr, tag + "_clr")]
+    v["refusals"] = [(pads(), acc)]
+    acc = []
+    for p in (2, 3):
+        tag = "p%d" % p
+        acc += X(tag, p, [0x00], 1, 3, ["csr", "sisr", 0])
+        acc += [("r", inh(p), tag + "_inh"), ("r", inl(p), tag + "_inl"),
+                ("w", sisr, 1 << (P["sisr_base"] - P["sisr_step"] * p + P["sisr_bit"]["norep"])),
+                ("r", sisr, tag + "_sisr_clr"), ("r", inh(p), tag + "_inh_clr"), ("r", inl(p), tag + "_inl_clr")]
+    v["disconnected"] = [(pads((0, 1)), acc)]
+    v["lock_rdst"] = [
+        (pads((0, 1)), [("w", out_off(0), 0x00400301), ("w", out_off(1), 0x00400300), ("r", csr, "quiet")]),
+        ([("poll", 0), ("poll", 1)], [
+            ("r", sisr, "both_rdst"), ("r", csr, "rdstint_both"), ("r", inh(0), "p0_inh"), ("r", sisr, "p1_rdst_only"),
+            ("r", csr, "rdstint_p1"), ("r", inl(1), "p1_inl_clears"), ("r", csr, "rdstint_none")]),
+        ([("pad", 0, STORE_NEW), ("poll", 0)], [
+            ("r", sisr, "skipped_poll_no_rdst"), ("r", inl(0), "p0_inl_old"), ("r", inh(0), "p0_inh_again"),
+            ("r", inl(0), "p0_inl_unlock")]),
+        ([("poll", 0)], [("r", sisr, "redelivered"), ("r", inh(0), "p0_inh_new"), ("r", inl(0), "p0_inl_new")])]
+    acc = X("id", 0, [0x00], 1, 3, ["csr", 0], poison=False)
+    acc += [("w", csr, csr_word(0, 1, 3, tstart=0, tcint=1)), ("r", csr, "after_w1c")]
+    acc += X("noresp", 1, [0x00], 1, 3, ["csr"], poison=False)
+    acc += X("again", 0, [0x00], 1, 3, ["csr"], poison=False)
+    acc += [("w", csr, csr_word(0, 1, 3, tcintmsk=1, rdstmsk=1)), ("r", csr, "masks_stored")]
+    acc += [("w", sibuf + 4 * 31, POISON), ("w", sibuf + 4, POISON), ("w", sibuf, 0)]
+    acc += [("w", csr, csr_word(0, 128, 128)), ("r", sibuf, "wide_buf0"), ("r", sibuf + 4, "wide_buf1"),
+            ("r", sibuf + 4 * 31, "wide_buf31")]
+    v["tstart_sync"] = [(pads((0,)), acc)]
+    return v
+
+
+def static_tags_api(d, tables, P):
+    g = "si_api.c"
+    d.add(g, "caps_synthetic", 1 + 2 + 4, "dec")
+    d.add(g, "caps_flat", 1 + 2 + 4 + 512 + 1024, "dec")
+    d.add(g, "caps_vi", 1 + 2 + 4 + 512 + 1024 + 2048 + 4096 + 32, "dec")
+    d.add(g, "caps_si", 1 + 2 + 4 + 512 + 1024 + 2048 + 4096 + 32 + 16, "dec")
+    d.add(g, "si_base", P["base"])
+    d.add(g, "si_span", P["span"])
+    d.add(g, "si_last_word_addr", P["base"] + P["span"] - 4)
+    d.add(g, "si_end_addr", P["base"] + P["span"])
+    d.add(g, "si_before_addr", P["base"] - 4)
+    d.add(g, "si_hole_first_addr", P["base"] + P["sibuf"][0] - 0x40)
+    d.add(g, "si_hole_last_addr", P["base"] + P["sibuf"][0] - 4)
+    d.add(g, "vi_base_addr", 0xCC002000)
+    for ch in range(4):
+        d.add(g, "off_outbuf%d" % ch, P["outbuf"][0] + P["outbuf"][1] * ch)
+        d.add(g, "off_inbufh%d" % ch, P["inbufh"][0] + P["inbufh"][1] * ch)
+        d.add(g, "off_inbufl%d" % ch, P["inbufl"][0] + P["inbufl"][1] * ch)
+        d.add(g, "sisr_shift_ch%d" % ch, P["sisr_base"] - P["sisr_step"] * ch, "dec")
+    for name in ("sipoll", "sicomcsr", "sisr", "siexilk"):
+        d.add(g, "off_" + name, P[name][0])
+    d.add(g, "off_sibuf_first", P["sibuf"][0])
+    d.add(g, "off_sibuf_last", P["sibuf"][0] + 4 * (P["sibuf"][2] - 1))
+    d.add(g, "sibuf_words", P["sibuf"][2], "dec")
+    for name in ("outbuf", "sipoll", "siexilk"):
+        d.add(g, "mask_" + name, P[name + "_mask"])
+    d.add(g, "mask_comcsr_writable", P["comcsr_mask"])
+    for name, bit in P["sisr_bit"].items():
+        d.add(g, "sisr_bit_" + name, bit, "dec")
+    for name, lsb in P["comcsr_lsb"].items():
+        d.add(g, "comcsr_lsb_" + name, lsb, "dec")
+    # width and alignment matrix, counted by the model over every offset 0x00..0xFC and 0x100
+    offsets = list(range(0, P["span"] + 4, 4))
+    counts = {"load_ok": 0, "load_fault": 0, "store_ok": 0, "store_fault": 0}
+    for off in offsets:
+        counts["load_ok" if Model(tables).access("r32", off)[0] else "load_fault"] += 1
+        counts["store_ok" if Model(tables).access("w32", off, 0)[0] else "store_fault"] += 1
+    narrow = sum(1 for off in offsets for op in ("r16", "w16", "w8") if not Model(tables).access(op, off)[0])
+    mis = sum(1 for off in offsets if not Model(tables).access("r32", off + 1)[0])
+    d.add(g, "matrix_offsets", len(offsets), "dec")
+    for key, value in counts.items():
+        d.add(g, "matrix_" + key, value, "dec")
+    d.add(g, "matrix_narrow_faults", narrow, "dec")
+    d.add(g, "matrix_misaligned_faults", mis, "dec")
+    d.add(g, "matrix_total_faults", counts["load_fault"] + counts["store_fault"] + narrow + mis, "dec")
+
+
+def fnv1a64(data):
+    h = FNV_BASIS
+    for byte in data:
+        h = ((h ^ byte) * FNV_PRIME) & M64
+    return h
+
+
+class Rng:
+    """xorshift32 with shifts 13, 17, 5."""
+
+    def __init__(self, seed):
+        self.s = seed & M32
+
+    def next(self):
+        x = self.s
+        x ^= (x << 13) & M32
+        x ^= x >> 17
+        x ^= (x << 5) & M32
+        self.s = x
+        return x
+
+
+FUZZ_SEED, FUZZ_PROGRAMS, FUZZ_MAX_ACCESSES = 0x51A0F00D, 64, 48
+
+
+def run_fuzz(tables, seed=FUZZ_SEED):
+    """The access stream of si_transfer_api: 64 programs of at most 48 accesses (70% register words, 20%
+    SIBUF words, 10% holes), TSTART in 1/8 of SICOMCSR stores, a 16-bit or misaligned access ends a program
+    as a fault, one private poll of a generated port between programs, one fixed four-port host store.
+    Draw order, one xorshift32 draw each: per port an attach word (port 3 is always detached), the button
+    word (masked), then sx, sy, cx, cy, tl, tr (masked to a byte); per program the access count 1 + d % 48;
+    per access k % 10 (below 7 a register word by d % 20, where below 16 indexes the sorted register
+    offsets and the rest is SICOMCSR; below 9 a SIBUF word by d % 32; else a hole 0x40 + 4 * (d % 16)), the write flag d & 1, the value, aux, and shape d % 64
+    (0 a 16-bit access, 1 a 32-bit access at offset + 1, else a plain word); aux & 1 == 0 turns an OUTBUF
+    store into 0x00400300 | (aux >> 1 & 3), aux & 7 == 0 sets TSTART on a SICOMCSR store (else clears it)
+    and aux & 3 == 0 turns a SIBUF word 0 store into 0x40030000 | (aux >> 2 & 3) << 8 | (aux >> 8 & 0xFF);
+    after the program one draw d % 4 names the polled port. The digest is FNV-1a-64 over, per program, the
+    index and the event count (4 bytes little endian each), each event as a kind byte (0 write, 1 read,
+    2 fault) and a 4-byte little-endian value, then the port and the outcome byte (ok 0, skipped 1,
+    norep 2, refused 3)."""
+    model = Model(tables)
+    P = model.P
+    rng = Rng(seed)
+    reg_offsets = sorted(off for off, (kind, _) in model.slots.items() if kind != "sibuf")
+    sibuf0 = P["sibuf"][0]
+    outbufs = {P["outbuf"][0] + P["outbuf"][1] * c for c in range(4)}
+    csr = P["sicomcsr"][0]
+    for port in range(4):                                    # the fixed host store: every draw is made
+        attach = rng.next()
+        store = {"buttons": rng.next() & P["btn_mask"]}
+        for key in ("sx", "sy", "cx", "cy", "tl", "tr"):
+            store[key] = rng.next() & 0xFF
+        if port != 3 and attach & 3:
+            model.host(("pad", port, store))
+    digest = bytearray()
+    faults = 0
+    for index in range(FUZZ_PROGRAMS):
+        count = 1 + rng.next() % FUZZ_MAX_ACCESSES
+        events = []
+        faulted = False
+        for _ in range(count):
+            k = rng.next() % 10
+            if k < 7:
+                pick = rng.next() % 20
+                off = csr if pick >= 16 else reg_offsets[pick]
+            elif k < 9:
+                off = sibuf0 + 4 * (rng.next() % P["sibuf"][2])
+            else:
+                off = 0x40 + 4 * (rng.next() % 16)
+            is_write = rng.next() & 1
+            value = rng.next()
+            aux = rng.next()
+            shape = rng.next() % 64
+            if is_write:
+                if off in outbufs and aux & 1 == 0:
+                    value = 0x00400300 | ((aux >> 1) & 3)
+                elif off == csr:
+                    value = (value & ~1) | (1 if aux & 7 == 0 else 0)
+                elif off == sibuf0 and aux & 3 == 0:
+                    value = 0x40030000 | (((aux >> 2) & 3) << 8) | ((aux >> 8) & 0xFF)
+            if shape == 0:
+                ok, got = model.access("w16" if is_write else "r16", off, value)
+            elif shape == 1:
+                ok, got = model.access("w32" if is_write else "r32", off + 1, value)
+            else:
+                ok, got = model.access("w32" if is_write else "r32", off, value)
+            if not ok:
+                events.append((2, 0))
+                faulted = True
+                break
+            events.append((0, 0) if is_write else (1, got))
+        faults += int(faulted)
+        port = rng.next() % 4
+        outcome = model.poll(port)
+        digest += index.to_bytes(4, "little") + len(events).to_bytes(4, "little")
+        for kind, value in events:
+            digest += bytes([kind]) + value.to_bytes(4, "little")
+        digest += bytes([port, OUTCOME[outcome]])
+    ev = model.events
+    return {"digest": fnv1a64(bytes(digest)), "faults": faults, "norep": ev["norep"], "unrun": ev["unrun"],
+            "locks": ev["locks"], "rdst": ev["rdst"], "tstart": ev["tstart"]}
 
 
 class Derived:
@@ -73,16 +865,42 @@ class Derived:
         self.vectors = {group: {} for group in GROUPS}
 
     def add(self, group, tag, value, kind="w32"):
+        require(re.fullmatch(r"[a-z0-9_]+", tag) is not None, "bad tag id " + tag)
         require(tag not in self.tags[group], "duplicate tag " + tag)
         self.tags[group][tag] = (value, kind)
+
+    def add_vector(self, group, tables, name, plan):
+        vec = build_vector(tables, plan, name)
+        self.vectors[group][name] = vec
+        for label, value in vec["trace"]:
+            self.add(group, "%s_%s" % (name, label), value)
+        for i, count in enumerate(vec["seg_words"]):
+            self.add(group, "%s_seg%d_words" % (name, i), count, "dec")
+        self.add(group, "%s_words" % name, len(vec["words"]), "dec")
 
 
 def derive(tables):
     d = Derived()
-    row = {r["id"]: r for r in tables["T1"]}["sipoll"]
-    d.add("si_api.c", "sipoll_off", row["off"])
-    d.add("si_api.c", "sipoll_mask", row["mask"])
-    d.add("si_api.c", "sipoll_reset", row["reset"])
+    P = params(tables)
+    static_tags_api(d, tables, P)
+    for name, plan in vectors_api(tables).items():
+        d.add_vector("si_api.c", tables, name, plan)
+    g = "si_transfer_api.c"
+    d.add(g, "si_base", P["base"])
+    d.add(g, "trace_base_addr", TRACE_BASE)
+    d.add(g, "poison_word", POISON)
+    for value in (0, 1, 2, 3, 4, 255):
+        d.add(g, "motor_decode_v%d" % value, Model(tables).decode_motor(value), "dec")
+    for name, plan in vectors_transfer(tables).items():
+        d.add_vector(g, tables, name, plan)
+    d.add(g, "id_word_port0", d.vectors[g]["id_clean"]["trace"][0][1])
+    fuzz = run_fuzz(tables)
+    d.add(g, "si_fuzz_seed", FUZZ_SEED)
+    d.add(g, "si_fuzz_programs", FUZZ_PROGRAMS, "dec")
+    d.add(g, "si_fuzz_max_accesses", FUZZ_MAX_ACCESSES, "dec")
+    d.add(g, "si_fuzz_digest", fuzz["digest"], "w64")
+    for key in ("faults", "norep", "unrun", "locks", "rdst", "tstart"):
+        d.add(g, "si_fuzz_" + key, fuzz[key], "dec")
     return d
 
 
@@ -91,6 +909,7 @@ _CACHE = []
 
 def derived():
     if not _CACHE:
+        check_rows(TABLES)
         _CACHE.append(derive(TABLES))
     return _CACHE[0]
 
@@ -107,10 +926,17 @@ def all_tags(group):
     return {tag: value for tag, (value, _) in derived().tags[group].items()}
 
 
+def row_text(vec):
+    pre = "; ".join("%s" % (",".join(str(x if not isinstance(x, dict) else "store") for x in op),) for seg in vec["pre"] for op in seg)
+    body = ", ".join("0x%08X" % w for w in vec["words"])
+    return '/* pre: %s; segments: %s */\n{ "%s", { %s } },' % (pre or "none", ",".join(map(str, vec["seg_words"])), vec["name"], body)
+
+
 # --- comparison with the C test ----------------------------------------------------------------
 
 TAG = re.compile(r"(?P<lit>UINT(?:32|64)_C\(\s*(?:0[xX][0-9A-Fa-f]+|[0-9]+)\s*\)|0[xX][0-9A-Fa-f]+[uUlL]*"
                  r"|[0-9]+[uUlL]*)\s*/\*\s*ref:(?P<id>[A-Za-z0-9_.]+)\s*\*/")
+ROW = re.compile(r'\{\s*"(?P<name>[a-z0-9_]+)"\s*,\s*\{(?P<words>[^{}]*)\}')
 
 
 def parse_literal(text):
@@ -127,9 +953,19 @@ def c_tags(text):
     return found
 
 
-def check_text(text, group, tags=None):
+def c_rows(text):
+    rows = {}
+    for match in ROW.finditer(text):
+        rows.setdefault(match.group("name"), []).append(
+            [parse_literal(word) for word in match.group("words").split(",") if word.strip()])
+    return rows
+
+
+def check_text(text, group, tags=None, vectors=None):
     """Return (problems, vector_count, tag_count). problems are SI_REF_* lines."""
+    d = derived()
     expected = tags if tags is not None else all_tags(group)
+    vecs = vectors if vectors is not None else d.vectors[group]
     found = c_tags(text)
     problems = []
     for key in sorted(expected):
@@ -139,21 +975,98 @@ def check_text(text, group, tags=None):
             problems.append("SI_REF_MISMATCH %s expected=%r found=%r" % (key, expected[key], found[key]))
     for key in sorted(set(found) - set(expected)):
         problems.append("SI_REF_UNKNOWN " + key)
-    return problems, len(derived().vectors[group]), len(expected)
+    rows = c_rows(text)
+    for name in sorted(vecs):
+        if name not in rows:
+            problems.append("SI_REF_MISSING row:" + name)
+        elif len(rows[name]) != 1 or rows[name][0] != vecs[name]["words"]:
+            problems.append("SI_REF_MISMATCH row:%s expected_words=%d found_words=%s" % (
+                name, len(vecs[name]["words"]), [len(r) for r in rows[name]]))
+    for name in sorted(set(rows) - set(vecs)):
+        problems.append("SI_REF_UNKNOWN row:" + name)
+    return problems, len(vecs), len(expected)
 
 
 def synthetic_text(group):
+    d = derived()
     lines = []
-    for index, (tag, (value, kind)) in enumerate(sorted(derived().tags[group].items())):
+    for index, (tag, (value, kind)) in enumerate(sorted(d.tags[group].items())):
         lines.append("static const unsigned long v%d = %s /* ref:%s */;" % (index, literal(value, kind), tag))
+    for name in sorted(d.vectors[group]):
+        lines.append(row_text(d.vectors[group][name]).split("\n", 1)[1])
     return "\n".join(lines) + "\n"
 
 
-# --- known answers -------------------------------------------------------------------------------
+def resolve_group(path, as_name):
+    group = as_name or Path(path).name
+    require(group in GROUPS, "--as/file name must be one of " + ", ".join(GROUPS))
+    return group
 
-def known_answers():
-    return [("the SIPOLL write mask keeps 26 bits: 0x03FFFFFF", derived().tags["si_api.c"]["sipoll_mask"][0] == 0x03FFFFFF),
-            ("lis 3,0xCC00 is 0x3C60CC00", isa.d_form(15, 3, 0, 0xCC00) == 0x3C60CC00)]
+
+def check_file(path, as_name=None):
+    group = resolve_group(path, as_name)
+    problems, vectors, count = check_text(Path(path).read_text(), group)
+    for line in problems:
+        print(line)
+    if problems:
+        return 1
+    print("SI_REF_PASS vectors=%d tags=%d" % (vectors, count))
+    return 0
+
+
+# --- known answers: independently stated facts the derivation must reproduce -------------------------
+
+def trace_value(d, group, vector, label):
+    return dict(d.vectors[group][vector]["trace"])[label]
+
+
+def known_answers(d=None):
+    d = d or derived()
+    a, t = "si_api.c", "si_transfer_api.c"
+    answers = []
+    answers.append(("the standard pad ID word is 0x09000000", d.tags[t]["id_word_port0"][0] == 0x09 << 24))
+    answers.append(("writing all ones to OUTBUF 0 reads 0x00FFFFFF", trace_value(d, a, "rw_ones", "outbuf0") == 0x00FFFFFF))
+    answers.append(("writing all ones to SIPOLL reads 0x03FFFFFF", trace_value(d, a, "rw_ones", "sipoll") == 0x03FFFFFF))
+    answers.append(("writing all ones to SIEXILK reads only bit 31", trace_value(d, a, "rw_ones", "siexilk") == 0x80000000))
+    answers.append(("NOREP of channel 2 is bit 11 of SISR: 0x00000800", 1 << (24 - 8 * 2 + 3) == 0x800))
+    answers.append(("NOREP set on ports 1 and 2 reads bits 19 and 11: 0x00080800",
+                    trace_value(d, a, "sisr_w1c", "norep_set") == (1 << 19) | (1 << 11)))
+    answers.append(("a transfer word for channel 2, 3 out, 8 in with TCINT and TSTART is 0x80030805",
+                    csr_word(2, 3, 8) == 0x80030805))
+    answers.append(("the stored SICOMCSR mask is 0x487F7F06 and reads back through the fields",
+                    trace_value(d, a, "comcsr_fields", "after_mask") == 0x487F7F06))
+    answers.append(("poll of pad 0 (buttons 0x0101, sticks 0x10 0x20) puts 0x01811020 in INBUFH",
+                    trace_value(d, t, "lock_rdst", "p0_inh") == (0x01 << 24) | (0x81 << 16) | (0x10 << 8) | 0x20))
+    answers.append(("the same poll puts C-stick 0x30 0x40 and triggers 0x50 0x60 in INBUFL",
+                    trace_value(d, t, "lock_rdst", "p0_inl_old") == 0x30405060))
+    answers.append(("an all-buttons pad with sticks 0xFF and 0x00 reads 0x1FFFFF00 in the high word by hand",
+                    (0x1F << 24) | (0xFF << 16) | (0xFF << 8) | 0x00 == 0x1FFFFF00 and (0x1F7F >> 8) & 0x1F == 0x1F
+                    and (0x1F7F & 0x7F) | 0x80 == 0xFF))
+    answers.append(("lis 3,0xCC00 is 0x3C60CC00 and ori 3,3,0x6400 is 0x60636400",
+                    lis(3, 0xCC00) == 0x3C60CC00 and ori(3, 3, 0x6400) == 0x60636400))
+    answers.append(("stw 4,0x30(3) is 0x90830030 and lwz 5,0x38(3) is 0x80A30038",
+                    stw(4, 0x30, 3) == 0x90830030 and lwz(5, 0x38, 3) == 0x80A30038))
+    answers.append(("a disconnected transfer leaves TCINT and COMERR: 0xA0000000 plus fields 0x00010304",
+                    trace_value(d, t, "disconnected", "p2_csr") == 0xA0000000 | (1 << 16) | (3 << 8) | (2 << 1)))
+    answers.append(("the matrix has 65 offsets of which 48 reach a register",
+                    d.tags[a]["matrix_offsets"][0] == 65 and d.tags[a]["matrix_load_ok"][0] == 48))
+    answers.append(("FNV-1a-64 of the empty input is the offset basis and of 'a' is 0xaf63dc4c8601ec8c",
+                    fnv1a64(b"") == 0xCBF29CE484222325 and fnv1a64(b"a") == 0xAF63DC4C8601EC8C))
+    answers.append(("xorshift32 from 1 steps to 270369", Rng(1).next() == 270369))
+    answers.append(("motor value 3 decodes to stop and 2 stays distinct",
+                    d.tags[t]["motor_decode_v3"][0] == 0 and d.tags[t]["motor_decode_v2"][0] == 2))
+    answers.append(("capabilities add 16 to the video profile: 7719 + 16 = 7735",
+                    d.tags[a]["caps_vi"][0] + 16 == d.tags[a]["caps_si"][0] == 7735))
+    return answers
+
+
+def mutate_word(text, pattern_text):
+    """Change the first word of the first row (used by the row controls)."""
+    row = ROW.search(text)
+    first = re.search(r"0[xX][0-9A-Fa-f]+", row.group("words"))
+    start = row.start("words") + first.start()
+    changed = "0x%08X" % (int(first.group(0), 16) ^ 1)
+    return text[:start] + changed + text[start + len(first.group(0)):]
 
 
 def self_test():
@@ -161,37 +1074,90 @@ def self_test():
     if problems:
         print("SI_REF_FAIL: own source fails the import gate: " + problems[0], file=sys.stderr)
         return 1
+    check_rows(TABLES)
     answers = known_answers()
     for reason, passed in answers:
         if not passed:
             print("SI_REF_FAIL: known answer: " + reason, file=sys.stderr)
             return 1
-    group = "si_api.c"
-    text = synthetic_text(group)
-    found, _, _ = check_text(text, group)
-    if found:
-        print("SI_REF_FAIL: baseline does not pass: " + found[0], file=sys.stderr)
-        return 1
     cases = 1
-    first = TAG.search(text)
-    name = first.group("id")
-    mutations = [
-        ("SI_REF_MISMATCH " + name, text[:first.start("lit")] + "UINT32_C(0x00000001)" + text[first.end("lit"):]),
-        ("SI_REF_MISSING " + name, text.replace("ref:" + name, "ref:zz_missing", 1)),
-        ("SI_REF_UNKNOWN zz_missing", text.replace("ref:" + name, "ref:zz_missing", 1)),
-        ("SI_REF_MISMATCH " + name, text + "\nstatic const unsigned long x = " + first.group(0) + ";\n"),
-    ]
+    fuzz = run_fuzz(TABLES)
+    if run_fuzz(TABLES) != fuzz or not all(fuzz[k] for k in ("faults", "norep", "unrun", "locks", "rdst", "tstart")):
+        print("SI_REF_FAIL: the fuzz stream is not deterministic or leaves a counter at zero: %r" % fuzz, file=sys.stderr)
+        return 1
+    cases += 1
+    d = derived()
     with tempfile.TemporaryDirectory(prefix="si-reference-selftest-") as directory:
-        for expect, mutated in mutations:
-            copy = Path(directory) / group
+        def expect_problem(group, mutated, expect, name=None):
+            nonlocal cases
+            copy = Path(directory) / (name or group)
             copy.write_text(mutated)
             found, _, _ = check_text(copy.read_text(), group)
             if not any(line.startswith(expect) for line in found):
                 print("SI_REF_FAIL: mutation not caught: " + expect, file=sys.stderr)
+                raise SystemExit(1)
+            cases += 1
+
+        for group in GROUPS:
+            text = synthetic_text(group)
+            found, _, _ = check_text(text, group)
+            if found:
+                print("SI_REF_FAIL: baseline does not pass for %s: %s" % (group, found[0]), file=sys.stderr)
                 return 1
             cases += 1
+        group = "si_transfer_api.c"
+        text = synthetic_text(group)
+        first = TAG.search(text)
+        name = first.group("id")
+        expect_problem(group, text[:first.start("lit")] + "UINT32_C(0x00000001)" + text[first.end("lit"):], "SI_REF_MISMATCH " + name)
+        expect_problem(group, text.replace("ref:" + name, "ref:zz_missing", 1), "SI_REF_MISSING " + name)
+        expect_problem(group, text.replace("ref:" + name, "ref:zz_missing", 1), "SI_REF_UNKNOWN zz_missing")
+        expect_problem(group, text + "\nstatic const unsigned long x = " + first.group(0) + ";\n", "SI_REF_MISMATCH " + name)
+        expect_problem(group, mutate_word(text, None), "SI_REF_MISMATCH row:")
+        dropped = re.sub(r'^\{ "cmd_id", \{[^}]*\} \},\n', "", text, count=1, flags=re.M)
+        require(dropped != text, "control: row not found")
+        expect_problem(group, dropped, "SI_REF_MISSING row:cmd_id")
+        expect_problem(group, text + '{ "zz_row", { 0x00000000 } },\n', "SI_REF_UNKNOWN row:zz_row")
+        # a renamed temp copy is checked under --as
+        copy = Path(directory) / "draft_copy.c"
+        copy.write_text(synthetic_text("si_api.c"))
+        good, _, _ = check_text(copy.read_text(), resolve_group(str(copy), "si_api.c"))
+        bad, _, _ = check_text(copy.read_text(), resolve_group(str(copy), "si_transfer_api.c"))
+        if good or not bad:
+            print("SI_REF_FAIL: --as control", file=sys.stderr)
+            return 1
+        cases += 1
+    # negative controls on the tables and the conflict log
+    if not conflict_problems(CONFLICTS[1:]):
+        print("SI_REF_FAIL: a removed conflict was not noticed", file=sys.stderr)
+        return 1
+    cases += 1
+    changed = json.loads(json.dumps(TABLES))
+    find(changed["T1"], "outbuf")["mask"] ^= 1
+    if all(passed for _, passed in known_answers(derive(changed))):
+        print("SI_REF_FAIL: a changed T1 mask was not caught by the known answers", file=sys.stderr)
+        return 1
+    cases += 1
+    for label, edit in (("one letter on a two-source row", lambda t: t["T2"][0].update(sources=["A"])),
+                        ("a letter outside A-D", lambda t: t["T2"][0].update(sources=["A", "Z"])),
+                        ("an unknown tier", lambda t: t["T2"][0].update(tier="well-sourced"))):
+        broken = json.loads(json.dumps(TABLES))
+        edit(broken)
+        try:
+            check_rows(broken)
+        except ValueError:
+            cases += 1
+            continue
+        print("SI_REF_FAIL: check_rows accepted " + label, file=sys.stderr)
+        return 1
+    dropped_vector = {k: v for k, v in d.vectors["si_api.c"].items() if k != "rw_ones"}
+    found, _, _ = check_text(synthetic_text("si_api.c"), "si_api.c", vectors=dropped_vector)
+    if not any(line.startswith("SI_REF_UNKNOWN row:rw_ones") for line in found):
+        print("SI_REF_FAIL: a dropped vector was not noticed", file=sys.stderr)
+        return 1
+    cases += 1
     planted = {"subprocess": "import subprocess\n", "ctypes": "import ctypes\n", "os": "import os\n",
-               "relative": "from . import x\n"}
+               "relative": "from . import x\n", "from-os": "from os import path\n"}
     for label, source in planted.items():
         if not check_imports(source):
             print("SI_REF_FAIL: planted import not rejected: " + label, file=sys.stderr)
@@ -203,19 +1169,27 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", metavar="C_FILE", help="re-derive every tagged value and vector row and compare")
+    parser.add_argument("--as", dest="as_name", metavar="NAME", help="vector group for --check (default: the file's basename)")
     parser.add_argument("--self-test", action="store_true", help="run the oracle's own controls")
     parser.add_argument("--tags", action="store_true", help="print the tag table of --file")
-    parser.add_argument("--file", metavar="NAME", help="vector group for --tags (si_api.c or si_transfer_api.c)")
+    parser.add_argument("--rows", action="store_true", help="print the vector rows of --file")
+    parser.add_argument("--file", metavar="NAME", help="vector group for --tags and --rows")
     args = parser.parse_args()
     try:
         if args.self_test:
             return self_test()
-        if args.tags:
-            if args.file not in GROUPS:
-                print("SI_REF_FAIL: --file must be one of " + ", ".join(GROUPS), file=sys.stderr)
-                return 1
-            for tag, (value, kind) in sorted(derived().tags[args.file].items()):
-                print("%s=%s" % (tag, literal(value, kind)))
+        if args.check:
+            return check_file(args.check, args.as_name)
+        if args.tags or args.rows:
+            require(args.file in GROUPS, "--file must be one of " + ", ".join(GROUPS))
+            d = derived()
+            if args.tags:
+                for tag, (value, kind) in sorted(d.tags[args.file].items()):
+                    print("%s=%s" % (tag, literal(value, kind)))
+            else:
+                for name in sorted(d.vectors[args.file]):
+                    print(row_text(d.vectors[args.file][name]))
             return 0
         parser.error("choose a mode")
     except Exception as exc:  # the CLI boundary: any failure is one reportable line
