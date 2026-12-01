@@ -8,8 +8,8 @@
 
 ### Seams, probe and cost
 
-- [ ] **SEAM-01**: The pinned producer compiles the real final SI guest source (reacquired by hash/signature-checked admission) and the emitted forms, helpers and volatile-MMIO output are recorded before SI register code is written; the cut is at most 6 new forms and at most 5 semantic ones, with the source constrained first (shifts/masks, no multiply, no signed or 64-bit math).
-- [ ] **SEAM-02**: If the probe exceeds the cut after constraining the source, the compiled guest, consumer route and their requirements move to v0.7 with the roadmap updated; phases keep a hand-assembled word-vector host double as the evidence for the SI device.
+- [x] **SEAM-01**: The pinned producer compiles the real final SI guest source (reacquired by hash/signature-checked admission) and the emitted forms, helpers and volatile-MMIO output are recorded before SI register code is written; the cut is at most 6 new forms and at most 5 semantic ones, with the source constrained first (shifts/masks, no multiply, no signed or 64-bit math).
+- [x] **SEAM-02**: If the probe exceeds the cut after constraining the source, the compiled guest, consumer route and their requirements move to v0.7 with the roadmap updated; phases keep a hand-assembled word-vector host double as the evidence for the SI device.
 - [ ] **SEAM-03**: MMIO dispatch is a region table replacing the VI-hardwired hardware accessors, with a profile-descriptor `input` flag for the new profile; `homebrew-vi-1`, flat and synthetic behavior, capability sums (7719, 1543, 7) and all v0.1-v0.5 evidence pass byte-identical, including the `0xCC006400` fault on `homebrew-vi-1`.
 - [ ] **SEAM-04**: The canonical check runs ctest in parallel bounded at `min(4, cpu_count)` with a `GC_CTEST_SERIAL=1` fallback, with three consecutive green runs per lane, and one batched `tools/check.py` edit with one admission; mutant campaigns never count a timeout as a detection.
 
@@ -76,8 +76,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SEAM-01 | Phase 16 | Pending |
-| SEAM-02 | Phase 16 | Pending |
+| SEAM-01 | Phase 16 | Complete |
+| SEAM-02 | Phase 16 | Complete |
 | SEAM-03 | Phase 16 | Pending |
 | SEAM-04 | Phase 16 | Pending |
 | SI-01 | Phase 16 | Pending |

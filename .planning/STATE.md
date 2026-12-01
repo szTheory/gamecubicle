@@ -4,16 +4,16 @@ milestone: v0.6
 current_phase: 16
 current_phase_name: Probe, device seam and SI register file
 status: ready_to_plan
-stopped_at: Session resumed, proceeding to resume
-last_updated: "2026-12-01T21:54:19.722Z"
+stopped_at: Completed 16-01-PLAN.md
+last_updated: "2026-12-01T22:07:59.193Z"
 last_activity: 2026-12-01
 last_activity_desc: v0.6 roadmap created (phases 16-18)
-state_head: 13a7893f35e7f4a220a9801ed457ca8229869f09
+state_head: c8cde071f2254360952d360ab9e8e4122fdd452f
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 8
-  completed_plans: 0
+  completed_plans: 1
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -30,10 +30,11 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 16 (Probe, device seam and SI register file) — READY TO EXECUTE
-Plan: —
-Status: Roadmap created; ready to plan Phase 16
-Last activity: 2026-12-01 — v0.6 roadmap created (phases 16-18)
+Phase: 16 (Probe, device seam and SI register file) — IN PROGRESS
+Current Plan: 2
+Total Plans in Phase: 8
+Status: Plan 16-01 complete (SEAM-01, SEAM-02: within-cut); next plan 16-02
+Last activity: 2026-12-01 — 16-01 probe tool, draft SI guest and gate decision
 
 Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
 
@@ -112,8 +113,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-01T19:53:02.883Z
-**Stopped at:** Session resumed, proceeding to resume
+**Last session:** 2026-12-01T22:07:59.161Z
+**Stopped at:** Completed 16-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -142,6 +143,7 @@ No user action is needed.
 | Phase 15 P04 | 17min | 2 tasks | 3 files |
 | Phase 15 P05 | 36 min | 3 tasks | 11 files |
 | Phase 15 P06 | 13 min | 2 tasks | 6 files |
+| Phase 16 P01 | 45 min | 3 tasks | 7 files |
 
 ## Decisions
 
@@ -191,6 +193,7 @@ No user action is needed.
 - [Phase 15]: 15-06: public docs state capability 7719, the field-end XFB snapshot and raw frame API and every remaining limit; docs/libfuturo-fit.md records the dated 2026-11-25 LibFuturo facts (no YUYV, analog, four-port identity, disconnect or rumble contract; adoption unqualified) with no sibling locator
 - [Phase 15]: 15-06: phase close cost minima over six runs per lane: normal 16.17 s (+4.79 s over the 11.38 s baseline minimum), sanitizers 20.65 s (+7.14 s over 13.50 s) after one repeat set (the first set alone read +8.31 s); close load 4.7 to 8.7 against baseline 10.3 to 13.4; fuzz-size levers unapplied
 - [Phase 15]: 15-06: the frozen-file gate exits 1 for one documented added line in tests/surface_controls.py (the vi_output key of its hand-built receipt, 15-05); everything else frozen equals the base revision; 15-VALIDATION.md signed off with that exception and the cost caveats stated
+- [Phase 16]: SEAM-02 within-cut: draft SI guest needs 3 new forms (bclr BO12, rlwimi, stwux), margin semantic=2 total=3; compiled guest stays in v0.6; Phase 18 must match deciding_source_sha256 210bc3e5 or re-probe
 
 ## Operator Next Steps
 
