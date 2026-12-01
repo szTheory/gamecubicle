@@ -280,6 +280,32 @@ def conflict_problems(conflicts):
     return problems
 
 
+DOC_PHRASES = ("spec-derived, hardware-unverified", "rule-following, not hardware accuracy", "no SI interrupt delivery",
+               "no libogc or retail compatibility claim")
+
+
+def doc_problems(text, conflicts=None):
+    """Every conflict id (as a whole word) and every SI phrase must appear in the profile document."""
+    problems = []
+    for conflict in (conflicts if conflicts is not None else CONFLICTS):
+        if not re.search(r"\b%s\b" % re.escape(conflict["id"]), text):
+            problems.append("SI_REF_DOC_MISSING conflict " + conflict["id"])
+    for phrase in DOC_PHRASES:
+        if phrase not in text:
+            problems.append("SI_REF_DOC_MISSING phrase " + phrase)
+    return problems
+
+
+def check_doc(path):
+    problems = doc_problems(Path(path).read_text())
+    for line in problems:
+        print(line)
+    if problems:
+        return 1
+    print("SI_REF_DOC_PASS conflicts=%d" % len(CONFLICTS))
+    return 0
+
+
 # --- parameters read from the tables -------------------------------------------------------------
 
 def find(rows, rid):
@@ -1150,6 +1176,14 @@ def self_test():
             continue
         print("SI_REF_FAIL: check_rows accepted " + label, file=sys.stderr)
         return 1
+    doc = "\n".join("`%s`" % c["id"] for c in CONFLICTS) + "\n" + "\n".join(DOC_PHRASES) + "\n"
+    if doc_problems(doc):
+        print("SI_REF_FAIL: the synthetic document does not pass", file=sys.stderr)
+        return 1
+    if not doc_problems(doc.replace(CONFLICTS[0]["id"], "zz_gone")) or not doc_problems(doc.replace(DOC_PHRASES[2], "")):
+        print("SI_REF_FAIL: a removed conflict id or phrase was not noticed", file=sys.stderr)
+        return 1
+    cases += 2
     dropped_vector = {k: v for k, v in d.vectors["si_api.c"].items() if k != "rw_ones"}
     found, _, _ = check_text(synthetic_text("si_api.c"), "si_api.c", vectors=dropped_vector)
     if not any(line.startswith("SI_REF_UNKNOWN row:rw_ones") for line in found):
@@ -1171,6 +1205,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", metavar="C_FILE", help="re-derive every tagged value and vector row and compare")
     parser.add_argument("--as", dest="as_name", metavar="NAME", help="vector group for --check (default: the file's basename)")
+    parser.add_argument("--check-doc", metavar="FILE", help="require every conflict id and SI phrase in the profile document")
     parser.add_argument("--self-test", action="store_true", help="run the oracle's own controls")
     parser.add_argument("--tags", action="store_true", help="print the tag table of --file")
     parser.add_argument("--rows", action="store_true", help="print the vector rows of --file")
@@ -1179,6 +1214,8 @@ def main():
     try:
         if args.self_test:
             return self_test()
+        if args.check_doc:
+            return check_doc(args.check_doc)
         if args.check:
             return check_file(args.check, args.as_name)
         if args.tags or args.rows:
