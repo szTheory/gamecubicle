@@ -158,13 +158,16 @@ if(BUILD_TESTING)
   # About 0.2 s normally and 2.1 s under ASan/UBSan (one macOS arm64 machine, sanitizer lane of 2026-12-01); the
   # timeout is max(10 s, four times the measured sanitizer runtime rounded up), which is the 10 s floor.
   set_tests_properties(si_api PROPERTIES TIMEOUT 10)
-  # si_transfer_api: standard-pad transfers, poll delivery and the INBUF lock, same wiring as si_api. It is built
-  # from the draft file and is not registered with CTest until the marker file replaces the draft.
-  add_executable(si_transfer_api tests/si_transfer_api_draft.c)
+  # si_transfer_api: standard-pad transfers, poll delivery and the INBUF lock, same wiring as si_api.
+  add_executable(si_transfer_api tests/si_transfer_api.c)
   target_include_directories(si_transfer_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(si_transfer_api PRIVATE gamecubicle_alloc_test)
   set_target_properties(si_transfer_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(si_transfer_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME si_transfer_api COMMAND si_transfer_api)
+  # Under 0.1 s normally and about 0.5 s under ASan/UBSan (one macOS arm64 machine, sanitizer lane of 2026-12-01); the
+  # timeout is max(10 s, four times the measured sanitizer runtime rounded up), which is the 10 s floor.
+  set_tests_properties(si_transfer_api PROPERTIES TIMEOUT 10)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)

@@ -865,6 +865,205 @@ static int si_lock_rdst(void) {
     return 0;
 }
 
+/* si_stream_fuzz: one seeded stream of 64 generated guest programs against homebrew-si-1 (70% register
+ * words, 20% SIBUF words, 10% holes, a 16-bit or misaligned access ending a program as a fault, TSTART in
+ * one SICOMCSR store of eight), with one private poll of a generated port between programs and one fixed
+ * four-port host store. The generator is the oracle's xorshift32 (shifts 13, 17, 5) with the oracle's
+ * draw order; every read value and every outcome is folded into an FNV-1a-64 digest that must equal the
+ * oracle's, and the six event counters must equal its counters (all nonzero). A fault is sticky for a
+ * machine and changes no SI state, so a program that follows a fault runs on a fresh machine that first
+ * replays the earlier programs (without their faulting access) and polls. */
+#define FUZZ_SEED UINT32_C(0x51A0F00D) /* ref:si_fuzz_seed */
+#define FUZZ_PROGRAMS 64u /* ref:si_fuzz_programs */
+#define FUZZ_MAX_ACCESSES 48u /* ref:si_fuzz_max_accesses */
+#define FUZZ_DIGEST UINT64_C(0x4E63F2594E9571B5) /* ref:si_fuzz_digest */
+#define FUZZ_FAULTS 56u /* ref:si_fuzz_faults */
+#define FUZZ_NOREP 4u /* ref:si_fuzz_norep */
+#define FUZZ_UNRUN 14u /* ref:si_fuzz_unrun */
+#define FUZZ_LOCKS 32u /* ref:si_fuzz_locks */
+#define FUZZ_RDST 18u /* ref:si_fuzz_rdst */
+#define FUZZ_TSTART 5u /* ref:si_fuzz_tstart */
+#define FUZZ_BUTTON_MASK 0x1F7Fu
+
+static uint32_t fz_next(uint32_t *state) {
+    uint32_t x = *state;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+enum { EV_WRITE = 0, EV_READ = 1, EV_FAULT = 2 };
+struct fz_access { uint8_t write, fault; uint32_t off, value; };
+struct fz_program {
+    struct fz_access a[FUZZ_MAX_ACCESSES];
+    unsigned n, port, reads, faulted;
+    uint32_t words[3 * FUZZ_MAX_ACCESSES];
+    unsigned nwords;
+};
+static struct fz_program fz_progs[FUZZ_PROGRAMS];
+static uint32_t fz_image[MAX_IMAGE_WORDS];
+
+static uint64_t fnv_byte(uint64_t h, uint8_t byte) { return (h ^ byte) * UINT64_C(0x100000001B3); }
+static uint64_t fnv_u32(uint64_t h, uint32_t v) {
+    for (unsigned i = 0; i < 4; ++i) h = fnv_byte(h, (uint8_t)(v >> (8u * i)));
+    return h;
+}
+
+static void fz_emit(struct fz_program *p, uint32_t word) { p->words[p->nwords++] = word; }
+
+/* One generated program: the oracle's draws for it, then its guest words (r3 SI base, r6 trace base). */
+static void fz_generate(uint32_t *rng, struct fz_program *p) {
+    memset(p, 0, sizeof(*p));
+    const unsigned count = 1u + fz_next(rng) % FUZZ_MAX_ACCESSES;
+    for (unsigned i = 0; i < count; ++i) {
+        struct fz_access *a = &p->a[p->n++];
+        const uint32_t k = fz_next(rng) % 10u;
+        if (k < 7u) { const uint32_t pick = fz_next(rng) % 20u; a->off = pick >= 16u ? OFF_SICOMCSR : 4u * pick; }
+        else if (k < 9u) a->off = OFF_SIBUF(fz_next(rng) % 32u);
+        else a->off = 0x40u + 4u * (fz_next(rng) % 16u);
+        a->write = (uint8_t)(fz_next(rng) & 1u);
+        a->value = fz_next(rng);
+        const uint32_t aux = fz_next(rng), shape = fz_next(rng) % 64u;
+        if (a->write) {
+            if ((a->off == OFF_OUTBUF(0) || a->off == OFF_OUTBUF(1) || a->off == OFF_OUTBUF(2) || a->off == OFF_OUTBUF(3)) && !(aux & 1u))
+                a->value = UINT32_C(0x00400300) | ((aux >> 1) & 3u);
+            else if (a->off == OFF_SICOMCSR) a->value = (a->value & ~UINT32_C(1)) | ((aux & 7u) == 0 ? 1u : 0u);
+            else if (a->off == OFF_SIBUF(0) && !(aux & 3u))
+                a->value = UINT32_C(0x40030000) | (((aux >> 2) & 3u) << 8) | ((aux >> 8) & 0xFFu);
+        }
+        const int hole = a->off >= 0x40u && a->off < OFF_SIBUF(0);
+        a->fault = (uint8_t)(shape < 2u || hole);
+        if (a->write) {
+            fz_emit(p, LIS(4, a->value >> 16)); fz_emit(p, ORI(4, 4, a->value & 0xffffu));
+            fz_emit(p, shape == 0 ? STH(4, 3, a->off) : STW(4, 3, shape == 1 ? a->off + 1u : a->off));
+        } else {
+            fz_emit(p, shape == 0 ? LHZ(5, 3, a->off) : LWZ(5, 3, shape == 1 ? a->off + 1u : a->off));
+            if (!a->fault) { fz_emit(p, STW(5, 6, 4u * p->reads)); ++p->reads; }
+        }
+        if (a->fault) { p->faulted = 1; break; }
+    }
+    p->port = fz_next(rng) % 4u;
+}
+
+/* Words of a program that retire on a fresh machine: all of them, except the faulting one. */
+static unsigned fz_retiring(const struct fz_program *p) { return p->nwords - (p->faulted ? 1u : 0u); }
+
+/* The poll outcome byte of the oracle's digest (ok 0, skipped 1, no-response 2, refused 3), read from the
+ * event counters (no-response, refusals, skipped, delivered, TSTART) around the poll. */
+static int fz_outcome(const uint32_t before[5], const uint32_t after[5], uint8_t *outcome) {
+    CHECK(after[4] == before[4]);
+    const unsigned norep = after[0] - before[0], unrun = after[1] - before[1], locks = after[2] - before[2],
+                   rdst = after[3] - before[3];
+    CHECK(norep + unrun + locks + rdst == 1u);
+    *outcome = (uint8_t)(rdst ? 0u : locks ? 1u : norep ? 2u : 3u);
+    return 0;
+}
+
+static int si_stream_fuzz(void) {
+    uint32_t rng = FUZZ_SEED;
+    struct pad_store host[4];
+    unsigned attached[4];
+    for (unsigned port = 0; port < 4; ++port) {
+        const uint32_t attach = fz_next(&rng);
+        host[port].buttons = fz_next(&rng) & FUZZ_BUTTON_MASK;
+        for (unsigned i = 0; i < 6; ++i) host[port].axes[i] = (uint8_t)(fz_next(&rng) & 0xFFu);
+        attached[port] = port != 3 && (attach & 3u) != 0;
+    }
+    for (unsigned i = 0; i < FUZZ_PROGRAMS; ++i) fz_generate(&rng, &fz_progs[i]);
+
+    uint64_t digest = UINT64_C(0xCBF29CE484222325);
+    unsigned faults = 0;
+    uint32_t final_events[5] = {0};
+    for (unsigned i = 0; i < FUZZ_PROGRAMS;) {
+        unsigned last = i;
+        while (last + 1u < FUZZ_PROGRAMS && !fz_progs[last].faulted) ++last;
+        /* The image: prologue, the earlier programs without their faulting access, programs i..last. */
+        struct prog pro;
+        memset(&pro, 0, sizeof(pro));
+        p_prologue(&pro);
+        size_t n = 0;
+        for (size_t w = 0; w < pro.n; ++w) fz_image[n++] = pro.w[w];
+        for (unsigned j = 0; j < i; ++j)
+            for (unsigned w = 0; w < fz_retiring(&fz_progs[j]); ++w) fz_image[n++] = fz_progs[j].words[w];
+        const size_t first_new = n;
+        for (unsigned j = i; j <= last; ++j)
+            for (unsigned w = 0; w < fz_progs[j].nwords; ++w) fz_image[n++] = fz_progs[j].words[w];
+        fz_image[n++] = B_SELF;
+        gc_machine *m = NULL;
+        CHECK(build(fz_image, n, &m));
+        for (unsigned port = 0; port < 4; ++port) if (attached[port]) RUN(set_pad(m, port, &host[port]));
+        RUN(run_n(m, (uint32_t)pro.n));
+        for (unsigned j = 0; j < i; ++j) {
+            RUN(run_n(m, fz_retiring(&fz_progs[j])));
+            CHECK(gc_test_si_poll(m, fz_progs[j].port) == 1);
+        }
+        size_t position = first_new;
+        for (unsigned j = i; j <= last; ++j) {
+            const struct fz_program *p = &fz_progs[j];
+            gc_progress pr;
+            if (p->faulted) {
+                CHECK(gc_advance(m, p->nwords, &pr) == GC_OK && pr.retired == p->nwords - 1u && pr.stop == GC_MEMORY_FAULT);
+                CHECK(pr.pc == ENTRY + 4u * (uint32_t)(position + p->nwords - 1u) && pr.instruction == p->words[p->nwords - 1u]);
+                ++faults;
+            } else {
+                RUN(run_n(m, p->nwords));
+            }
+            position += p->nwords;
+            uint32_t trace[FUZZ_MAX_ACCESSES];
+            RUN(read_trace(m, p->reads, trace));
+            digest = fnv_u32(digest, j);
+            digest = fnv_u32(digest, p->n);
+            unsigned slot = 0;
+            for (unsigned k = 0; k < p->n; ++k) {
+                const struct fz_access *a = &p->a[k];
+                digest = fnv_byte(digest, a->fault ? EV_FAULT : a->write ? EV_WRITE : EV_READ);
+                digest = fnv_u32(digest, a->fault || a->write ? 0u : trace[slot++]);
+            }
+            uint32_t before[5], after[5];
+            uint8_t outcome = 0;
+            CHECK(gc_test_si_events(m, before) == 1 && gc_test_si_poll(m, p->port) == 1 && gc_test_si_events(m, after) == 1);
+            RUN(fz_outcome(before, after, &outcome));
+            digest = fnv_byte(fnv_byte(digest, (uint8_t)p->port), outcome);
+            if (j == FUZZ_PROGRAMS - 1u) memcpy(final_events, after, sizeof(final_events));
+        }
+        gc_destroy(m);
+        i = last + 1u;
+    }
+    CHECK(digest == FUZZ_DIGEST);
+    CHECK(faults == FUZZ_FAULTS);
+    CHECK(final_events[0] == FUZZ_NOREP && final_events[1] == FUZZ_UNRUN && final_events[2] == FUZZ_LOCKS);
+    CHECK(final_events[3] == FUZZ_RDST && final_events[4] == FUZZ_TSTART);
+    /* Not vacuous: every counter is nonzero. */
+    CHECK(FUZZ_FAULTS > 0 && FUZZ_NOREP > 0 && FUZZ_UNRUN > 0 && FUZZ_LOCKS > 0 && FUZZ_RDST > 0 && FUZZ_TSTART > 0);
+    return 0;
+}
+
+/* Negative control (enrolled in the canonical gate): a manual identity transfer on port 0 into a zeroed
+ * SIBUF with a three-byte input length is compared with the tagged identity word plus one, a deliberately
+ * wrong expectation, so the process must fail with exit status 42, an empty stdout and exactly the marker
+ * line on stderr; a harness that reported success here would prove nothing. */
+static int wrong_result(void) {
+    static struct prog p;
+    memset(&p, 0, sizeof(p));
+    active = "wrong_result";
+    p_prologue(&p);
+    p_write(&p, OFF_SIBUF(0), 0);
+    p_write(&p, OFF_SICOMCSR, csr_word(0, 1, 3, 1, 1, 0, 0));
+    p_read(&p, OFF_SIBUF(0));
+    const uint32_t total = (uint32_t)p.n;
+    gc_machine *m = NULL; uint32_t observed[1];
+    RUN(start_machine(&p, 1, &m));
+    RUN(run_n(m, total));
+    RUN(read_trace(m, 1, observed));
+    ++checks;
+    if (observed[0] != ID_WORD_PORT0 + 1u) {
+        fprintf(stderr, "EXPECTED_SI_TRANSFER_WRONG_RESULT observed=0x%08x expected=0x%08x\n", (unsigned)observed[0],
+                (unsigned)(ID_WORD_PORT0 + 1u));
+        gc_destroy(m); return 42;
+    }
+    gc_destroy(m); return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"si_command_vectors", si_command_vectors},
@@ -872,9 +1071,10 @@ int main(int argc, char **argv) {
         {"si_disconnected", si_disconnected},
         {"si_lock_rdst", si_lock_rdst},
         {"si_tstart_sync", si_tstart_sync},
+        {"si_stream_fuzz", si_stream_fuzz},
     };
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
-    (void)argv;
 #ifdef NDEBUG
     const char *ndebug = "true";
 #else
