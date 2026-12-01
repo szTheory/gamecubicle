@@ -182,3 +182,60 @@ All eight runs passed 11 of 11 tests with no retries. Unresolved failures: 0. Ti
 
 **Local-only note.** Hosted CI is unavailable (CONTEXT Amendment 4), so `jobs = min(4, cpu_count)` is measured here only,
 on an 18-CPU host. On a host with fewer CPUs `-j` would be lower; this record makes no claim for such a host.
+
+## Post-enrollment
+
+**Measured:** 2026-12-01 (local), after the single batched `tools/check.py` edit (`a590cda`) and the single reviewed
+admission (`d6e10cc`). **Requirement:** SEAM-04. Local and non-gating; no hardware or emulator speed claim.
+
+**Method.** Three consecutive rounds of both canonical lanes (`python3 tools/check.py --build-dir build` and
+`... --build-dir build-sanitizers --sanitizers`, normal then sanitizer in each round), then one run of each lane with
+`GC_CTEST_SERIAL=1`. Driver headless in the background, nothing else of mine running, one-minute load recorded from
+`uptime` before and after each run. All eight runs exited 0 with receipt `status: passed`, `si_stages_landed: []`,
+`ctest_jobs` 4 on the `-j` runs (`min(4, cpu_count)` with 18 CPUs) and 1 on the serial runs. Receipts are copied to the
+gitignored `build-phase16-baseline/post-<n>-normal.json`, `post-<n>-sanitizers.json`, `serial-normal.json` and
+`serial-sanitizers.json`; round 3 is also `check-report-16-04.json` and `check-report-sanitizers-16-04.json`.
+
+| Run | Lane | Jobs | total_seconds | native_controls_seconds | package_seconds | Load before (1 5 15 min) | Load after |
+|-----|------|------|---------------|-------------------------|-----------------|--------------------------|------------|
+| round 1 | normal | 4 | 15.16 | 3.37 | 5.75 | 25.81 40.20 32.61 | 23.10 38.88 32.27 |
+| round 1 | sanitizer | 4 | 16.19 | 8.13 | 0.01 | 23.10 38.88 32.27 | 20.13 37.21 31.83 |
+| round 2 | normal | 4 | 13.50 | 3.73 | 5.97 | 20.13 37.21 31.83 | 18.26 36.25 31.55 |
+| round 2 | sanitizer | 4 | 12.46 | 8.94 | 0.03 | 18.26 36.25 31.55 | 17.16 35.12 31.23 |
+| round 3 | normal | 4 | 13.67 | 3.65 | 6.36 | 17.16 35.12 31.23 | 15.26 33.82 30.83 |
+| round 3 | sanitizer | 4 | 11.72 | 8.41 | 0.01 | 15.26 33.82 30.83 | 14.82 33.12 30.62 |
+| serial | normal | 1 | 18.66 | 9.03 | 6.26 | 14.82 33.12 30.62 | 15.58 32.05 30.29 |
+| serial | sanitizer | 1 | 24.17 | 21.02 | 0.01 | 15.58 32.05 30.29 | 12.93 30.10 29.64 |
+
+**Against the 16-03 minima** (normal 18.48 s, sanitizer 21.70 s; the baseline minima came from the quietest round, one-minute
+load 10.6 to 16.8):
+
+- `-j4` minimum of three: normal 13.50 s (4.98 s below the baseline minimum), sanitizer 11.72 s (9.98 s below). Every `-j4`
+  run is below the milestone bounds (26.48 s and 29.70 s) with a wide margin, so the enrollment itself consumes none of the
+  +8 s milestone allowance. The `-j4` runs were at one-minute load 15 to 26, above the baseline's quietest round, so the
+  gain is not an artefact of a quieter host.
+- Serial control (`GC_CTEST_SERIAL=1`): normal 18.66 s and sanitizer 24.17 s, within 0.2 s and 2.5 s of the baseline minima. So the
+  edit adds no measurable serial cost; the SI stages add `si_stage_seconds` 0.31 to 0.49 s per run (probe check and
+  self-test, oracle self-test and document tie, with their refusal controls).
+- `native_controls_seconds` (the stage that contains ctest) fell from 9.01 to 3.4-3.7 s (normal) and from 19.03 to 8.1-8.9 s
+  (sanitizer). The serial runs reproduce the baseline values (9.03 s and 21.02 s), which attributes the saving to `-j`.
+- Round 1 shows a rebuild (`build_seconds` 2.9 s normal and 4.8 s sanitizer) because the header comment and the documents
+  changed since the baseline build; later runs show the usual 0.3 to 0.4 s no-op build.
+- No test timeout fired in the six `-j4` gate runs or the two serial runs. The smallest timeout headroom recorded by 16-03
+  (2.9 times for the two sanitizer tests under `-j4`) is unchanged and no CMake `TIMEOUT` was edited. A timeout in a later
+  run is a finding to analyse, never a pass.
+- Normalized receipts (receipt minus `timings`, `ctest_jobs`, `si_stages_landed`, `probe_si`, `si_reference`,
+  `si_inventories` and the package archive and header digests) equal the 16-03 baseline receipts for all six `-j` runs.
+
+## Stage expectations (pinned at admission)
+
+Pinned before any SI stage lands (T-16-12). Each phase close compares its receipt key `si_stages_landed` with its line;
+changing a pinned line later is a recorded deviation. The recorded SEAM-02 outcome is `within-cut`
+(`16-GATE-DECISION.md`), so the compiled SI guest (stage `18g`) stays in v0.6 and Phase 18 expects all six stages. On
+`moved-to-v0.7` the stage `18g` would never land in v0.6 and the Phase 18 line would be `["16a","16b","17","18","18m"]`.
+
+expected_stages_phase16_close: ["16a", "16b"]
+expected_stages_phase18_close: ["16a","16b","17","18","18g","18m"]
+
+Mitigation of the deleted-marker weakness: the receipt records `si_stages_landed`, so a dropped stage shows as a shorter
+list at close; a deleted tail marker is caught by this comparison, a deleted middle marker also raises "SI stage order".
