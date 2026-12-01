@@ -1,19 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.5
-status: Awaiting next milestone
-stopped_at: Session resumed, proceeding to resume
-last_updated: "2026-12-01T19:53:02.896Z"
-last_activity: 2026-11-25
-last_activity_desc: Milestone v0.5 completed and archived
-state_head: 6ccec0e2abac93a5254764712716f437fbed72b5
+milestone: v0.6
+milestone_name: SI standard-pad input and rumble
+status: planning
+last_updated: "2026-12-01T20:13:18.960Z"
+last_activity: 2026-12-01
 progress:
   total_phases: 0
-  completed_phases: 3
-  total_plans: 17
-  completed_plans: 17
-milestone_name: Guest time, MMIO and VI scanout
-current_phase: 15
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +25,11 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: Milestone v0.5 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-11-25 — Milestone v0.5 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-01 — Milestone v0.6 started
+
 
 ## Accumulated Context
 

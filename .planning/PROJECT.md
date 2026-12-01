@@ -34,6 +34,27 @@ video format, analog axes, four-port identity or rumble output, so adoption stay
 unqualified. No license, visibility, release or publication is selected. GSD milestone
 labels are local planning checkpoints.
 
+## Current Milestone: v0.6 SI standard-pad input and rumble
+
+**Goal:** Give the deterministic machine its first host-input and host-output device path:
+four-port SI standard pads (analog sticks and triggers, digital clicks, rumble output) polled
+on the existing VI half-line clock, consumed by an original compiled guest that moves
+VI-scanned pixels from replayable input, proven through the two existing installed builds.
+
+**Target features:**
+- An additive `homebrew-si-1` profile with a region-table MMIO seam and an SI register file
+  (aligned 32-bit access, commands 0x00/0x40 mode 3/0x41); `homebrew-vi-1`, flat and synthetic
+  behavior and goldens stay byte-identical.
+- Polls evaluated at VI half-line boundaries with SIPOLL latched at field start, one sampling
+  rule, synchronous manual transfers, and a spec-derived independent Python oracle.
+- Additive public pad API (`gc_set_pad_port`, `gc_read_pad_output`), per-port rumble level and
+  generation, a reset/load pad-retention policy, and an original compiled input-driven guest
+  with a replayable literal input tape (`--pad` route, no third consumer build).
+
+Scope cuts, fallback gate and verification list: [v0.6 synthesis](research/v0.6-SYNTHESIS.md)
+and [adversarial review](research/v0.6-ADVERSARIAL.md). Interrupt/exception delivery (v0.7),
+AI audio (v0.8) and GX (v0.9) stay on the rolling roadmap; v0.6 does not authorize them.
+
 ## Core Value
 
 Run rights-cleared GameCube software faithfully through a deterministic machine
@@ -74,9 +95,11 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-No milestone is selected. Rolling candidates are SI standard-pad input and rumble output
-(v0.6) and GX clear with EFB-to-XFB copy (v0.7); see ROADMAP.md rolling horizons.
-Publication, license and physical qualification retain their separate gates.
+Selected for v0.6 (IDs assigned in REQUIREMENTS.md): device-dispatch seam and SI profile,
+SI register file and standard-pad protocol, VI-clocked poll scheduling and sampling rule,
+host pad and rumble API with lifecycle policy, independent spec-derived oracle, original
+compiled input-driven guest, installed-consumer proof and qualification. Publication, license
+and physical qualification retain their separate gates.
 
 ### Out of Scope
 
@@ -152,6 +175,8 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | v0.5 additive `homebrew-vi-1` profile with a model clock, MMIO seam and VI beam; flat profile unchanged | VI needs time and a device window; ticks stay a labeled model, never hardware cycles | Good — closed-form NTSC polling, split invariance, legacy evidence byte-identical |
 | Field-end XFB snapshot as a raw YUYV frame API (size-prefixed, pull-based, no color conversion, one `GC_BUFFER_TOO_SMALL` info write) | Smallest honest scanout; conversion and weaving are host policy | Good — independent literal oracle, installed consumer, project-defined latch labeled hardware-unverified |
 | Top-left page-offset flag governs both XFB parities | Hardware-run library behavior over the community document; recorded conflict | Good — divergent cases pinned by hand vectors; project-defined |
+| v0.6 additive `homebrew-si-1` superset profile; poll evaluated inside the VI boundary, no second deadline | Every poll on the half-line grid lands on a VI boundary; keeps the one-boundary-per-call static assertion and legacy profiles byte-identical | Pending |
+| Host pad store updated immediately, sampled only at poll instants and TSTART; reset/load keep pads, clear SI and rumble | One chunking-independent rule; pads are host device state | Pending |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -164,4 +189,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-11-25 after v0.5 milestone.*
+*Last updated: 2026-12-01 after starting milestone v0.6.*
