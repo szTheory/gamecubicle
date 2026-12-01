@@ -3,8 +3,10 @@
 #include <string.h>
 #include "load_plan.h"
 #include "vi.h"
+#include "si.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
+#include "test_si.h"
 static unsigned allocation_failure;
 static size_t allocation_attempts, allocation_outstanding;
 int gc_test_alloc_fail_at(unsigned index) {
@@ -52,6 +54,11 @@ struct gc_machine {
     uint8_t timed, windows, input;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
     gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
+    /* Serial-interface register file and the private host pad store; both embedded, so the profile adds no
+     * allocation. Reached only through the input-gated region row. The guest state is reset by gc_reset,
+     * the host store never is. */
+    gc_si si;
+    gc_si_host si_host;
     /* Field-end latch (profiles with GC_CAP_VIDEO only; NULL and zero elsewhere, the machine is calloc'd).
      * video holds the latched bytes, video_info their description and video_valid is 0 from create, reset
      * and a successful replacement until the next field end. */
@@ -151,8 +158,17 @@ static int vi_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
     if (off >= GC_VI_SPAN || !vi_lookup(off) || !vi_lookup(off + 2u)) return 1;
     return vi_write16(&m->vi, off, value >> 16) || vi_write16(&m->vi, off + 2u, value);
 }
+/* A 32-bit access in the serial-interface row: the offset is validated against the register table
+ * before anything is read or stored, and a hole, misaligned or out-of-block offset faults unchanged. */
+static int si_region_r32(gc_machine *m, uint32_t off, uint32_t *out) {
+    return si_read32(&m->si, &m->si_host, off, out);
+}
+static int si_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
+    return si_write32(&m->si, &m->si_host, off, value);
+}
 static const gc_region regions[] = {
     {GC_VI_BASE, GC_VI_SPAN, 0, vi_region_r32, vi_region_w32},
+    {GC_SI_BASE, GC_SI_SPAN, 1, si_region_r32, si_region_w32},
 };
 /* The enabled row covering ea, or NULL. Linear search over the rows. */
 static const gc_region *region_find(const gc_machine *m, uint32_t ea) {
@@ -304,6 +320,7 @@ gc_status gc_reset(gc_machine *m) {
     m->fault_instruction = 0;
     m->ticks = 0;
     vi_reset(&m->vi);
+    si_reset(&m->si); /* the whole guest state; the host pad store is kept */
     m->video_valid = 0; /* only the flag: no allocation, no pointer swap */
     return GC_OK;
 }
@@ -315,6 +332,23 @@ int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
     m->ticks = ticks;
     m->vi.line_tick = ticks;
     m->vi.next_tick = ticks + m->vi.ticks_per_half_line;
+    return 1;
+}
+/* SI seams (src/test_si.h). All refuse a machine without the input flag, which is exactly homebrew-si-1. */
+int gc_test_si_set_pad(gc_machine *m, unsigned port, unsigned device, uint32_t buttons, const uint8_t axes[6]) {
+    if (!m || !axes || !m->input || port >= GC_SI_PORTS || device > 1u || (buttons & ~(uint32_t)GC_SI_HOST_BUTTON_MASK))
+        return 0;
+    m->si_host.device[port] = (uint8_t)device;
+    m->si_host.buttons[port] = (uint16_t)buttons;
+    memcpy(m->si_host.axes[port], axes, 6);
+    return 1;
+}
+uint64_t gc_test_si_state_hash(const gc_machine *m) {
+    return (m && m->input) ? si_hash(&m->si, &m->si_host) : 0;
+}
+int gc_test_si_poll(gc_machine *m, unsigned port) {
+    if (!m || !m->input || port >= GC_SI_PORTS) return 0;
+    si_poll_port(&m->si, &m->si_host, port);
     return 1;
 }
 int gc_test_vi_consistent(const gc_machine *m) {

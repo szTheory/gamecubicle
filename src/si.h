@@ -1,0 +1,262 @@
+#ifndef GC_SI_H
+#define GC_SI_H
+#include "gamecubicle/gamecubicle.h"
+
+/* Serial-interface (SI) register file of homebrew-si-1 (private; all static, no exported symbol).
+ * The block sits at GC_SI_BASE and spans GC_SI_SPAN bytes of 32-bit registers reached by aligned
+ * 32-bit accesses only (the region table has no 16-bit handlers, and the 16-bit slow paths stay VI
+ * only). Names, masks and rules are project words; the facts follow tools/si_reference.py tables T1
+ * and T2 (register map, bit fields, write rules), never copied text. Every rule is spec-derived,
+ * hardware-unverified. There is no interrupt delivery: the interrupt-mask bits are stored only and
+ * compute no line. The layout, in 32-bit words from the block base:
+ *   0x00..0x2C  four channels of OUTBUF, INBUFH, INBUFL (stride 0x0C)
+ *   0x30 SIPOLL, 0x34 SICOMCSR, 0x38 SISR, 0x3C SIEXILK
+ *   0x40..0x7C  holes (every access faults)
+ *   0x80..0xFC  SIBUF, 128 bytes as 32 big-endian words
+ * Every guest-visible field resets to 0; the host pad store is not part of a reset. */
+#define GC_SI_BASE UINT32_C(0xCC006400)
+#define GC_SI_SPAN 0x100u
+#define GC_SI_PORTS 4u
+#define GC_SI_SIBUF_OFFSET 0x80u
+#define GC_SI_SIBUF_BYTES 128u
+
+/* SISR per-channel field (six bits at shift 24 - 8 x channel): error bits are write-1-clear, the two
+ * status bits ignore stores. Bits 31 and 30 of the word are not a channel field and ignore stores. */
+#define GC_SISR_UNRUN 0x01u
+#define GC_SISR_OVRUN 0x02u
+#define GC_SISR_COLL 0x04u
+#define GC_SISR_NOREP 0x08u
+#define GC_SISR_WRST 0x10u
+#define GC_SISR_RDST 0x20u
+#define GC_SISR_W1C 0x0Fu
+#define GC_SISR_FIELD 0x3Fu
+/* SICOMCSR bit positions. TCINT is write-1-clear, COMERR and RDSTINT are status, TSTART is never stored. */
+#define GC_COMCSR_TCINT 31u
+#define GC_COMCSR_TCINTMSK 30u
+#define GC_COMCSR_COMERR 29u
+#define GC_COMCSR_RDSTINT 28u
+#define GC_COMCSR_RDSTINTMSK 27u
+#define GC_COMCSR_OUTLNGTH 16u
+#define GC_COMCSR_INLNGTH 8u
+#define GC_COMCSR_CHANNEL 1u
+#define GC_COMCSR_TSTART 0u
+#define GC_SI_OUTBUF_MASK UINT32_C(0x00FFFFFF)
+#define GC_SI_SIPOLL_MASK UINT32_C(0x03FFFFFF)
+#define GC_SI_SIEXILK_MASK UINT32_C(0x80000000)
+/* INBUFH data bits; bits 31 and 30 read as ERRSTAT and ERRLATCH. */
+#define GC_SI_INBUFH_DATA UINT32_C(0x3FFFFFFF)
+
+/* The host pad store of one port: device 0 is no pad (a poll finds no responder), device 1 the standard
+ * pad. buttons is the 16-bit wire word (byte 0 << 8 | byte 1, only the 0x1F7F host mask is kept) and
+ * axes the six wire bytes in the order stick x, stick y, c-stick x, c-stick y, left trigger, right
+ * trigger. It is private host input that survives a reset. */
+#define GC_SI_HOST_BUTTON_MASK 0x1F7Fu
+typedef struct gc_si_host {
+    uint8_t device[GC_SI_PORTS];
+    uint16_t buttons[GC_SI_PORTS];
+    uint8_t axes[GC_SI_PORTS][6];
+} gc_si_host;
+
+/* Guest-visible SI state. Explicit-width fields only; sisr[ch] holds the six-bit channel field. */
+typedef struct gc_si {
+    uint32_t outbuf[GC_SI_PORTS];
+    uint32_t inbuf[GC_SI_PORTS][2];   /* [0] data bits of INBUFH (bits 29:0), [1] INBUFL */
+    uint8_t errstat[GC_SI_PORTS], errlatch[GC_SI_PORTS], lock[GC_SI_PORTS];
+    uint8_t sisr[GC_SI_PORTS];
+    uint8_t tcint, tcintmsk, comerr, rdstintmsk;
+    uint8_t outlngth, inlngth, channel; /* stored fields: 7, 7 and 2 bits */
+    uint32_t sipoll, siexilk;
+    uint8_t sibuf[GC_SI_SIBUF_BYTES];
+} gc_si;
+
+/* Row kinds. A hole faults on every access. Every reset value is 0, so a row carries only its kind,
+ * its store mask and the channel it belongs to. SIBUF is one ranged row after the table. */
+enum { GC_SI_HOLE = 0, GC_SI_OUTBUF, GC_SI_INBUFH, GC_SI_INBUFL, GC_SI_SIPOLL, GC_SI_SICOMCSR,
+       GC_SI_SISR, GC_SI_SIEXILK, GC_SI_SIBUF };
+typedef struct gc_si_row { uint32_t mask; uint8_t kind, channel; } gc_si_row;
+
+/* Index = byte offset / 4 for offsets 0x00..0x3C; every other word below GC_SI_SIBUF_OFFSET is a hole.
+ * A mask keeps only the bits listed on a plain store; INBUF words ignore stores (mask 0). */
+static const gc_si_row gc_si_table[16] = {
+    [0x00 >> 2] = {GC_SI_OUTBUF_MASK, GC_SI_OUTBUF, 0}, /* OUTBUF0: command 23:16, output byte 0 15:8, output byte 1 7:0 */
+    [0x04 >> 2] = {0, GC_SI_INBUFH, 0},                 /* INBUFH0: read only, stores ignored */
+    [0x08 >> 2] = {0, GC_SI_INBUFL, 0},                 /* INBUFL0 */
+    [0x0C >> 2] = {GC_SI_OUTBUF_MASK, GC_SI_OUTBUF, 1}, /* OUTBUF1 */
+    [0x10 >> 2] = {0, GC_SI_INBUFH, 1},                 /* INBUFH1 */
+    [0x14 >> 2] = {0, GC_SI_INBUFL, 1},                 /* INBUFL1 */
+    [0x18 >> 2] = {GC_SI_OUTBUF_MASK, GC_SI_OUTBUF, 2}, /* OUTBUF2 */
+    [0x1C >> 2] = {0, GC_SI_INBUFH, 2},                 /* INBUFH2 */
+    [0x20 >> 2] = {0, GC_SI_INBUFL, 2},                 /* INBUFL2 */
+    [0x24 >> 2] = {GC_SI_OUTBUF_MASK, GC_SI_OUTBUF, 3}, /* OUTBUF3 */
+    [0x28 >> 2] = {0, GC_SI_INBUFH, 3},                 /* INBUFH3 */
+    [0x2C >> 2] = {0, GC_SI_INBUFL, 3},                 /* INBUFL3 */
+    [0x30 >> 2] = {GC_SI_SIPOLL_MASK, GC_SI_SIPOLL, 0}, /* SIPOLL: stored, no scheduling in this phase */
+    [0x34 >> 2] = {UINT32_C(0x487F7F06), GC_SI_SICOMCSR, 0}, /* SICOMCSR: writable fields; TCINT w1c; see si_write32 */
+    [0x38 >> 2] = {0, GC_SI_SISR, 0},                   /* SISR: per-channel fields, error bits w1c */
+    [0x3C >> 2] = {GC_SI_SIEXILK_MASK, GC_SI_SIEXILK, 0}, /* SIEXILK: lock bit 31, stored, no behavior */
+};
+static const gc_si_row gc_si_sibuf_row = {UINT32_MAX, GC_SI_SIBUF, 0};
+
+/* Whole guest state back to its reset value (all zero). The host store is never touched here. */
+static inline void si_reset(gc_si *s) { *s = (gc_si){0}; }
+
+/* The row for a block offset, or NULL for a misaligned offset, an offset past the block or a hole.
+ * *word is the SIBUF word index for the SIBUF row. The offset is validated before any index is formed. */
+static inline const gc_si_row *si_lookup(uint32_t offset, uint32_t *word) {
+    if ((offset & 3u) || offset >= GC_SI_SPAN) return NULL;
+    if (offset >= GC_SI_SIBUF_OFFSET) {
+        *word = (offset - GC_SI_SIBUF_OFFSET) >> 2;
+        return &gc_si_sibuf_row;
+    }
+    if (offset >= 0x40u) return NULL;
+    const gc_si_row *row = &gc_si_table[offset >> 2];
+    return row->kind == GC_SI_HOLE ? NULL : row;
+}
+
+/* SISR as the guest reads it: channel n's six-bit field at shift 24 - 8n. */
+static inline uint32_t si_sisr_word(const gc_si *s) {
+    uint32_t word = 0;
+    for (unsigned ch = 0; ch < GC_SI_PORTS; ++ch) word |= (uint32_t)(s->sisr[ch] & GC_SISR_FIELD) << (24u - 8u * ch);
+    return word;
+}
+
+/* SICOMCSR as the guest reads it: stored fields plus the status bits. RDSTINT is the OR of the four
+ * RDST bits (project-defined, no line is computed); TSTART always reads 0 (a transfer runs inside the
+ * store). */
+static inline uint32_t si_comcsr_word(const gc_si *s) {
+    const uint32_t rdstint = (s->sisr[0] | s->sisr[1] | s->sisr[2] | s->sisr[3]) & GC_SISR_RDST ? 1u : 0u;
+    return ((uint32_t)s->tcint << GC_COMCSR_TCINT) | ((uint32_t)s->tcintmsk << GC_COMCSR_TCINTMSK) |
+           ((uint32_t)s->comerr << GC_COMCSR_COMERR) | (rdstint << GC_COMCSR_RDSTINT) |
+           ((uint32_t)s->rdstintmsk << GC_COMCSR_RDSTINTMSK) | ((uint32_t)s->outlngth << GC_COMCSR_OUTLNGTH) |
+           ((uint32_t)s->inlngth << GC_COMCSR_INLNGTH) | ((uint32_t)s->channel << GC_COMCSR_CHANNEL);
+}
+
+/* Read one 32-bit register at a block offset. Returns nonzero for a hole, a misaligned offset or an
+ * offset past the block (nothing written to *out, no state touched). The offset row is validated first.
+ * The state pointer is not const because the INBUF read side effects of the transfer plan act here. */
+static inline int si_read32(gc_si *s, const gc_si_host *host, uint32_t offset, uint32_t *out) {
+    uint32_t word = 0;
+    const gc_si_row *row = si_lookup(offset, &word);
+    (void)host;
+    if (!row) return 1;
+    switch (row->kind) {
+    case GC_SI_OUTBUF: *out = s->outbuf[row->channel]; break;
+    case GC_SI_INBUFH:
+        *out = ((uint32_t)s->errstat[row->channel] << 31) | ((uint32_t)s->errlatch[row->channel] << 30) |
+               (s->inbuf[row->channel][0] & GC_SI_INBUFH_DATA);
+        break;
+    case GC_SI_INBUFL: *out = s->inbuf[row->channel][1]; break;
+    case GC_SI_SIPOLL: *out = s->sipoll; break;
+    case GC_SI_SICOMCSR: *out = si_comcsr_word(s); break;
+    case GC_SI_SISR: *out = si_sisr_word(s); break;
+    case GC_SI_SIEXILK: *out = s->siexilk; break;
+    default: { /* SIBUF: four bytes, byte 0 is the top byte of the word */
+        const uint8_t *p = s->sibuf + 4u * word;
+        *out = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+        break;
+    }
+    }
+    return 0;
+}
+
+/* Write one 32-bit register at a block offset. Returns nonzero for a hole, a misaligned offset or an
+ * offset past the block with no effect. The offset row is validated before anything is stored.
+ * SICOMCSR store order (frozen): 1. TCINT write-1-clear against the old value, 2. the writable fields
+ * (TCINTMSK, RDSTINTMSK, OUTLNGTH, INLNGTH, CHANNEL), 3. a transfer when TSTART is set; step 3 is not
+ * part of this change, TSTART is never stored and starts nothing yet. */
+static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, uint32_t value) {
+    uint32_t word = 0;
+    const gc_si_row *row = si_lookup(offset, &word);
+    (void)host;
+    if (!row) return 1;
+    switch (row->kind) {
+    case GC_SI_OUTBUF: s->outbuf[row->channel] = value & row->mask; break;
+    case GC_SI_SIPOLL: s->sipoll = value & row->mask; break;
+    case GC_SI_SIEXILK: s->siexilk = value & row->mask; break;
+    case GC_SI_SISR:
+        for (unsigned ch = 0; ch < GC_SI_PORTS; ++ch) {
+            const uint32_t field = (value >> (24u - 8u * ch)) & GC_SISR_FIELD;
+            s->sisr[ch] = (uint8_t)(s->sisr[ch] & ~(field & GC_SISR_W1C));
+            if (field & GC_SISR_NOREP) s->errlatch[ch] = 0; /* clearing NOREP clears ERRLATCH */
+        }
+        break;
+    case GC_SI_SICOMCSR:
+        if ((value >> GC_COMCSR_TCINT) & 1u) s->tcint = 0;
+        s->tcintmsk = (uint8_t)((value >> GC_COMCSR_TCINTMSK) & 1u);
+        s->rdstintmsk = (uint8_t)((value >> GC_COMCSR_RDSTINTMSK) & 1u);
+        s->outlngth = (uint8_t)((value >> GC_COMCSR_OUTLNGTH) & 0x7Fu);
+        s->inlngth = (uint8_t)((value >> GC_COMCSR_INLNGTH) & 0x7Fu);
+        s->channel = (uint8_t)((value >> GC_COMCSR_CHANNEL) & 3u);
+        break;
+    case GC_SI_SIBUF: {
+        uint8_t *p = s->sibuf + 4u * word;
+        p[0] = (uint8_t)(value >> 24); p[1] = (uint8_t)(value >> 16); p[2] = (uint8_t)(value >> 8); p[3] = (uint8_t)value;
+        break;
+    }
+    default: break; /* INBUFH and INBUFL: the store is accepted and ignored */
+    }
+    return 0;
+}
+
+/* Poll delivery of one port, the host side of the standard-pad poll. A poll during the INBUF lock is
+ * skipped. A port without a pad sets NOREP, ERRSTAT and ERRLATCH. A command word that is not command
+ * 0x40 with mode 3 sets UNRUN and nothing else. Otherwise the mode-3 response is packed into the two
+ * INBUF words from the host store, ERRSTAT clears and RDST sets. The poll never touches SIBUF. */
+static inline void si_poll_port(gc_si *s, const gc_si_host *host, unsigned port) {
+    if (port >= GC_SI_PORTS || s->lock[port]) return;
+    if (host->device[port] != 1u) {
+        s->sisr[port] |= GC_SISR_NOREP;
+        s->errstat[port] = 1;
+        s->errlatch[port] = 1;
+        return;
+    }
+    const uint32_t word = s->outbuf[port];
+    if (((word >> 16) & 0xFFu) != 0x40u || ((word >> 8) & 0xFFu) != 3u) {
+        s->sisr[port] |= GC_SISR_UNRUN;
+        return;
+    }
+    const uint32_t buttons = host->buttons[port] & GC_SI_HOST_BUTTON_MASK;
+    const uint8_t *a = host->axes[port];
+    const uint32_t byte0 = (buttons >> 8) & 0x1Fu, byte1 = (buttons & 0x7Fu) | 0x80u;
+    s->inbuf[port][0] = (byte0 << 24) | (byte1 << 16) | ((uint32_t)a[0] << 8) | (uint32_t)a[1];
+    s->inbuf[port][1] = ((uint32_t)a[2] << 24) | ((uint32_t)a[3] << 16) | ((uint32_t)a[4] << 8) | (uint32_t)a[5];
+    s->sisr[port] |= GC_SISR_RDST;
+    s->errstat[port] = 0;
+}
+
+/* FNV-1a-64 over every guest and host field, field by field in a fixed order and at explicit width
+ * (never over struct bytes, so padding cannot leak in). Test seam support. */
+static inline uint64_t si_hash_value(uint64_t h, uint64_t value, unsigned bytes) {
+    for (unsigned i = 0; i < bytes; ++i) h = (h ^ ((value >> (8u * i)) & 0xFFu)) * UINT64_C(0x100000001B3);
+    return h;
+}
+static inline uint64_t si_hash(const gc_si *s, const gc_si_host *host) {
+    uint64_t h = UINT64_C(0xCBF29CE484222325);
+    for (unsigned ch = 0; ch < GC_SI_PORTS; ++ch) {
+        h = si_hash_value(h, s->outbuf[ch], 4);
+        h = si_hash_value(h, s->inbuf[ch][0], 4);
+        h = si_hash_value(h, s->inbuf[ch][1], 4);
+        h = si_hash_value(h, s->errstat[ch], 1);
+        h = si_hash_value(h, s->errlatch[ch], 1);
+        h = si_hash_value(h, s->lock[ch], 1);
+        h = si_hash_value(h, s->sisr[ch], 1);
+    }
+    h = si_hash_value(h, s->tcint, 1);
+    h = si_hash_value(h, s->tcintmsk, 1);
+    h = si_hash_value(h, s->comerr, 1);
+    h = si_hash_value(h, s->rdstintmsk, 1);
+    h = si_hash_value(h, s->outlngth, 1);
+    h = si_hash_value(h, s->inlngth, 1);
+    h = si_hash_value(h, s->channel, 1);
+    h = si_hash_value(h, s->sipoll, 4);
+    h = si_hash_value(h, s->siexilk, 4);
+    for (unsigned i = 0; i < GC_SI_SIBUF_BYTES; ++i) h = si_hash_value(h, s->sibuf[i], 1);
+    for (unsigned ch = 0; ch < GC_SI_PORTS; ++ch) {
+        h = si_hash_value(h, host->device[ch], 1);
+        h = si_hash_value(h, host->buttons[ch], 2);
+        for (unsigned i = 0; i < 6u; ++i) h = si_hash_value(h, host->axes[ch][i], 1);
+    }
+    return h;
+}
+
+#endif
