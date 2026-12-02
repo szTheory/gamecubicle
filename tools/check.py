@@ -154,7 +154,7 @@ SI_MUTANTS_LINE = re.compile(r"SI_MUTANTS_PASS (\{.*\})")
 SI_BUILD_SELF_TEST = re.compile(r"SI_BUILD_SELFTEST_PASS cases=([1-9][0-9]*)")
 SI_PROOF_LINE = re.compile(r"SI_PROOF_PASS (\{.*\})")
 SI_STAGE_PIN = "fixtures/si-stages.txt"
-SI_GATE_DECISION = ".planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md"
+SI_GATE_DECISION = ".planning/milestones/v0.6-phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md"
 SI_VERDICTS = {"within-cut": "within-cut", "constrained-reprobed": "within-cut", "moved-to-v0.7": "over-cut"}
 # Load-bearing evidence sources that exist from Phase 16 on, whatever stage has landed.
 SI_BASE_SOURCES = ("tools/probe_si.py", "tools/si_reference.py", "fixtures/si-probe/probe-report.json",
@@ -1873,13 +1873,97 @@ def validate_private_build(build):
         raise ValueError("private controls leaked into public header")
 
 
+PREFLIGHT_DEPENDS = re.compile(r"\bDEPENDS\b(.*?)(?=\bVERBATIM\b|\bCOMMENT\b|\bWORKING_DIRECTORY\b|\bCOMMAND\b|\))", re.S)
+PREFLIGHT_LITERAL = re.compile(r"""['"]([^'"\s]*GATE-DECISION\.md)['"]""")
+PREFLIGHT_TOOL = re.compile(r"""\bROOT / ["'](tools/[A-Za-z0-9_]+\.py)["']""")
+
+
+def preflight_cmake_paths(text):
+    names = []
+    for block in PREFLIGHT_DEPENDS.findall(text):
+        for token in block.split():
+            if any(ch in token for ch in "${}<>\"'()") or "/" not in token or token in names:
+                continue
+            names.append(token)
+    return names
+
+
+def preflight_paths(root=ROOT, extra=()):
+    names = [SI_GATE_DECISION, ".planning/config.json"]
+    names.extend(SI_BASE_SOURCES)
+    names.extend(si_requirements(root)["sources"])
+    cmake = root / "CMakeLists.txt"
+    names.extend(preflight_cmake_paths(cmake.read_text()))
+    texts = [(root / "tools" / name).read_text() for name in ("check.py", "build_si.py", "probe_si.py")]
+    for text in texts:
+        names.extend(PREFLIGHT_LITERAL.findall(text))
+    names.extend(PREFLIGHT_TOOL.findall(texts[0]))
+    names.extend(str(name) for name in extra)
+    return list(dict.fromkeys(names))
+
+
+def preflight_check(names, root=ROOT):
+    for name in names:
+        path = root / name
+        if not path.exists():
+            raise ValueError("preflight missing path: " + str(name))
+        if not os.access(path, os.R_OK):
+            raise ValueError("preflight unreadable path: " + str(name))
+
+
+def preflight(root=ROOT, extra=()):
+    preflight_check(preflight_paths(root, extra), root)
+
+
+def preflight_controls():
+    def rejects(func, needle):
+        try:
+            func()
+        except ValueError as exc:
+            return needle in str(exc)
+        return False
+    preflight()
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for name in SI_BASE_SOURCES:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text("x")
+        preflight_check(SI_BASE_SOURCES, tree)
+        (tree / SI_BASE_SOURCES[0]).unlink()
+        if not rejects(lambda: preflight_check(SI_BASE_SOURCES, tree), "missing path: " + SI_BASE_SOURCES[0]):
+            raise ValueError("preflight control: missing base source accepted")
+        names = preflight_cmake_paths("add_custom_command(DEPENDS tools/present.py dir/present.txt dir/absent.txt VERBATIM)")
+        if names != ["tools/present.py", "dir/present.txt", "dir/absent.txt"]:
+            raise ValueError("preflight control: DEPENDS parse")
+        (tree / "dir").mkdir(exist_ok=True)
+        (tree / "dir/present.txt").write_text("x")
+        (tree / "tools").mkdir(exist_ok=True)
+        (tree / "tools/present.py").write_text("x")
+        if not rejects(lambda: preflight_check(names, tree), "missing path: dir/absent.txt"):
+            raise ValueError("preflight control: missing DEPENDS file accepted")
+        old = "/".join((".planning", "phases", "16-probe-device-seam-and-si-register-file", "16-GATE-" + "DECISION.md"))
+        if not rejects(lambda: preflight(extra=(old,)), "missing path: " + old):
+            raise ValueError("preflight control: pre-archive gate decision path accepted")
+        if os.geteuid() != 0:
+            locked = tree / "locked.txt"
+            locked.write_text("x")
+            locked.chmod(0)
+            try:
+                if not rejects(lambda: preflight_check(["locked.txt"], tree), "unreadable path: locked.txt"):
+                    raise ValueError("preflight control: unreadable path accepted")
+            finally:
+                locked.chmod(0o600)
+
+
 def canonical(build, sanitizers=False):
+    preflight()  # a red tree fails in seconds, before any lane work
     jobs = ctest_jobs()  # a bad GC_CTEST_SERIAL fails here, before any generation or build
     started = time.perf_counter()
     timings = {}
     landed = si_stages_landed()
     validate_si_stage_pin(landed)  # a deleted or added marker fails here, before any generation or build
     si = si_requirements(ROOT, landed)
+    preflight_controls()
     receipt_path = build / "check-report.json"
     receipt_path.unlink(missing_ok=True)
     (build / "producer-evidence.json").unlink(missing_ok=True)
@@ -2101,10 +2185,14 @@ def main():
     group.add_argument("--check-generation", action="store_true")
     group.add_argument("--check-provenance", action="store_true")
     group.add_argument("--check-docs", action="store_true")
+    group.add_argument("--preflight", action="store_true", help="fast path-existence check, no build")
     group.add_argument("--admit", action="store_true", help="explicitly record current original fixture admission; never part of verification")
+    parser.add_argument("--preflight-probe", action="append", default=[], metavar="PATH", help="add one path to the preflight set")
     args = parser.parse_args()
     build = args.build_dir.resolve()
-    if args.admit:
+    if args.preflight:
+        preflight(extra=args.preflight_probe); print("PASS: preflight")
+    elif args.admit:
         ADMISSION.parent.mkdir(parents=True, exist_ok=True)
         ADMISSION.write_text(json.dumps(admission(), indent=2) + "\n")
         print("Recorded original fixture admission; review the diff before committing")
