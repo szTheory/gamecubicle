@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
 status: executing
-stopped_at: Completed 19-05-PLAN.md
-last_updated: "2026-12-02T20:24:23.728Z"
+stopped_at: Completed 19-06-PLAN.md
+last_updated: "2026-12-02T20:29:56.734Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: 63233eccf61704ec8b4c8720b0044b9b91f427e2
+state_head: 9a48276e7d7b3c72253a3b75626722cd2f02fd64
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 6
+  completed_plans: 7
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 7 of 14
+Plan: 8 of 14
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T20:24:23.709Z
-**Stopped at:** Completed 19-05-PLAN.md
+**Last session:** 2026-12-02T20:29:56.716Z
+**Stopped at:** Completed 19-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -189,6 +189,7 @@ No user action is needed.
 | Phase 19 P03 | 120min | 3 tasks | 6 files |
 | Phase 19 P04 | 40min | 2 tasks | 6 files |
 | Phase 19 P05 | 75min | 2 tasks | 3 files |
+| Phase 19 P06 | 55min | 2 tasks | 3 files |
 
 ## Decisions
 
@@ -268,6 +269,7 @@ No user action is needed.
 - [Phase 19]: 19-03: probe within-cut on first pinned compile (3 semantic: rfi, mtmsr, mtspr DEC; 0 compiled-emergent); freezing commit 2d08c9a
 - [Phase 19]: PROBE-01 decided within-cut on the first pinned compile; compiled ISR guest and --irq route stay in v0.7
 - [Phase 19]: Oracle (19-05): DEC write anchors at the time base before the writing instruction; first pending fetch index 4 x (floor(i/4)+value+1); SRR1 entry copy list from the 750 user manual with the PEM difference recorded
+- [Phase 19]: 19-06: bench verdicts need >= 6 interleaved single-round invocations of 15 samples; surface single-round A/A spread was 0.856-1.285
 
 ## Operator Next Steps
 
