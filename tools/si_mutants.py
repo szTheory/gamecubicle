@@ -2,6 +2,9 @@
 """Canonical SI planted-mutant campaign (stage 18m marker once it is named tools/si_mutants.py).
 
 Usage: python3 -I tools/si_mutants.py --build-dir <B> --campaign [--only name,name]
+       python3 -I tools/si_mutants.py --self-check          (no build; negative controls for the cache rules)
+Environment: GC_SI_MUTANTS_FRESH=1 ignores the warm cache and re-measures cold (use it after a suspected
+load-noise result; a cold run rewrites the cache).
 
 Prints exactly one stdout line `SI_MUTANTS_PASS {"outcomes": {...}}` (sorted keys) and exits 0 even when a mutant
 survived (the gate names the survivor); a harness fault exits non-zero with one stderr line. `--only` prints
@@ -11,7 +14,11 @@ The campaign never writes the working tree: it copies the tree (git ls-files --c
 into a scratch directory, runs an unmutated control first, then applies one exact-once source replacement per mutant,
 builds the four SI test binaries, runs them with a timeout and records the first failing case. The only files written
 outside the scratch directory are <B>/si-mutants-cache.json and <B>/si-mutants-record.json. A timeout, build error,
-crash or survivor is recorded as such and is never a detection. Standard library only, self-contained.
+crash or survivor is recorded as such and is never a detection. The cache is written ONLY for a fully detected
+campaign (control passed and every mutant `detected:*`), so a survivor, timeout, build error or crash is always
+re-measured and a transient failure under load can never become a permanent verdict. The cache key covers the tree,
+the mutant table and the compiler/cmake identity, and a hit is cross-checked against its own record. Standard
+library only, self-contained.
 """
 import hashlib
 import json
@@ -102,15 +109,34 @@ def tree_files():
     return sorted(n for n in set(names) if (ROOT / n).is_file())
 
 
+def tool_identity():
+    """First line of the compiler and cmake version strings; a missing tool is recorded as such."""
+    found = {}
+    for label, command in (("cc", [os.environ.get("CC") or "cc", "--version"]), ("cmake", ["cmake", "--version"])):
+        try:
+            out = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+                                 text=True, errors="replace").stdout
+            found[label] = (out.splitlines() or ["unknown"])[0]
+        except (OSError, subprocess.SubprocessError):
+            found[label] = "unavailable"
+    return found
+
+
 def cache_key(names):
     digest = hashlib.sha256()
-    digest.update(json.dumps({"version": VERSION, "mutants": MUTANTS, "required": REQUIRED},
-                             sort_keys=True).encode())
+    digest.update(json.dumps({"version": VERSION, "mutants": MUTANTS, "required": REQUIRED,
+                              "tools": tool_identity()}, sort_keys=True).encode())
     for name in names:
         if name.startswith(CACHE_EXCLUDED_DIRS) or name in CACHE_EXCLUDED_FILES:
             continue
         digest.update(b"\0" + name.encode() + b"\0" + sha256((ROOT / name).read_bytes()).encode())
     return digest.hexdigest()
+
+
+def fully_detected(outcomes):
+    return (type(outcomes) is dict and set(outcomes) == set(REQUIRED) and outcomes["unmutated_control"] == "passed"
+            and all(type(v) is str and v.startswith("detected:") for k, v in outcomes.items()
+                    if k != "unmutated_control"))
 
 
 def valid_line(line):
@@ -121,7 +147,18 @@ def valid_line(line):
         outcomes = json.loads(match[1])["outcomes"]
     except (ValueError, KeyError, TypeError):
         return False
-    return type(outcomes) is dict and set(outcomes) == set(REQUIRED) and outcomes["unmutated_control"] == "passed"
+    return fully_detected(outcomes)
+
+
+def record_agrees(line, record):
+    """A cache hit must agree with its own record: same mutants, same per-mutant outcomes."""
+    try:
+        outcomes = json.loads(LINE.fullmatch(line)[1])["outcomes"]
+        mutants = record["mutants"]
+        return (type(mutants) is dict and set(mutants) == set(REQUIRED) - {"unmutated_control"}
+                and all(mutants[k].get("outcome") == outcomes[k] for k in mutants))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def read_cache(path, key):
@@ -130,7 +167,8 @@ def read_cache(path, key):
     except (OSError, ValueError):
         return None
     if (type(data) is dict and data.get("version") == VERSION and data.get("key") == key
-            and valid_line(data.get("line")) and type(data.get("record")) is dict):
+            and valid_line(data.get("line")) and type(data.get("record")) is dict
+            and record_agrees(data["line"], data["record"])):
         return data
     return None
 
@@ -251,7 +289,9 @@ class Campaign:
             outcome = "crashed"
         else:
             outcome = "survived"
-        return {"outcome": outcome, "failing": failing, "binaries": results, "seconds": time.monotonic() - began}
+        # primary_hit is recorded, not enforced: a mutant caught first by a neighbouring case is still detected.
+        return {"outcome": outcome, "failing": failing, "binaries": results, "primary_hit": primary in failing,
+                "seconds": time.monotonic() - began}
 
 
 def campaign(build_dir, only):
@@ -292,11 +332,35 @@ def campaign(build_dir, only):
     if only is not None:
         return "SI_MUTANTS_PARTIAL " + json.dumps({"outcomes": outcomes}, sort_keys=True)
     line = "SI_MUTANTS_PASS " + json.dumps({"outcomes": outcomes}, sort_keys=True)
-    write_json(cache, {"version": VERSION, "key": key, "line": line, "record": record})
+    if fully_detected(outcomes):  # never cache a survivor, timeout, build error or crash
+        write_json(cache, {"version": VERSION, "key": key, "line": line, "record": record})
+    else:
+        cache.unlink(missing_ok=True)
     return line
 
 
+def self_check():
+    """No build: the cache rules must refuse every non-detection and every record disagreement."""
+    good = {k: "detected:x" for k in REQUIRED}
+    good["unmutated_control"] = "passed"
+    line = "SI_MUTANTS_PASS " + json.dumps({"outcomes": good}, sort_keys=True)
+    record = {"mutants": {k: {"outcome": v} for k, v in good.items() if k != "unmutated_control"}}
+    assert valid_line(line) and record_agrees(line, record), "all-detected campaign must be cacheable"
+    for bad in ("survived", "timeout", "build_error", "crashed"):
+        broken = dict(good, latch_point=bad)
+        assert not fully_detected(broken), "%s must not be cacheable" % bad
+        assert not valid_line("SI_MUTANTS_PASS " + json.dumps({"outcomes": broken}, sort_keys=True))
+    assert not fully_detected(dict(good, unmutated_control="failed")), "failed control must not be cacheable"
+    skewed = {"mutants": {k: dict(v) for k, v in record["mutants"].items()}}
+    skewed["mutants"]["ge_vs_gt"]["outcome"] = "survived"
+    assert not record_agrees(line, skewed), "a hit that disagrees with its record must be refused"
+    print("SI_MUTANTS_SELF_CHECK_PASS")
+
+
 def main(argv):
+    if list(argv) == ["--self-check"]:
+        self_check()
+        return
     build_dir, only, run = None, None, False
     arguments = list(argv)
     while arguments:
