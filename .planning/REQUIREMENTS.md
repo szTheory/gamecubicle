@@ -38,12 +38,12 @@
 
 ### Original guest and consumer
 
-- [ ] **GUEST-01**: An original freestanding C guest, admitted with source, recipe, producer, product and independent oracle ancestry (no libogc, SDK or protected content), polls four ports through raw SI registers, moves and recolors pixels in the double-buffered VI XFB from the input, and drives rumble.
-- [ ] **GUEST-02**: Native tests compare every raw pixel of each scanned-out field and the rumble output against a literal tape for scripted inputs (neutral, corner deflections, analog trigger 0x80 with click clear and analog 0 with click set, all buttons, four ports differing, a disconnect held across a field), with wrong-expected-byte, wrong-port, swapped trigger-click and byte-swapped-word controls.
+- [x] **GUEST-01**: An original freestanding C guest, admitted with source, recipe, producer, product and independent oracle ancestry (no libogc, SDK or protected content), polls four ports through raw SI registers, moves and recolors pixels in the double-buffered VI XFB from the input, and drives rumble.
+- [x] **GUEST-02**: Native tests compare every raw pixel of each scanned-out field and the rumble output against a literal tape for scripted inputs (neutral, corner deflections, analog trigger 0x80 with click clear and analog 0 with click set, all buttons, four ports differing, a disconnect held across a field), with wrong-expected-byte, wrong-port, swapped trigger-click and byte-swapped-word controls.
 
 ### Packaging and qualification
 
-- [ ] **PKG-01**: The same two installed/relocated consumer builds gain a `--pad` route that replays the literal input tape through the installed header/archive, reads video and rumble through the public API, and compares all bytes, including reset-keeps-pads, replay under three partitions plus a wrong-split control, a refusal matrix and a TSTART/TCINT control; legacy routes and goldens are unchanged and no third consumer build exists.
+- [x] **PKG-01**: The same two installed/relocated consumer builds gain a `--pad` route that replays the literal input tape through the installed header/archive, reads video and rumble through the public API, and compares all bytes, including reset-keeps-pads, replay under three partitions plus a wrong-split control, a refusal matrix and a TSTART/TCINT control; legacy routes and goldens are unchanged and no third consumer build exists.
 - [ ] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest; lane totals stay at or under a freshly measured pre-change baseline plus 8 s, measured as interleaved minima of at least five runs with load recorded.
 - [ ] **PKG-03**: Public documents state exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), record a first-contact list of what libogc `PAD_Init` needs and v0.6 lacks, refresh the LibFuturo input-contract gaps, and commit that v0.7 re-runs the same guest behavior under interrupt delivery.
 
@@ -91,9 +91,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PAD-02 | Phase 17 | Complete |
 | PAD-03 | Phase 17 | Complete |
 | ORACLE-02 | Phase 18 | Pending |
-| GUEST-01 | Phase 18 | Pending |
-| GUEST-02 | Phase 18 | Pending |
-| PKG-01 | Phase 18 | Pending |
+| GUEST-01 | Phase 18 | Complete |
+| GUEST-02 | Phase 18 | Complete |
+| PKG-01 | Phase 18 | Complete |
 | PKG-02 | Phase 18 | Pending |
 | PKG-03 | Phase 18 | Pending |
 | DEBT-01 | Phase 18 | Pending |
