@@ -1149,38 +1149,216 @@ def base_sets():
     return [(0, p, wire_store(API_PADS[p])) for p in range(4)]
 
 
-def pad_row_steps(tables):
-    """The guest programs of pad_api.c: the steps of every vector row."""
+def pad_rows(tables):
+    """Steps of every vector row of pad_api.c, and the beam of the nominal arming guest that fixes the poll ticks the
+    later rows are placed against."""
     P = params(tables)
     sipoll = P["sipoll"][0]
     out_off = lambda ch: P["outbuf"][0] + P["outbuf"][1] * ch
+    inbufh0, inbufl0 = P["inbufh"][0], P["inbufl"][0]
+    sibuf, csr = P["sibuf"][0], P["sicomcsr"][0]
     arm = [("w", out_off(c), OUT_WORDS[c]) for c in range(4)]
     armed = lambda value, pre=(): arm + list(pre) + [("w", sipoll, value, "arm")]
-    rows = {"arm_nominal": armed(0x00F602F0)}
-    return rows
+    nominal = armed(0x00F602F0)
+    nom = beam_of(tables, build_timed(tables, "arm_nominal", nominal)["accesses"])
+    p1, p2 = nom.field(1)["polls"]
+    f2p1, f2p2 = nom.field(2)["polls"]
+    rows = {"arm_nominal": nominal}
+    for x in (0, 1, 6, 7, 8, 1023):
+        rows["arm_x%d" % x] = armed((x << 16) | 0x02F0)
+    for name, nibble in (("arm_en_none", 0x0), ("arm_en_p2", 0x2), ("arm_en_p03", 0x9)):
+        rows[name] = armed(0x00F60200 | (nibble << 4))
+    rows["arm_reprog"] = armed(0x00F602F0, [("h", 0x06, 342)])
+    rows["arm_hlw341"] = armed(0x00F602F0, [("h", 0x06, 341)])
+    for name, prb in (("arm_short15", 8), ("arm_short16", 9)):
+        rows[name] = armed(0x00F602F0, [("h", 0x00, 0), ("h", 0x0C, 7), ("h", 0x0E, prb)])
+    rows["read_pair_p1"] = nominal + [("until", p1 // 3 - 1), ("r", inbufl0, "l_before"), ("r", inbufh0, "h_at"),
+                                      ("r", inbufl0, "l_at")]
+    rows["lock_probe"] = nominal + [("until", p1 // 3), ("r", inbufh0, "h_lock"), ("until", p2 // 3 + 5),
+                                    ("r", inbufl0, "l_lock")]
+    rows["motor_poll"] = nominal + [("until", p2 // 3 + 98), ("w", out_off(0), 0x00400303, "m3"),
+                                    ("until", f2p1 // 3 + 98), ("w", out_off(0), 0x00400302, "m2")]
+    ts = []
+    for tag, motor in (("a", 1), ("b", 1), ("c", 3)):
+        ts += [("w", sibuf, (0x40 << 24) | (3 << 16) | (motor << 8) | 0xA5),
+               ("w", csr, csr_word(0, 3, 8), "tstart_" + tag),
+               ("r", sibuf, "buf0_" + tag), ("r", sibuf + 4, "buf1_" + tag)]
+    rows["tstart_motor"] = ts
+    return rows, nom, {"p1": p1, "p2": p2, "f2p1": f2p1, "f2p2": f2p2}
+
+
+def triple(snap, port):
+    return snap["level"][port], snap["generation"][port], snap["change_tick"][port]
+
+
+def add_triple(d, g, prefix, snap, port):
+    level, generation, tick = triple(snap, port)
+    d.add(g, prefix + "_level", level, "dec")
+    d.add(g, prefix + "_generation", generation, "dec")
+    d.add(g, prefix + "_change_tick", tick, "dec")
+
+
+def add_words(d, g, prefix, snap, port):
+    h, l = snap["words"][port]
+    d.add(g, prefix + "_inbufh", h)
+    d.add(g, prefix + "_inbufl", l)
 
 
 def derive_pad(d, tables):
     g = "pad_api.c"
     P = params(tables)
     rules = poll_rules(tables)
-    steps = pad_row_steps(tables)
+    steps, nom, T = pad_rows(tables)
+    p1, p2, f2p1, f2p2 = T["p1"], T["p2"], T["f2p1"], T["f2p2"]
     guests = {name: build_timed(tables, name, s) for name, s in steps.items()}
+    old, alt = wire_store(API_PADS[0]), wire_store(API_ALT)
+    run = lambda name, **kw: simulate(tables, beam_of(tables, guests[name]["accesses"]), guests[name]["accesses"], **kw)
     for name, guest in guests.items():
         d.vectors[g][name] = guest
         d.add(g, name + "_words", len(guest["words"]), "dec")
-        d.add(g, name + "_arm_retired", guest["labels"]["arm"], "dec")
-    nom = beam_of(tables, guests["arm_nominal"]["accesses"])
-    first, step = rules["first"], rules["x_cadence"] * 246
-    d.add(g, "poll_first_halflines", first, "dec")
-    d.add(g, "poll_x_min", rules["x_floor"], "dec")
-    d.add(g, "poll_tph_nominal", nom.field(1)["tph"], "dec")
-    d.add(g, "poll_first_ticks_nominal", first * nom.field(1)["tph"], "dec")
-    d.add(g, "nom_field_ticks", nom.field(1)["end"] - nom.field(1)["start"], "dec")
+        for label in sorted(guest["labels"]):
+            d.add(g, "%s_%s_retired" % (name, label), guest["labels"][label], "dec")
     f1 = nom.field(1)
-    require(len(nom.field(0)["polls"]) == 0 and len(f1["polls"]) == 2 and f1["step"] == step, "nominal schedule shape")
-    d.add(g, "nom_p1_tick", f1["polls"][0], "dec")
-    d.add(g, "nom_p2_tick", f1["polls"][1], "dec")
+    tph_nom, tph_342 = f1["tph"], 36 * 342
+    require(tph_nom == 36 * rules["hlw_nominal"], "nominal width")
+    d.add(g, "poll_first_halflines", rules["first"], "dec")
+    d.add(g, "poll_x_min", rules["x_floor"], "dec")
+    d.add(g, "poll_tph_nominal", tph_nom, "dec")
+    d.add(g, "poll_first_ticks_nominal", rules["first"] * tph_nom, "dec")
+    require(len(nom.field(0)["polls"]) == 0 and len(f1["polls"]) == 2 and f1["step"] == 2 * 246, "nominal schedule shape")
+    d.add(g, "nom_field_ticks", f1["end"] - f1["start"], "dec")
+    d.add(g, "nom_f0_polls", len(nom.field(0)["polls"]), "dec")
+    d.add(g, "nom_field1_tick", f1["start"], "dec")
+    d.add(g, "nom_field2_tick", nom.field(2)["start"], "dec")
+    for key, tick in (("p1", p1), ("p2", p2), ("f2_p1", f2p1), ("f2_p2", f2p2)):
+        d.add(g, "nom_%s_tick" % key, tick, "dec")
+        d.add(g, "nom_%s_retired" % key, tick // 3, "dec")
+    # reprogrammed half-line width: written in field 0, latched at the field 1 start
+    rep = beam_of(tables, guests["arm_reprog"]["accesses"])
+    r1 = rep.field(1)
+    d.add(g, "poll_tph_hlw342", r1["tph"], "dec")
+    d.add(g, "poll_first_ticks_hlw342", rules["first"] * r1["tph"], "dec")
+    d.add(g, "rep_field1_tick", r1["start"], "dec")
+    d.add(g, "rep_field_ticks", r1["end"] - r1["start"], "dec")
+    d.add(g, "rep_p1_tick", r1["polls"][0], "dec")
+    d.add(g, "rep_p2_tick", r1["polls"][1], "dec")
+    d.add(g, "rep_p1_retired", r1["polls"][0] // 3, "dec")
+    d.add(g, "rep_p2_retired", r1["polls"][1] // 3, "dec")
+    d.add(g, "rep_field2_tick", rep.field(2)["start"], "dec")
+    d.add(g, "rep_f2_p1_tick", rep.field(2)["polls"][0], "dec")
+    d.add(g, "hlw341_p1_tick", beam_of(tables, guests["arm_hlw341"]["accesses"]).field(1)["polls"][0], "dec")
+    # short fields: VTR 0 and a VTO of 7 + prb half-lines make field 2 (VTO) 15 or 16 half-lines long
+    for name, key in (("arm_short15", "short15"), ("arm_short16", "short16")):
+        sb = beam_of(tables, guests[name]["accesses"])
+        f2 = sb.field(2)
+        d.add(g, key + "_f1_halflines", sb.field(1)["length"], "dec")
+        d.add(g, key + "_f1_polls", len(sb.field(1)["polls"]), "dec")
+        d.add(g, key + "_halflines", f2["length"], "dec")
+        d.add(g, key + "_polls", len(f2["polls"]), "dec")
+        d.add(g, key + "_field2_tick", f2["start"], "dec")
+        d.add(g, key + "_poll_tick", f2["polls"][0] if f2["polls"] else 0, "dec")
+    # X: step, polls in a nominal field and the second-poll distance; X below 7 equals X = 7
+    seven = beam_of(tables, guests["arm_x7"]["accesses"]).field(1)
+    for x in (0, 1, 6, 7, 8, 1023):
+        f = beam_of(tables, guests["arm_x%d" % x]["accesses"]).field(1)
+        d.add(g, "x%d_step_halflines" % x, f["step"], "dec")
+        d.add(g, "x%d_polls_f1" % x, len(f["polls"]), "dec")
+        second = f["polls"][1] - f["start"] if len(f["polls"]) > 1 else 0
+        d.add(g, "x%d_second_ticks" % x, second, "dec")
+        d.add(g, "x%d_second_retired" % x, second // 3, "dec")
+        if x < 7:
+            d.add(g, "x%d_same_as_x7" % x, int(f["polls"] == [t for t in seven["polls"]]), "dec")
+    # EN: none, one port, two ports; the unpolled ports stay untouched
+    nb = beam_of(tables, guests["arm_en_none"]["accesses"])
+    d.add(g, "en0_polls_f1", len(nb.field(1)["polls"]), "dec")
+    model, _, _, _ = run("arm_en_none", sets=base_sets(), end=f2p2 + 30)
+    add_triple(d, g, "en0_motor", snapshot(model), 0)
+    for name, key in (("arm_en_p2", "en_p2"), ("arm_en_p03", "en_p03")):
+        _, _, snaps, _ = run(name, sets=base_sets(), probes=[(p1, ORDER_AFTER_POLL, "p1")], end=p1 + 30)
+        s = snaps["p1"]
+        d.add(g, key + "_sisr_after_p1", s["sisr"])
+        d.add(g, key + "_rdst_events", s["events"]["rdst"], "dec")
+        add_words(d, g, key + "_port0", s, 0)
+        add_words(d, g, key + "_port2", s, 2)
+    # sampling rule: a set one instruction before, exactly at and one instruction after the poll tick
+    for key, offset in (("m3", -3), ("0", 0), ("p3", 3)):
+        sets = base_sets() + [(p1 + offset, 0, alt)]
+        _, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"], sets=sets,
+                                  probes=[(p1, ORDER_AFTER_POLL, "p1"), (p2, ORDER_AFTER_POLL, "p2"),
+                                          (p1 + 3, ORDER_AFTER, "idle")], end=p2 + 30)
+        add_words(d, g, "smp_%s_p1" % key, snaps["p1"], 0)
+        add_words(d, g, "smp_%s_p2" % key, snaps["p2"], 0)
+        add_words(d, g, "smp_%s_idle" % key, snaps["idle"], 0)
+    # a poll during the INBUF lock is skipped, the next instant retries with the then-current store
+    sets = base_sets() + [(p1 + 300, 0, alt)]
+    model, trace, snaps, _ = run("lock_probe", sets=sets, probes=[(p2, ORDER_AFTER_POLL, "p2"),
+                                 (f2p1, ORDER_AFTER_POLL, "f2p1")], end=f2p1 + 60)
+    for label, value in trace:
+        d.add(g, "lock_probe_" + label, value)
+    for key in ("p2", "f2p1"):
+        add_words(d, g, "lock_%s" % key, snaps[key], 0)
+        d.add(g, "lock_%s_locks" % key, snaps[key]["events"]["locks"], "dec")
+        d.add(g, "lock_%s_rdst0" % key, snaps[key]["rdst"][0], "dec")
+    # guest-visible reads around the first poll
+    _, trace, _, _ = run("read_pair_p1", sets=base_sets(), end=p1 + 60)
+    for label, value in trace:
+        d.add(g, "read_pair_p1_" + label, value)
+    # rumble through polls: run, same level, byte 3, stop-hard
+    _, _, snaps, _ = run("motor_poll", sets=base_sets(), probes=[(p1, ORDER_AFTER_POLL, "p1"), (p2, ORDER_AFTER_POLL, "p2"),
+                         (f2p1, ORDER_AFTER_POLL, "f2p1"), (f2p2, ORDER_AFTER_POLL, "f2p2")], end=f2p2 + 30)
+    for key in ("p1", "p2", "f2p1", "f2p2"):
+        add_triple(d, g, "rumble_poll_%s_port0" % key, snaps[key], 0)
+    for port in (1, 2, 3):
+        add_triple(d, g, "rumble_poll_p1_port%d" % port, snaps["p1"], port)
+    # rumble through TSTART: the change tick is the storing instruction's start tick
+    ix = guests["tstart_motor"]["labels"]
+    ta, tb, tc = (3 * ix["tstart_" + k] for k in "abc")
+    sets = base_sets() + [(tb, 0, alt), (tc + 3, 0, wire_store(API_ALT2))]
+    _, trace, snaps, _ = run("tstart_motor", sets=sets, probes=[(ta, ORDER_AFTER, "a"), (tb, ORDER_AFTER, "b"),
+                                                                (tc, ORDER_AFTER, "c")], end=3 * guests["tstart_motor"]["retired"] + 3)
+    for label, value in trace:
+        d.add(g, "tstart_motor_" + label, value)
+    for key in "abc":
+        add_triple(d, g, "rumble_tstart_" + key, snaps[key], 0)
+    # a NONE set stops a running motor at the set tick; a NONE set at STOP changes nothing
+    sets = base_sets() + [(p1 + 300, 0, None), (p1 + 600, 0, None)]
+    _, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"], sets=sets,
+                              probes=[(p1, ORDER_AFTER_POLL, "before"), (p1 + 300, ORDER_AFTER_SET, "none1"),
+                                      (p1 + 600, ORDER_AFTER_SET, "none2")], end=p2 + 30)
+    for key in ("before", "none1", "none2"):
+        add_triple(d, g, "rumble_none_" + key, snaps[key], 0)
+    # other command words leave the record: command 0x41, then a refused mode
+    other = build_timed(tables, "motor_other", pad_other_steps(tables, p1, p2))
+    _, _, snaps, _ = simulate(tables, beam_of(tables, other["accesses"]), other["accesses"], sets=base_sets(),
+                              probes=[(p1, ORDER_AFTER_POLL, "p1"), (p2, ORDER_AFTER_POLL, "p2"),
+                                      (f2p1, ORDER_AFTER_POLL, "f2p1")], end=f2p1 + 30)
+    for key in ("p1", "p2", "f2p1"):
+        add_triple(d, g, "rumble_other_" + key, snaps[key], 0)
+        d.add(g, "rumble_other_%s_unrun" % key, snaps[key]["events"]["unrun"], "dec")
+    # the failed-delivery and reset states
+    model, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"], sets=base_sets(), end=p1 + 30)
+    model.reset()
+    d.add(g, "life_reset_level", model.motor[0], "dec")
+    d.add(g, "life_reset_generation", model.generation[0], "dec")
+    d.add(g, "life_reset_change_tick", model.change_tick[0], "dec")
+    d.add(g, "life_reset_sisr", model.read("sisr", 0))
+    d.add(g, "life_reset_inbufh", inbuf_words(model, 0)[0])
+    model, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"], probes=[(p1, ORDER_AFTER_POLL, "p1")], end=p1 + 30)
+    s = snaps["p1"]
+    d.add(g, "nopad_sisr_after_p1", s["sisr"])
+    add_words(d, g, "nopad_p0", s, 0)
+    d.add(g, "nopad_norep_events", s["events"]["norep"], "dec")
+    d.add(g, "nopad_rdst_events", s["events"]["rdst"], "dec")
+
+
+def pad_other_steps(tables, p1, p2):
+    """A guest that arms polling with motor 1 on port 0, then replaces the command word by command 0x41 between the
+    first and second poll and by a refused mode between the second and the next field's first poll."""
+    P = params(tables)
+    out_off = lambda ch: P["outbuf"][0] + P["outbuf"][1] * ch
+    return ([("w", out_off(c), OUT_WORDS[c]) for c in range(4)] + [("w", P["sipoll"][0], 0x00F602F0, "arm"),
+            ("until", p1 // 3 + 98), ("w", out_off(0), 0x00410301, "c41"),
+            ("until", p2 // 3 + 98), ("w", out_off(0), 0x00400201, "mode2")])
 
 
 class Derived:
@@ -1394,6 +1572,30 @@ def known_answers(d=None):
     answers.append(("0x00F602F0 decodes to X 246, Y 2, EN 0xF and VBCPY 0, a step of 492 half-lines",
                     (0x00F602F0 >> 16) & 0x3FF == 246 and (0x00F602F0 >> 8) & 0xFF == 2 and (0x00F602F0 >> 4) & 0xF == 0xF
                     and 0x00F602F0 & 0xF == 0 and 2 * 246 == 492 and 15 + 492 == 507))
+    answers.append(("at half-line width 342 a half-line is 12312 ticks: first poll 15 x 12312 = 184680 after the field start",
+                    36 * 342 == 12312 and 15 * 12312 == 184680 and pd["poll_tph_hlw342"][0] == 12312
+                    and pd["poll_first_ticks_hlw342"][0] == 184680))
+    answers.append(("a width written in field 0 first polls at 8108100 + 184680 = 8292780",
+                    8108100 + 184680 == 8292780 and pd["rep_p1_tick"][0] == 8292780))
+    answers.append(("the second poll at width 342 is 8108100 + 507 x 12312 = 14350284",
+                    8108100 + 507 * 12312 == 14350284 and pd["rep_p2_tick"][0] == 14350284))
+    answers.append(("field 2 at width 342 starts at 8108100 + 525 x 12312 = 14571900",
+                    8108100 + 525 * 12312 == 14571900 and pd["rep_field2_tick"][0] == 14571900))
+    answers.append(("X = 0, 1 and 6 clamp to the schedule of X = 7 (14 half-lines) and X = 8 does not (16)",
+                    all(pd["x%d_same_as_x7" % x][0] == 1 for x in (0, 1, 6)) and pd["x7_step_halflines"][0] == 14
+                    and pd["x8_step_halflines"][0] == 16 and pd["x0_step_halflines"][0] == 2 * 7))
+    answers.append(("a field of 15 half-lines polls nothing and one of 16 polls once at half-line 15",
+                    pd["short15_halflines"][0] == 15 and pd["short15_polls"][0] == 0
+                    and pd["short16_halflines"][0] == 16 and pd["short16_polls"][0] == 1))
+    answers.append(("a set one instruction before a poll is seen by it, a set at the poll tick only by the next poll",
+                    pd["smp_m3_p1_inbufh"][0] == 0x1080AA55 and pd["smp_0_p1_inbufh"][0] == 0x01811020
+                    and pd["smp_0_p2_inbufh"][0] == 0x1080AA55 and pd["smp_p3_p1_inbufh"][0] == 0x01811020))
+    answers.append(("the first poll sets run on port 0 with generation 1 at the poll tick, byte 3 later stops it",
+                    (pd["rumble_poll_p1_port0_level"][0], pd["rumble_poll_p1_port0_generation"][0],
+                     pd["rumble_poll_p1_port0_change_tick"][0]) == (1, 1, 8339760)
+                    and pd["rumble_poll_f2p1_port0_level"][0] == 0 and pd["rumble_poll_f2p1_port0_generation"][0] == 2))
+    answers.append(("the first TSTART store is instruction 11 (6 prologue words, 3 for the SIBUF store, 2 to build the word), tick 33",
+                    6 + 3 + 2 == 11 and 3 * 11 == 33 and pd["rumble_tstart_a_change_tick"][0] == 33))
     return answers
 
 
