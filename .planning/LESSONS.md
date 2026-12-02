@@ -465,3 +465,32 @@ was seen, not a general rule about other hosts.
   symbols of 16b) and WR-01 remainder (`fixtures/si-probe/probe.elf` in `SI_BASE_SOURCES`). New gap noticed: stage 17
   enrolls no private symbols for the seams `pad_api` relies on, so the check that the seams stay out of the normal archive
   rests on this plan's symbol diff alone; add the pad seams to the enrolled list at the same admission.
+
+## Phase 18 input-driven compiled guest and installed evidence lessons
+
+- Second admission and the pin. The gate was edited twice in v0.6 (db4efcb edit, 9a6879f admission, `source_sha256` only) and is
+  frozen again; the stage pin in `fixtures/si-stages.txt` now closes the Phase 16-17 residual risk that deleting a tail marker
+  gave green lanes with a shorter list. Rehearsals with a missing and an extra stage each failed with the exact pin message
+  before the admission. The close pin holds 16a, 16b, 17, 18, 18g, 18m, equal to the Phase 16 `expected_stages_phase18_close`.
+- Oracle-first order. The independent model and its literal tape landed (0151685, c2dc790) before the product, the admission and
+  the draft test. One model amendment followed the first guest test: c7c564d, because the wrong-landing tag assumed a call grid
+  from tick 0 while the model counts calls from each cut (113,246,208 versus the real 113,241,156). The cause was found by
+  the first consumer-side wrong-split control, which is why the earlier tests asserted only a loose property of that split.
+- Mutants. The canonical campaign (control plus eight exact-once mutants) detected 8 of 8 on the first run with no rewrite and
+  no survivor; guest-level cases also detect port_stride, stick_xy_swap, trigger_vs_click and rumble_polarity, recorded but
+  not part of the reported line so the hook result does not change as stages land. Cold campaign cost about 40 s of lane time
+  per build directory; the digest cache makes the warm cost negligible. A same-second restore looks up to date to the build, so
+  the harness waits and touches between write and build.
+- Consumer route. `--pad` replays the literal tape in both installed builds with `gc_read_guest_time` before every store, three
+  partitions, a wrong-split control, reset-keeps-pads and a refusal matrix; the package receipt carries a `pad_output` equal to
+  the model's digest. Guards: the full replay set is never reduced to save time; six controls are initial-only by design.
+- Cost against the bound, gated on warm-cache minima (CONTEXT amendment). Close series on the final tree, `-j4`, load 5 to 9: warm
+  minima 18.05 s (normal) and 17.50 s (sanitizer) against 26.48 s and 29.70 s; cold 61.74 s and 54.96 s and serial 30.83 s and
+  49.08 s measured and not gated. Slow warm rounds (21.86 s and 24.19 s normal) came with a longer package phase at load 8 to 9,
+  so the minimum, not the mean, is the right statistic on a shared host. Landing rehearsals with a cold cache run 10 to 20 s
+  above warm totals and are not comparable with the series.
+- Plan verify commands. 18-02 needed one corrected equivalent (an over-broad neighbour grep that matched the required stwux
+  form); 18-01, 18-03 to 18-09 and the three 18-11 verify commands ran as written under bash. The 18-11 Task 2 plan check needs
+  the 18-VALIDATION record written first (it reads its minima), so the order is series, record, verify.
+- Rehearse landings in a non-git scratch copy with the rename applied; it exercised the fallback enumeration of the campaign and
+  the package proof before the real landing commit.
