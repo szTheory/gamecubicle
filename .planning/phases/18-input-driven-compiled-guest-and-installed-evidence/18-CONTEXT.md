@@ -1,0 +1,88 @@
+# Phase 18: Input-driven compiled guest and installed evidence - Context
+
+**Gathered:** 2026-12-01
+**Status:** Ready for planning
+
+<domain>
+## Phase Boundary
+
+Phase 18 closes v0.6. It admits an original compiled SI guest (the SEAM-02 gate was **within-cut**: 3 new forms, 3 semantic) that polls four ports through raw SI registers, moves and recolors pixels in the double-buffered VI XFB from the input and drives rumble; proves it natively against a literal input tape; adds the `--pad` route to the two existing installed/relocated consumer builds; adds the canonical SI inventories, the planted-mutant campaign (enrolled stage 18m) and split-invariance evidence; states every limit and deviation publicly; and folds DEBT-01. Requirements: GUEST-01, GUEST-02, ORACLE-02, PKG-01, PKG-02, PKG-03, DEBT-01. It also checks the milestone cost bound (baseline minima normal 18.48 s, sanitizer 21.70 s, +8 s) on the gated `-j4` lane.
+
+Not in this phase: SI/PI interrupt delivery, decrementer, libogc `PAD_Init` (v0.7); audio (v0.8); GX (v0.9); physical controller handling; any publication or release; a third consumer build; a LibFuturo bridge.
+
+</domain>
+
+<decisions>
+## Implementation Decisions
+
+Inherited from the v0.6 synthesis/adversarial review, adopted under AUTONOMY.md, and Phases 16-17's verified results. Project-defined items are "spec-derived, hardware-unverified".
+
+### Gate state entering this phase (binding)
+- SEAM-02 outcome is **within-cut**; GUEST-01/02 and PKG-01 stay in v0.6. The deciding draft is `fixtures/si-probe/si_guest.c` (sha256 `210bc3e5...eed8eb60`), probe report `fixtures/si-probe/probe-report.json`, gate note `.planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md`. It needs 3 new forms: conditional `bclr` BO 12, `rlwimi` (2 words), `stwux`. The final admitted guest source must be that source, or the plan must re-probe with the pinned producer (cut: 6 total / 5 semantic) and record a new gate note; do not change the source silently after the decision. Phase 18 owns implementing the three forms in the interpreter, each with independent vectors (`tools/forms_reference.py` style) and the usual refusal neighbors.
+- `tools/check.py` is frozen except through ONE new reviewed admission in this phase (Amendment below). Stages 18, 18g and 18m are already enrolled as marker-gated data with fixed names; conform to them (listed next).
+
+### Enrolled stage data to conform to (read the rows in `SI_STAGES` to confirm)
+- Stage 18 (marker `docs/si-deviations.md`): headings Deviations / Source-reading log / libogc PAD_Init first contact / Interrupt re-run in v0.7; `docs/qualification.md` headings "SI qualification" and "SI limits"; `docs/libfuturo-fit.md` heading "Input contract gaps"; phrases "spec-derived, hardware-unverified", "rule-following, not hardware accuracy", "no SI interrupt delivery", "no libogc or retail compatibility claim" in the deviations and qualification docs; package name `consumer_guest_time`.
+- Stage 18g (marker `fixtures/si/admission.json`): CTest `si_guest_api` with ten cases (`si_guest_layout`, `si_guest_tape_neutral`, `si_guest_tape_corners`, `si_guest_tape_trigger_click`, `si_guest_tape_buttons`, `si_guest_tape_four_ports`, `si_guest_tape_disconnect`, `si_guest_rumble`, `si_guest_split_invariance`, `si_guest_controls`); exit-42 controls `--wrong-byte`, `--wrong-port`, `--swap-trigger-click`, `--swap-word` with markers `SI_GUEST_WRONG_BYTE`, `SI_GUEST_WRONG_PORT`, `SI_GUEST_SWAP_TRIGGER_CLICK`, `SI_GUEST_SWAP_WORD`; sources `fixtures/si/{si_guest.c,start.s,link.ld,recipe.json,oracle.json,admission.json}`, `tools/build_si.py` (hooks prepare / generate-outputs / check / self-test with marker `SI_BUILD_SELFTEST_PASS cases=N`), `tests/si_guest_api.c`; artifacts `generated/si.elf`, `generated/si_fixture.h`, `si-proof.json`; fixture product `si.elf` bound to `fixtures/si/admission.json`; 15 package-evidence names (`initial_pad`, `relocated_pad`, `pad_native_inventory`, `pad_offline_generation`, `pad_fixture_identity`, `pad_output_identity`, `pad_input_refused`, `pad_reader_bounds`, `pad_wrong_result_refused`, `pad_fixture_identity_refused`, `pad_reset_keeps_pads`, `pad_partition_replay`, `pad_wrong_split_refused`, `pad_refusal_matrix`, `pad_tstart_control`); receipt key `pad_output`; doc heading "Installed pad qualification" in `docs/qualification.md`.
+- Stage 18m (marker `tools/si_mutants.py`): isolated campaign hook (900 s timeout, args `--build-dir {B} --campaign`), mutants `ge_vs_gt`, `latch_point`, `port_stride`, `region_fall_through`, `rumble_polarity`, `stick_xy_swap`, `trigger_vs_click`, `write1_clear`, plus `unmutated_control`; runs outside ctest, serially; a timeout, build error or survivor is never a detection.
+- If the enrolled names prove wrong for the real design, the single new admission (below) may change them; otherwise keep them.
+
+### Second reviewed admission of tools/check.py (Amendment) — Reversibility: costly
+- Phase 18 performs exactly ONE further reviewed `tools/check.py` edit plus one `--admit`, scheduled in a dedicated plan BEFORE the stage-landing tasks (so landing is gated by the stronger gate). It closes the deferred items recorded in LESSONS.md and review reports: mechanical comparison of the pinned expected stage set inside the gate (WR-02: a deleted marker must fail the gate), `validate_si_hook` requiring a `pattern` for build hooks (IN-01), enrolling the private symbols for the seams that exist (`gc_test_si_events`, IN-02, and any Phase 17 seam note), `fixtures/si-probe/probe.elf` in `SI_BASE_SOURCES`, plus any enrolled-name corrections. It follows the Phase 16 recipe: scratch-tree rehearsal first, edit commit and admission commit separate (admission diff = `source_sha256` only; revert any incidental `reference_tools` rewrite), canonical lanes green three times per lane plus one serial run after. After it no further check.py edit is allowed in v0.6.
+
+### Guest and tape (GUEST-01, GUEST-02) — Reversibility: costly
+- Original freestanding C guest (no libogc, SDK or protected content) admitted exactly as the VI and compiled guests were: source, recipe, pinned producer (Zig 0.17.1 argv from `tools/build_surface.py`), product digest, and a literal oracle committed BEFORE the admitted product (ordering verifiable by git). The guest polls four ports through raw SI registers (SIPOLL/INBUF), moves and recolors pixels in the double-buffered VI XFB per input and drives rumble through the motor field. The tape is literal: neutral, corner deflections, analog trigger 0x80 with click clear, analog 0 with click set, all buttons, four ports differing, a disconnect held across a field. Native tests compare every raw scanned-out pixel of each field and the rumble output to the literal tape with the four exit-42 controls enumerated above.
+- The Python guest model (ORACLE-02) is extended in `tools/si_reference.py` only through commits whose subject contains `model amendment`, and the guest oracle (`fixtures/si/oracle.json`) is derived independently of the C (literal tables, not a run of the guest). All single-source or project-defined items stay labeled "spec-derived, hardware-unverified" with a source-reading log and license retrieval dates (libogc, libjoybus, YAGCD terms; Dolphin read for facts only).
+
+### Installed consumers (PKG-01) — Reversibility: costly
+- The two existing installed/relocated consumer builds (`consumer/main.c`, `tools/package_check.py`) gain a `--pad` route that replays the literal tape through the installed header and archive, reads video and rumble through the public API and compares all bytes, including reset-keeps-pads, replay under three partitions plus a wrong-split control, a refusal matrix and a TSTART/TCINT control. Legacy routes and goldens are unchanged; no third consumer build. The installed consumer also calls `gc_read_guest_time` (DEBT-01).
+
+### Canonical inventories and cost (PKG-02) — Reversibility: costly
+- Named SI inventories, third-to-fourth-profile allocation-failure coverage (already in `allocation_api`), one seeded SI write-stream fuzz (already enrolled in `si_transfer_api`), the planted-mutant campaign via stage 18m with an unmutated control, split-invariance properties without rebuilding the guest. Lane totals at or under the baseline plus 8 s measured as interleaved minima of at least five runs on the gated `-j4` lane with load recorded; the serial-lane overruns recorded in Phases 16-17 are reported honestly (serial is a fallback lane).
+
+### Public documents (PKG-03, DEBT-01) — Reversibility: costly (public wording)
+- `docs/si-deviations.md` states exact limits and deviations (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), labels every single-source or project-defined SI item, records the libogc `PAD_Init` first-contact list (SIEXILK, VI offset 0x6C, decrementer alarms, SI interrupt, low memory), refreshes the LibFuturo input-contract gaps (read-only, dated) and commits v0.7 to re-run the same guest behavior under interrupt delivery. DEBT-01: the false phrase is already reworded (Phase 16); the `docs/libfuturo-fit.md` phrase gate, the installed consumer `gc_read_guest_time` call and the SI probe self-test enrollment are verified here.
+
+### Decided autonomously
+- [Guest] Q: "Guest drawing rules and layout" → Selected: "keep the draft guest's rules from fixtures/si-probe/si_guest.c; any rule change requires a re-probe" — fixed by the gate; changing it moves the digest.
+- [Tape] Q: "Tape representation" → Selected: "literal tuples (tick, port, pad record) in oracle.json and as a C table shared by si_guest_api and the consumer via a generated header" — file-local, regenerated by build_si.py.
+- [Tools] Q: "build_si.py structure" → Selected: "copy the build_vi.py mechanisms (prepare/generate-outputs/check/self-test, pinned producer, admission binding)" — small copied mechanism, tool-local.
+- [Mutants] Q: "Mutant harness" → Selected: "git-archive scratch copies, one build per mutant, JSON record, unmutated control first" — Phase 16/17 pattern, tool-local.
+- [Docs] Q: "Deviations page layout" → Selected: "the four enrolled headings plus a table of project-defined items" — doc layout.
+
+### Claude's Discretion
+Plan splitting (expected 8-10 plans in dependency order: forms, guest admission, native tests, admission of check.py edit, consumer route, mutants, docs, close) is at Claude's discretion; keep each plan within one executor context (<= 3 tasks), use draft file names until the final landing task of each stage, and keep canonical lanes green at every commit.
+
+</decisions>
+
+<code_context>
+## Existing Code Insights
+
+### Reusable Assets
+- `tools/build_vi.py`, `tools/build_compiled.py`, `tools/build_surface.py`, `tools/producer.py`, `tools/probe_si.py`: pinned-producer admission patterns; `fixtures/vi`, `fixtures/compiled`, `fixtures/si-probe` as precedents/inputs.
+- `tests/video_api.c` (`video_guest_oracle`, split invariance, exit-42 controls), `tests/compiled_api.c`, `tests/forms_api.c`, `tools/forms_reference.py` (form vectors).
+- `consumer/main.c`, `tools/package_check.py` (installed/relocated consumer routes, package evidence names, receipts).
+- `tools/si_reference.py` (oracle, tape-capable model), `src/si.h`, public pad API in `include/gamecubicle/gamecubicle.h`.
+
+### Established Patterns
+- Literal oracle committed before the admitted product; exact stderr markers on exit-42 controls; canonical check enrolls names exactly; draft-file-then-marker landing; mutant campaigns outside ctest.
+
+### Integration Points
+- `src/machine.c` `step()` (three new forms), `CMakeLists.txt` (si_guest_api target), `tools/check.py` (one admission), `consumer/CMakeLists.txt`, `docs/`.
+
+</code_context>
+
+<specifics>
+## Specific Ideas
+
+- Say plainly in every document that green evidence is rule-following against project-defined rules, not hardware accuracy, and that nothing here claims libogc or retail compatibility.
+- Record the milestone cost bound check with minima and load, and state the serial-lane results as recorded rather than hiding them.
+
+</specifics>
+
+<deferred>
+## Deferred Ideas
+
+- Interrupt delivery re-run of the same guest (v0.7), libogc boot target, AI audio, GX, LibFuturo bridge, snapshots, hardware qualification, release/publication.
+
+</deferred>
