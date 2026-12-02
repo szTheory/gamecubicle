@@ -40,6 +40,18 @@ SURFACE_LINE = "CONSUMER_PASS route=SURFACE profile=homebrew-flat-mem1-1 retired
 VI_LINE = re.compile(r"CONSUMER_PASS route=VI profile=homebrew-vi-1 fields=8 frames=4 bytes=2457600 fnv1a64=([0-9a-f]{16})\n")
 VI_SIZE = 2128
 VI_RAW_FAILURE = "CONSUMER_VI_RESULT_FAIL reason=raw serial=1 offset=0 observed=17 expected=16"
+# The --pad route (phase 18). Every PAD_STAGE_RUNS entry runs in the initial AND the relocated installed build; the
+# PAD_INITIAL_ONLY controls exercise the consumer's own argument parser and reader and the verifier's caller-fixture
+# check before the installed archive is used, so they cannot differ between the two builds (CONTEXT Amendment).
+PAD_LINE = re.compile(r"CONSUMER_PASS route=PAD profile=homebrew-si-1 partition=([a-z]+) fields=([0-9]+) bytes=([0-9]+) "
+                      r"fnv1a64=([0-9a-f]{16}) rumble_fnv1a64=([0-9a-f]{16}) sets=([0-9]+) guest_time_reads=([0-9]+) "
+                      r"reset=([0-9]+) refusals=([0-9]+) tstart=([0-9]+)\n")
+PAD_SIZE = 2556
+PAD_STAGE_RUNS = ("nominal", "fine", "mixed", "wrong", "palette")
+PAD_INITIAL_ONLY = ("argument", "open", "size", "load", "reader_bounds", "fixture_identity")
+PAD_REFUSALS = 11
+PAD_WRONG_FAILURE = "CONSUMER_PAD_RESULT_FAIL reason=rumble field=15 port=2 offset=0 observed=0 expected=2"
+PAD_RAW_FAILURE = "CONSUMER_PAD_RESULT_FAIL reason=raw field=3 port=0 offset=3 observed=161 expected=160"
 
 
 def sha(path):
@@ -129,6 +141,24 @@ def package_proof(build):
     }), "vi offline generation evidence missing or stale")
     check.build_vi.generation(build)
     evidence.add("vi_offline_generation")
+    # The pad evidence is inert until the landed gate requires it (stages 18g and 18): a helper adds a name only then.
+    pad_on = "initial_pad" in REQUIRED
+
+    def note(name):
+        if name in REQUIRED: evidence.add(name)
+
+    if pad_on:
+        import build_si  # lazy and guarded: only a landed 18g needs the SI admission module
+        check.validate_report(check.strict_json(next(c for c in cases if c.get("name") == "si_guest_api").findtext("system-out", "")),
+                              check.SI_GUEST_REQUIRED)
+        note("pad_native_inventory")
+        si_offline = check.strict_json((build / "si-proof.json").read_text())
+        require(check.same_value(si_offline, {
+            "status": "passed", "mode": "check", "product_sha256": build_si.PRODUCT_SHA,
+            "guest_producer_invocations": 0, "generated_outputs_checked": True, "si_enrolled": True,
+        }), "si offline generation evidence missing or stale")
+        build_si.generation(build)
+        note("pad_offline_generation")
     check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
@@ -142,6 +172,8 @@ def package_proof(build):
     consumer_builds = 0
     surface_outputs = {}
     vi_digests = {}
+    pad_digests = {}
+    pad_counts = {}
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
         work = Path(temporary).resolve()
@@ -154,6 +186,11 @@ def package_proof(build):
         guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h",
                                               "installed-surface.pgm", "vi.elf", "vi_fixture.h"}
         expected_fixtures = check.package_fixture_products()
+        require(("si.elf" in expected_fixtures) == pad_on, "si fixture product and pad evidence must land together")
+        require("consumer_guest_time" not in REQUIRED or pad_on, "consumer_guest_time needs the pad route")
+        if pad_on:
+            fixture_names += ("si.elf",)
+            guest_outputs |= {"si.elf", "si_fixture.h"}
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
         for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
         forbidden = [ROOT,build,source,prefix,work/"relocated",work/"conflicting",work/"consumer-initial",work/"consumer-relocated",work/"consumer-wrong"]
@@ -164,6 +201,7 @@ def package_proof(build):
             evidence.update(("dol_fixture_identity","elf_fixture_identity","compiled_fixture_identity"))
             evidence.add("surface_fixture_identity")
             evidence.add("vi_fixture_identity")
+            if pad_on: note("pad_fixture_identity")
             return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
@@ -454,6 +492,90 @@ def package_proof(build):
                     "installed VI consumer digest differs from the independent derivation")
             vi_digests[stage]=vi_match.group(1)
             evidence.add(stage+"_vi")
+
+            if pad_on:
+                pad_input = caller/"si.elf"
+                pad_bytes = pad_input.read_bytes()
+                require(len(pad_bytes) == PAD_SIZE and hashlib.sha256(pad_bytes).hexdigest() == expected_fixtures["si.elf"],
+                        "pad fixture identity changed before the pad controls")
+
+                def pad_failure(args, code, marker):
+                    probe = command([executable, *args], env, separate_stderr=True)
+                    require(probe.returncode == code and not probe.stdout and probe.stderr == marker+"\n",
+                            "pad consumer control failed: expected status=%d stdout='' stderr=%r; got status=%d stdout=%r stderr=%r" %
+                            (code, marker+"\n", probe.returncode, probe.stdout, probe.stderr))
+
+                def pad_pass(path, partition):
+                    fixture_identities(); installed_identity()
+                    probe = command([executable, "--pad", path, partition], env, separate_stderr=True)
+                    require(probe.returncode == 0 and not probe.stderr, "pad consumer run failed: %s\n%s" % (partition, probe.stderr))
+                    match = PAD_LINE.fullmatch(probe.stdout)
+                    require(match is not None and match.group(1) == partition, "pad consumer semantic output missing or changed")
+                    fields, size, fnv, rumble, sets, reads, reset, refusals, tstart = match.groups()[1:]
+                    require(int(reset) == 1 and int(refusals) == PAD_REFUSALS and int(tstart) == 1,
+                            "pad reset, refusal or TSTART count changed: " + probe.stdout)
+                    require(int(reads) >= int(sets) >= 1, "pad guest-time reads missing: " + probe.stdout)
+                    return {"fields": int(fields), "bytes": int(size), "fnv1a64": fnv, "rumble_fnv1a64": rumble}
+
+                def pt_load_palette_offset(data):
+                    phoff = int.from_bytes(data[28:32], "big")
+                    require(int.from_bytes(data[42:44], "big") == 32, "pad ELF program-header width changed")
+                    for index in range(int.from_bytes(data[44:46], "big")):
+                        p_type, p_offset, p_vaddr, _pa, p_filesz, _ms, _fl, _al = struct.unpack_from(">8I", data, phoff+index*32)
+                        if p_type == 1 and p_vaddr == 0x80004000: return p_offset
+                    raise ValueError("pad palette segment missing")
+
+                stage_runs = {}
+                for run_name in PAD_STAGE_RUNS:
+                    if run_name == "wrong":
+                        fixture_identities(); installed_identity()
+                        pad_failure(["--pad", pad_input, "wrong"], 1, PAD_WRONG_FAILURE)
+                    elif run_name == "palette":
+                        fixture_identities(); installed_identity()
+                        flipped = bytearray(pad_bytes)
+                        flipped[pt_load_palette_offset(pad_bytes)+3] ^= 1
+                        palette_path = work/(stage+"-pad-palette.elf"); palette_path.write_bytes(flipped)
+                        pad_failure(["--pad", palette_path, "nominal"], 1, PAD_RAW_FAILURE)
+                    else:
+                        stage_runs[run_name] = pad_pass(pad_input, run_name)
+                    pad_counts.setdefault(stage, []).append(run_name)
+                require(pad_counts[stage] == list(PAD_STAGE_RUNS), "pad stage run inventory changed")
+                require(len({tuple(sorted(v.items())) for v in stage_runs.values()}) == 1,
+                        "pad partitions disagree in the " + stage + " build")
+                pad_digests[stage] = stage_runs["nominal"]
+                note("initial_pad" if stage == "initial" else "relocated_pad")
+
+                if stage == "initial":
+                    for args in (["--pad"], ["--pad", pad_input], ["--pad", pad_input, "bogus"],
+                                 ["--pad", pad_input, "nominal", "extra"]):
+                        pad_failure(args, 2, "CONSUMER_INPUT_FAIL route=PAD reason=argument")
+                    pad_failure(["--pad", work/"missing-pad.elf", "nominal"], 2, "CONSUMER_INPUT_FAIL route=PAD reason=open")
+                    broken = bytearray(pad_bytes); broken[0] ^= 0xFF
+                    broken_path = work/"pad-wrong-container.elf"; broken_path.write_bytes(broken)
+                    pad_failure(["--pad", broken_path, "nominal"], 2, "CONSUMER_INPUT_FAIL route=PAD reason=load")
+                    note("pad_input_refused")
+
+                    pad_id_mutation = bytearray(pad_bytes); pad_id_mutation[-1] ^= 1
+                    pad_input.write_bytes(pad_id_mutation)
+                    refused = False
+                    try:
+                        fixture_identities()
+                    except ValueError as error:
+                        refused = str(error) == "copied fixture identity mismatch"
+                    finally:
+                        pad_input.write_bytes(pad_bytes)
+                    require(refused, "pad fixture identity mutation was not specifically refused")
+                    note("pad_fixture_identity_refused")
+
+                    pad_bounded = work/"pad-reader-control.elf"
+                    for length in (0, PAD_SIZE-1, PAD_SIZE, PAD_SIZE+1):
+                        pad_bounded.write_bytes((pad_bytes+bytes(PAD_SIZE+1))[:length])
+                        if length == PAD_SIZE:
+                            require(pad_pass(pad_bounded, "nominal") == stage_runs["nominal"],
+                                    "pad exact reader cap did not accept the admitted size")
+                        else:
+                            pad_failure(["--pad", pad_bounded, "nominal"], 2, "CONSUMER_INPUT_FAIL route=PAD reason=size")
+                    note("pad_reader_bounds")
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
@@ -474,6 +596,16 @@ def package_proof(build):
                 vi_digests.get("initial")==check.expected_vi_digest(),
                 "initial/relocated VI output identity changed")
         evidence.add("vi_output_identity")
+        if pad_on:
+            require(set(pad_digests) == {"initial", "relocated"} and pad_digests["initial"] == pad_digests["relocated"] and
+                    pad_digests["initial"] == check.si_pad_output_expected(),
+                    "initial/relocated pad output differs from the independent derivation")
+            note("pad_output_identity")
+            # Every pass line of both stages carried reset=1, refusals=PAD_REFUSALS and tstart=1 (pad_pass), the
+            # wrong split and the palette change failed with their exact lines (pad_failure), all in both stages.
+            for name in ("pad_partition_replay", "pad_wrong_split_refused", "pad_wrong_result_refused",
+                         "pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time"):
+                note(name)
         require(evidence == REQUIRED, "package evidence inventory incomplete")
         require(consumer_builds==2,"consumer build inventory changed")
     retained=build/"installed-surface.pgm"
@@ -486,6 +618,8 @@ def package_proof(build):
                    "producer_builds": 0, "consumer_builds": consumer_builds,
                    "surface_output":output_receipt,
                    "vi_output":{"fields":8,"bytes":2457600,"fnv1a64":vi_digests["initial"]}}
+        if "pad_output" in check.si_requirements()["receipt_keys"]:
+            receipt["pad_output"] = dict(pad_digests["initial"])
         check.validate_package_receipt(receipt,build)
         (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
     except Exception:
