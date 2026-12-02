@@ -167,7 +167,7 @@ static BENCH_UNUSED int guest_window(gc_machine *m, const char *workload, uint64
 }
 static BENCH_UNUSED int si_guest_sample(gc_machine *m, uint64_t *ns) { return guest_window(m, "si_guest", ns); }
 #ifdef GC_HOMEBREW_INT_PROFILE
-static int int_ee0_sample(gc_machine *m, uint64_t *ns) { return guest_window(m, "int_ee0", ns); }
+static BENCH_UNUSED int int_ee0_sample(gc_machine *m, uint64_t *ns) { return guest_window(m, "int_ee0", ns); }
 #endif
 
 #ifdef BENCH_HAVE_ISR
