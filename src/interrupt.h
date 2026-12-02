@@ -51,7 +51,8 @@
 #define GC_INT_OFFSET_EXT UINT32_C(0x500)
 /* Entry costs zero ticks and retires nothing (project-defined). src/vi.h proves that at most one half-line
  * boundary can fall inside one advance call from the retired-instruction cost alone, with only 24 ticks of
- * slack at the 4096-instruction budget; an entry that added ticks would break that one-boundary-per-call
+ * slack at the 4096-instruction budget. Entry adds no ticks: even a handful of entry ticks per call (a storm
+ * can enter once per retired instruction) would exhaust that 24-tick slack and break the one-boundary-per-call
  * proof, so the constant is pinned here and the proof there stays valid. */
 #define GC_INT_ENTRY_TICKS 0u
 _Static_assert(GC_INT_ENTRY_TICKS == 0u, "interrupt entry must add no ticks (see the one-boundary assertion in vi.h)");
@@ -80,6 +81,19 @@ static inline uint32_t intr_enter_external(gc_intr *s, uint32_t pc) {
     s->msr &= ~GC_MSR_ENTRY_CLEAR;
     ++s->taken_ext;
     return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;
+}
+
+/* Pending-vector selection: the one place the priority order is written. The caller has already tested the
+ * interrupt-capable flag (the first of the locked order: capability, EE, then sources in priority order), so
+ * this tests EE, then the external line, then the decrementer slot. Returns the vector address of the exception
+ * to take before the next fetch, or 0 when none is deliverable; a pure function of the interrupt state. The
+ * external line is first (the manual's priority order); the decrementer plan fills the marked slot without
+ * touching the call site in gc_advance. */
+static inline uint32_t intr_pending(const gc_intr *s) {
+    if (!(s->msr & GC_MSR_EE)) return 0;
+    if (s->line) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;
+    /* decrementer slot: contributes nothing until the decrementer plan lands */
+    return 0;
 }
 
 /* rfi: refused (returns 0, nothing changed) when SRR1 names any refused bit; otherwise the restore bits of

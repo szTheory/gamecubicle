@@ -804,10 +804,11 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
         }
         while (progress.retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
             if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
-            /* Delivery point, before the fetch, in the locked flag order: capability, EE, line. A call that ends
+            /* Delivery point, before the fetch, in the locked order: capability flag here, then EE, then the sources by
+             * priority inside intr_pending. A call that ends
              * exactly before delivery leaves pc at the instruction preceding entry (delivery happens at the
              * first fetch of the next call), and nothing is delivered in a terminal state (the loop test). */
-            if (m->has_intr && (m->intr.msr & GC_MSR_EE) && m->intr.line) deliver_external(m);
+            if (m->has_intr && intr_pending(&m->intr)) deliver_external(m);
             uint32_t pc = m->registers.pc;
             uint32_t word;
             if ((pc & 3u) || !mapped(m,pc, 4)) {
