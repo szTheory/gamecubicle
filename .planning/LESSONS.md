@@ -504,3 +504,21 @@ was seen, not a general rule about other hosts.
     already what the hook sees), so it stays deferred.
   - Per-counter negative controls for the consumer-reported pad counters (reset, refusals, tstart, guest-time reads).
   - Mutants for the three new interpreter forms (bclr BO12, rlwimi, stwux) on the exact-once harness.
+
+## Phase 19 gate repair lessons
+
+Observations of this repository, not general laws.
+
+- Closeout rule: run the canonical gate after any archive or file-move commit, and before declaring a milestone closed. The v0.6
+  archive commit moved the phase directories, left a hard-coded gate-decision path in four files pointing at nothing, and main
+  was red on both canonical lanes (import failure) until Phase 19 plan 01.
+- A machine-read decision a gate depends on must live in a tracked path the archive step does not move. From Phase 19 on,
+  decisions are recorded under `fixtures/` as machine-read data and under the phase directory as prose.
+- The repair was a repoint to the archived location, not a copy of the decision into `fixtures/`. A copy would publish private
+  workspace history into a public artifact; the repoint keeps the evidence in the planning archive only.
+- `python3 tools/check.py --preflight` is a seconds-long, no-build path-existence check derived from the gate's own inputs
+  (base sources, landed stage sources, CMake DEPENDS tokens, GATE-DECISION literals, tool scripts). Its controls (missing base
+  source, missing DEPENDS file, pre-archive path, unreadable path) run inside the canonical lane.
+- Admission count: `tools/check.py` is admitted twice in Phase 19, this repair and the batched admission of plan 19-02; the
+  milestone must not need a third. The repair admission changed only `source_sha256` (`--admit` also rewrites the live Python
+  version in `reference_tools`; that line was restored by hand because only its version pattern is validated).
