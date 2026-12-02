@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "profile": "homebrew-si-1",
+  "source_sha256": {
+    "si_guest.c": "829bfe20a5a527b9d504775a4b0a70e14a686bd5d1c168d33d1371eef1eb7849",
+    "start.s": "da117313b6d827d1437b7fb79a9c4516abc3340396c6749e9a3becd45f0f1f62",
+    "link.ld": "dea1beeaf57351cfc20a1196efcf613068e039043e31c051857448cb6305a013"
+  },
+  "recipe_sha256": "f6019fde42dc1dd67babc616eb4029533f1d4566ad7206d7e299325356e6640e",
+  "oracle_sha256": "5056442dbcf84144c5bfb6aa7bad24a1a8f620aa9617408151bad795cac4ce61",
+  "toolchain": {
+    "release": "0.17.1",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "archive_size": 54001240,
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+  },
+  "recipe": {
+    "schema": 1,
+    "argv": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "si.elf",
+      "start.s",
+      "si_guest.c"
+    ],
+    "environment": {
+      "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+      "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+    },
+    "libraries": []
+  },
+  "rights": {
+    "source": "Original project-authored freestanding C source; local validation only.",
+    "source_header_comment": "The guest header comment still reads \"draft, not admitted\" because the source is kept byte-identical to the amended deciding draft of the SEAM-02 decision and its 2026-12-02 amendment; editing it would void the pinned digest.",
+    "startup_linker": "Original project-authored startup and linker script; no SDK, CRT or third-party homebrew library.",
+    "producer": "Official Zig 0.17.1 development tool only; Zig MIT and bundled LLVM/Clang/LLD Apache-2.0 WITH LLVM-exception; no tool redistribution.",
+    "producer_authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "linked_inputs": "Only start.s and si_guest.c; no runtime, libraries, external assets or undefined symbols.",
+    "generated_output": "Exact compiler output admitted for local checks; not a license or redistribution grant.",
+    "oracle": "Literal independent tape and expectation tables; not generated from emulator execution or compiler output.",
+    "assets": "No external assets are linked or embedded.",
+    "redistribution": "No project license, publication or redistribution permission is selected."
+  },
+  "implemented_forms": {
+    "source": "fixtures/si-probe/probe-report.json",
+    "sha256": "d4a2161611a6a2cdf41e5e1553885ff576b215599985b72d5788a02f2cc8ad9f",
+    "new_forms": [
+      "19/16.lk0.bo12",
+      "20.rc0",
+      "31/183.rc0"
+    ]
+  },
+  "probe": {
+    "report_sha256": "d4a2161611a6a2cdf41e5e1553885ff576b215599985b72d5788a02f2cc8ad9f",
+    "elf_sha256": "8b866709c3c75076d06c7fff2fe4194166f592ef88f54dc964dd2fa464e8ede8",
+    "deciding_source_sha256": "829bfe20a5a527b9d504775a4b0a70e14a686bd5d1c168d33d1371eef1eb7849"
+  },
+  "gate": {
+    "verdict": "pass",
+    "rule": "new forms are a subset of the three forms recorded by the amended SEAM-02 probe and all are implemented, semantic count <= 5, total <= 6, no FPU, undefined symbol or unclassified word, linked and loader compatible",
+    "new_forms": [
+      "19/16.lk0.bo12",
+      "20.rc0",
+      "31/183.rc0"
+    ],
+    "new_form_count": 3,
+    "new_form_count_semantic": 3
+  },
+  "product": {
+    "name": "fixture.elf",
+    "size": 2556,
+    "sha256": "8b866709c3c75076d06c7fff2fe4194166f592ef88f54dc964dd2fa464e8ede8",
+    "entry": 2147496192,
+    "segments": [
+      [
+        1,
+        148,
+        2147496192,
+        2147496192,
+        1428,
+        1428,
+        5,
+        4
+      ],
+      [
+        1,
+        1576,
+        2147500032,
+        2147500032,
+        260,
+        260,
+        6,
+        4
+      ],
+      [
+        1,
+        1836,
+        2147516416,
+        2147516416,
+        0,
+        80,
+        6,
+        4
+      ]
+    ],
+    "equals_probe_elf": true
+  }
+}

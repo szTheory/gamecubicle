@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "si.elf",
+    "start.s",
+    "si_guest.c"
+  ],
+  "environment": {
+    "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+    "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+  },
+  "libraries": []
+}
