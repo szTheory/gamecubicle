@@ -746,7 +746,7 @@ static int pad_tables_ok(void) {
 static int pad_route(const char *path, const char *partition) {
     static const char *const names[4] = {"nominal", "fine", "mixed", "wrong"};
     unsigned policy = 4;
-    for (unsigned i = 0; i < 1; ++i) if (strcmp(partition, names[i]) == 0) policy = i;
+    for (unsigned i = 0; i < 4; ++i) if (strcmp(partition, names[i]) == 0) policy = i;
     if (policy == 4) { fputs("CONSUMER_INPUT_FAIL route=PAD reason=argument\n", stderr); return 2; }
     static uint8_t image[PAD_PRODUCT_SIZE + 1u];
     size_t size;
@@ -771,6 +771,8 @@ static int pad_route(const char *path, const char *partition) {
     struct pad_run run;
     unsigned reset_count = 0, sets = 0;
     uint64_t pixel_digest = 0, rumble_digest = 0;
+    gc_video_info info;
+    gc_guest_time now;
     if (gc_query_profile(machine, &profile) != GC_OK || profile.id != GC_PROFILE_HOMEBREW_SI ||
         strcmp(profile.name, "homebrew-si-1") != 0 || strcmp(GC_HOMEBREW_SI_PROFILE, "homebrew-si-1") != 0 ||
         gc_query_capabilities(machine, &capabilities) != GC_OK || capabilities != PAD_CAPABILITIES) {
@@ -788,6 +790,22 @@ static int pad_route(const char *path, const char *partition) {
     if (rc) { result = rc; goto cleanup; }
     pixel_digest = run.digest; rumble_digest = run.rumble_digest; sets = run.sets;
 
+    /* Reset keeps the pads: after gc_reset the guest reruns from tick 0 against the kept pads with no further set
+     * and the rumble generations restarted. */
+    memset(&info, 0, sizeof(info));
+    info.struct_size = (uint32_t)sizeof(info);
+    memset(&now, 0, sizeof(now));
+    now.struct_size = (uint32_t)sizeof(now);
+    if (gc_reset(machine) != GC_OK || gc_query_video(machine, &info) != GC_NO_FRAME ||
+        gc_read_guest_time(machine, &now) != GC_OK || now.ticks != 0) {
+        result = pad_fail("reset", 0, 0, 0, now.ticks, 0);
+        goto cleanup;
+    }
+    ++run.reads;
+    run.tape_on = 0; run.reset_run = 1; run.policy = PAD_NOMINAL;
+    rc = pad_drive(&run);
+    if (rc) { result = rc; goto cleanup; }
+    ++reset_count;
 
     printf("CONSUMER_PASS route=PAD profile=homebrew-si-1 partition=%s fields=%u bytes=%llu fnv1a64=%016llx "
            "rumble_fnv1a64=%016llx sets=%u guest_time_reads=%u reset=%u refusals=0 tstart=0\n",
