@@ -446,6 +446,8 @@ SCENARIOS = {
 SCENARIOS.update({
     # EE set at 2, cleared again at 4 while the line stays low, then the line is raised at 6: never delivered.
     "ee_clear": {"budget": 8, "events": [("mtmsr", 2, EE), ("mtmsr", 4, 0), ("line", 6, 1)]},
+    # The request is dropped at 2, before EE is set at 3: it vanishes undelivered (a level, not a latch).
+    "ee_vanish": {"budget": 6, "events": [("line", 0, 1), ("line", 2, 0), ("mtmsr", 3, EE)]},
     "srr0_b": {"budget": 6, "events": [("mtmsr", 2, EE), ("jump", 3, PC0 + 0x40), ("line", 4, 1)]},
     "srr0_bdnz": {"budget": 8, "events": [("mtmsr", 2, EE), ("jump", 5, PC0 + 0x40), ("line", 6, 1)]},
     "srr0_blr": {"budget": 9, "events": [("mtmsr", 2, EE), ("jump", 6, PC0 + 0x40), ("line", 7, 1)]},
@@ -919,6 +921,9 @@ def hand_cases(p):
     t = evaluate(p, SCENARIOS["rfi_clear"])
     case("scn_rfi_clear", [d["before"] for d in t["deliveries"]] == [3] and t["msr"] == 0 and t["srr1"] == 0
          and t["retired"] == 8 and t["pc"] == 0x80003114)
+    t = evaluate(p, SCENARIOS["ee_vanish"])
+    case("scn_ee_vanish", not t["deliveries"] and t["retired"] == 6 and t["msr"] == 0x8000 and t["pc"] == 0x80003118
+         and t["ext"] == 0)
     case("scn_emask", all(evaluate(p, SCENARIOS["emask_" + n])["deliveries"][0]["msr"] == (0x1000 if n in ("me", "all") else 0)
                           and evaluate(p, SCENARIOS["emask_" + n])["deliveries"][0]["srr1"]
                           == (0xB936 if n == "all" else EE | (MSR_VALUE[n.upper()] if n != "ee" else 0))
