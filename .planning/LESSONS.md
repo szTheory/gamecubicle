@@ -529,3 +529,21 @@ Observations of this repository, not general laws.
   then guest, then report commit order held and the frozen region stayed byte-identical to the decision.
 - The decision pin check stays offline (`--check`); the git-backed comparison of the frozen region is a separate flag the gate
   never runs, so a shallow clone cannot turn the canonical lanes red on a missing freezing commit.
+- Lifecycle and fuzz (plan 19-13, stage 19l). `intr_reset` was already a whole-struct assignment called from `gc_reset`, which create
+  and every successful load use, so the eight lifecycle cases found no defect and no `src/` change was needed; their power was
+  checked instead by mutants (dropping the `intr_reset` call, and a partial reset that leaves the line and the SRR1 value) that
+  four of the cases reject. A lifecycle test that has never failed is only evidence once a mutant has failed it.
+- The first seeded fuzz was vacuous in a way the gates caught: uniformly random words died on the first refused form, so 120
+  episodes produced zero interrupt entries. A deterministic EE-setting prologue in three episodes of four and a safe/risky word
+  split (risky forms one word in eight) gave about 1300 entries, 3500 refusals and 35 rfi returns per 120 episodes; the rfi
+  count was still under its gate, so the run was lengthened to 200 episodes rather than a seed being picked. Set non-vacuity
+  gates before choosing sizes, and size from the measured counts.
+- Count rfi returns from observation only: with no branch words in the handler set, a call end whose pc is in the main page
+  right after a call end in the handler page is an rfi, so the gate needs call budgets small enough to land inside handlers.
+- Refused loads (malformed, wrong format, unsupported format, NULL) make zero ownership attempts; only a load that validates
+  makes one (the payload), and no later index than one exists on the load path. The create attempt counts per profile are 1, 3,
+  4, 4 and 4 (synthetic, flat, VI, SI, interrupt): the interrupt profile adds no allocation over the SI profile.
+- clang with the repository warning set rejects an unused generated oracle row (`-Wunused-const-variable`), so a test lists only
+  the rows it runs.
+- Editing even a comment in `CMakeLists.txt` between lane runs makes the next run rebuild (64 s against 22 s warm), so a warm
+  sample must not follow a build-file edit; discard or label that round.

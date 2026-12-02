@@ -121,4 +121,60 @@ The run is valid (rule 6).
 
 Rule 1 (surface) fails: B over A is 1.377 against a bound of 1.15, outside the noise (A/A 1.013; every one of the six candidate rounds is at least 1.124, above the largest A/A round of 1.110). Rules 2 to 5 pass. The pre-registered redesign allowance applies only if rule 4 or rule 5 fails and says "Rules 1 to 3 and 6 have no redesign path", so no redesign step is taken. The pre-registered fallback applies: CPU-04 and DEC move to Phase 20. The surface window is about 3 microseconds, so this is a small absolute cost (about 1.2 microseconds for one advance), recorded as measured and judged by the original rule. Scope of the claim is the one above: warm minima, one host, recorded load, local regression evidence and not hardware cycles.
 
+## Phase 19 close
+
+Collected once from the final tree of plan 19-13 (stage 19l landed), 2026-12-02, one macOS arm64 host. Branch taken: `dec_decision: move`, so the decrementer, stage 19c and the DEC halves of CPU-02, CPU-03 and CPU-05 belong to Phase 20.
+
+### 1. Interleaved warm minima (normal, sanitizer, normal, sanitizer, normal, sanitizer)
+
+Existing build directories, `python3 tools/check.py --build-dir build` and `--build-dir build-sanitizers --sanitizers`, `timings` of each lane receipt. Load is the one-minute `uptime` figure read just before each run. Round 1 of both lanes is cold: a comment edit to `CMakeLists.txt` after the previous lane run forced a rebuild, so round 1 is shown but its native-controls cost is not a warm figure. Cold cost is not claimed here (Phase 21 gates it).
+
+| Round | Lane | Load (1 min) | total_seconds | native_controls_seconds | package_seconds |
+|---|---|---|---|---|---|
+| 1 | normal | 3.97 | 64.42 | 47.48 | 9.57 |
+| 1 | sanitizer | 5.33 | 65.11 | 57.94 | 0.01 |
+| 2 | normal | 4.59 | 22.06 | 4.87 | 9.91 |
+| 2 | sanitizer | 4.15 | 21.86 | 14.60 | 0.01 |
+| 3 | normal | 4.51 | 22.16 | 4.87 | 9.90 |
+| 3 | sanitizer | 4.33 | 22.13 | 14.79 | 0.01 |
+
+Per-lane minima over the three runs against the post-repair minima of plan 19-01 (17.57 and 16.36 total, 4.22 and 11.25 native controls, 8.45 and 0.01 package):
+
+- Normal lane: total_seconds 22.06 (+4.49 s over 17.57), native_controls_seconds 4.87 (+0.65 s over 4.22), package_seconds 9.57 (+1.12 s over 8.45).
+- Sanitizer lane: total_seconds 21.86 (+5.50 s over 16.36), native_controls_seconds 14.60 (+3.35 s over 11.25), package_seconds 0.0075 (skipped stage).
+
+The 19-01 figures were taken at load 5.7 to 8.2 and these at 4.0 to 5.3, so the increase is not explained by host load; it is the cost of the Phase 19 stage set (13 landed stages against 6 at the v0.6 close, five new native test programs, the oracle, probe and hook checks). The new interrupt tests themselves are cheap: `int_lifecycle_api` runs in about 0.04 s normally and 0.27 s under ASan and UBSan. Both lanes stay inside the v0.6 close bounds quoted for context in 19-01 (26.48 s normal, 29.70 s sanitizer) once warm. Scope: warm minima, one host, recorded load, local regression evidence and not hardware cycles.
+
+### 2. Stage set
+
+The landed set of both receipts (`si_stages_landed`) equals the pin file `fixtures/si-stages.txt` and is exactly 16a, 16b, 17, 18, 18g, 18m (the v0.6 set, pin order 16a, 16b, 17, 18g, 18m, 18), then 19p, 19o, 19i, 19f, 19d, 19s, 19l. Stage 19c is absent by design (the decrementer moved to Phase 20) and the admission contract's "DEC moved" landing order (19p, 19o, 19i, 19f, 19d, 19s, 19l, 19c, ...) holds.
+
+### 3. Ancestry
+
+`python3 -I tools/irq_reference.py --check-history` prints `IRQ_REF_HISTORY_PASS oracle=63233eccf617 first_impl=782f9ec2af7e`: the oracle commit (plan 19-05) is a strict ancestor of the first implementation commit (plan 19-07). Every later change to the oracle is a separate commit whose subject starts `model amendment` and touches only the oracle (33b6da9, c3d1451, 14d2369, 6b7ed70, 7cddc18). Stage 19l needed no oracle change: `python3 -I tools/irq_reference.py --check tests/int_lifecycle_api.c` prints `IRQ_REF_PASS vectors=4 tags=30`.
+
+### 4. Legacy identity
+
+`git diff --name-only 017c01a HEAD` over the legacy fixtures (`fixtures/compiled`, `fixtures/surface`, `fixtures/vi`, `fixtures/si`, `fixtures/si-probe`, `fixtures/vi-probe`, `fixtures/original-dol.s`, `fixtures/original-dol.json`, `fixtures/original-dol-golden.json`), `docs`, `consumer`, `README.md` and the ten legacy tests (`tests/allocation_api.c`, `native_api.c`, `homebrew_api.c`, `si_api.c`, `si_transfer_api.c`, `pad_api.c`, `si_guest_api.c`, `time_mmio_api.c`, `video_api.c`, `forms_api.c`) lists exactly one path, `tests/time_mmio_api.c`. Its diff is exactly one removed line (`const int profiles[] = {GC_PROFILE_SYNTHETIC, 4, 99};`) and one added line (`... GC_PROFILE_SYNTHETIC, 5, 99};`), line 223, nothing else. The unassigned-id probe constant moved because id 4 is now `homebrew-int-1`; id 99 is unchanged and the behavior of every legacy profile is byte-identical. The amendment was made in commit 782f9ec (plan 19-07). The four tagged capability sums 7, 1543, 7719 and 7735 and the new profile's 15927 are checked by the `int_api` cases `int_profile_caps` and `int_legacy_sums` (both pass in both lanes); `tests/allocation_api.c` is unchanged since 017c01a.
+
+### 5. Admission count
+
+`git log 017c01a..HEAD -- fixtures/original-sum.json` lists exactly two commits: c26e8ce (plan 19-01, the gate-path repair) and 9f25d33 (plan 19-02, the batched admission). `tools/check.py` changed only in those two commits; no gate edit since the 19-02 admission (`git diff` of `tools/check.py` and `fixtures/original-sum.json` against 9f25d33 is empty).
+
+### 6. Bench verdict and what the interrupt bench figures are
+
+The hot-loop bench of plan 19-10 failed its pre-registered Rule 1: surface workload B over A 1.377 against the 1.15 limit, outside the A/A noise (1.013); that failure is the cause of the move of CPU-04 and the decrementer to Phase 20. It is stated here as measured and was not re-run or re-judged. The `int_isr` figures (2.178 ns per instruction, 0.867 times `int_ee0`) are measurements of the hand-assembled storm loop that stands in for the compiled ISR guest. The compiled guest is probed in this phase (PROBE-01, within the cut) and is not run until Phase 21 if and when it lands; the figures bound delivery cost of the hand-assembled loop only and are not a measurement of that guest.
+
+### 7. Requirement state at the close (move branch)
+
+CPU-02 and CPU-03 are Partial (the SRR0 and SRR1 and 0x500 halves are evidenced in Phase 19; DEC forms and the 0x900 entry are Phase 20). CPU-04 is Pending in Phase 20 and its checkbox is open; the completion tooling of 19-11, 19-12 and this plan did not mark it complete and no restoring edit was needed. CPU-05 stays Pending: its non-DEC half (boundary, EE-enable, rfi and one-instruction partitions, bounded storm) is evidenced by stage 19s, its DEC-deadline cut is Phase 20. API-02 is finished by stage 19l in both lanes.
+
+### 8. Claims
+
+Phase 19 proves, as rule-following against a manual-derived oracle and not as hardware behavior: hand-assembled delivery semantics (external vector 0x500 before the next fetch, EE gate, SRR0 and SRR1 contents, entry and rfi masks, level re-entry, sticky other faults, zero entry cost) checked by independent literals; split invariance of delivery for cuts at the VI-boundary-reaching instruction, the EE-enabling mtmsr and the rfi, with a one-instruction partition, seeded random partitions, a wrong-split control and the bounded storm; and the lifecycle and allocation contract: one `intr_reset` serving reset and every successful load, failed and refused operations leaving the interrupt hash, SI hash, registers and RAM identical, pads kept, no allocation after create, five-profile allocation-failure coverage under the normal lane and actual ASan and UBSan, and a seeded interrupt-state fuzz (200 episodes, 40 calls each, fixed seed) with non-vacuity gates and a violation control.
+
+It does not prove: any device raising a line (the only source is a private test line), PI registers, an interrupt inspector, a running ISR guest, any libogc or retail software claim, hardware accuracy, or a decrementer. The fuzz and lifecycle cases exercise no decrementer field beyond asserting the reserved slots stay zero. Entry cost zero is a project rule, not a measurement.
+
+Project-defined and hardware-unverified items, as labeled by `--labels`: delivery latency and entry cost zero; the vector base at the cached RAM alias; refusal of the MSR bits PR, POW, SE, BE, IP, ILE and LE at mtmsr and of a refused SRR1 bit at rfi; raw storage of SRR1; reserved-bit masking; the zero MSR reset value; the model clock of 3 ticks per retired instruction and 12 ticks per time-base unit; the capability sums; the test-line seam; and the rule that a call that exhausts its budget delivers at the first fetch of the next call. The decrementer-related labels (write not cancelling a latched request, refused sign-bit write, reset value all ones, anchor before the writing instruction) are recorded for Phase 20 and unexercised here. The architecture facts (MSR bit numbers, entry copy and clear lists, rfi restore list, vector offsets, SRR0 as next instruction, EE gating, priority, external request not cancelled by entry) come from two 750-family manuals, not the console processor.
+
 dec_decision: move 2026-12-02
