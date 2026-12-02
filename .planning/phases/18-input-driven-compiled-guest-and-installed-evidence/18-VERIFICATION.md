@@ -131,3 +131,7 @@ No failed truth, missing artifact or unwired link. Phase 18 delivers the goal on
 
 _Verified: 2026-12-02_
 _Verifier: Claude (gsd-verifier)_
+
+## Owner decision (2026-12-02)
+
+The owner accepted the warm-cache reading of the +8 s cost bound (gated on warm-cache minima of at least five interleaved -j4 runs; cold-cache and serial costs reported, not gated). Status set to passed.
