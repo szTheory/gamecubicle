@@ -297,6 +297,16 @@ CONFLICTS = [
      "choice": "mode 1 is refused in this profile, so no packing is adopted", "label": "spec-derived, hardware-unverified"},
     {"id": "id_third_byte", "positions": {"C": "carries last analog mode, motor state and error bits", "D": "returns 0"},
      "choice": "third byte fixed at 0x00", "label": "spec-derived, hardware-unverified"},
+    {"id": "poll_first_offset", "positions": {"A": "states only a minimum of 7 lines before the first poll", "D": "code constant of 15 half-lines after the field boundary"},
+     "choice": "first poll 15 half-lines of the latched width after the field start", "label": "spec-derived, hardware-unverified"},
+    {"id": "poll_x_unit", "positions": {"A": "X counts lines", "D": "step of 2 x X half-lines"},
+     "choice": "step 2 x X half-lines, with X below 7 treated as 7", "label": "spec-derived, hardware-unverified"},
+    {"id": "poll_en_gate", "positions": {"D": "the poll path does not consult EN and reads every channel", "A": "EN enables each channel"},
+     "choice": "a poll serves only the ports whose latched EN bit is set", "label": "spec-derived, hardware-unverified"},
+    {"id": "motor_delivery_event", "positions": {"D": "output data reaches the devices through the SISR write that sets WR", "A": "OUTBUF then SISR write", "B": "OUTBUF then SISR write"},
+     "choice": "OUTBUF is read at the poll or at TSTART; the SISR write bit stays a no-op", "label": "spec-derived, hardware-unverified"},
+    {"id": "poll_latch_point", "positions": {"D": "half-line width and field length are read at the field boundary"},
+     "choice": "half-line width, field length and SIPOLL are latched at the field start", "label": "spec-derived, hardware-unverified"},
 ]
 REQUIRED_CONFLICTS = ("rdst_polarity", "inbuf_lock", "siexilk_bit", "stick_range", "poll_y_unit", "sicomcsr_channel_bits")
 

@@ -129,11 +129,38 @@ labeled spec-derived, hardware-unverified. Source letters refer to the Sources s
 | `motor_value_3` | B masks the value with 3; D runs the motor only for 1 | 1 run, 2 stop-hard, every other value including 3 stops |
 | `mode1_cy_anomaly` | one B line takes the mode-1 C-stick Y from a position inconsistent with the nibble layout; C and D agree with the layout | mode 1 is refused here, so no packing is adopted |
 | `id_third_byte` | C: carries last analog mode, motor state and error bits; D returns 0 | third byte fixed at 0x00 |
+| `poll_first_offset` | A states only a minimum of 7 lines before the first poll; D has a code constant of 15 half-lines after the field boundary | first poll 15 half-lines of the latched width after the field start (spec-derived, hardware-unverified) |
+| `poll_x_unit` | A: X counts lines; D steps 2 x X half-lines | step 2 x X half-lines, with X below 7 treated as 7 (spec-derived, hardware-unverified) |
+| `poll_en_gate` | D's poll path does not consult EN and reads every channel; A: EN enables each channel | a poll serves only the ports whose latched EN bit is set (spec-derived, hardware-unverified) |
+| `motor_delivery_event` | D: output data reaches the devices through the SISR write that sets WR; A and B: OUTBUF then a SISR write | OUTBUF is read at the poll or at TSTART; the SISR write bit stays a no-op (spec-derived, hardware-unverified) |
+| `poll_latch_point` | D reads the half-line width and field length at the field boundary | half-line width, field length and SIPOLL are latched at the field start (spec-derived, hardware-unverified) |
 
 Further project-defined rules, each in the oracle with the tier project-defined: reset values all 0,
 OUTBUF reserved bits read 0, INBUF stores ignored, the holes fault, the length rule, the refusal marker,
 the poll-path restriction to 0x40 mode 3, the poll-during-lock skip, RDST cleared by either INBUF word,
 N bit forced 0, the neutral origin, the motor decode and the SISR bit-31 no-op.
+
+### Poll specification source checks
+
+The roadmap named four open source checks for the poll specification. Each is resolved by a project rule or
+logged as unresolved and project-defined. All dispositions are labeled spec-derived, hardware-unverified. Source
+D is GPL-2.0-or-later: it was read for facts only, nothing is copied, and it is never an expected-value source.
+The D files were read during Phase 17 research on 2026-12-01 and were not re-fetched while this section was
+written.
+
+| Source check | Disposition |
+|--------------|-------------|
+| RDST clear point | Resolved by project rule. D clears RDST on a read of either INBUF word and has no lock; B reads the high then the low word with interrupts off. The Phase 16 rule stands: an INBUF read of either word clears RDST. |
+| INBUF lock against a second code source | Unresolved, project-defined. The lock is described by one document (A); the second code source (D) has no lock and B does not need one. The `inbuf_lock` rule stands: a poll during the lock is skipped and the next instant retries. |
+| First-poll offset and X units | Adopted from the one code source: first poll 15 half-lines of the latched width after the field start, step 2 x X half-lines, X floor 7. A states lines and a minimum of 7. Logged as `poll_first_offset` and `poll_x_unit`; Y stays stored-only (`poll_y_unit`). |
+| Motor-field delivery events | D delivers output data only through the SISR write that sets WR and its poll path does not consult EN. The project reads OUTBUF at each poll and at TSTART, honors the latched EN bit and keeps the SISR bit-31 write a no-op. Logged as `motor_delivery_event` and `poll_en_gate`. The register-latch rule is logged as `poll_latch_point`. |
+
+Public sources (retrieval 2026-12-01 by research; the A and B pages were not re-fetched):
+
+- D, poll constants and step: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/Core/HW/VideoInterface.cpp
+- D, INBUF reads and output path: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/Core/HW/SI/SI.cpp
+- A, SIPOLL text: https://hitmen.c02.at/files/yagcd/yagcd/chap5.html
+- B, motor sequence and read order: https://github.com/devkitPro/libogc (the motor sequence is recalled, not verified, and not load-bearing)
 
 ## Verification inventory
 
