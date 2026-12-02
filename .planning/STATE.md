@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
 status: executing
-stopped_at: Completed 19-10-PLAN.md
-last_updated: "2026-12-02T21:16:03.273Z"
+stopped_at: Completed 19-11-PLAN.md (deferred, dec_decision move)
+last_updated: "2026-12-02T21:17:49.975Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: 4786a573779028ab4b0e6036918c369dfd24630d
+state_head: fe02234f8e5d397d0037ee709ed05cf2d6115bc6
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 11
+  completed_plans: 12
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 12 of 14
+Plan: 13 of 14
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T21:16:03.255Z
-**Stopped at:** Completed 19-10-PLAN.md
+**Last session:** 2026-12-02T21:17:49.956Z
+**Stopped at:** Completed 19-11-PLAN.md (deferred, dec_decision move)
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -194,6 +194,7 @@ No user action is needed.
 | Phase 19 P08 | 55min | 2 tasks | 5 files |
 | Phase 19 P09 | 80min | 2 tasks | 6 files |
 | Phase 19 P10 | 25min | 2 tasks | 3 files |
+| Phase 19 P11 | 10min | 1 tasks | 0 files |
 
 ## Decisions
 
