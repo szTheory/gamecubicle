@@ -1172,6 +1172,7 @@ def pad_rows(tables):
     rows["arm_hlw341"] = armed(0x00F602F0, [("h", 0x06, 341)])
     for name, prb in (("arm_short15", 8), ("arm_short16", 9)):
         rows[name] = armed(0x00F602F0, [("h", 0x00, 0), ("h", 0x0C, 7), ("h", 0x0E, prb)])
+    rows["arm_split_b"] = armed(0x00F602F0, [("h", 0x06, 342), ("h", 0x00, 0), ("h", 0x0C, 7), ("h", 0x0E, 8)])
     rows["read_pair_p1"] = nominal + [("until", p1 // 3 - 1), ("r", inbufl0, "l_before"), ("r", inbufh0, "h_at"),
                                       ("r", inbufl0, "l_at")]
     rows["lock_probe"] = nominal + [("until", p1 // 3), ("r", inbufh0, "h_lock"), ("until", p2 // 3 + 5),
@@ -1202,6 +1203,58 @@ def add_words(d, g, prefix, snap, port):
     h, l = snap["words"][port]
     d.add(g, prefix + "_inbufh", h)
     d.add(g, prefix + "_inbufl", l)
+
+
+PAD_FIELDS = ("buttons", "stick_x", "stick_y", "c_x", "c_y", "trigger_l", "trigger_r")
+API_KEYS = ("buttons", "sx", "sy", "cx", "cy", "tl", "tr")
+SPLIT_SEED = 0x2F6B1D93                                     # xorshift32 seed of the randomized partition
+SPLIT_DRAWS = 64                                            # budgets hashed into the partition digest
+MAX_BUDGET = 4096
+
+
+def partition_budgets(seed, count):
+    rng = Rng(seed)
+    return [1 + rng.next() % MAX_BUDGET for _ in range(count)]
+
+
+def split_calls(cuts, end, budget=None, seed=None):
+    """Calls needed to retire end instructions when every call is cut at the set instruction indices: the fixed
+    budget or the seeded draw, trimmed to min(budget, next_cut - retired); a draw is consumed per call."""
+    cuts = sorted(c for c in set(cuts) if 0 < c < end) + [end]
+    if seed is None:
+        return sum(-(-(b - a) // budget) for a, b in zip([0] + cuts, cuts))
+    rng, retired, calls, i = Rng(seed), 0, 0, 0
+    while retired < end:
+        while cuts[i] <= retired:
+            i += 1
+        retired += min(1 + rng.next() % MAX_BUDGET, cuts[i] - retired)
+        calls += 1
+    return calls
+
+
+def split_scenarios(tables, nominal, split_b, alt, alt2):
+    """The two literal set schedules (tick, port, store or None), each with sets on both sides of a poll tick,
+    exactly at one and one instruction before and after one. Scenario a: nominal timing, two polls in each of the
+    fields 1 to 3. Scenario b: width 342 from field 1, field 1 of 27 half-lines, field 2 of 15, one poll in each
+    odd field."""
+    a1, a2 = nominal.field(1)["polls"], nominal.field(2)["polls"]
+    a3 = nominal.field(3)["polls"]
+    sets_a = base_sets() + [(a1[0] - 3, 0, alt), (a1[1], 0, wire_store(API_PADS[0])), (a2[0] + 3, 1, alt2),
+                            (a2[1] - 3, 2, alt), (a3[0], 3, None), (a3[1] + 300, 3, wire_store(API_PADS[3]))]
+    b1, b3, b5 = (split_b.field(n)["polls"][0] for n in (1, 3, 5))
+    sets_b = base_sets() + [(b1 - 3, 0, alt), (split_b.field(2)["start"] + 3000, 3, alt2), (b3, 1, alt2),
+                            (b3 + 3, 2, alt), (b5 - 3, 0, None)]
+    return {"a": (sets_a, nominal.field(4)["start"]), "b": (sets_b, split_b.field(6)["start"])}
+
+
+def checkpoint_bytes(snap):
+    """Observation of one poll checkpoint: per port INBUFH, INBUFL, level, generation, change tick (low 32 bits),
+    then SISR, each a 4-byte little-endian word."""
+    words = []
+    for port in range(4):
+        words += list(snap["words"][port]) + list(triple(snap, port))
+    words.append(snap["sisr"])
+    return b"".join((w & M32).to_bytes(4, "little") for w in words)
 
 
 def derive_pad(d, tables):
@@ -1349,6 +1402,92 @@ def derive_pad(d, tables):
     add_words(d, g, "nopad_p0", s, 0)
     d.add(g, "nopad_norep_events", s["events"]["norep"], "dec")
     d.add(g, "nopad_rdst_events", s["events"]["rdst"], "dec")
+    derive_pad_api(d, tables, nom, guests, T)
+
+
+def derive_pad_api(d, tables, nom, guests, T):
+    g = "pad_api.c"
+    t8, t9 = tables["T8"], tables["T9"]
+    layout = find(t9, "pad_api_layout")
+    p1, p2 = T["p1"], T["p2"]
+    # API constants: layout, offsets, button masks, motor and device values, the wire bias
+    d.add(g, "pad_ports", layout["ports"], "dec")
+    d.add(g, "pad_port_size", layout["port_size"], "dec")
+    d.add(g, "pad_output_size", layout["output_size"], "dec")
+    for name, off in layout["port_offsets"].items():
+        d.add(g, "pad_off_" + name, off, "dec")
+    for name, off in layout["output_offsets"].items():
+        d.add(g, "pad_out_off_" + name, off, "dec")
+    for name, rid in (("left", "btn_left"), ("right", "btn_right"), ("down", "btn_down"), ("up", "btn_up"),
+                      ("z", "btn_z"), ("r_click", "btn_r"), ("l_click", "btn_l"), ("a", "btn_a"), ("b", "btn_b"),
+                      ("x", "btn_x"), ("y", "btn_y"), ("start", "btn_start")):
+        d.add(g, "pad_btn_" + name, find(t8, rid)["mask"])
+    d.add(g, "pad_button_mask", find(t8, "host_button_mask")["mask"])
+    d.add(g, "pad_stick_bias", layout["stick_bias"], "dec")
+    for name, value in layout["motors"].items():
+        d.add(g, "pad_motor_" + name, value, "dec")
+    for name, value in layout["devices"].items():
+        d.add(g, "pad_device_" + name, value, "dec")
+    for value, name in ((-128, "m128"), (-1, "m1"), (0, "0"), (127, "127")):
+        d.add(g, "wire_of_" + name, api_to_wire(value))
+    # four distinct pads as API-level values, and the words they produce at one poll instant
+    pads = list(API_PADS) + [API_ALT, API_ALT2]
+    for n, api in enumerate(pads):
+        key = "pad%d" % n if n < 4 else ("alt" if n == 4 else "alt2")
+        for field, akey in zip(PAD_FIELDS, API_KEYS):
+            d.add(g, "%s_%s" % (key, field), api[akey] & (0xFFFF if akey == "buttons" else 0xFF))
+    _, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"], sets=base_sets(),
+                              probes=[(p1, ORDER_AFTER_POLL, "p1")], end=p1 + 30)
+    for port in range(4):
+        add_words(d, g, "pad%d" % port, snaps["p1"], port)
+    d.add(g, "sisr_rdst_all_after_p1", snaps["p1"]["sisr"])
+    d.add(g, "pad_wire_sticks_pad1", (api_to_wire(API_PADS[1]["sx"]) << 24) | (api_to_wire(API_PADS[1]["sy"]) << 16)
+          | (api_to_wire(API_PADS[1]["cx"]) << 8) | api_to_wire(API_PADS[1]["cy"]))
+    _, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"],
+                              sets=[(0, 0, wire_store(API_ALT))] + base_sets()[1:],
+                              probes=[(p1, ORDER_AFTER_POLL, "p1")], end=p1 + 30)
+    add_words(d, g, "alt", snaps["p1"], 0)
+    # the wrong-split pair: the right call split applies the set one instruction before the poll, the shifted one
+    # lets a call run through the poll tick and applies it at that tick, so the poll samples the old store
+    right = {}
+    for key, set_tick in (("expected", p1 - 3), ("shifted", p1)):
+        _, _, snaps, _ = simulate(tables, nom, guests["arm_nominal"]["accesses"],
+                                  sets=base_sets() + [(set_tick, 0, wire_store(API_ALT))],
+                                  probes=[(p1, ORDER_AFTER_POLL, "p1")], end=p1 + 30)
+        right[key] = snaps["p1"]
+        add_words(d, g, "wrong_split_" + key, snaps["p1"], 0)
+        d.add(g, "wrong_split_%s_set_tick" % key, set_tick, "dec")
+    require(right["expected"]["words"][0] != right["shifted"]["words"][0], "the wrong split must change the result")
+    d.add(g, "wrong_split_poll_tick", p1, "dec")
+    # split invariance: two scenarios, the partition seed and digest, call counts per budget policy
+    d.add(g, "pad_split_seed", SPLIT_SEED)
+    d.add(g, "pad_partition_draws", SPLIT_DRAWS, "dec")
+    d.add(g, "pad_partition_digest", fnv1a64(b"".join(b.to_bytes(4, "little") for b in
+                                                      partition_budgets(SPLIT_SEED, SPLIT_DRAWS))), "w64")
+    split_b = beam_of(tables, guests["arm_split_b"]["accesses"])
+    schedules = split_scenarios(tables, nom, split_b, wire_store(API_ALT), wire_store(API_ALT2))
+    for key, name, beam in (("a", "arm_nominal", nom), ("b", "arm_split_b", split_b)):
+        sets, end = schedules[key]
+        events = beam.poll_events(end)
+        probes = [(t, ORDER_AFTER_POLL, "poll%d" % i) for i, (t, _, _) in enumerate(events)] + [(end, ORDER_AFTER, "end")]
+        model, _, snaps, _ = simulate(tables, beam, guests[name]["accesses"], sets=sets, probes=probes, end=end)
+        digest = fnv1a64(b"".join(checkpoint_bytes(snaps["poll%d" % i]) for i in range(len(events))))
+        final = snaps["end"]
+        cuts = [t // 3 for t, _, _ in sets]
+        require(all(t % 3 == 0 for t, _, _ in sets), "set ticks must fall on instruction starts")
+        d.add(g, "split_%s_end_retired" % key, end // 3, "dec")
+        d.add(g, "split_%s_polls" % key, len(events), "dec")
+        d.add(g, "split_%s_cuts" % key, len({c for c in cuts if 0 < c < end // 3}), "dec")
+        d.add(g, "split_%s_checkpoint_digest" % key, digest, "w64")
+        for port in range(4):
+            add_words(d, g, "split_%s_p%d" % (key, port), final, port)
+            add_triple(d, g, "split_%s_p%d" % (key, port), final, port)
+        d.add(g, "split_%s_sisr" % key, final["sisr"])
+        for event in ("rdst", "norep", "unrun", "locks", "tstart"):
+            d.add(g, "split_%s_ev_%s" % (key, event), final["events"][event], "dec")
+        for budget in (1, 17, 4096):
+            d.add(g, "split_%s_calls_b%d" % (key, budget), split_calls(cuts, end // 3, budget=budget), "dec")
+        d.add(g, "split_%s_calls_seeded" % key, split_calls(cuts, end // 3, seed=SPLIT_SEED), "dec")
 
 
 def pad_other_steps(tables, p1, p2):
@@ -1594,6 +1733,23 @@ def known_answers(d=None):
                     (pd["rumble_poll_p1_port0_level"][0], pd["rumble_poll_p1_port0_generation"][0],
                      pd["rumble_poll_p1_port0_change_tick"][0]) == (1, 1, 8339760)
                     and pd["rumble_poll_f2p1_port0_level"][0] == 0 and pd["rumble_poll_f2p1_port0_generation"][0] == 2))
+    answers.append(("a signed stick value maps to the wire by adding 128: -128 to 0 and 127 to 255",
+                    -128 + 128 == 0 and 127 + 128 == 255 and pd["wire_of_m128"][0] == 0 and pd["wire_of_127"][0] == 255
+                    and pd["wire_of_m1"][0] == 0x7F and pd["wire_of_0"][0] == 0x80))
+    answers.append(("the API pads reproduce the four Phase 16 host stores byte for byte",
+                    [wire_store(p) for p in API_PADS] == STORES))
+    answers.append(("the left click is 0x0040, the right click 0x0020 and the twelve buttons add up to 0x1F7F",
+                    pd["pad_btn_l_click"][0] == 0x40 and pd["pad_btn_r_click"][0] == 0x20
+                    and sum(pd["pad_btn_" + n][0] for n in ("left", "right", "down", "up", "z", "r_click", "l_click",
+                                                              "a", "b", "x", "y", "start")) == 0x1F7F == pd["pad_button_mask"][0]))
+    answers.append(("mtctr 8 is 0x7D0903A6, bdnz to itself is 0x42000000 and sth 4,6(7) is 0xB0870006",
+                    mtctr(8) == 0x7D0903A6 and BDNZ_SELF == 0x42000000 and sth(4, 6, 7) == 0xB0870006))
+    answers.append(("a pad poll with the set one instruction early reads the new store, the shifted set reads the old one",
+                    pd["wrong_split_expected_inbufh"][0] == 0x1080AA55 and pd["wrong_split_shifted_inbufh"][0] == 0x01811020
+                    and pd["wrong_split_expected_set_tick"][0] + 3 == pd["wrong_split_poll_tick"][0] == 8339760))
+    answers.append(("100 instructions in calls of 17 take ceil(100 / 17) = 6 calls; a cut at 40 makes 3 + 4 = 7",
+                    split_calls([], 100, budget=17) == 6 and split_calls([40], 100, budget=17) == 7
+                    and -(-40 // 17) + -(-60 // 17) == 3 + 4))
     answers.append(("the first TSTART store is instruction 11 (6 prologue words, 3 for the SIBUF store, 2 to build the word), tick 33",
                     6 + 3 + 2 == 11 and 3 * 11 == 33 and pd["rumble_tstart_a_change_tick"][0] == 33))
     return answers
