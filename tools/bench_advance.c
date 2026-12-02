@@ -2,8 +2,9 @@
  * tools/check.py or CI. It uses only the public header and keeps every host clock
  * outside the core. Reset is never inside a timed window.
  *
- * Usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH] [--corrupt-handler]
- *        (N >= 9, default 9; --corrupt-handler is the int_isr drift control of the self-test)
+ * Usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH] [--corrupt-handler] [--short-handler]
+ *        (N >= 9, default 9; --corrupt-handler and --short-handler are the int_isr drift controls of the
+ *        self-test and are refused by a binary that has no int_isr workload)
  * Exit:  0 success, 1 harness failure, 2 usage, 3 workload drift (never slowdown).
  *
  * Workloads. surface and store_loop are the original two and are unchanged. si_guest runs the
@@ -78,6 +79,17 @@
 #define SI_FIXTURE_CAP 4096u
 #define SI_GUEST_CALLS 64u
 #define ISR_CALLS 64u
+/* Exact entry count of one int_isr sample (review finding IN-02). A sample retires ISR_CALLS times
+ * GC_MAX_BUDGET instructions. The first ISR_PROLOGUE are the main line (lis, ori, mtmsr); the first entry is
+ * delivered right after the mtmsr, and from then on every group of ISR_ENTRY_LEN instructions is one entry
+ * (three handler additions and the rfi). Entry k is delivered when 3 + 4 * (k - 1) instructions have retired
+ * and the budget is not yet spent, so the count is the instructions after the prologue divided by four,
+ * rounded up for a final partial handler: (T - 3 + 3) / 4 = T / 4 = 65536 for T = 262144. The final
+ * delivery check of a call that ends with its budget exhausted happens at the first fetch of the next call
+ * and therefore does not occur inside the sample. */
+#define ISR_PROLOGUE 3u
+#define ISR_ENTRY_LEN 4u
+#define ISR_ENTRIES ((uint32_t)(((uint64_t)ISR_CALLS * GC_MAX_BUDGET - ISR_PROLOGUE + (ISR_ENTRY_LEN - 1u)) / ISR_ENTRY_LEN))
 /* Observed once on the unmodified v0.6 core with the admitted fixture (reset, then SI_GUEST_CALLS
  * advances of GC_MAX_BUDGET); the drift check asserts the same end pc, so the workload cannot
  * silently change what it executes. */
@@ -86,7 +98,10 @@
 #define EXT_VECTOR UINT32_C(0x80000500)
 
 static uint64_t samples_ns[MAX_SAMPLES];
+#ifdef BENCH_HAVE_ISR
 static int corrupt_handler; /* self-test control: zero the first handler word of the int_isr image */
+static int short_handler;   /* self-test control: a three-instruction handler, so the entry count changes */
+#endif
 
 static int now_ns(uint64_t *out) {
     struct timespec ts;
@@ -186,8 +201,9 @@ static int int_isr_sample(gc_machine *m, uint64_t *ns) {
     }
     if (!now_ns(&end)) return -1;
     if (drifted) drift("int_isr", &p);
-    /* Slot 4 is the low word of the external-taken counter: the storm must really have delivered. */
-    if (!gc_test_int_snapshot(m, taken) || taken[4] < ISR_CALLS) drift("int_isr", &p);
+    /* Slots 4 and 5 are the low and high words of the external-taken counter: the storm must have delivered
+     * exactly ISR_ENTRIES times (a storm that stops re-entering, or enters once per call, fails). */
+    if (!gc_test_int_snapshot(m, taken) || taken[5] != 0u || taken[4] != ISR_ENTRIES) drift("int_isr", &p);
     *ns = end - start;
     return 0;
 }
@@ -236,6 +252,7 @@ static size_t isr_dol(uint8_t *bytes) {
         put_be32(bytes + 256 + 16 + 4 * i, handler_words[i]);
     }
     if (corrupt_handler) put_be32(bytes + 256 + 16, 0);
+    if (short_handler) put_be32(bytes + 256 + 16 + 4, handler_words[3]); /* addi, rfi: entry length 3 */
     put_be32(bytes + 0x00, 256);      put_be32(bytes + 0x48, ENTRY_PC);   put_be32(bytes + 0x90, 16);
     put_be32(bytes + 0x04, 256 + 16); put_be32(bytes + 0x4c, EXT_VECTOR); put_be32(bytes + 0x94, 16);
     put_be32(bytes + 0xe0, ENTRY_PC);
@@ -250,8 +267,16 @@ int main(int argc, char **argv) {
     size_t size = 0, si_size = 0;
     const char *si_path = NULL;
     if (argc < 2) { fputs("BENCH_ARGS usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH]\n", stderr); return 2; }
-    for (int i = 2; i < argc; i += 2) {
-        if (strcmp(argv[i], "--corrupt-handler") == 0) { corrupt_handler = 1; i -= 1; continue; }
+    for (int i = 2; i < argc;) {
+        if (strcmp(argv[i], "--corrupt-handler") == 0 || strcmp(argv[i], "--short-handler") == 0) {
+#ifdef BENCH_HAVE_ISR
+            if (argv[i][2] == 'c') corrupt_handler = 1; else short_handler = 1;
+            i += 1;
+            continue;
+#else
+            fputs("BENCH_ARGS handler controls need the int_isr seam binary\n", stderr); return 2;
+#endif
+        }
         if (i + 1 >= argc) { fputs("BENCH_ARGS usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH]\n", stderr); return 2; }
         if (strcmp(argv[i], "--samples") == 0) {
             if (!parse_samples(argv[i + 1], &samples)) { fputs("BENCH_ARGS invalid --samples value\n", stderr); return 2; }
@@ -261,6 +286,7 @@ int main(int argc, char **argv) {
         } else {
             fputs("BENCH_ARGS usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH]\n", stderr); return 2;
         }
+        i += 2;
     }
 #if !BENCH_USE_GETTIME
     fputs("BENCH_WARN coarse wall-clock\n", stderr);

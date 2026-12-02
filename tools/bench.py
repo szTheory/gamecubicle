@@ -457,6 +457,17 @@ def self_test():
             require(drifted.returncode == 3 and 'BENCH_DRIFT int_isr ' in drifted.stderr,
                     'int_isr drift not detected: status %d %s' % (drifted.returncode, drifted.stderr))
             cases += 1
+            # 10. Exact entries per sample (review finding IN-02): a three-instruction handler keeps the retired
+            #     count valid but changes the number of delivered entries, which the exact check refuses; the
+            #     binary without the int_isr workload refuses the handler controls instead of ignoring them.
+            short = command(args + ['--short-handler'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            require(short.returncode == 3 and 'BENCH_DRIFT int_isr ' in short.stderr and 'retired=4096 ' in short.stderr,
+                    'int_isr entry-count drift not detected: status %d %s' % (short.returncode, short.stderr))
+            plain = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE,
+                             '--short-handler'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            require(plain.returncode == 2 and 'BENCH_ARGS' in plain.stderr and not plain.stdout,
+                    'the non-seam binary accepted a handler control: status %d' % plain.returncode)
+            cases += 1
         else:
             print('BENCH_CASE_SKIPPED int_isr drift control (tree has no int profile)', file=sys.stderr)
     print('BENCH_SELFTEST_PASS cases=%d' % cases)
