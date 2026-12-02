@@ -322,11 +322,14 @@ Where the project had to choose, the choice and its label are on [the deviations
   process-level, and the sources it read share one lineage.
 - The source-reading log is dated and says which pages were fetched and which were recalled; protected content,
   firmware and games are not used.
-- The canonical gate caches the mutant campaign by a digest of its inputs. A first run with an empty cache, a
-  changed source tree or a forced fresh run costs materially more than a warm run, because it builds and runs every
-  mutant. The cost bound is gated on warm-cache minima of at least five interleaved runs; cold and serial runs are
-  measured and reported and are not gated. This is a known limitation of the local check, not a result about the
-  emulator.
+- The canonical gate caches the mutant campaign by a digest of its inputs. The +8 s bound on the lane total is
+  measured with the mutant cache warm: the minimum of at least five interleaved warm runs per lane, with host load
+  recorded. A cold (cache-miss) run builds and runs every mutant. At the stage 18m landing the cold round took 57.37 s
+  for the normal lane and 55.87 s for the sanitizer lane at one-minute host load averages of 13.35 to 9.50 and 9.50
+  to 7.26, against warm minima of 17.23 s and 16.25 s. That cold cost is not covered by the +8 s bound and is a known
+  limitation of the local check, not a result about the emulator. A serial lane run is a fallback that is measured and
+  reported but not gated. All eight planted mutants were detected in that round; a first run with an empty cache, a
+  changed source tree or a forced fresh run pays the cold cost again.
 
 ## Evidence inventory
 
