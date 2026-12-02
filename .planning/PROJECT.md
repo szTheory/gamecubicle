@@ -40,7 +40,19 @@ baseline) is met on warm-cache minima, which the owner accepted on 2026-12-02; s
 runs exceed it. No license, visibility, release or publication is selected. GSD milestone labels
 are local planning checkpoints.
 
-Next: v0.7 interrupt/exception substrate with VI and SI delivery (proposed, not yet selected).
+Next: v0.7 interrupt/exception substrate (selected 2026-12-02; see research/v0.7-SYNTHESIS.md).
+
+## Current Milestone: v0.7 Interrupt/exception substrate
+
+**Goal:** A new additive `homebrew-int-1` profile delivers external (0x500) and decrementer (0x900)
+exceptions from PI/VI/SI lines, proven by hand-assembled controls and an original ISR guest that owns
+the XFB flip and replays the v0.6 pad tape in the same two installed consumers.
+
+**Target features:**
+- Reviewed `tools/check.py` admission: repoint the archived gate path, close the v0.6 gate debt
+- MSR/SRR0/SRR1/DEC, mtmsr/mfmsr/rfi/mtspr/mfspr, delivery before each fetch, zero-tick entry
+- PI cause/mask, VI DI and SI level lines, VI 0x6C stored register, read-only inspector
+- ISR guest, `--irq` consumer route, new profile document and scoped doc narrowing
 
 ## Core Value
 
@@ -84,11 +96,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-Proposed for v0.7 (not yet selected): interrupt/exception substrate (PI cause/mask, external
-interrupt, decrementer, MSR/rfi, mtspr/mfspr) with VI and SI delivery re-running the same pad
-guest behavior, and a third reviewed `tools/check.py` admission for the deferred gate gaps
-(marker deleted with its pin line, SI proof hook pattern, mutant primary case, forms mutants,
-consumer counters). Publication, license and physical qualification retain their separate gates.
+- [ ] v0.7 interrupt/exception substrate (see Current Milestone and `.planning/REQUIREMENTS.md`).
+  Publication, license and physical qualification retain their separate gates.
 
 ### Out of Scope
 
@@ -172,6 +181,7 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Compiled input-driven guest plus `--pad <file> <partition>` route in the two existing installed consumers | Installed-consumer proof without a third build | Good — 19 fields byte-matched to a literal tape in both builds |
 | Stage-gated enrollment of SI inventories with a pinned stage list and exactly two reviewed `tools/check.py` admissions | One batched admission bounds gate churn; the pin catches a shortened stage list | Good — residual gaps (marker deleted with its pin line and others) deferred to a third reviewed admission in v0.7 |
 | Cost bound read on warm-cache minima (accepted by the owner 2026-12-02) | Cold-cache mutant campaign and serial lanes exceed +8 s; digest cache makes warm cost negligible | Accepted — serial and cold overruns documented, not gated |
+| v0.7 additive `homebrew-int-1` profile, pre-fetch delivery with zero-tick entry, 0x500/0x900 only, compiled guest as integration smoke with hand-assembled controls carrying semantics | Legacy sums/evidence stay byte-identical; "same pixels" alone cannot prove delivery | Pending |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -184,4 +194,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-12-02 after v0.6 milestone.*
+*Last updated: 2026-12-02 after v0.7 milestone start.*

@@ -1,19 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.6
-status: Awaiting next milestone
-stopped_at: context exhaustion at 76% (2026-12-02)
-last_updated: "2026-12-02T16:48:06.682Z"
+milestone: v0.7
+milestone_name: Interrupt/exception substrate
+status: planning
+last_updated: "2026-12-02T17:09:08.643Z"
 last_activity: 2026-12-02
-last_activity_desc: Milestone v0.6 completed and archived
-state_head: f40670806a918eef68fd657e710a4db64394faea
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 26
-  completed_plans: 26
-milestone_name: SI standard-pad input and rumble
-current_phase: 18
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +25,10 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: Milestone v0.6 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-02 — Milestone v0.6 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-02 — Milestone v0.7 started
 
 
 ## Accumulated Context
