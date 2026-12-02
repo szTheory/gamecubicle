@@ -218,6 +218,8 @@ def asm(line):
         return xl_form(20, 0, XO_BCLR)
     if mnem == "rfi" and n == 0:
         return xl_form(0, 0, XO_RFI)
+    if mnem == "sc" and n == 0:
+        return (17 << 26) | 2          # primary opcode 17, the SC bit (A Appendix A, B instruction page)
     if mnem == "isync" and n == 0:
         return xl_form(0, 0, XO_ISYNC)
     if mnem == "sync" and n == 0:
@@ -923,6 +925,7 @@ def hand_cases(p):
                           for n in ("ee", "ir", "dr", "fp", "me", "fe0", "fe1", "pm", "ri", "all")))
     case("enc_dlv_rows", assemble_row("int_dlv_srr0_bdnz")[5] == 0x4200002C and assemble_row("int_dlv_srr0_blr")[5] == 0x7C8803A6
          and assemble_row("int_dlv_srr0_b")[3] == 0x48000034)
+    case("enc_sc", asm("sc") == 0x44000002)      # 17 << 26 = 0x44000000, plus the SC bit 0x2
     case("enc_bdnz", asm("bdnz 0x38") == 0x42000038 and asm("bdnz -8") == 0x4200FFF8)
     case("scn_dec_write_does_not_cancel", evaluate(p, {"budget": 7, "events": [("mtdec", 0, 0), ("mtdec", 5, 1000)]})["pending"] == 1)  # latched at fetch 4, write at 5
     case("registry_resolves_scenario_and_word_ids", resolve("sc_storm_ext", p) == 63 and resolve("w_mtmsr_r3", p) == 0x7C600124
