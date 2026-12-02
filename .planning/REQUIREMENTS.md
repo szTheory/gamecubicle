@@ -23,13 +23,13 @@
 
 - [x] **POLL-01**: Polls are evaluated inside VI boundary processing: SIPOLL (X, EN, VBCPY) latches at field start, the first poll lands 15 half-lines of the latched width after field start and then every 2X half-lines, X below 7 clamps or disables, a field of 15 half-lines or fewer polls nothing, and the one-boundary-per-call static assertion is kept.
 - [x] **POLL-02**: The single sampling rule holds: the poll instant copies the host store into INBUF and sets RDST, a manual transfer samples the store at the TSTART store, no other path reads it, and a set made after tick T is seen only by polls at ticks greater than T; poll results are written at the poll tick, never lazily at read time.
-- [ ] **POLL-03**: Poll schedule, results and rumble delivery are identical across advance partitions that contain the input set ticks (budgets 1, 17, 4096 and a randomized partition), are checked at nominal and at reprogrammed (HLW 342, short field) VI timing, and a wrong-split control that moves a set by one call fails.
+- [x] **POLL-03**: Poll schedule, results and rumble delivery are identical across advance partitions that contain the input set ticks (budgets 1, 17, 4096 and a randomized partition), are checked at nominal and at reprogrammed (HLW 342, short field) VI timing, and a wrong-split control that moves a set by one call fails.
 
 ### Host API
 
 - [x] **PAD-01**: `gc_set_pad_port` and the `gc_pad_port` struct (device NONE or STANDARD, wire button bits in project names, int8 stick offsets from neutral, analog triggers independent of L/R click bits) validate exact `struct_size`, port below `GC_PAD_PORTS` and reserved bits, update the host store immediately between calls, and refuse invalid input with no state change and no new `gc_status`.
 - [x] **PAD-02**: `gc_read_pad_output` reports per-port motor level (stop, run, stop-hard), a generation counter and the change tick; it updates only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and refusals preserve poisoned outputs.
-- [ ] **PAD-03**: Create starts with all four ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing; four ports differ simultaneously with no cross-port leakage; allocation counts after create are unchanged and a private SI state-hash seam is part of every refusal test.
+- [x] **PAD-03**: Create starts with all four ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing; four ports differ simultaneously with no cross-port leakage; allocation counts after create are unchanged and a private SI state-hash seam is part of every refusal test.
 
 ### Independent oracle
 
@@ -86,10 +86,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ORACLE-01 | Phase 16 | Complete |
 | POLL-01 | Phase 17 | Complete |
 | POLL-02 | Phase 17 | Complete |
-| POLL-03 | Phase 17 | Pending |
+| POLL-03 | Phase 17 | Complete |
 | PAD-01 | Phase 17 | Complete |
 | PAD-02 | Phase 17 | Complete |
-| PAD-03 | Phase 17 | Pending |
+| PAD-03 | Phase 17 | Complete |
 | ORACLE-02 | Phase 18 | Pending |
 | GUEST-01 | Phase 18 | Pending |
 | GUEST-02 | Phase 18 | Pending |
