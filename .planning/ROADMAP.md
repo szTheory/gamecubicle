@@ -90,7 +90,7 @@ Plans:
   4. `gc_read_pad_output` reports each port's motor level (stop, run, stop-hard), generation counter and change tick; it changes only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and is preserved when an operation is refused.
   5. Create starts with all ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing as proven by the private SI state-hash seam in every refusal test; allocation counts after create are unchanged.
 
-**Plans:** 5/6 plans executed
+**Plans:** 6/6 plans executed
 
 Plans:
 **Wave 1**
@@ -109,7 +109,7 @@ Plans:
 - [x] 17-05-PLAN.md — Lifecycle and allocation cases, split invariance at nominal and HLW 342/short-field timing, wrong-split case, `--wrong-result` and `--wrong-split`, bounded non-canonical scratch-copy poll mutants, runtime record (wave 5)
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 17-06-PLAN.md — Profile document headings and public wording, then one commit landing `tests/pad_api.c` with its CTest registration and TIMEOUT; three green rounds per lane plus serial, declared-edit, symbol and model-order checks, sign-off and lessons (wave 6)
+- [x] 17-06-PLAN.md — Profile document headings and public wording, then one commit landing `tests/pad_api.c` with its CTest registration and TIMEOUT; three green rounds per lane plus serial, declared-edit, symbol and model-order checks, sign-off and lessons (wave 6)
 
 **Planning notes**:
   - The Python guest model plan precedes the poll-implementation plan (Wave 1 or earlier); project-defined items it contains (first-poll offset and cadence, RDST polarity, INBUF lock) are labeled "spec-derived, hardware-unverified" from the start.
@@ -137,7 +137,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
-| 17. VI-clocked polling, host pad API and lifecycle | 5/6 | In Progress | - |
+| 17. VI-clocked polling, host pad API and lifecycle | 6/6 | In Progress | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons

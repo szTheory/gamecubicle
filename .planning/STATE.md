@@ -5,16 +5,16 @@ current_phase: 17
 current_phase_name: VI-clocked polling, host pad API and lifecycle
 current_plan: 6
 status: executing
-stopped_at: Completed 17-05-PLAN.md
-last_updated: "2026-12-02T03:10:05.670Z"
+stopped_at: Completed 17-06-PLAN.md
+last_updated: "2026-12-02T03:19:11.493Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 16 complete, transitioned to Phase 17
-state_head: 11057b2a2a3762e3367d5788088c15010f114cc2
+state_head: c1704329b0b29dabaebd1353659d47ff3edc44d7
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 14
-  completed_plans: 13
+  completed_plans: 14
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T03:10:05.544Z
-**Stopped at:** Completed 17-05-PLAN.md
+**Last session:** 2026-12-02T03:19:11.409Z
+**Stopped at:** Completed 17-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -157,6 +157,7 @@ No user action is needed.
 | Phase 17 P03 | 40min | 2 tasks | 5 files |
 | Phase 17 P04 | 55min | 3 tasks | 4 files |
 | Phase 17 P05 | 15min | 3 tasks | 1 files |
+| Phase 17 P06 | 60min | 3 tasks | 9 files |
 
 ## Decisions
 
@@ -222,6 +223,7 @@ No user action is needed.
 - [Phase 17]: 17-03: si_hash appends generation, change_tick, poll_en, poll_step, poll_next after the host fields
 - [Phase 17]: 17-04: si_host_set is the one setter shared by gc_set_pad_port and the private seam; NONE stores a canonical empty pad and stops a running motor (generation +1); no raw-store path was needed
 - [Phase 17]: 17-05: poll checkpoint words are read on twin machines and set ticks are built from tagged poll ticks, pinned by the oracle cut, call and digest tags (no model amendment)
+- [Phase 17]: Stage 17 landed in one commit with pad_api TIMEOUT 14 (4 x 3.466 s sanitizer); Phase 17 close minima 13.87 s normal and 14.76 s sanitizer
 
 ## Operator Next Steps
 
