@@ -325,9 +325,11 @@ Public sources (retrieval 2026-12-01 by research; the A and B pages were not re-
 - The gate enrolls the executables by stage: stage 16a (`si_api`), stage 16b (`si_transfer_api`) and stage 17
   (`pad_api`), each landed by a marker file and its CTest name in one commit. A receipt lists the landed stages, and phase
   close compares them with the expected set recorded in the baseline.
-- Probe and gate outcome: one pinned compile of the draft guest gave the outcome within-cut with a margin of 2
-  semantic and 3 total forms (the margin is small, a code edit can change the forms, so re-probe rather than
-  reason). The recorded report is `fixtures/si-probe/probe-report.json`. It measures compiled
+- Probe and gate outcome: one pinned compile of the draft guest gave the outcome within-cut. A second pinned compile
+  re-probed the draft after it was amended to arm each port's output register before the first poll (the first draft
+  never wrote a poll command, so every poll would have been refused). It is within-cut again with a margin of
+  semantic=2 total=3 (2 semantic and 3 total forms; the margin is small, a code edit can change the forms, so
+  re-probe rather than reason). The recorded report is `fixtures/si-probe/probe-report.json`. It measures compiled
   instruction forms only; nothing ran the guest.
 
 Scratch-copy mutation checks (each ran on an archive copy of the committed tree outside the repository, after an

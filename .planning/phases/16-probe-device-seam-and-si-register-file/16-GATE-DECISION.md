@@ -27,8 +27,8 @@ the guest, and nothing here claims hardware accuracy.
 
 **Outcome:** within-cut
 
-**Deciding variant:** initial si_guest.c 210bc3e541747c55e67dc6989866959b3e6878aa5ec697242984aba2fed8eb60
-(one pinned compile; no constrained re-probe was needed)
+**Deciding variant:** compile 2, the amended si_guest.c 829bfe20a5a527b9d504775a4b0a70e14a686bd5d1c168d33d1371eef1eb7849
+(arms OUTBUF before SIPOLL; see the amendment section at the end of this note)
 
 **Margin:** semantic=2 total=3
 
@@ -80,8 +80,8 @@ engine stops with `GC_UNSUPPORTED` and zero retirements; the table must agree.
 
 | Compile | Source sha256 | Report sha256 | Semantic | Total | Verdict |
 |---------|---------------|---------------|----------|-------|---------|
-| 1 (initial, deciding) | `210bc3e541747c55e67dc6989866959b3e6878aa5ec697242984aba2fed8eb60` | `fa67cbc886408589455a373d10a18eea1392076d7b28a93c6947a6d1edc81113` | 3 | 3 | within-cut |
-| 2 (constrained re-probe) | not run | n/a | n/a | n/a | not needed |
+| 1 (initial) | `210bc3e541747c55e67dc6989866959b3e6878aa5ec697242984aba2fed8eb60` | `fa67cbc886408589455a373d10a18eea1392076d7b28a93c6947a6d1edc81113` | 3 | 3 | within-cut (superseded: never armed OUTBUF) |
+| 2 (OUTBUF-arming correctness re-probe, deciding) | `829bfe20a5a527b9d504775a4b0a70e14a686bd5d1c168d33d1371eef1eb7849` | `d4a2161611a6a2cdf41e5e1553885ff576b215599985b72d5788a02f2cc8ad9f` | 3 | 3 | within-cut |
 | 3 (constrained re-probe) | not run | n/a | n/a | n/a | not needed |
 
 The source was written to the discipline in its header comment and compiled once. No unpinned or
@@ -123,7 +123,7 @@ semantic, none is no-op-class):
 | Form | Encoding key | Words | Where it comes from |
 |------|--------------|-------|---------------------|
 | bclr (conditional, BO 12) | 19/16.lk0.bo12 | 1 | an early conditional return in one helper |
-| rlwimi | 20.rc0 | 2 | a bit merge in the drawing helper |
+| rlwimi | 20.rc0 | 4 | a bit merge in the drawing helper |
 | stwux | 31/183.rc0 | 1 | a pointer-update store in the block fill |
 
 Phase 16 implements none of them: its hand-assembled vectors use only existing forms
@@ -144,3 +144,57 @@ later change of the guest source may change this list (see Consequences).
 - **The hand-assembled word-vector double** remains the SI evidence in every outcome.
 - **Loader:** `loader_compatible` is true for this linked layout; that mirrors only the PT_LOAD
   alignment rule of `src/elf.c` and is not a loader acceptance claim.
+
+## Amendment 2026-12-02: OUTBUF arming re-probe (compile 2 of 3)
+
+**Defect.** The compile-1 draft never wrote a poll command to a port's output register before storing the poll word
+to the SI poll register. The output register resets to 0 and the poll path accepts only command 0x40 with mode 3, so
+every poll was refused, the read-status bit never set and the guest would have ignored every pad. The Phase 18 tape
+would have been vacuous. The 18-01 executor found it by a read-only model check of the draft.
+
+**Change.** In `si_main`, four lines `port_stop(PORT0);` to `port_stop(PORT3);` now precede the SIPOLL store, and the
+header comment's step 2 is rewritten as "Arming and polling" (output word 0x00400300, the mode-3 poll command with a
+zero motor byte, written to each port with the write request, then the poll word). `port_stop` is an existing
+noinline helper. No other code line changed. This is an owner-authorized routine scope fix (Phase 18 CONTEXT
+Amendment, execution finding 2026-12-02), and it is compile 2 of 3.
+
+**Commits.** The source-and-report commit is `50bb4070463e9ef2c44aa08ff80a23558515822f`: amended source, compile-2 report, compile-2 ELF and the three
+updated front-matter pins in one atomic commit, because `--check` reads all three pins (WR-01) and every split fails
+the canonical lane. This amendment commit comes strictly after it and cites its hash, which only exists once that
+commit does. Both are strictly after the freezing commit `aca7212414474bb75dfd156986bcbea936c0ea9e`.
+
+**Digests.**
+
+| Item | Compile 1 | Compile 2 (deciding) |
+|------|-----------|----------------------|
+| si_guest.c | `210bc3e541747c55e67dc6989866959b3e6878aa5ec697242984aba2fed8eb60` | `829bfe20a5a527b9d504775a4b0a70e14a686bd5d1c168d33d1371eef1eb7849` |
+| probe-report.json | `fa67cbc886408589455a373d10a18eea1392076d7b28a93c6947a6d1edc81113` | `d4a2161611a6a2cdf41e5e1553885ff576b215599985b72d5788a02f2cc8ad9f` |
+| probe.elf | `7f21adc3bc2ce20c044ee6bff976f3b66884ae6843d0018baaa093e841d8008b` | `8b866709c3c75076d06c7fff2fe4194166f592ef88f54dc964dd2fa464e8ede8` |
+
+**Result.** Cut verdict within-cut, no failed bound. New forms are the same three (19/16.lk0.bo12, 20.rc0,
+31/183.rc0), new_form_count 3 and new_form_count_semantic 3, margins semantic=2 total=3 (unchanged). Hard zeros stay
+none (no FPU opcode, no undefined symbol, no unclassified word); `elf_linked` and `loader_compatible` are true.
+`text_words` grew from 348 to 357. The memory-width census is unchanged (8-bit 0 loads and 0 stores; 16-bit 0 loads and
+9 stores; 32-bit 22 loads and 89 stores). The implement list keeps its three forms; only the rlwimi word count changed
+(2 to 4).
+
+**Refused-word change.** The compile-1 refused set 0x4d820020, 0x53a30774, 0x53a307b6, 0x7c83396e grew to six words:
+0x4d820020, 0x53a30774, 0x53a307b6, 0x53c30774, 0x53c307b6, 0x7c83396e. The two extra words are the rS r30 variants
+of the two rlwimi words (a register-allocation shift, no new encoding key). They are accepted under the relaxed stop
+rule of the Phase 18 CONTEXT Amendment (execution finding 2): same forms and counts, every refused word equal to a
+compile-1 refused word modulo register fields (rS and rA for primaries 20 and 21, rS, rA and rB for primary 31).
+
+**Budget position.** Compile 2 was consumed by the first 18-00 attempt; its preserved outputs were copied without
+regeneration after SHA-256 checks, so one compile left and no further compile was used by this amendment. A later
+`--rebuild` replay is a determinism check, not an iteration. `tools/probe_si.py` is unchanged: the frozen region is
+byte-identical to freezing commit aca7212414474bb75dfd156986bcbea936c0ea9e and the report's counting rule digest equals it.
+
+**Engine differential.** Not re-run. Code observation: the two new words have primary opcode 20 and `step()` in
+`src/machine.c` at the phase base has no `case 20`, so the engine refuses every primary-20 word; the Phase 16
+neighbour set already included random primary-20 words with zero mismatches.
+
+**Outcome class.** The class stays within-cut. `constrained-reprobed` is the class reached by constraining the source
+after a cut overrun (16-01 Decision 4); compile 1 was within the cut and compile 2 is a correctness amendment that is
+also within the cut. Both classes map to the same canonical verdict.
+
+Nothing ran the guest, and nothing here claims hardware accuracy.
