@@ -227,6 +227,79 @@ typedef struct gc_video_info {
 } gc_video_info;
 gc_status gc_query_video(const gc_machine *machine, gc_video_info *info);
 gc_status gc_read_video(const gc_machine *machine, gc_video_info *info, void *buf, size_t cap);
+
+/* Host pads and rumble of homebrew-si-1 (GC_CAP_INPUT). The host owns four standard-pad ports; the guest sees a
+ * port's pad only when a poll or a transfer reads it (see the profile document), never at the call. Everything
+ * below is spec-derived, hardware-unverified, and says nothing about a physical controller, its calibration or
+ * its mapping, which stay host policy.
+ *
+ * gc_set_pad_port stores one port's pad. device is GC_PAD_NONE (no pad: a poll finds no responder) or
+ * GC_PAD_STANDARD. buttons are the GC_PAD_* bits below, every other bit reserved and refused. stick_x, stick_y,
+ * c_x and c_y are the signed offset from neutral (wire byte = value + 128); trigger_l and trigger_r are the analog
+ * triggers 0..255, independent of GC_PAD_L_CLICK and GC_PAD_R_CLICK, the digital end-of-travel bits.
+ * struct_size must equal sizeof(gc_pad_port) exactly; flags and reserved must be zero.
+ *
+ * Validation order, all failures with no change to the machine and no new status: NULL machine or pad returns
+ * GC_INVALID_ARGUMENT; an absent GC_CAP_INPUT returns GC_UNSUPPORTED_CAPABILITY before pad->struct_size is read;
+ * then GC_INVALID_ARGUMENT for a struct_size other than sizeof(gc_pad_port), port >= GC_PAD_PORTS, nonzero flags,
+ * nonzero reserved, a device above GC_PAD_STANDARD, and buttons outside GC_PAD_BUTTON_MASK, in that order. A
+ * valid set is one whole commit. Sets pass no guest time: any number between two gc_advance calls is atomic in
+ * guest time, the latest set wins, and a set equal to the stored pad changes nothing. A set is legal after a
+ * sticky stop and with no pending budget. GC_PAD_NONE stores a canonical empty pad (zero buttons, sticks and
+ * triggers), and a NONE set on a port whose motor level is running or stop-hard stops it at once (see below).
+ * Pads persist across gc_reset and a successful gc_load_homebrew; a replay starts from gc_create_homebrew_ex.
+ *
+ * gc_read_pad_output reports the rumble record of one port. It is const: it never changes the machine, is
+ * idempotent, and is legal before any poll (all zero) and after a sticky stop. The level is the truth, the
+ * generation is a loss detector (it rises by one on every level change, so a host that reads less often than the
+ * guest toggles still sees that something changed), and change_tick is the model tick of the latest change, 0 when
+ * none has happened since create or reset. There is no queue and no callback; a host rate-limits its own haptics
+ * and stops them on any non-running status. The record changes only when a poll, or a transfer, delivers a
+ * different level from a standard pad on an attached port, and when a NONE set stops a running level.
+ * Refusal order: NULL machine or out returns GC_INVALID_ARGUMENT; an absent GC_CAP_INPUT returns
+ * GC_UNSUPPORTED_CAPABILITY before out->struct_size is read; then GC_INVALID_ARGUMENT for a struct_size other
+ * than sizeof(gc_pad_output) and for port >= GC_PAD_PORTS. Every refusal leaves *out untouched. On success the
+ * whole struct is written, reserved as 0. */
+#define GC_PAD_PORTS 4u
+typedef enum gc_pad_device { GC_PAD_NONE = 0, GC_PAD_STANDARD = 1 } gc_pad_device;
+/* The rumble level values of gc_pad_output.motor. */
+typedef enum gc_pad_motor { GC_PAD_MOTOR_STOP = 0, GC_PAD_MOTOR_RUMBLE = 1, GC_PAD_MOTOR_BRAKE = 2 } gc_pad_motor;
+#define GC_PAD_LEFT UINT32_C(0x0001)
+#define GC_PAD_RIGHT UINT32_C(0x0002)
+#define GC_PAD_DOWN UINT32_C(0x0004)
+#define GC_PAD_UP UINT32_C(0x0008)
+#define GC_PAD_Z UINT32_C(0x0010)
+#define GC_PAD_R_CLICK UINT32_C(0x0020)
+#define GC_PAD_L_CLICK UINT32_C(0x0040)
+#define GC_PAD_A UINT32_C(0x0100)
+#define GC_PAD_B UINT32_C(0x0200)
+#define GC_PAD_X UINT32_C(0x0400)
+#define GC_PAD_Y UINT32_C(0x0800)
+#define GC_PAD_START UINT32_C(0x1000)
+#define GC_PAD_BUTTON_MASK UINT32_C(0x1F7F)
+typedef struct gc_pad_port {
+    uint32_t struct_size;      /* set by the caller to sizeof(gc_pad_port), 24 */
+    uint32_t flags;            /* must be 0 */
+    uint32_t device;           /* gc_pad_device */
+    uint32_t buttons;          /* GC_PAD_* bits within GC_PAD_BUTTON_MASK */
+    int8_t stick_x, stick_y;   /* offset from neutral, wire byte = value + 128 */
+    int8_t c_x, c_y;
+    uint8_t trigger_l, trigger_r; /* analog 0..255 */
+    uint16_t reserved;         /* must be 0 */
+} gc_pad_port;
+typedef struct gc_pad_output {
+    uint32_t struct_size;      /* set by the caller to sizeof(gc_pad_output), 24 */
+    /* motor is a gc_pad_motor: the normalized level (0 stop, 1 run, 2 stop-hard).
+     * The field never carries a raw command byte:
+     * guest byte 3 and any other value read as stop. */
+    uint32_t motor;
+    uint32_t generation;       /* +1 on every level change; wraps at 2^32 */
+    uint32_t reserved;         /* written as 0 */
+    uint64_t change_tick;      /* model tick of the latest change, 0 if none since create or reset */
+} gc_pad_output;
+gc_status gc_set_pad_port(gc_machine *machine, uint32_t port, const gc_pad_port *pad);
+gc_status gc_read_pad_output(const gc_machine *machine, uint32_t port, gc_pad_output *out);
+
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 
 #ifdef __cplusplus

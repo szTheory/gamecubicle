@@ -27,6 +27,7 @@
  */
 #include "gamecubicle/gamecubicle.h"
 #include "test_si.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,10 +117,13 @@ static size_t dol_image(const uint32_t *words, size_t count, uint8_t *bytes) {
 #define MAX_IMAGE_WORDS 256u
 static uint8_t image_bytes[256 + 4 * MAX_IMAGE_WORDS];
 
-static int build(const uint32_t *words, size_t count, gc_machine **out) {
+static int build_profile(const uint32_t *words, size_t count, gc_profile_id profile, gc_machine **out) {
     if (!count || count > MAX_IMAGE_WORDS) return 0;
-    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_SI, GC_CONTENT_DOL};
+    const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
     return gc_create_homebrew_ex(&options, image_bytes, dol_image(words, count, image_bytes), out) == GC_OK;
+}
+static int build(const uint32_t *words, size_t count, gc_machine **out) {
+    return build_profile(words, count, GC_PROFILE_HOMEBREW_SI, out);
 }
 
 /* The host pads as API-level values: sticks as the signed offset from neutral (two's complement byte), triggers as
@@ -138,11 +142,36 @@ static const struct api_pad pads[4] = {
 static const struct api_pad pad_alt = { UINT32_C(0x00001000) /* ref:alt_buttons */, UINT32_C(0x0000002A) /* ref:alt_stick_x */, UINT32_C(0x000000D5) /* ref:alt_stick_y */, UINT32_C(0x0000002C) /* ref:alt_c_x */, UINT32_C(0x000000D3) /* ref:alt_c_y */, UINT32_C(0x0000002E) /* ref:alt_trigger_l */, UINT32_C(0x0000002F) /* ref:alt_trigger_r */ };
 static const struct api_pad pad_alt2 = { UINT32_C(0x00000200) /* ref:alt2_buttons */, UINT32_C(0x000000F9) /* ref:alt2_stick_x */, UINT32_C(0x00000007) /* ref:alt2_stick_y */, UINT32_C(0x000000F7) /* ref:alt2_c_x */, UINT32_C(0x00000009) /* ref:alt2_c_y */, UINT32_C(0x000000C8) /* ref:alt2_trigger_l */, UINT32_C(0x00000064) /* ref:alt2_trigger_r */ };
 
+/* A stick value of the table above is a two's complement byte; the public field is the signed offset. */
+static int8_t s8(uint32_t v) { return (int8_t)(v >= 128u ? (int)v - 256 : (int)v); }
+
+static gc_pad_port port_of(const struct api_pad *pad) {
+    gc_pad_port p;
+    memset(&p, 0, sizeof(p));
+    p.struct_size = (uint32_t)sizeof(p);
+    p.device = GC_PAD_STANDARD;
+    p.buttons = pad->buttons;
+    p.stick_x = s8(pad->stick_x); p.stick_y = s8(pad->stick_y);
+    p.c_x = s8(pad->c_x); p.c_y = s8(pad->c_y);
+    p.trigger_l = (uint8_t)pad->trigger_l; p.trigger_r = (uint8_t)pad->trigger_r;
+    return p;
+}
+static gc_pad_port none_port(void) {
+    gc_pad_port p;
+    memset(&p, 0, sizeof(p));
+    p.struct_size = (uint32_t)sizeof(p);
+    p.device = GC_PAD_NONE;
+    return p;
+}
+/* Every host store of this test goes through the public call. */
 static int set_api(gc_machine *m, unsigned port, const struct api_pad *pad) {
-    const uint8_t axes[6] = {(uint8_t)(pad->stick_x + STICK_BIAS), (uint8_t)(pad->stick_y + STICK_BIAS),
-                             (uint8_t)(pad->c_x + STICK_BIAS), (uint8_t)(pad->c_y + STICK_BIAS),
-                             (uint8_t)pad->trigger_l, (uint8_t)pad->trigger_r};
-    CHECK(gc_test_si_set_pad(m, port, 1, pad->buttons, axes) == 1);
+    const gc_pad_port p = port_of(pad);
+    CHECK(gc_set_pad_port(m, port, &p) == GC_OK);
+    return 0;
+}
+static int set_none(gc_machine *m, unsigned port) {
+    const gc_pad_port p = none_port();
+    CHECK(gc_set_pad_port(m, port, &p) == GC_OK);
     return 0;
 }
 
@@ -657,6 +686,12 @@ static int sampling_sets(void) {
     return 0;
 }
 
+/* The words the three TSTART transfers of the oracle's row read back (high word then low word of each). */
+static const uint32_t tstart_words[6] = {
+    UINT32_C(0x01811020) /* ref:tstart_motor_buf0_a */, UINT32_C(0x30405060) /* ref:tstart_motor_buf1_a */,
+    UINT32_C(0x1080AA55) /* ref:tstart_motor_buf0_b */, UINT32_C(0xAC532E2F) /* ref:tstart_motor_buf1_b */,
+    UINT32_C(0x1080AA55) /* ref:tstart_motor_buf0_c */, UINT32_C(0xAC532E2F) /* ref:tstart_motor_buf1_c */,
+};
 /* A TSTART transfer samples the store at the storing instruction: a set made at the start tick of the second store is
  * seen by it, a set made one instruction after the third store is not. */
 static int sampling_tstart(void) {
@@ -671,9 +706,7 @@ static int sampling_tstart(void) {
     RUN(set_api(r.m, 0, &pad_alt2));
     RUN(run_to(&r, row->count - 1u));
     RUN(read_trace(r.m, 6, t));
-    CHECK(t[0] == UINT32_C(0x01811020) /* ref:tstart_motor_buf0_a */ && t[1] == UINT32_C(0x30405060) /* ref:tstart_motor_buf1_a */);
-    CHECK(t[2] == UINT32_C(0x1080AA55) /* ref:tstart_motor_buf0_b */ && t[3] == UINT32_C(0xAC532E2F) /* ref:tstart_motor_buf1_b */);
-    CHECK(t[4] == UINT32_C(0x1080AA55) /* ref:tstart_motor_buf0_c */ && t[5] == UINT32_C(0xAC532E2F) /* ref:tstart_motor_buf1_c */);
+    CHECK(memcmp(t, tstart_words, sizeof(t)) == 0);
     CHECK(TSTART_A_R < TSTART_B_R && TSTART_B_R < TSTART_C_R);
     gc_destroy(r.m);
     return 0;
@@ -750,8 +783,288 @@ static int poll_sampling_rule(void) {
     return 0;
 }
 
+/* ---- pad_set_contract ---- */
+
+/* Words the guest reads after the first poll with the given host pads (NULL is a NONE port): SISR, then INBUFH and
+ * INBUFL of the four ports. The pads are stored through the public call at tick 0, over the default four. */
+static int guest_pairs(const struct api_pad *const set[4], uint32_t t[9], uint32_t ev[5]) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_SISR);
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end = p.index;
+    CHECK(p.slots == 9u);
+    RUN(start_prog(&p, &r));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        if (set[port]) RUN(set_api(r.m, port, set[port]));
+        else RUN(set_none(r.m, port));
+    }
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 9, t));
+    CHECK(gc_test_si_events(r.m, ev) == 1);
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* Struct sizes, offsets, macro values and enum values equal the oracle's. */
+static int contract_layout(void) {
+    CHECK(sizeof(gc_pad_port) == (size_t)24 /* ref:pad_port_size */);
+    CHECK(sizeof(gc_pad_output) == (size_t)24 /* ref:pad_output_size */);
+    CHECK(offsetof(gc_pad_port, struct_size) == (size_t)0 /* ref:pad_off_struct_size */);
+    CHECK(offsetof(gc_pad_port, flags) == (size_t)4 /* ref:pad_off_flags */);
+    CHECK(offsetof(gc_pad_port, device) == (size_t)8 /* ref:pad_off_device */);
+    CHECK(offsetof(gc_pad_port, buttons) == (size_t)12 /* ref:pad_off_buttons */);
+    CHECK(offsetof(gc_pad_port, stick_x) == (size_t)16 /* ref:pad_off_stick_x */);
+    CHECK(offsetof(gc_pad_port, stick_y) == (size_t)17 /* ref:pad_off_stick_y */);
+    CHECK(offsetof(gc_pad_port, c_x) == (size_t)18 /* ref:pad_off_c_x */);
+    CHECK(offsetof(gc_pad_port, c_y) == (size_t)19 /* ref:pad_off_c_y */);
+    CHECK(offsetof(gc_pad_port, trigger_l) == (size_t)20 /* ref:pad_off_trigger_l */);
+    CHECK(offsetof(gc_pad_port, trigger_r) == (size_t)21 /* ref:pad_off_trigger_r */);
+    CHECK(offsetof(gc_pad_port, reserved) == (size_t)22 /* ref:pad_off_reserved */);
+    CHECK(offsetof(gc_pad_output, struct_size) == (size_t)0 /* ref:pad_out_off_struct_size */);
+    CHECK(offsetof(gc_pad_output, motor) == (size_t)4 /* ref:pad_out_off_motor */);
+    CHECK(offsetof(gc_pad_output, generation) == (size_t)8 /* ref:pad_out_off_generation */);
+    CHECK(offsetof(gc_pad_output, reserved) == (size_t)12 /* ref:pad_out_off_reserved */);
+    CHECK(offsetof(gc_pad_output, change_tick) == (size_t)16 /* ref:pad_out_off_change_tick */);
+    CHECK(GC_PAD_PORTS == PORTS);
+    CHECK(GC_PAD_LEFT == UINT32_C(0x00000001) /* ref:pad_btn_left */);
+    CHECK(GC_PAD_RIGHT == UINT32_C(0x00000002) /* ref:pad_btn_right */);
+    CHECK(GC_PAD_DOWN == UINT32_C(0x00000004) /* ref:pad_btn_down */);
+    CHECK(GC_PAD_UP == UINT32_C(0x00000008) /* ref:pad_btn_up */);
+    CHECK(GC_PAD_Z == UINT32_C(0x00000010) /* ref:pad_btn_z */);
+    CHECK(GC_PAD_R_CLICK == UINT32_C(0x00000020) /* ref:pad_btn_r_click */);
+    CHECK(GC_PAD_L_CLICK == UINT32_C(0x00000040) /* ref:pad_btn_l_click */);
+    CHECK(GC_PAD_A == UINT32_C(0x00000100) /* ref:pad_btn_a */);
+    CHECK(GC_PAD_B == UINT32_C(0x00000200) /* ref:pad_btn_b */);
+    CHECK(GC_PAD_X == UINT32_C(0x00000400) /* ref:pad_btn_x */);
+    CHECK(GC_PAD_Y == UINT32_C(0x00000800) /* ref:pad_btn_y */);
+    CHECK(GC_PAD_START == UINT32_C(0x00001000) /* ref:pad_btn_start */);
+    CHECK(GC_PAD_BUTTON_MASK == UINT32_C(0x00001F7F) /* ref:pad_button_mask */);
+    CHECK((uint32_t)GC_PAD_NONE == (uint32_t)0 /* ref:pad_device_none */);
+    CHECK((uint32_t)GC_PAD_STANDARD == (uint32_t)1 /* ref:pad_device_standard */);
+    CHECK((uint32_t)GC_PAD_MOTOR_STOP == (uint32_t)0 /* ref:pad_motor_stop */);
+    CHECK((uint32_t)GC_PAD_MOTOR_RUMBLE == (uint32_t)1 /* ref:pad_motor_run */);
+    CHECK((uint32_t)GC_PAD_MOTOR_BRAKE == (uint32_t)2 /* ref:pad_motor_brake */);
+    return 0;
+}
+
+/* The wire byte of a stick is the signed value plus the bias; triggers pass through unchanged. One poll, four ports,
+ * every stick of a port at one signed value; the two stick bytes of each word sit in the low half of INBUFH (sticks)
+ * and the high half of INBUFL (c-sticks). */
+struct wire_case { int value; uint32_t wire; };
+static const struct wire_case wire_cases[4] = {
+    { -128, UINT32_C(0x00000000) /* ref:wire_of_m128 */ }, { -1, UINT32_C(0x0000007F) /* ref:wire_of_m1 */ },
+    { 0, UINT32_C(0x00000080) /* ref:wire_of_0 */ }, { 127, UINT32_C(0x000000FF) /* ref:wire_of_127 */ },
+};
+static int contract_wire(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[9];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_SISR);
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        gc_pad_port pad = none_port();
+        pad.device = GC_PAD_STANDARD;
+        pad.stick_x = pad.stick_y = pad.c_x = pad.c_y = (int8_t)wire_cases[port].value;
+        CHECK(gc_set_pad_port(r.m, port, &pad) == GC_OK);
+        CHECK((uint32_t)(wire_cases[port].value + (int)STICK_BIAS) == wire_cases[port].wire);
+    }
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 9, t));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        const uint32_t w = wire_cases[port].wire, both = (w << 8) | w;
+        CHECK((t[1 + 2 * port] & UINT32_C(0xFFFF)) == both);
+        CHECK((t[2 + 2 * port] >> 16) == both);
+    }
+    gc_destroy(r.m);
+    /* The word position of the four sticks: pad one of the table (all four wire bytes differ). */
+    const struct api_pad *one[4] = { &pads[0], &pads[1], &pads[2], &pads[3] };
+    uint32_t ev[5];
+    RUN(guest_pairs(one, t, ev));
+    CHECK((((t[3] & UINT32_C(0xFFFF)) << 16) | (t[4] >> 16)) == UINT32_C(0xFF007F81) /* ref:pad_wire_sticks_pad1 */);
+    return 0;
+}
+
+/* The analog triggers are independent of the two click bits: all four combinations of clicks and extreme triggers come
+ * back as the stored trigger bytes, and the click bits come back as the stored click bits. */
+static int contract_triggers(void) {
+    static const struct api_pad combo[4] = {
+        { 0, 0, 0, 0, 0, 255, 255 },
+        { GC_PAD_L_CLICK | GC_PAD_R_CLICK, 0, 0, 0, 0, 0, 0 },
+        { GC_PAD_R_CLICK, 0, 0, 0, 0, 255, 0 },
+        { GC_PAD_L_CLICK | GC_PAD_R_CLICK, 0, 0, 0, 0, 255, 255 },
+    };
+    const struct api_pad *set[4] = { &combo[0], &combo[1], &combo[2], &combo[3] };
+    uint32_t t[9], ev[5];
+    RUN(guest_pairs(set, t, ev));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        const uint32_t clicks = GC_PAD_L_CLICK | GC_PAD_R_CLICK;
+        CHECK((t[2 + 2 * port] & UINT32_C(0xFFFF)) == ((combo[port].trigger_l << 8) | combo[port].trigger_r));
+        CHECK(((t[1 + 2 * port] >> 16) & clicks) == (combo[port].buttons & clicks));
+    }
+    return 0;
+}
+
+/* NONE and STANDARD. Four NONE ports give four no-response outcomes and the empty buffer; a STANDARD set after a NONE
+ * set, and the latest of several sets, decides the words. */
+static int contract_devices(void) {
+    uint32_t t[9], ev[5];
+    const struct api_pad *none[4] = { NULL, NULL, NULL, NULL };
+    RUN(guest_pairs(none, t, ev));
+    CHECK(ev[0] == (uint32_t)4 /* ref:nopad_norep_events */ && ev[3] == (uint32_t)0 /* ref:nopad_rdst_events */);
+    CHECK(t[0] == UINT32_C(0x08080808) /* ref:nopad_sisr_after_p1 */);
+    CHECK(t[1] == UINT32_C(0xC0000000) /* ref:nopad_p0_inbufh */ && t[2] == UINT32_C(0x00000000) /* ref:nopad_p0_inbufl */);
+    const struct api_pad *std[4] = { &pads[0], &pads[1], &pads[2], &pads[3] };
+    RUN(guest_pairs(std, t, ev));
+    CHECK(ev[0] == 0u && ev[3] == PORTS && t[0] == SISR_RDST_ALL);
+    for (unsigned port = 0; port < PORTS; ++port) CHECK(t[1 + 2 * port] == pad_words[port][0] && t[2 + 2 * port] == pad_words[port][1]);
+    return 0;
+}
+
+/* Latest set wins: NONE, then a pad, then another pad, then the first again, all before one poll. Same-value and
+ * NONE-canonical sets leave the hash alone, and the public setter and the private seam store the same state. */
+static int contract_latest(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[2];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(set_none(r.m, 0));
+    RUN(set_api(r.m, 0, &pad_alt2));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 2, t));
+    CHECK(t[0] == UINT32_C(0x1080AA55) /* ref:alt_inbufh */ && t[1] == UINT32_C(0xAC532E2F) /* ref:alt_inbufl */);
+    gc_destroy(r.m);
+    RUN(start_prog(&p, &r));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(set_none(r.m, 0));
+    RUN(set_api(r.m, 0, &pads[0]));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 2, t));
+    CHECK(t[0] == pad_words[0][0] && t[1] == pad_words[0][1]);
+    /* The same value again changes nothing. */
+    const uint64_t h = gc_test_si_state_hash(r.m);
+    RUN(set_api(r.m, 0, &pads[0]));
+    CHECK(gc_test_si_state_hash(r.m) == h);
+    RUN(set_api(r.m, 0, &pad_alt));
+    CHECK(gc_test_si_state_hash(r.m) != h);
+    gc_destroy(r.m);
+    /* NONE is one state: a machine that had a pad set and then NONE has the hash of a machine that never had one, and
+     * the private seam stores what the public setter does. */
+    gc_machine *a, *b, *c;
+    const uint32_t idle[2] = { B_SELF, B_SELF };
+    CHECK(build(idle, 2, &a) && build(idle, 2, &b) && build(idle, 2, &c));
+    const uint64_t fresh = gc_test_si_state_hash(a);
+    RUN(set_api(a, 1, &pads[1]));
+    CHECK(gc_test_si_state_hash(a) != fresh);
+    RUN(set_none(a, 1));
+    CHECK(gc_test_si_state_hash(a) == fresh);
+    RUN(set_api(a, 2, &pads[2]));
+    RUN(set_api(b, 2, &pads[2]));
+    CHECK(gc_test_si_state_hash(a) == gc_test_si_state_hash(b));
+    const gc_pad_port q = port_of(&pads[3]);
+    const uint8_t axes[6] = { (uint8_t)(q.stick_x + 128), (uint8_t)(q.stick_y + 128), (uint8_t)(q.c_x + 128),
+                              (uint8_t)(q.c_y + 128), q.trigger_l, q.trigger_r };
+    CHECK(gc_set_pad_port(a, 3, &q) == GC_OK);
+    CHECK(gc_test_si_set_pad(c, 3, 1, q.buttons, axes) == 1 && gc_test_si_set_pad(c, 2, 1, pads[2].buttons,
+          (const uint8_t[6]){ (uint8_t)(s8(pads[2].stick_x) + 128), (uint8_t)(s8(pads[2].stick_y) + 128),
+                              (uint8_t)(s8(pads[2].c_x) + 128), (uint8_t)(s8(pads[2].c_y) + 128),
+                              (uint8_t)pads[2].trigger_l, (uint8_t)pads[2].trigger_r }) == 1);
+    CHECK(gc_test_si_state_hash(a) == gc_test_si_state_hash(c));
+    gc_destroy(a); gc_destroy(b); gc_destroy(c);
+    return 0;
+}
+
+/* Four sets between two calls pass no guest time, and a set is legal with no pending budget and after a sticky stop. */
+static int contract_atomic(void) {
+    const uint32_t idle[2] = { B_SELF, B_SELF };
+    gc_machine *m;
+    gc_guest_time t0, t1;
+    gc_registers g0, g1;
+    gc_progress pr;
+    CHECK(build(idle, 2, &m));
+    CHECK(gc_advance(m, 100, &pr) == GC_OK && pr.retired == 100u);
+    t0.struct_size = (uint32_t)sizeof(t0); t1.struct_size = (uint32_t)sizeof(t1);
+    CHECK(gc_read_guest_time(m, &t0) == GC_OK && gc_read_registers(m, &g0) == GC_OK);
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_api(m, port, &pads[port]));
+    CHECK(gc_read_guest_time(m, &t1) == GC_OK && gc_read_registers(m, &g1) == GC_OK);
+    CHECK(t0.ticks == t1.ticks && memcmp(&g0, &g1, sizeof(g0)) == 0);
+    gc_destroy(m);
+    /* A faulting guest: the stop is sticky and sets are still legal. */
+    const uint32_t bad[2] = { 0, B_SELF };
+    CHECK(build(bad, 2, &m));
+    CHECK(gc_advance(m, 10, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED);
+    CHECK(gc_advance(m, 10, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED && pr.retired == 0u);
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_api(m, port, &pads[port]));
+    RUN(set_none(m, 2));
+    CHECK(gc_advance(m, 0, &pr) == GC_OK && pr.retired == 0u);
+    RUN(set_api(m, 2, &pad_alt));
+    gc_destroy(m);
+    return 0;
+}
+
+/* A manual TSTART after a set returns the new bytes, and INBUF holds the poll-time words until the next poll whatever
+ * the host stores in between. */
+static int contract_visibility(void) {
+    const struct row *row = find_row("tstart_motor");
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[6], u[4];
+    CHECK(row != NULL && arm != NULL);
+    RUN(start_row("tstart_motor", &r));
+    RUN(run_to(&r, TSTART_A_R + 1u));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, row->count - 1u));
+    RUN(read_trace(r.m, 6, t));
+    CHECK(memcmp(t, tstart_words, sizeof(t)) == 0);
+    gc_destroy(r.m);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    RUN(p_until(&p, NOM_P1_R + 60u));
+    p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_P1_R + 20u));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 4, u));
+    CHECK(u[0] == pad_words[0][0] && u[1] == pad_words[0][1] && u[2] == pad_words[0][0] && u[3] == pad_words[0][1]);
+    gc_destroy(r.m);
+    return 0;
+}
+
+static int pad_set_contract(void) {
+    RUN(contract_layout());
+    RUN(contract_wire());
+    RUN(contract_triggers());
+    RUN(contract_devices());
+    RUN(contract_latest());
+    RUN(contract_atomic());
+    RUN(contract_visibility());
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
+        {"pad_set_contract", pad_set_contract},
         {"poll_schedule_nominal", poll_schedule_nominal},
         {"poll_schedule_reprogrammed", poll_schedule_reprogrammed},
         {"poll_short_field_clamp", poll_short_field_clamp},

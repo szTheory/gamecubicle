@@ -166,6 +166,24 @@ static inline void si_motor_deliver(gc_si *s, unsigned ch, uint8_t level, uint64
     s->change_tick[ch] = now;
 }
 
+/* The one place a host pad is stored, shared by the public setter and the private test seam. The caller has
+ * validated port (< 4), device (0 or 1) and buttons (inside the host mask). Device 0 stores one canonical empty pad
+ * (zero buttons and axes), so "no pad" is a single state; when the port's motor level is not stop it is delivered
+ * as stop at the tick now (generation + 1, change tick now), and a NONE set at stop changes no rumble state. */
+static inline void si_host_set(gc_si *s, gc_si_host *h, unsigned port, unsigned device, uint32_t buttons,
+                               const uint8_t axes[6], uint64_t now) {
+    if (device == 0) {
+        h->device[port] = 0;
+        h->buttons[port] = 0;
+        memset(h->axes[port], 0, 6);
+        if (s->motor[port] != 0) si_motor_deliver(s, port, 0, now);
+        return;
+    }
+    h->device[port] = 1;
+    h->buttons[port] = (uint16_t)buttons;
+    memcpy(h->axes[port], axes, 6);
+}
+
 /* The command core, shared by the manual transfer and the poll. Pure over its inputs: the host store of the
  * channel, the three command bytes (command, mode, motor), the output length and the path. A port with no
  * pad never responds (no-response). Every command byte and every mode byte has a defined outcome:

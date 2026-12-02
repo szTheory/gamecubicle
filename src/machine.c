@@ -68,6 +68,16 @@ struct gc_machine {
 };
 _Static_assert(sizeof(gc_video_info) == 48 && offsetof(gc_video_info, field_serial) == 32 &&
                offsetof(gc_video_info, latch_tick) == 40, "public gc_video_info layout changed");
+_Static_assert(sizeof(gc_pad_port) == 24 && offsetof(gc_pad_port, device) == 8 && offsetof(gc_pad_port, buttons) == 12 &&
+               offsetof(gc_pad_port, stick_x) == 16 && offsetof(gc_pad_port, c_y) == 19 &&
+               offsetof(gc_pad_port, trigger_l) == 20 && offsetof(gc_pad_port, trigger_r) == 21 &&
+               offsetof(gc_pad_port, reserved) == 22, "public gc_pad_port layout changed");
+_Static_assert(sizeof(gc_pad_output) == 24 && offsetof(gc_pad_output, motor) == 4 &&
+               offsetof(gc_pad_output, generation) == 8 && offsetof(gc_pad_output, reserved) == 12 &&
+               offsetof(gc_pad_output, change_tick) == 16, "public gc_pad_output layout changed");
+_Static_assert(GC_PAD_PORTS == GC_SI_PORTS && GC_PAD_NONE == 0 && GC_PAD_STANDARD == 1 && GC_PAD_MOTOR_STOP == 0 &&
+               GC_PAD_MOTOR_RUMBLE == 1 && GC_PAD_MOTOR_BRAKE == 2 && GC_PAD_BUTTON_MASK == GC_SI_HOST_BUTTON_MASK,
+               "public pad constants changed");
 _Static_assert(GC_UNSUPPORTED_CONTENT == 5 && GC_BUFFER_TOO_SMALL == 6 && GC_NO_FRAME == 7 && GC_CAP_VIDEO == 32,
                "public status and capability values changed");
 _Static_assert(GC_VIDEO_LATCH_BYTES == 720u * 576u * 2u, "latch buffer size changed");
@@ -338,9 +348,7 @@ int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
 int gc_test_si_set_pad(gc_machine *m, unsigned port, unsigned device, uint32_t buttons, const uint8_t axes[6]) {
     if (!m || !axes || !m->input || port >= GC_SI_PORTS || device > 1u || (buttons & ~(uint32_t)GC_SI_HOST_BUTTON_MASK))
         return 0;
-    m->si_host.device[port] = (uint8_t)device;
-    m->si_host.buttons[port] = (uint16_t)buttons;
-    memcpy(m->si_host.axes[port], axes, 6);
+    si_host_set(&m->si, &m->si_host, port, device, buttons, axes, m->ticks);
     return 1;
 }
 uint64_t gc_test_si_state_hash(const gc_machine *m) {
@@ -786,6 +794,28 @@ gc_status gc_read_video(const gc_machine *m, gc_video_info *info, void *buf, siz
         if (m->video_info.flags & GC_VIDEO_BLANK) memset(buf,0,need);
         else memcpy(buf,m->video,need);
     }
+    return GC_OK;
+}
+/* Refusal order of the pad calls: NULL arguments, the capability (before the caller-set struct_size is read, so an
+ * uninitialised struct is never inspected), the exact size, the port, then the value fields. One commit after the
+ * last check; a refusal changes nothing. */
+gc_status gc_set_pad_port(gc_machine *m, uint32_t port, const gc_pad_port *pad) {
+    if (!m || !pad) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_INPUT);
+    if (status!=GC_OK) return status;
+    if (pad->struct_size!=sizeof(gc_pad_port) || port>=GC_PAD_PORTS || pad->flags!=0 || pad->reserved!=0 ||
+        pad->device>GC_PAD_STANDARD || (pad->buttons & ~GC_PAD_BUTTON_MASK)) return GC_INVALID_ARGUMENT;
+    const uint8_t axes[6]={(uint8_t)((int)pad->stick_x+128),(uint8_t)((int)pad->stick_y+128),
+                           (uint8_t)((int)pad->c_x+128),(uint8_t)((int)pad->c_y+128),pad->trigger_l,pad->trigger_r};
+    si_host_set(&m->si,&m->si_host,port,pad->device,pad->buttons,axes,m->ticks);
+    return GC_OK;
+}
+gc_status gc_read_pad_output(const gc_machine *m, uint32_t port, gc_pad_output *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_INPUT);
+    if (status!=GC_OK) return status;
+    if (out->struct_size!=sizeof(gc_pad_output) || port>=GC_PAD_PORTS) return GC_INVALID_ARGUMENT;
+    *out=(gc_pad_output){(uint32_t)sizeof(gc_pad_output),m->si.motor[port],m->si.generation[port],0,m->si.change_tick[port]};
     return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {
