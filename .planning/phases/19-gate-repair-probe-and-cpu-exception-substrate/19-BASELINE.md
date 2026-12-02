@@ -86,3 +86,37 @@ Redesign allowance: exactly one redesign step, a maintained pending flag set at 
 Fallback: if the rule still fails after the redesign, CPU-04 and DEC move to Phase 20, with ROADMAP and REQUIREMENTS updated in 19-10.
 
 Scope of the claim: these are warm minima over interleaved rounds on one host at the recorded load, local regression evidence and not hardware cycles. Cold-cost measurement remains Phase 21's.
+
+## Candidate comparison
+
+Written by plan 19-10 on 2026-12-02. Candidate tree B is the working tree at commit df36be0 (delivery rules of 19-07 to 19-09 committed, DEC not started, `git diff --quiet HEAD -- src include tests` exits 0). A is the baseline revision above built from git. Judged only by the pre-registered rule above; no tolerance, baseline or tool was changed.
+
+Host: Darwin arm64 (Apple M5 Pro laptop), Apple clang 21.0.0 (clang-2100.1.1.101), flags `-std=c17 -O3 -DNDEBUG -Wall -Wextra -Wpedantic -Werror`, clock `CLOCK_MONOTONIC_RAW`, `nice -n 10`, headless.
+
+Procedure: twelve single-round `tools/bench.py` invocations of 15 samples, alternating A/A (`--rev <baseline> --rev <baseline>`) and candidate (`--rev <baseline> --tree .`), `aa1, c1, aa2, c2, ...`, so each pooled figure is 90 samples from six rounds. Load (one-minute `uptime`, coarse resolution) read before each invocation: 4.38 before the first candidate run, then 3.78, 3.78, 3.78, 3.80, 3.80, 3.90; after the last run 3.90 (five-minute 5.21). The baseline run of this document read 2.79 to 3.36 and its A/A was measured in its own sitting; the A/A below was measured in this sitting, as the rule requires. Raw output is under `build/bench-19-10-*.json` (untracked).
+
+### A/A noise run of this sitting (baseline against itself, B over A)
+
+| Workload | pooled min A (ns) | pooled min B (ns) | ratio | per-round ratios of minima | noise condition (<= 1.10) |
+|---|---|---|---|---|---|
+| surface | 3208 | 3250 | 1.013 | 0.919, 1.056, 1.110, 1.000, 0.850, 1.013 | met |
+| store_loop | 1571500 | 1523333 | 0.969 | 0.828, 1.043, 0.991, 0.995, 0.800, 1.085 | met |
+| si_guest | 580583 | 599542 | 1.033 | 1.106, 1.011, 1.038, 0.912, 1.025, 1.017 | met |
+
+The run is valid (rule 6).
+
+### Candidate against baseline
+
+| Workload | A min (ns) | B min (ns) | ratio or ns/instr | bound | result |
+|---|---|---|---|---|---|
+| surface | 3208 | 4417 | B/A 1.377 (per round 1.176, 1.385, 1.124, 1.403, 1.178, 1.270) | <= 1.15 | FAIL |
+| store_loop | 1641083 | 1856833 | B/A 1.131 (per round 1.231, 1.182, 1.159, 1.065, 1.131, 1.088) | <= 1.20 | pass |
+| si_guest | 565917 | 641625 | B/A 1.134 (per round 1.094, 1.195, 1.093, 1.049, 1.113, 0.977) | <= 1.15 | pass |
+| int_ee0 | n/a | 658417 | 2.512 ns/instr = 1.026 x same-tree si_guest 2.448 | <= 1.20 x si_guest | pass |
+| int_isr | n/a | 570917 | 2.178 ns/instr = 0.867 x same-tree int_ee0 2.512 | <= 1.5 x int_ee0 | pass |
+
+`int_isr` is a hand-assembled storm loop standing in for the compiled ISR guest (probed, not run, in this phase); it bounds delivery cost only. Its pooled minimum is below `int_ee0`; the cause was not investigated and the figure is recorded as measured, with no claim about the compiled guest.
+
+### Verdict
+
+Rule 1 (surface) fails: B over A is 1.377 against a bound of 1.15, outside the noise (A/A 1.013; every one of the six candidate rounds is at least 1.124, above the largest A/A round of 1.110). Rules 2 to 5 pass. The pre-registered redesign allowance applies only if rule 4 or rule 5 fails and says "Rules 1 to 3 and 6 have no redesign path", so no redesign step is taken. The pre-registered fallback applies: CPU-04 and DEC move to Phase 20. The surface window is about 3 microseconds, so this is a small absolute cost (about 1.2 microseconds for one advance), recorded as measured and judged by the original rule. Scope of the claim is the one above: warm minima, one host, recorded load, local regression evidence and not hardware cycles.
