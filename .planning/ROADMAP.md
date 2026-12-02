@@ -31,7 +31,7 @@ remote provisioning and physical testing retain their separate authority gates.
 ## Phases
 
 - [x] **Phase 16: Probe, device seam and SI register file** - Real-guest producer probe and fallback gate, region-table MMIO seam, bounded parallel canonical check, additive `homebrew-si-1` profile, SI register file with standard-pad commands, and the independent register-table oracle (completed 2026-12-01)
-- [ ] **Phase 17: VI-clocked polling, host pad API and lifecycle** - Polls evaluated at VI half-line boundaries with one sampling rule, the public pad and rumble API, and create/reset/load/refusal lifecycle, split-invariant at nominal and reprogrammed timing
+- [x] **Phase 17: VI-clocked polling, host pad API and lifecycle** - Polls evaluated at VI half-line boundaries with one sampling rule, the public pad and rumble API, and create/reset/load/refusal lifecycle, split-invariant at nominal and reprogrammed timing (completed 2026-12-01)
 - [ ] **Phase 18: Input-driven compiled guest and installed evidence** - Original compiled guest turning a replayable input tape into scanned-out pixels and rumble, the `--pad` route in the two existing installed consumers, canonical SI inventories and mutants, public limits and folded debt
 
 ## Phase Details
@@ -90,7 +90,7 @@ Plans:
   4. `gc_read_pad_output` reports each port's motor level (stop, run, stop-hard), generation counter and change tick; it changes only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and is preserved when an operation is refused.
   5. Create starts with all ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing as proven by the private SI state-hash seam in every refusal test; allocation counts after create are unchanged.
 
-**Plans:** 6/6 plans executed
+**Plans:** 6/6 plans complete
 
 Plans:
 **Wave 1**
@@ -137,7 +137,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
-| 17. VI-clocked polling, host pad API and lifecycle | 6/6 | In Progress | - |
+| 17. VI-clocked polling, host pad API and lifecycle | 6/6 | Complete    | 2026-12-01 |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons

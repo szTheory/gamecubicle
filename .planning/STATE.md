@@ -1,20 +1,21 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.6
-current_phase: 17
-current_phase_name: VI-clocked polling, host pad API and lifecycle
-current_plan: 6
-status: executing
-stopped_at: Completed 17-06-PLAN.md
-last_updated: "2026-12-02T03:19:11.493Z"
+current_phase: 18
+current_phase_name: Input-driven compiled guest and installed evidence
+current_plan: Not started
+status: planning
+stopped_at: Phase 17 complete, ready to plan Phase 18
+last_updated: "2026-12-02T03:23:54.237Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 16 complete, transitioned to Phase 17
-state_head: c1704329b0b29dabaebd1353659d47ff3edc44d7
+last_activity_desc: Phase 17 complete, transitioned to Phase 18
+state_head: 9f1997e5d5358865b284eba7d42e6fc420141758
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 14
   completed_plans: 14
+  percent: 67
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -31,13 +32,13 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 17 (VI-clocked polling, host pad API and lifecycle) — EXECUTING
-Current Plan: 6
+Phase: 18 — Input-driven compiled guest and installed evidence
+Current Plan: Not started
 Total Plans in Phase: 6
-Status: 17-01 complete (oracle model core), 17-02 next
-Last activity: 2026-12-02 — 17-01 complete
+Status: Ready to plan
+Last activity: 2026-12-01 — Phase 17 complete, transitioned to Phase 18
 
-Progress: [███░░░░░░░] 33% (0 of 3 phases)
+Progress: [███████░░░] 67% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -115,7 +116,7 @@ libogc boot target v0.10) toward useful play.
 ## Session Continuity
 
 **Last session:** 2026-12-02T03:19:11.409Z
-**Stopped at:** Completed 17-06-PLAN.md
+**Stopped at:** Phase 17 complete, ready to plan Phase 18
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
