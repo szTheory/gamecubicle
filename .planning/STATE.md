@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
 status: executing
-stopped_at: Completed 19-11-PLAN.md (deferred, dec_decision move)
-last_updated: "2026-12-02T21:17:49.975Z"
+stopped_at: Completed 19-12-PLAN.md
+last_updated: "2026-12-02T21:27:02.836Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: fe02234f8e5d397d0037ee709ed05cf2d6115bc6
+state_head: cfa06595c6fb0cb8fcdf104d247394df3ce20ea4
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 12
+  completed_plans: 13
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 13 of 14
+Plan: 14 of 14
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T21:17:49.956Z
-**Stopped at:** Completed 19-11-PLAN.md (deferred, dec_decision move)
+**Last session:** 2026-12-02T21:27:02.817Z
+**Stopped at:** Completed 19-12-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -195,6 +195,7 @@ No user action is needed.
 | Phase 19 P09 | 80min | 2 tasks | 6 files |
 | Phase 19 P10 | 25min | 2 tasks | 3 files |
 | Phase 19 P11 | 10min | 1 tasks | 0 files |
+| Phase 19 P12 | 55min | 2 tasks | 4 files |
 
 ## Decisions
 
@@ -279,6 +280,7 @@ No user action is needed.
 - [Phase 19]: 19-08: SRR0/SRR1 SPR check sits before the time-base block; opcode-flip neighbours assert interrupt state unchanged rather than refusal
 - [Phase 19]: 19-09: intr_pending is the single priority-order site (EE, external, DEC slot); stage 19d oracle scenarios use the three-word EE preamble
 - [Phase 19]: 19-10: surface B/A 1.377 > 1.15, no redesign path for rule 1, dec_decision move; CPU-04 and DEC halves moved to Phase 20
+- [Phase 19]: 19-12: DEC-moved branch; only non-DEC partitions and the storm bound in stage 19s, DEC-deadline cut stays with 19c/Phase 20; CPU-05 left Pending
 
 ## Operator Next Steps
 

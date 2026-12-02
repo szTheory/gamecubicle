@@ -70,7 +70,7 @@ Full phase detail: [v0.6 roadmap archive](milestones/v0.6-ROADMAP.md).
   5. A hand-assembled guest sees MSR/SRR0/SRR1 move through mtmsr, mfmsr, mtspr, mfspr and rfi per the sourced masks (entry SRR1 0x87C0FFFF, MSR clear 0x4EF36, rfi 0xFF73); a write setting PR, POW, SE, BE, IP, ILE or LE is refused with no mutation; with EE set, a test-seam external line enters 0x500 before the next fetch, SRR0 at the next instruction, zero ticks and zero retired instructions for entry, while every other fault stays a sticky host stop with unchanged state.
   6. The time base advances at the 1-per-12-ticks model clock; delivery is identical across partitions that cut at the boundary-reaching instruction, the EE-enable instruction, rfi and a one-instruction partition; an unacknowledged-source storm ends at the retire budget; and reset, successful load and failed operations match the private state hash (load equals reset, pads kept, allocation counts unchanged) with five-profile allocation-failure coverage passing under normal and actual ASan/UBSan.
 
-**Plans**: 12/14 plans executed
+**Plans**: 13/14 plans executed
 
 Plans:
 - [x] 19-01-PLAN.md — Repair the red canonical gate (repoint the archived gate-decision path, `--preflight` with a missing-path control, repair admission, both lanes green, LESSONS rule, post-repair baseline)
@@ -85,7 +85,7 @@ Plans:
 - [x] 19-09-PLAN.md — Delivery rules proved (EE gate, SRR0, masks, zero cost, level re-entry, storm bound, terminal state, sticky host faults), stage 19d
 - [x] 19-10-PLAN.md — Hot-loop candidate comparison under the pre-registered rule and the `dec_decision` (proceed, or one redesign, or DEC moves to Phase 20)
 - [x] 19-11-PLAN.md — Decrementer: closed-form anchor, latch, SPR 22 forms, external-first priority, seam rebase, DEC-deadline partitions, stage 19c (deferred to Phase 20: bench decision is move, not executed in Phase 19)
-- [ ] 19-12-PLAN.md — Split invariance of delivery (boundary, EE-enable, rfi and one-instruction partitions, wrong-split control, storm bound), stage 19s
+- [x] 19-12-PLAN.md — Split invariance of delivery (boundary, EE-enable, rfi and one-instruction partitions, wrong-split control, storm bound), stage 19s
 - [ ] 19-13-PLAN.md — Lifecycle and five-profile allocation coverage with a seeded state fuzz, stage 19l, and the Phase 19 close evidence
 
 **Planning notes**:
@@ -139,7 +139,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 19. Gate repair, probe and CPU exception substrate | 12/14 | In Progress | - |
+| 19. Gate repair, probe and CPU exception substrate | 13/14 | In Progress | - |
 | 20. PI, VI and SI interrupt lines | 0/TBD | Not started | - |
 | 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
 
