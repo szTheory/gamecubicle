@@ -81,22 +81,22 @@ static void put(uint8_t *p, uint32_t v) {
 /* DOL image: header (256 bytes), a text section at ENTRY of the main words and, when handler words are given, a
  * second text section at the external vector. Returns the image size. */
 static size_t dol_image(const uint32_t *words, size_t count, const uint32_t *handler, size_t handler_count,
-                        uint8_t *bytes) {
+                        uint32_t vector, uint8_t *bytes) {
     memset(bytes, 0, IMAGE_BYTES);
     for (size_t i = 0; i < count; ++i) put(bytes + 256 + 4 * i, words[i]);
     for (size_t i = 0; i < handler_count; ++i) put(bytes + 256 + 4 * count + 4 * i, handler[i]);
     put(bytes, 256); put(bytes + 0x48, ENTRY); put(bytes + 0x90, (uint32_t)count * 4);
     if (handler_count) {
-        put(bytes + 0x04, 256 + (uint32_t)count * 4); put(bytes + 0x4c, VEC_EXT); put(bytes + 0x94, (uint32_t)handler_count * 4);
+        put(bytes + 0x04, 256 + (uint32_t)count * 4); put(bytes + 0x4c, vector); put(bytes + 0x94, (uint32_t)handler_count * 4);
     }
     put(bytes + 0xe0, ENTRY);
     return 256 + (count + handler_count) * 4;
 }
 
 /* Any of the five profiles from literal words: synthetic through gc_create, the rest through the options
- * constructor. */
-static int build(const uint32_t *words, size_t count, const uint32_t *handler, size_t handler_count,
-                 gc_profile_id profile, gc_machine **out) {
+ * constructor. The handler section is placed at `vector`. */
+static int build_at(const uint32_t *words, size_t count, const uint32_t *handler, size_t handler_count,
+                    uint32_t vector, gc_profile_id profile, gc_machine **out) {
     uint8_t bytes[IMAGE_BYTES];
     if (!count || count + handler_count > MAX_WORDS) return 0;
     if (profile == GC_PROFILE_SYNTHETIC) {
@@ -106,7 +106,11 @@ static int build(const uint32_t *words, size_t count, const uint32_t *handler, s
         return gc_create(small, count * 4, out) == GC_OK;
     }
     const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
-    return gc_create_homebrew_ex(&options, bytes, dol_image(words, count, handler, handler_count, bytes), out) == GC_OK;
+    return gc_create_homebrew_ex(&options, bytes, dol_image(words, count, handler, handler_count, vector, bytes), out) == GC_OK;
+}
+static int build(const uint32_t *words, size_t count, const uint32_t *handler, size_t handler_count,
+                 gc_profile_id profile, gc_machine **out) {
+    return build_at(words, count, handler, handler_count, VEC_EXT, profile, out);
 }
 
 static const gc_profile_id legacy_profiles[] = {GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
@@ -163,7 +167,7 @@ static int int_legacy_sums(void) {
     }
     /* An unknown profile id is refused before any allocation and leaves the output untouched. */
     uint8_t bytes[IMAGE_BYTES];
-    const size_t size = dol_image(program, 1, NULL, 0, bytes);
+    const size_t size = dol_image(program, 1, NULL, 0, VEC_EXT, bytes);
     gc_machine *const sentinel = (gc_machine *)(uintptr_t)0x1000;
     for (size_t i = 0; i < COUNT(unknown); ++i) {
         gc_machine *out = sentinel;
@@ -216,6 +220,70 @@ static int int_tracer_roundtrip(void) {
     CHECK(ticks_of(m, &ticks) == 0 && ticks == END_TICKS && ticks == (uint64_t)K_TICKS * END_RETIRED);
     CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == END_EXT && snap[0] == END_MSR);
     gc_destroy(m);
+    return 0;
+}
+
+/* Scenario facts of the decrementer tracer (oracle scenario dec_tracer): EE is stored at index 2, DEC is written
+ * with zero at index 4, the request enters at the decrementer vector before index 8 with the SRR0 of main word 8,
+ * the handler's rfi is index 9 and the main program resumes. */
+#define DEC_VEC UINT32_C(0x80000900) /* ref:sc_dec_tracer_d0_vec */
+#define DEC_BEFORE 8u /* ref:sc_dec_tracer_d0_before */
+#define DEC_SRR0 UINT32_C(0x80003120) /* ref:sc_dec_tracer_d0_srr0 */
+#define DEC_SRR1 UINT32_C(0x00008000) /* ref:sc_dec_tracer_d0_srr1 */
+#define DEC_ENTRY_MSR UINT32_C(0x00000000) /* ref:sc_dec_tracer_d0_msr */
+#define DEC_TAKEN 1u /* ref:sc_dec_tracer_dec */
+#define DEC_EXT_TAKEN 0u /* ref:sc_dec_tracer_ext */
+#define DEC_RETIRED 11u /* ref:sc_dec_tracer_retired */
+#define DEC_END_PC UINT32_C(0x80003124) /* ref:sc_dec_tracer_pc */
+#define DEC_END_MSR UINT32_C(0x00008000) /* ref:sc_dec_tracer_msr */
+#define DEC_END_TICKS 33u /* ref:sc_dec_tracer_ticks */
+static const struct { const char *name; uint32_t words[11]; } dec_main_row =
+    {"int_dec_main", {UINT32_C(0x3C600000), UINT32_C(0x60638000), UINT32_C(0x7C600124), UINT32_C(0x38600000),
+                      UINT32_C(0x7C7603A6), UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000),
+                      UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000)}};
+static const struct { const char *name; uint32_t words[2]; } dec_handler_row =
+    {"int_dec_handler", {UINT32_C(0x38C60001), UINT32_C(0x4C000064)}};
+
+/* One guest-written DEC value to a decrementer entry at the oracle's index, through the real loop: mtspr 22 with
+ * zero, then no-ops, enters before index 8 (not before 7), SRR0 is main word 8, SRR1 is EE alone, MSR is cleared,
+ * the handler runs and its rfi returns to word 8 with EE restored. Negative control: the same program on the
+ * profile's reset DEC (no write) never enters within the same budget (see the second machine). */
+static int int_dec_tracer(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t snap[16]; uint64_t ticks;
+    CHECK(sizeof(dec_main_row.words) / 4 == 11 && dec_handler_row.words[1] == UINT32_C(0x4C000064));
+    CHECK(build_at(dec_main_row.words, 11, dec_handler_row.words, 2, DEC_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    /* Index 0 to 7 retire without an entry: pc stops at main word 8, nothing taken. */
+    CHECK(gc_advance(m, DEC_BEFORE - 1u, &pr) == GC_OK && pr.retired == DEC_BEFORE - 1u && pr.pc == ENTRY + 4u * (DEC_BEFORE - 1u));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0 && snap[6] == 0 && snap[11] == 0);
+    /* The write is visible as the closed form: a zero written at time base 1, now time base 1 (21 ticks). */
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[3] == 0 && regs.gpr[6] == 0);
+    /* Index 7 is the last instruction before the request: still no entry. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_SRR0);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[6] == 0 && snap[0] == MSR_EE);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == (uint64_t)K_TICKS * DEC_BEFORE);
+    /* The next call enters before its first fetch and retires the handler's first word. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_VEC + 4u);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[6] == 1 && regs.gpr[5] == 0 && regs.pc == DEC_VEC + 4u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1);
+    CHECK(snap[1] == DEC_SRR0 && snap[2] == DEC_SRR1 && snap[0] == DEC_ENTRY_MSR && snap[6] == DEC_TAKEN && snap[7] == 0 &&
+          snap[4] == DEC_EXT_TAKEN && snap[11] == 0);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == (uint64_t)K_TICKS * (DEC_BEFORE + 1u) + ENTRY_TICKS);
+    /* The handler's rfi returns to main word 8 with EE restored; the last word runs; the program ends. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_SRR0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_END_PC);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[0] == DEC_END_MSR && snap[6] == DEC_TAKEN && snap[11] == 0);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == DEC_END_TICKS && ticks == (uint64_t)K_TICKS * DEC_RETIRED);
+    gc_destroy(m); m = NULL;
+    /* Control: the interrupt profile with no DEC write and the same budget enters nothing (reset DEC is far away). */
+    {
+        const uint32_t nops[11] = {UINT32_C(0x3C600000), UINT32_C(0x60638000), UINT32_C(0x7C600124), UINT32_C(0x38600000),
+                                   UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000),
+                                   UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000)};
+        CHECK(build_at(nops, 11, dec_handler_row.words, 2, DEC_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+        CHECK(gc_advance(m, DEC_RETIRED, &pr) == GC_OK && pr.retired == DEC_RETIRED && pr.pc == ENTRY + 4u * DEC_RETIRED);
+        CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[6] == 0 && snap[0] == MSR_EE && snap[11] == 0);
+        gc_destroy(m);
+    }
     return 0;
 }
 
@@ -275,6 +343,7 @@ int main(int argc, char **argv) {
         {"int_profile_caps", int_profile_caps},
         {"int_legacy_sums", int_legacy_sums},
         {"int_tracer_roundtrip", int_tracer_roundtrip},
+        {"int_dec_tracer", int_dec_tracer},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();

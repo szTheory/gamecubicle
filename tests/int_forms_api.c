@@ -464,7 +464,7 @@ static int new_form_accepted(uint32_t word) {
     const uint32_t kind = word & UINT32_C(0xFC0007FF);
     if (kind == UINT32_C(0x7C0002A6) || kind == UINT32_C(0x7C0003A6)) {
         const unsigned number = ((word >> 16) & 31u) | (((word >> 11) & 31u) << 5);
-        return number == SPR_SRR0 || number == SPR_SRR1;
+        return number == SPR_SRR0 || number == SPR_SRR1 || number == SPR_DEC;
     }
     return 0;
 }
@@ -504,19 +504,20 @@ static int int_neighbour_refusals(void) {
         }
     }
     /* Every SPR number from 0 to 1023 (ten bits) other than the ones whose forms are accepted and tested
-     * elsewhere: LR, CTR, SRR0, SRR1, and the time-base numbers for mfspr. */
+     * elsewhere: LR, CTR, DEC, SRR0, SRR1, and the time-base numbers for mfspr. */
     for (unsigned number = 0; number < 1024u; ++number) {
         const uint32_t field = ((number & 31u) << 5 | (number >> 5)) << 11;
-        const int skip_mf = number == SPR_LR || number == SPR_CTR || number == SPR_SRR0 || number == SPR_SRR1 ||
-                            number == SPR_TBL || number == SPR_TBU;
-        const int skip_mt = number == SPR_LR || number == SPR_CTR || number == SPR_SRR0 || number == SPR_SRR1;
+        const int skip_mf = number == SPR_LR || number == SPR_CTR || number == SPR_DEC || number == SPR_SRR0 ||
+                            number == SPR_SRR1 || number == SPR_TBL || number == SPR_TBU;
+        const int skip_mt = number == SPR_LR || number == SPR_CTR || number == SPR_DEC || number == SPR_SRR0 ||
+                            number == SPR_SRR1;
         if (!skip_mf) CHECK(probe(W_MFSPR_BASE | field, 0, 0) == 0);
         if (!skip_mt) CHECK(probe(W_MTSPR_BASE | field, 0, 0) == 0);
     }
-    /* The named refusals, asserted again by name: DEC (the one assertion the decrementer plan flips) and the four
-     * SPRG numbers. */
+    /* The named refusals, asserted again by name: the four SPRG numbers (DEC left this block when the decrementer
+     * landed; its accepted forms and sign-bit refusal are int_dec_forms). */
     {
-        const unsigned named[] = {SPR_DEC, SPR_SPRG0, SPR_SPRG1, SPR_SPRG2, SPR_SPRG3};
+        const unsigned named[] = {SPR_SPRG0, SPR_SPRG1, SPR_SPRG2, SPR_SPRG3};
         for (size_t i = 0; i < COUNT(named); ++i) {
             const uint32_t field = ((named[i] & 31u) << 5 | (named[i] >> 5)) << 11;
             CHECK(probe(W_MFSPR_BASE | field, 0, 0) == 0 && probe(W_MTSPR_BASE | field, 0, 0) == 0);
@@ -525,8 +526,46 @@ static int int_neighbour_refusals(void) {
     return 0;
 }
 
+/* The decrementer forms (SPR 22), and the tagged facts of the case below. The case reads DEC back after a write of
+ * 0x7FFFFFFF at retired index 2 and a read at retired index 10 (the oracle's closed form), the reset reading, and
+ * the sign-bit refusal. */
+#define W_MFDEC_R4 UINT32_C(0x7C9602A6) /* ref:w_mfspr_r4_dec */
+#define W_MTDEC_R3 UINT32_C(0x7C7603A6) /* ref:w_mtspr_dec_r3 */
+#define DEC_RESET UINT32_C(0xFFFFFFFF) /* ref:dec_reset_value */
+#define DEC_SIGN UINT32_C(0x80000000) /* ref:dec_sign_bit */
+#define DEC_READ_AT_10 UINT32_C(0x7FFFFFFD) /* ref:dec_read_w2147483647_i2_n10 */
+static int int_dec_forms(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; observation before, after; uint32_t w[32], snap[16]; size_t n;
+    /* Reset reading: the first instruction reads all ones (time base zero). */
+    w[0] = W_MFDEC_R4;
+    CHECK(build(w, 1, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m) && run_steps(m, 1) == 0 && regs_of(m, &regs) == 0);
+    CHECK(regs.gpr[4] == DEC_RESET);
+    gc_destroy(m); m = NULL;
+    /* A write of 0x7FFFFFFF at index 2 is read back at index 10 as the closed form, and the forms never touch SRR0/1. */
+    n = load32(w, 0, X3, UINT32_C(0x7FFFFFFF));
+    w[n++] = W_MTDEC_R3;
+    for (unsigned i = 0; i < 7u; ++i) w[n++] = UINT32_C(0x60000000);
+    w[n++] = W_MFDEC_R4;
+    CHECK(n == 11u && build(w, n, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m) && run_steps(m, n) == 0 && regs_of(m, &regs) == 0);
+    CHECK(regs.gpr[4] == DEC_READ_AT_10);
+    CHECK(snap_of(m, snap) == 0 && snap[1] == 0 && snap[2] == 0 && snap[0] == MSR_RESET && snap[6] == 0);
+    gc_destroy(m); m = NULL;
+    /* The sign bit set: refused, sticky, nothing changed, nothing retired. */
+    n = load32(w, 0, X3, DEC_SIGN);
+    w[n++] = W_MTDEC_R3;
+    CHECK(build(w, n, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m) && run_steps(m, n - 1u) == 0);
+    CHECK(observe(m, GC_PROFILE_HOMEBREW_INT, &before) == 0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED && pr.retired == 0 && pr.instruction == W_MTDEC_R3);
+    CHECK(observe(m, GC_PROFILE_HOMEBREW_INT, &after) == 0 && same(&before, &after) && pr.pc == before.regs.pc);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED && pr.retired == 0);
+    CHECK(snap_of(m, snap) == 0 && snap[8] == DEC_RESET && snap[9] == 0 && snap[10] == 0 && snap[11] == 0);
+    gc_destroy(m);
+    return 0;
+}
+
 static int int_legacy_form_refusals(void) {
-    const uint32_t words[] = {mfmsr_w[X3], mtmsr_w[X3], mfspr0_w[X3], mfspr1_w[X3], mtspr0_w[X3], mtspr1_w[X3], W_RFI};
+    const uint32_t words[] = {mfmsr_w[X3], mtmsr_w[X3], mfspr0_w[X3], mfspr1_w[X3], mtspr0_w[X3], mtspr1_w[X3], W_RFI,
+                              W_MFDEC_R4, W_MTDEC_R3};
     for (size_t f = 0; f < COUNT(words); ++f) {
         for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
             gc_machine *m = NULL; gc_progress pr; observation before, after;
@@ -567,6 +606,7 @@ int main(int argc, char **argv) {
         {"int_rfi_masks", int_rfi_masks},
         {"int_spr_srr_roundtrip", int_spr_srr_roundtrip},
         {"int_neighbour_refusals", int_neighbour_refusals},
+        {"int_dec_forms", int_dec_forms},
         {"int_legacy_form_refusals", int_legacy_form_refusals},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();

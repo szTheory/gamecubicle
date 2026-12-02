@@ -635,8 +635,18 @@ static GC_ALWAYS_INLINE gc_stop step(gc_machine *m, uint32_t word, const int int
             /* mfspr (XO 339) and mtspr (XO 467) of SPR 26 (SRR0) and 27 (SRR1) only; rD or rS is free and every
              * other bit is pinned. The split field holds the low five bits of the number in the rA slot and the
              * high five in the rB slot. mtspr stores all 32 bits raw (the refusal of refused bits happens only at
-             * rfi). This test comes before the time-base block, which refuses every other number itself. */
+             * rfi). This test comes before the time-base block, which refuses every other number itself.
+             * SPR 22 (the decrementer) rides the same exact masks: mfspr returns the closed form at the time base
+             * before this instruction (the same pre-instruction rule as the time-base read), mtspr is refused
+             * with no mutation when the source has the sign bit set, else settles and re-anchors at that time
+             * base (m->ticks is not yet advanced for this instruction). */
             const unsigned number=ra | (rb << 5);
+            if (number==GC_SPR_DEC) {
+                const uint64_t tb=m->ticks / GC_TICKS_PER_TIMEBASE;
+                if ((word & UINT32_C(0x7ff))==(339u << 1)) r->gpr[rt]=intr_dec_read(&m->intr,tb);
+                else if (!intr_dec_write(&m->intr,tb,r->gpr[rt])) return GC_UNSUPPORTED;
+                break;
+            }
             if (number==26u || number==27u) {
                 uint32_t *const reg_ref = number==26u ? &m->intr.srr0 : &m->intr.srr1;
                 if ((word & UINT32_C(0x7ff))==(339u << 1)) r->gpr[rt]=*reg_ref;
@@ -786,10 +796,10 @@ static GC_NOINLINE void video_latch(gc_machine *m, unsigned parity, uint64_t at)
                    m->ram + scan.base + (uint64_t)row * scan.step, scan.stride_bytes);
     m->video_valid = 1;
 }
-/* External exception entry: cold, straight-line, no recursion. The entry retires nothing and adds no tick; the
+/* Exception entry (external or decrementer): cold, straight-line, no recursion. The entry retires nothing and adds no tick; the
  * constant appears in a no-op expression so changing it breaks the static assertion in interrupt.h. */
-static GC_NOINLINE void deliver_external(gc_machine *m) {
-    m->registers.pc = intr_enter_external(&m->intr, m->registers.pc);
+static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector) {
+    m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);
     m->ticks += GC_INT_ENTRY_TICKS;
 }
 /* The per-instruction slice loop, specialized on the interrupt capability. It is an always-inline body that
@@ -804,7 +814,10 @@ static GC_NOINLINE void deliver_external(gc_machine *m) {
 static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uint32_t end, const int intr) {
     while (progress->retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
-        if (intr && intr_pending(&m->intr)) deliver_external(m);
+        if (intr) {
+            const uint32_t vector = intr_pending(&m->intr, m->ticks / GC_TICKS_PER_TIMEBASE);
+            if (vector) deliver_exception(m, vector);
+        }
         uint32_t pc = m->registers.pc;
         uint32_t word;
         if ((pc & 3u) || !mapped(m,pc, 4)) {

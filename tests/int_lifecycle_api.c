@@ -231,14 +231,14 @@ static uint64_t fnv_snapshot(const uint32_t s[16]) {
 static uint64_t ext_taken(const uint32_t s[16]) { return (uint64_t)s[4] | ((uint64_t)s[5] << 32); }
 
 /* The invariants checked after every call of the fuzz (and by the violation control on corrupted copies): the MSR holds
- * only stored bits (no refused bit, no reserved bit), the line is a level, the decrementer slots and the three spare words
- * are zero (the decrementer did not land), the external counter never decreased, and the state hash is the hash of the
+ * only stored bits (no refused bit, no reserved bit), the line is a level, the request slot is a bit, the reserved armed
+ * slot and the three spare words are zero, the external counter never decreased, and the state hash is the hash of the
  * slots. Returns 1 when all hold. */
 static int snapshot_valid(const uint32_t s[16], uint64_t hash, uint64_t prev_ext) {
     if (s[0] & ~MSR_STORABLE) return 0;
     if (s[0] & MSR_REFUSED) return 0;
     if (s[3] > 1u) return 0;
-    for (unsigned i = 6; i < 16; ++i) if (s[i]) return 0;
+    if (s[11] > 1u || s[12] || s[13] || s[14] || s[15]) return 0;
     if (ext_taken(s) < prev_ext) return 0;
     return fnv_snapshot(s) == hash;
 }
@@ -277,12 +277,16 @@ static int dirty(gc_machine *m) {
     CHECK(gc_test_int_snapshot(m, snap) == 1);
     CHECK(snap[0] == (MSR_EE | MSR_FP | MSR_IR) && snap[1] != 0 && snap[2] == (MSR_EE | MSR_FP | MSR_IR) && snap[3] == 1u);
     CHECK(ext_taken(snap) == 1u);
-    for (unsigned i = 6; i < 16; ++i) CHECK(snap[i] == 0); /* the decrementer slots are reserved zero: DEC moved to Phase 20 */
+    CHECK(snap[6] == 0 && snap[7] == 0); /* no decrementer entry in this program */
+    CHECK(snap[8] == DEC_RESET && snap[9] == 0 && snap[10] == 0 && snap[11] == 0 && snap[12] == 0); /* DEC never written: reset values */
+    for (unsigned i = 13; i < 16; ++i) CHECK(snap[i] == 0); /* the three spare words */
     return 0;
 }
 
-static int all_zero(const uint32_t s[16]) {
-    for (unsigned i = 0; i < 16; ++i) if (s[i]) return 0;
+/* The reset snapshot: everything zero except the decrementer value, which resets to all ones (anchor zero, no request,
+ * the armed slot reserved). */
+static int is_reset_snap(const uint32_t s[16]) {
+    for (unsigned i = 0; i < 16; ++i) if (s[i] != (i == 8 ? DEC_RESET : 0u)) return 0;
     return 1;
 }
 
@@ -299,7 +303,7 @@ static int int_life_reset(void) {
     CHECK(build_prog(GC_PROFILE_HOMEBREW_INT, &a, &m));
     RUN(set_pads(m, 0));
     RUN(fresh_with_pads(&a, 0, &fresh, &f0));
-    CHECK(f0.snapped && all_zero(f0.snap) && f0.snap[0] == MSR_RESET);
+    CHECK(f0.snapped && is_reset_snap(f0.snap) && f0.snap[0] == MSR_RESET);
     CHECK(f0.in == fnv_snapshot(f0.snap) && f0.si != 0);
     RUN(dirty(m));
     RUN(obs_take(m, GC_PROFILE_HOMEBREW_INT, &d));
@@ -350,7 +354,7 @@ static int int_life_load_equals_reset(void) {
     CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, bytes, dol_image(a.words, a.n, a.handler, a.nh, bytes)) == GC_OK);
     CHECK(gc_test_alloc_attempts() == 1u); /* the documented count of the load path: the payload */
     RUN(obs_take(m, GC_PROFILE_HOMEBREW_INT, &got));
-    CHECK(obs_same(&got, &fa) && got.snap[3] == 0 && all_zero(got.snap));
+    CHECK(obs_same(&got, &fa) && got.snap[3] == 0 && is_reset_snap(got.snap));
     /* A different image. */
     RUN(dirty(m));
     CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, bytes, dol_image(b.words, b.n, b.handler, b.nh, bytes)) == GC_OK);
@@ -487,7 +491,7 @@ static int int_life_failed_ops_hash(void) {
         CHECK(gc_test_alloc_attempts() == 0);
     }
     /* Refused guest forms on the interrupt profile: a stored-refused MSR bit, an rfi with a refused SRR1, and every SPR
-     * form the profile does not accept (the decrementer write among them: the decrementer did not land). */
+     * form the profile does not accept (the decrementer numbers are accepted forms now and are not in the list). */
     {
         uint32_t tail[8]; size_t n;
         RUN(refused_tail(R_INT_REFUSE_PR.words, R_INT_REFUSE_PR.n));
@@ -495,7 +499,7 @@ static int int_life_failed_ops_hash(void) {
         RUN(refused_tail(tail, n));
         n = load32(tail, 0, X4, UINT32_C(0x00040000)); tail[n++] = mtspr1_w[X4]; tail[n++] = W_RFI; /* POW, outside the restore mask */
         RUN(refused_tail(tail, n));
-        static const unsigned refused_numbers[] = {SPR_DEC, SPR_SPRG0, SPR_SPRG3, 0u, 1u, 18u, 19u, 25u, 1023u};
+        static const unsigned refused_numbers[] = {SPR_SPRG0, SPR_SPRG3, 0u, 1u, 18u, 19u, 25u, 1023u};
         for (size_t i = 0; i < COUNT(refused_numbers); ++i) {
             tail[0] = W_MFSPR_BASE | spr_field(refused_numbers[i]);
             RUN(refused_tail(tail, 1));
@@ -726,8 +730,8 @@ static uint32_t rnd(void) {
     rng_state = x;
     return (uint32_t)(x >> 32);
 }
-/* The accepted interrupt forms, ordinary arithmetic and a store, plus a few refused forms and a decrementer SPR access
- * (refused: the decrementer did not land). No branch, so a handler region is left only by an rfi. */
+/* The accepted interrupt forms, ordinary arithmetic and a store, plus a few refused forms and decrementer SPR accesses
+ * (accepted forms; a write whose register has the sign bit set is refused). No branch, so a handler region is left only by an rfi. */
 static uint32_t fuzz_safe[16], fuzz_risky[8];
 static size_t fuzz_nsafe, fuzz_nrisky;
 static void fuzz_words_init(void) {
@@ -740,7 +744,8 @@ static void fuzz_words_init(void) {
     fuzz_safe[n++] = mfspr1_r3; fuzz_safe[n++] = mtspr1_w[X4];
     fuzz_nsafe = n;
     /* Words that usually end the run: an rfi with whatever the save registers hold, a stored refused bit, the decrementer
-     * SPR in both directions (refused: the decrementer did not land) and a store of the save register as a return address. */
+     * SPR in both directions (a read of it can feed a refused MSR store, a write of a sign-bit value is refused) and a
+     * store of the save register as a return address. */
     n = 0;
     fuzz_risky[n++] = W_RFI; fuzz_risky[n++] = W_RFI; fuzz_risky[n++] = ori_base[X3] | MSR_PR;
     fuzz_risky[n++] = W_MFSPR_BASE | spr_field(SPR_DEC); fuzz_risky[n++] = W_MTSPR_BASE | spr_field(SPR_DEC);
@@ -762,7 +767,7 @@ static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
     CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, bytes, dol_image(p->words, p->n, p->handler, p->nh, bytes)) == GC_OK);
     CHECK(gc_test_alloc_attempts() == 1u);
     CHECK(gc_test_alloc_fail_at(0) == 1);
-    CHECK(gc_test_int_snapshot(m, snap) == 1 && all_zero(snap) && gc_test_int_state_hash(m) == fnv_snapshot(snap));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && is_reset_snap(snap) && gc_test_int_state_hash(m) == fnv_snapshot(snap));
     for (unsigned call = 0; call < 40u; ++call) {
         const uint32_t r = rnd();
         if ((r & 3u) == 0) CHECK(gc_test_int_set_line(m, (r >> 8) & 1u) == 1);
@@ -824,7 +829,6 @@ static int int_life_state_fuzz(void) {
     CHECK(st.entries >= 100u);
     CHECK(st.refusals >= 20u);
     CHECK(st.rfi_returns >= 40u);
-    /* The decrementer did not land: no decrementer entry exists to count; the checker above asserts the slots are zero. */
     /* Violation control: the same checker rejects corrupted copies of a genuine snapshot and accepts the genuine one. */
     {
         uint32_t snap[16], bad[16]; uint64_t h;
@@ -836,8 +840,10 @@ static int int_life_state_fuzz(void) {
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a refused MSR bit, hash made consistent */
         memcpy(bad, snap, sizeof(bad)); bad[0] |= UINT32_C(0x00000001);
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a reserved or refused low bit */
-        memcpy(bad, snap, sizeof(bad)); bad[8] = DEC_RESET;
-        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a decrementer slot that is not reserved zero */
+        memcpy(bad, snap, sizeof(bad)); bad[11] = 2;
+        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a request slot that is not a bit */
+        memcpy(bad, snap, sizeof(bad)); bad[12] = 1;
+        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* the reserved armed slot */
         memcpy(bad, snap, sizeof(bad)); bad[14] = 1;
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a spare word */
         memcpy(bad, snap, sizeof(bad)); bad[3] = 2;

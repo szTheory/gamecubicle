@@ -10,7 +10,8 @@
  * the two manuals behind the oracle describe the 750 family, not the console processor, and this
  * proves rule-following, not hardware accuracy.
  *
- * The only external source is the private test line (src/test_int.h); no device raises it. */
+ * The only external source is the private test line (src/test_int.h); no device raises it (devices arrive in a
+ * later plan). The decrementer is the one time-driven source: a closed form of the time base (below). */
 
 /* MSR bit numbers follow the manual's table: IBM numbering, bit 0 is the most significant. */
 #define GC_MSR_BIT(n) (UINT32_C(1) << (31u - (n)))
@@ -49,6 +50,11 @@
 /* The external vector at the cached alias of RAM (project-defined: not the manual's IP-selected base). */
 #define GC_INT_VECTOR_BASE UINT32_C(0x80000000)
 #define GC_INT_OFFSET_EXT UINT32_C(0x500)
+#define GC_INT_OFFSET_DEC UINT32_C(0x900)
+/* SPR number of the decrementer and its reset and refusal constants (project-defined; B says all zeros at reset). */
+#define GC_SPR_DEC 22u
+#define GC_DEC_RESET UINT32_C(0xFFFFFFFF)
+#define GC_DEC_SIGN UINT32_C(0x80000000)
 /* Entry costs zero ticks and retires nothing (project-defined). src/vi.h proves that at most one half-line
  * boundary can fall inside one advance call from the retired-instruction cost alone, with only 24 ticks of
  * slack at the 4096-instruction budget. Entry adds no ticks: even a handful of entry ticks per call (a storm
@@ -61,38 +67,80 @@ typedef struct gc_intr {
     uint32_t msr, srr0, srr1;
     uint8_t line;                  /* the test line; level, set only through the private seam */
     uint64_t taken_ext, taken_dec; /* exceptions taken since reset (diagnostic, not guest visible) */
-    /* Reserved for the decrementer plan: value, time-base anchor, request latch and armed flag. Zero and
-     * unused here. */
+    /* Decrementer, a closed form of the time base: the register read at time base T is dec_value minus
+     * (T - dec_anchor) modulo 2^32, so nothing is decremented per instruction. dec_anchor is a time-base count
+     * (ticks / 12) taken before the writing instruction. dec_pending is the one latched request. dec_armed is
+     * reserved and stays zero. */
     uint32_t dec_value;
     uint64_t dec_anchor;
     uint8_t dec_pending, dec_armed;
 } gc_intr;
 
-/* Reset value: MSR zero (EE clear, project-defined), everything else zero. A whole-struct assignment. */
-static inline void intr_reset(gc_intr *s) { *s = (gc_intr){0}; }
+/* Reset value: MSR zero (EE clear, project-defined), the decrementer all ones anchored at time base 0 (project-
+ * defined, hardware-unverified), everything else zero. A whole-struct assignment. */
+static inline void intr_reset(gc_intr *s) { *s = (gc_intr){0}; s->dec_value = GC_DEC_RESET; }
 
-/* External exception entry (locked order of the caller: capability, EE, line). SRR0 receives pc, the address
- * of the instruction about to be fetched (the next instruction in program order), SRR1 the MSR under the entry
- * mask, the MSR is cleared under the clear mask. Returns the new pc, the external vector. The line is level
- * triggered and is not cancelled by entry. */
-static inline uint32_t intr_enter_external(gc_intr *s, uint32_t pc) {
+/* Decrementer crossing: the time base at which the register passes from 0 to all ones (bit 0 changing from 0 to
+ * 1 signals the request): anchor plus value plus one, in 64-bit arithmetic so nothing wraps. */
+static inline uint64_t intr_dec_crossing(const gc_intr *s) { return s->dec_anchor + (uint64_t)s->dec_value + 1u; }
+/* Settle at time base `tb`: when the time base has reached the crossing the request latches (one bit, however
+ * many crossings passed), and the anchor moves to the last crossing with all ones, advancing by whole 2^32
+ * epochs so a stall across one or many epochs still yields exactly one request. Idempotent at one `tb`. */
+static inline void intr_dec_settle(gc_intr *s, uint64_t tb) {
+    const uint64_t crossing = intr_dec_crossing(s);
+    if (tb < crossing) return;
+    s->dec_pending = 1;
+    s->dec_anchor = crossing + ((tb - crossing) >> 32 << 32);
+    s->dec_value = GC_DEC_RESET;
+}
+/* The register as read at time base `tb` (the time base before the reading instruction): a pure closed form. */
+static inline uint32_t intr_dec_read(const gc_intr *s, uint64_t tb) { return s->dec_value - (uint32_t)(tb - s->dec_anchor); }
+/* Write the register at time base `tb` (before the writing instruction). Returns 0, with nothing changed, when
+ * the value has the sign bit set (mask 0x80000000, IBM bit 0). Deviation, project-defined and hardware-
+ * unverified: the manual says such a write signals a request by itself; here it is refused before any mutation.
+ * Otherwise the pending request is settled first, then the anchor and value are replaced. A write never clears
+ * the latched request. */
+static inline int intr_dec_write(gc_intr *s, uint64_t tb, uint32_t value) {
+    if (value & GC_DEC_SIGN) return 0;
+    intr_dec_settle(s, tb);
+    s->dec_anchor = tb;
+    s->dec_value = value;
+    return 1;
+}
+/* A settled copy of the whole state at time base `tb`, leaving the original untouched: the hash, the snapshot
+ * and the consistency check read this, so two runs that differ only in when settle ran compare equal. */
+static inline gc_intr intr_dec_settled(const gc_intr *s, uint64_t tb) {
+    gc_intr copy = *s;
+    intr_dec_settle(&copy, tb);
+    return copy;
+}
+
+/* Exception entry (locked order of the caller: capability, EE, sources by priority). `vector` is what
+ * intr_pending returned. SRR0 receives pc, the address of the instruction about to be fetched (the next
+ * instruction in program order), SRR1 the MSR under the entry mask, the MSR is cleared under the clear mask (the
+ * same masks for both vectors). Returns the new pc, the vector. The external line is level triggered and is not
+ * cancelled by entry; taking the decrementer exception clears its one latched request. */
+static inline uint32_t intr_enter(gc_intr *s, uint32_t pc, uint32_t vector) {
     s->srr0 = pc;
     s->srr1 = s->msr & GC_SRR1_ENTRY_MASK;
     s->msr &= ~GC_MSR_ENTRY_CLEAR;
-    ++s->taken_ext;
-    return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;
+    if (vector == GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC) { s->dec_pending = 0; ++s->taken_dec; }
+    else ++s->taken_ext;
+    return vector;
 }
 
 /* Pending-vector selection: the one place the priority order is written. The caller has already tested the
  * interrupt-capable flag (the first of the locked order: capability, EE, then sources in priority order), so
- * this tests EE, then the external line, then the decrementer slot. Returns the vector address of the exception
- * to take before the next fetch, or 0 when none is deliverable; a pure function of the interrupt state. The
- * external line is first (the manual's priority order); the decrementer plan fills the marked slot without
- * touching the call site in gc_advance. */
-static inline uint32_t intr_pending(const gc_intr *s) {
+ * this tests EE, then the external line, then the decrementer. Returns the vector address of the exception
+ * to take before the next fetch, or 0 when none is deliverable. `tb` is the time base before the next fetch.
+ * The decrementer is settled only after the EE test, so a legacy profile and an EE-clear loop add nothing. The
+ * external line is first (the manual's priority order); a held decrementer request stays latched and is taken
+ * after the next rfi that restores EE unless the line is asserted again. */
+static inline uint32_t intr_pending(gc_intr *s, uint64_t tb) {
     if (!(s->msr & GC_MSR_EE)) return 0;
     if (s->line) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;
-    /* decrementer slot: contributes nothing until the decrementer plan lands */
+    intr_dec_settle(s, tb);
+    if (s->dec_pending) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC;
     return 0;
 }
 
