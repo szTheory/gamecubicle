@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 07
+current_plan: 08
 status: executing
-stopped_at: Completed 18-06-PLAN.md
-last_updated: "2026-12-02T06:43:18.686Z"
+stopped_at: Completed 18-07-PLAN.md
+last_updated: "2026-12-02T06:49:43.803Z"
 last_activity: 2026-12-02
-last_activity_desc: "Completed 18-06 (consumer --pad route: literal tape and expectations, four partitions, reset-keeps-pads, installed-only digests equal the oracle)"
-state_head: ae6ef0d4cf85196999e68162d674cd8e61543277
+last_activity_desc: "Completed 18-07 (consumer refusal matrix, TSTART/TCINT control, input refusals, reader bounds; guarded package verifier with the full replay set in both installed builds, inert before 18g)"
+state_head: 6887d3ce0c6bc9daff5eb2b2a772561ca71f0dec
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 21
+  completed_plans: 22
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +32,10 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 07
+Current Plan: 08
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-06 complete)
-Last activity: 2026-12-02 — Completed 18-06 consumer --pad route part A (nominal, fine, mixed, wrong, reset-keeps-pads, guest-time before every set)
+Status: Executing (18-00 to 18-07 complete)
+Last activity: 2026-12-02 — Completed 18-07 consumer --pad route part B and guarded package verifier (refusal count 11, tstart=1, PAD_STAGE_RUNS in both installed builds, inert before landing)
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T06:43:18.379Z
-**Stopped at:** Completed 18-06-PLAN.md
+**Last session:** 2026-12-02T06:49:43.604Z
+**Stopped at:** Completed 18-07-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -162,6 +162,7 @@ No user action is needed.
 | Phase 18 P01 | about 1h | 3 tasks | 5 files |
 | Phase 18 P02 | about 20min | 3 tasks | 3 files |
 | Phase 18 P04 | 30min | 3 tasks | 3 files |
+| Phase 18 P07 | 25min | 3 tasks | 3 files |
 
 ## Decisions
 
