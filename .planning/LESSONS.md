@@ -494,3 +494,13 @@ was seen, not a general rule about other hosts.
   the 18-VALIDATION record written first (it reads its minima), so the order is series, record, verify.
 - Rehearse landings in a non-git scratch copy with the rename applied; it exercised the fallback enumeration of the campaign and
   the package proof before the real landing commit.
+- Deferred to a future reviewed `check.py` admission (v0.7; Phase 18 code review, `check.py` frozen). Docs now state the true
+  guarantees; the gate itself is unchanged:
+  - WR-02: the pin file `fixtures/si-stages.txt` is compared in the working tree only, so a marker deleted together with its
+    pin line is not caught by the gate (review of the pin and git history catches it). Bind the pin to a separately admitted
+    artifact such as the close receipt.
+  - IN-03: `validate_si_hook` accepts `SI_PROOF_PASS {}`; parse the payload and require `status == "passed"` and
+    `guest_producer_invocations == 0`. No change outside `check.py` tightens this (the `--generate`/`prepare` output shape is
+    already what the hook sees), so it stays deferred.
+  - Per-counter negative controls for the consumer-reported pad counters (reset, refusals, tstart, guest-time reads).
+  - Mutants for the three new interpreter forms (bclr BO12, rlwimi, stwux) on the exact-once harness.

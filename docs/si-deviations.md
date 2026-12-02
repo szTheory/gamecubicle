@@ -116,3 +116,11 @@ SI status delivered through a computed interrupt line instead of polled. That re
 interrupt controller, the SI interrupt mask semantics and an interrupt entry for the guest, none of which exist in
 v0.6. Until it runs, no result here says anything about interrupt-driven input, and the phrase "no SI interrupt
 delivery" stays true of every claim on this page.
+
+## Gate scope notes
+
+- The canonical gate compares the landed SI stage set with the pin file `fixtures/si-stages.txt` in the working tree.
+  A stage marker deleted together with its pin line is not caught by the gate; only review of the pin and git history
+  catches it. This is a known limitation deferred to a future reviewed admission (v0.7).
+- The planted-mutant campaign does not mutate the three new interpreter forms; their evidence is the independent form
+  vectors.

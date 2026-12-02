@@ -241,6 +241,12 @@ reset=1 refusals=11 tstart=1`. The package verifier compares both digests with t
 independent reference derives from the literal oracle and records a `pad_output` entry in the package
 receipt. This full replay set (nominal, fine, mixed, wrong split and the palette-byte copy) runs in
 both the initial and the relocated installed build and the two builds must print identical lines.
+What the evidence names prove: the verifier parses each real pass line and compares `reset`, `refusals`, `tstart` and
+the guest-time read count (`guest_time_reads >= sets >= 1`) with fixed literals, and it notes the names for reset,
+refusal matrix, transfer start and guest time only after that check ran in both builds. Those four counters are the
+consumer's own report. They show the installed consumer printed the expected counts, not that an outside observer saw
+each refusal or the transfer-start outcome; the pixel and rumble digests, the wrong-split and palette refusals are
+verified independently from outside the consumer. There is no separate negative control per counter.
 Only the named input controls (argument shapes, a missing file, a non-ELF copy), the reader-bound
 controls (0, size - 1 and size + 1 refused, the exact size accepted) and the fixture-identity
 refusal (a changed last byte of the copied guest is refused by the identity check) run in the
@@ -289,11 +295,17 @@ rules and an independent Python model, not a hardware or library result.
 - Mutant campaign. `tools/si_mutants.py` runs an unmutated control and eight planted mutants (a poll latch point,
   a port-bound comparison, the port stride, a stick axis swap, a trigger-versus-click swap, a rumble polarity,
   a write-one-to-clear rule and a region fall-through) on scratch copies, each applied exactly once; a survivor, a
-  timeout or a build error is never counted as a detection. It is enrolled as the canonical stage 18m.
+  timeout or a build error is never counted as a detection. It is enrolled as the canonical stage 18m. Only a fully
+  detected campaign is cached, and `GC_SI_MUTANTS_FRESH=1` forces a cold re-measure. The campaign does not mutate the
+  three new interpreter forms (`bclr` with BO 12, `rlwimi`, `stwux`); their evidence is the independent form vectors
+  of `tools/forms_reference.py`, not a planted mutant.
 - Installed route. The two installed builds replay the tape through `gc_set_pad_port`, `gc_read_guest_time` and
   the video and pad read-outs, as described in Installed pad qualification.
-- Stage pin. The landed SI stages are compared with a pinned list inside the canonical check, so a deleted
-  marker file fails the gate.
+- Stage pin. The canonical check compares the landed SI stage set with the pin file `fixtures/si-stages.txt` as it
+  is in the working tree. A marker file deleted without the same edit to the pin fails the gate. A marker deleted
+  together with its pin line is NOT caught by the gate today; only review of the pin and git history catches it. The
+  pin is review-controlled, and binding it to a separately admitted artifact is a known limitation deferred to a
+  future reviewed admission of `tools/check.py` (v0.7).
 
 The limits that frame all of it, each on one line:
 
