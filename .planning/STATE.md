@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 05
+current_plan: 06
 status: executing
-stopped_at: Completed 18-04-PLAN.md
-last_updated: "2026-12-02T06:22:47.832Z"
+stopped_at: Completed 18-05-PLAN.md
+last_updated: "2026-12-02T06:36:54.782Z"
 last_activity: 2026-12-02
-last_activity_desc: Completed 18-03 (build_si.py, pinned admission of the compiled SI guest under the draft name, 57-case self-test, byte-identical rebuild)
-state_head: bc68a3875b412d828f124855b5a50c4c74dc5a3e
+last_activity_desc: Completed 18-05 (tests/si_guest_api_draft.c, ten cases, split invariance, four exit-42 modes, CMake target and sanitizer entries, TIMEOUT 10 measured)
+state_head: 863ef081ef32c46b8d054bd0e9ac9e728bf72de3
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 19
+  completed_plans: 20
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +32,10 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 05
+Current Plan: 06
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-04 complete)
-Last activity: 2026-12-02 — Completed 18-03 build_si.py and draft admission
+Status: Executing (18-00 to 18-05 complete)
+Last activity: 2026-12-02 — Completed 18-05 si_guest_api draft test (ten cases, four exit-42 modes, unenrolled)
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T06:22:47.502Z
-**Stopped at:** Completed 18-04-PLAN.md
+**Last session:** 2026-12-02T06:36:54.358Z
+**Stopped at:** Completed 18-05-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -232,6 +232,7 @@ No user action is needed.
 - [Phase 18]: 18-01: one tape set sits one instruction before its poll; the wrong split leaves only that set uncut (Decision 5 reading)
 - [Phase 18]: 18-02: bclr BO 12, rlwimi and stwux decoded from fields (no compiled-word matching); forms_reference check 275 vectors, 20 known answers; stwux neighbour moved in the implementing commit
 - [Phase 18]: 18-04: second admission of tools/check.py (stage pin fixtures/si-stages.txt, pattern-required hooks, gc_test_si_events, probe.elf/pin/fixture.elf bound, tape digest memo); check.py and original-sum.json frozen for the rest of v0.6
+- [Phase 18]: 18-05: tagged wrong-split landing tick (grid from tick 0) disagrees with the oracle's restart-rule call counts; test asserts only the grid-independent window, amendment deferred to the 18-08 admission re-bind
 
 ## Operator Next Steps
 
