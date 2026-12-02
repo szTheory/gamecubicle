@@ -263,6 +263,12 @@ ROWS = {
     "int_srr_roundtrip": ["li r3,0x1234", "mtsrr0 r3", "mfsrr0 r4", "mtsrr1 r3", "mfsrr1 r5", "nop"],
     "int_dec_write": ["li r3,0", "mtdec r3", "mfdec r4", "nop", "nop", "nop", "mfdec r5", "nop"],
     "int_dec_write_ten": ["li r3,10", "mtdec r3", "nop", "nop", "nop", "nop", "nop", "nop"],
+    # guest-realistic decrementer program (stage 20): EE set by the first three words, then r3 loaded with zero
+    # and written to DEC by the mtspr at word 4, then no-ops; the handler at the 0x900 vector is one addition
+    # and an rfi.
+    "int_dec_main": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "li r3,0", "mtdec r3", "nop", "nop", "nop",
+                     "nop", "nop", "nop"],
+    "int_dec_handler": ["addi r6,r6,1", "rfi"],
     "int_rfi_only": ["rfi"],
     "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
     # stage 19d programs: the first three words set EE (see the delivery-rule scenarios)
@@ -446,6 +452,9 @@ SCENARIOS = {
     "storm": {"budget": 64, "events": [("mtmsr", 0, 0x8000), ("line", 0, 1)] + span("rfi", 1, 63)},
     "dec_ext_priority": {"budget": 7, "events": [("mtdec", 0, 0), ("mtmsr", 1, 0x8000), ("line", 4, 1),
                                                  ("rfi", 4), ("line", 5, 0), ("rfi", 5)]},
+    # Guest-realistic: EE stored at index 2, DEC written with zero at index 4 (the mtspr is word 4 of int_dec_main,
+    # because r3 must be loaded first), handler addi at 8 and its rfi at 9, then the main program resumes.
+    "dec_tracer": {"budget": 11, "events": [("mtmsr", 2, 0x8000), ("mtdec", 4, 0), ("rfi", 9)]},
     "dec_cut": {"budget": 5, "events": [("mtmsr", 0, 0x8000), ("mtdec", 2, 0)]},
     "refuse_mtmsr": {"budget": 4, "events": [("mtmsr", 0, 0x4000)]},
     "refuse_rfi": {"budget": 4, "events": [("mtsrr1", 0, 0x4000), ("rfi", 1)]},
@@ -927,6 +936,12 @@ def hand_cases(p):
     t = evaluate(p, SCENARIOS["dec_cut"])
     case("scn_dec_cut", [(d["vec"], d["before"], d["srr0"]) for d in t["deliveries"]] == [(0x80000900, 4, 0x80003110)]
          and t["dec"] == 1)
+    t = evaluate(p, SCENARIOS["dec_tracer"])
+    case("scn_dec_tracer", [(d["vec"], d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]]
+         == [(0x80000900, 8, 0x80003120, 0x8000, 0)] and t["dec"] == 1 and t["ext"] == 0 and t["retired"] == 11
+         and t["pc"] == 0x80003124 and t["msr"] == 0x8000 and t["ticks"] == 33 and t["pending"] == 0)
+    case("row_dec_tracer_words", len(ROWS["int_dec_main"]) == 11 and assemble_row("int_dec_main")[4] == word_value("w_mtspr_dec_r3")
+         and assemble_row("int_dec_handler") == assemble_row("int_tracer_handler"))
     t = evaluate(p, SCENARIOS["refuse_mtmsr"])
     case("scn_refuse_mtmsr", t["refused"] == (0, "mtmsr") and t["retired"] == 0 and t["msr"] == 0)
     t = evaluate(p, SCENARIOS["refuse_rfi"])
@@ -985,6 +1000,25 @@ def known_answers(p):
         suffix = "" if index == 0 else " at_index=%d" % index
         known("dec_deadline", "write=%d pending_before_index=%d%s" % (value, expected, suffix),
               brute == expected == closed)
+    # dec_tracer: the mtspr is retired index 4 (words 0-3 are lis, ori, mtmsr, li), tick 12 at its start is time
+    # base 1; the write is zero so the register crosses to all ones at time base 1 + 0 + 1 = 2; fetch index n has
+    # time base floor(n / 4), so the first fetch at time base 2 is index 8 (index 7 is time base 1).
+    brute = dec_brute_first_pending(0, 4, HORIZON)
+    closed = dec_closed_first_pending(p, 0, 4, HORIZON)
+    known("dec_tracer_deadline", "write=0 at_index=4 pending_before_index=8", brute == closed == 8)
+    # Entry before index 8: SRR0 is the address of the instruction about to be fetched, main word 8, which is
+    # 0x80003100 + 8 x 4 = 0x80003120; SRR1 is MSR (EE only) under the copy list, so 0x8000; MSR after is 0; the
+    # vector is 0x80000000 + 0x900. The handler's addi is index 8 and its rfi index 9; the rfi restores EE and
+    # returns to SRR0, main word 8 runs at index 10, so 11 retired, pc 0x80003124, 33 ticks, time base 8.
+    t = evaluate(p, SCENARIOS["dec_tracer"])
+    d0 = t["deliveries"][0]
+    known("dec_tracer_entry", "vec=0x%08X before=%d srr0=0x%08X srr1=0x%08X msr_after=0x%08X" % (
+        d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"]),
+          (d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"]) == (0x80000900, 8, 0x80003120, 0x8000, 0)
+          and len(t["deliveries"]) == 1)
+    known("dec_tracer_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X dec=%d ext=%d pending=%d" % (
+        t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]),
+          (t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]) == (11, 0x80003124, 33, 0x8000, 1, 0, 0))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
