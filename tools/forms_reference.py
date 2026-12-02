@@ -31,6 +31,7 @@ from pathlib import Path
 
 M32 = 0xFFFFFFFF
 RAM_BASE, RAM_SIZE = 0x80000000, 0x01800000
+ENTRY = 0x80003100     # first instruction of every vector program (tests/forms_api.c ENTRY)
 DEFAULT_C_FILE = Path(__file__).resolve().parents[1] / "tests" / "forms_api.c"
 
 # Outcome names as spelled in tests/forms_api.c (gc_stop enumerators).
@@ -86,6 +87,18 @@ def stb(rs, d, ra): return d_form(38, rs, ra, d)
 def stbx(rs, ra, rb): return x_form(31, rs, ra, rb, 215)
 def lwzux(rt, ra, rb): return x_form(31, rt, ra, rb, 55)
 def stwux(rs, ra, rb, rc=0): return x_form(31, rs, ra, rb, 183, rc)
+
+
+def rlwimi(rs, ra, sh, mb, me, rc=0):
+    # M-form: OPCD 20, RS bits 6-10, RA 11-15, SH 16-20, MB 21-25, ME 26-30, Rc 31.
+    return (place(20, 0, 5) | place(rs, 6, 10) | place(ra, 11, 15) | place(sh, 16, 20)
+            | place(mb, 21, 25) | place(me, 26, 30) | place(rc, 31, 31))
+
+
+def bclr(bo, bi, res=0, bh=0, lk=0):
+    # XL-form: OPCD 19, BO bits 6-10, BI 11-15, reserved 16-18, BH 19-20, XO 16 in 21-30, LK 31.
+    return (place(19, 0, 5) | place(bo, 6, 10) | place(bi, 11, 15) | place(res, 16, 18)
+            | place(bh, 19, 20) | place(16, 21, 30) | place(lk, 31, 31))
 def or_(ra, rs, rb): return x_form(31, rs, ra, rb, 444)
 def subf(rt, ra, rb): return xo_form(31, rt, ra, rb, 0, 40)
 def andi_(ra, rs, ui): return d_form(28, rs, ra, ui)
@@ -108,13 +121,15 @@ def signed32(value):
 class State:
     """Sparse flat-memory machine: 32 GPRs, CR, RAM bytes (unlisted bytes are zero)."""
 
-    def __init__(self, gpr=None, cr=0, mem=None):
+    def __init__(self, gpr=None, cr=0, mem=None, pc=0, lr=0):
         self.gpr = list(gpr) if gpr else [0] * 32
         self.cr = cr
         self.mem = dict(mem) if mem else {}
+        self.pc = pc          # current instruction address; only branch forms read or change it
+        self.lr = lr
 
     def copy(self):
-        return State(self.gpr, self.cr, self.mem)
+        return State(self.gpr, self.cr, self.mem, self.pc, self.lr)
 
     def load(self, ea, size):
         value = 0
@@ -139,6 +154,21 @@ def compare_field(a, b, signed):
     return (c << 1) | 0  # XER[SO] is not modelled: the project machine has no XER.
 
 
+def rotl32(value, n):
+    """PEM ROTL32: rotate left by n in 0..31."""
+    return ((value << n) | (value >> (32 - n))) & M32
+
+
+def mask_mb_me(mb, me):
+    """PEM MASK(MB,ME): ones from MB through ME; if MB > ME the run wraps, so only ME < i < MB is zero."""
+    mask = 0
+    for i in range(32):
+        bit = (mb <= i <= me) if mb <= me else not (me < i < mb)
+        if bit:
+            mask |= 1 << (31 - i)
+    return mask
+
+
 def decode(word):
     """Classify a word against the Phase 13 Implement list; None means not implemented."""
     opcd = bits(word, 0, 5)
@@ -147,6 +177,11 @@ def decode(word):
               "ell": bits(word, 10, 10), "d": sext16(bits(word, 16, 31)), "ui": bits(word, 16, 31)}
     if opcd == 28:
         return dict(common, form="andi.")
+    if opcd == 20:
+        return dict(common, form="rlwimi", sh=bits(word, 16, 20), mb=bits(word, 21, 25), me=bits(word, 26, 30))
+    if opcd == 19 and bits(word, 21, 30) == 16:
+        return dict(common, form="bclr", bo=bits(word, 6, 10), bi=bits(word, 11, 15), res=bits(word, 16, 18),
+                    bh=bits(word, 19, 20), lk=bits(word, 31, 31))
     if opcd in (38, 40, 44):
         return dict(common, form={38: "stb", 40: "lhz", 44: "sth"}[opcd])
     if opcd == 31:
@@ -205,6 +240,21 @@ def execute(state, word):
             return ("fault", None)
         s.store(ea, 4, g[rt])                        # MEM(EA,4) <- (RS), RS is the bits 6-10 slot
         g[ra] = ea                                   # RA <- EA (after the store succeeded; RS read first)
+    elif form == "rlwimi":
+        if f["rc"]:
+            return ("unsupported", None)             # POLICY: Rc 0 only (no CR0 recording)
+        r = rotl32(g[rt], f["sh"])                   # r <- ROTL32((RS), SH)
+        m = mask_mb_me(f["mb"], f["me"])             # m <- MASK(MB,ME)
+        g[ra] = (r & m) | (g[ra] & ~m & M32)         # RA <- (r & m) | ((RA) & ~m); RA is a register, not (RA|0)
+    elif form == "bclr":
+        bo = f["bo"]
+        if bo != 12 or f["bh"] or f["res"] or f["lk"]:
+            return ("unsupported", None)             # POLICY: only BO=0b01100, BH=0, reserved 0, LK=0
+        bo0, bo1, bo2 = (bo >> 4) & 1, (bo >> 3) & 1, (bo >> 2) & 1
+        # PEM: if !BO[2] CTR <- CTR-1 (BO=12 has BO[2]=1, so CTR is not touched and ctr_ok is 1)
+        ctr_ok = bool(bo2)                           # BO[2]=1: CTR is neither decremented nor tested (BO[3] unused)
+        cond_ok = bo0 or (((s.cr >> (31 - f["bi"])) & 1) == bo1)   # CR[BI] == BO[1]
+        s.pc = (s.lr & ~3 & M32) if (ctr_ok and cond_ok) else (s.pc + 4) & M32   # NIA <- LR[0:29] || 0b00
     elif form == "or":
         if f["rc"]:
             return ("unsupported", None)
@@ -258,6 +308,18 @@ class Refusal:
         self.vid, self.asm, self.word, self.regs = vid, asm, word, dict(regs or {})
 
 
+class BranchVec:
+    """A branch vector: word, CR0 input and an LR value loaded by mtlr in the program prologue.
+
+    The program is lis/ori for r6 (the LR value), an optional cmpwi that puts cr in CR0, mtlr r6 and then
+    the word, so the branch sits at ENTRY + 4 * (3 + (1 if cr else 0)); the C test asserts that address.
+    """
+
+    def __init__(self, vid, asm, word, cr, lr):
+        self.vid, self.asm, self.word, self.cr, self.lr = vid, asm, word, cr, lr
+        self.pc = ENTRY + 4 * (3 + (1 if cr else 0))
+
+
 VECTORS = [
     Vec("lhz_zext_hi", "loads", "lhz 3,0(4)", lhz(3, 0, 4), {4: A}, mem=(A, H)),
     Vec("lhz_low_half", "loads", "lhz 3,2(4)", lhz(3, 2, 4), {4: A}, mem=(A, H)),
@@ -285,6 +347,31 @@ VECTORS = [
     Vec("lwzux_basic", "indexed", "lwzux 3,4,5", lwzux(3, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
     Vec("lwzux_ra_eq_rb", "indexed", "lwzux 3,4,4", lwzux(3, 4, 4), {4: 0x40002000}, mem=(A, P)),
     Vec("lwzux_rd_eq_rb", "indexed", "lwzux 5,4,5", lwzux(5, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("rlwimi_sh0_mid", "logical", "rlwimi 3,4,0,8,15", rlwimi(4, 3, 0, 8, 15),
+        {3: 0xA5A5A5A5, 4: 0x12345678}),
+    Vec("rlwimi_sh31_full_mask", "logical", "rlwimi 3,4,31,0,31", rlwimi(4, 3, 31, 0, 31),
+        {3: 0xFFFFFFFF, 4: 0x12345679}),
+    Vec("rlwimi_mb_eq_me", "logical", "rlwimi 3,4,4,16,16", rlwimi(4, 3, 4, 16, 16),
+        {3: 0x00000000, 4: 0x0FFFFFFF}),
+    Vec("rlwimi_mb_eq_me_plus1", "logical", "rlwimi 3,4,7,5,4", rlwimi(4, 3, 7, 5, 4),
+        {3: 0xA5A5A5A5, 4: 0x13579BDF}),
+    Vec("rlwimi_wrap_mask", "logical", "rlwimi 3,4,12,28,3", rlwimi(4, 3, 12, 28, 3),
+        {3: 0x0F0F0F0F, 4: 0xFEDCBA98}),
+    Vec("rlwimi_preserve_outside", "logical", "rlwimi 3,4,0,12,19", rlwimi(4, 3, 0, 12, 19),
+        {3: 0xFFFFFFFF, 4: 0x00000000}),
+    Vec("rlwimi_other_regs", "logical", "rlwimi 21,20,9,10,25", rlwimi(20, 21, 9, 10, 25),
+        {20: 0x89ABCDEF, 21: 0x76543210}),
+    Vec("rlwimi_rs_eq_ra", "logical", "rlwimi 4,4,8,0,23", rlwimi(4, 4, 8, 0, 23), {4: 0x12345678}),
+    Vec("rlwimi_ra_r0", "logical", "rlwimi 0,5,3,2,29", rlwimi(5, 0, 3, 2, 29),
+        {0: 0xC0000003, 5: 0x2468ACE0}),
+    Vec("rlwimi_compiled_r29_mb29", "logical", "rlwimi 3,29,0,29,26", rlwimi(29, 3, 0, 29, 26),
+        {3: 0xFEDCBA98, 29: 0x13579BC7}),
+    Vec("rlwimi_compiled_r29_mb30", "logical", "rlwimi 3,29,0,30,27", rlwimi(29, 3, 0, 30, 27),
+        {3: 0xFEDCBA9F, 29: 0x2468ACE0}),
+    Vec("rlwimi_compiled_r30_mb29", "logical", "rlwimi 3,30,0,29,26", rlwimi(30, 3, 0, 29, 26),
+        {3: 0x71B8D2F9, 30: 0x3C96E1A5}),
+    Vec("rlwimi_compiled_r30_mb30", "logical", "rlwimi 3,30,0,30,27", rlwimi(30, 3, 0, 30, 27),
+        {3: 0x0F1E2D3F, 30: 0xC3E16930}),
     Vec("stwux_basic", "indexed", "stwux 3,4,5", stwux(3, 4, 5), {3: V, 4: A - 8, 5: 8}, mem=(A, P)),
     Vec("stwux_rs_eq_ra", "indexed", "stwux 4,4,5", stwux(4, 4, 5), {4: A - 0x10, 5: 0x10}, mem=(A, P)),
     Vec("stwux_rs_eq_rb", "indexed", "stwux 5,4,5", stwux(5, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
@@ -340,6 +427,22 @@ VECTORS = [
     Vec("dcbf_unaligned", "barriers", "dcbf 4,5", dcbf(4, 5), {4: A, 5: 1}, mem=(A, P)),
 ]
 
+BRANCH_VECTORS = [
+    BranchVec("bclr_bi0_taken", "bclr 12,0", bclr(12, 0), CR_LT, 0x80003207),
+    BranchVec("bclr_bi0_fall", "bclr 12,0", bclr(12, 0), CR_GT, 0x80003207),
+    BranchVec("bclr_bi1_taken", "bclr 12,1", bclr(12, 1), CR_GT, 0x80003D0F),
+    BranchVec("bclr_bi1_fall", "bclr 12,1", bclr(12, 1), CR_EQ, 0x80003D0F),
+    BranchVec("bclr_bi2_taken", "bclr 12,2", bclr(12, 2), CR_EQ, 0x80004003),
+    BranchVec("bclr_bi2_fall", "bclr 12,2", bclr(12, 2), CR_LT, 0x80004003),
+    BranchVec("bclr_bi2_cr_clear", "bclr 12,2", bclr(12, 2), 0, 0x80004003),
+    BranchVec("bclr_bi3_never", "bclr 12,3", bclr(12, 3), CR_EQ, 0x80004003),
+    BranchVec("bclr_bi4_never", "bclr 12,4", bclr(12, 4), CR_LT, 0x80004003),
+    BranchVec("bclr_bi31_never", "bclr 12,31", bclr(12, 31), CR_EQ, 0x80004003),
+    BranchVec("bclr_lr_zero", "bclr 12,0", bclr(12, 0), CR_LT, 0x00000000),
+    BranchVec("bclr_lr_all_ones", "bclr 12,1", bclr(12, 1), CR_GT, 0xFFFFFFFF),
+    BranchVec("bclr_lr_low_bits", "bclr 12,2", bclr(12, 2), CR_EQ, 0x80003203),
+]
+
 REFUSALS = [
     Refusal("lhz_ra0_zero_base", "lhz 3,0(0)", lhz(3, 0, 0), {0: A}),
     Refusal("lhz_ra0_dmax", "lhz 3,32767(0)", lhz(3, 0x7FFF, 0), {0: A}),
@@ -378,6 +481,8 @@ MASK_FORMS = [
     ("stbx", "stbx 3,4,5", stbx(3, 4, 5), [31]),
     ("lwzux", "lwzux 3,4,5", lwzux(3, 4, 5), [31]),
     ("stwux", "stwux 3,4,5", stwux(3, 4, 5), [31]),
+    ("rlwimi", "rlwimi 3,4,5,6,7", rlwimi(4, 3, 5, 6, 7), [31]),
+    ("bclr", "bclr 12,2", bclr(12, 2), [6, 7, 8, 9, 10, 16, 17, 18, 19, 20, 31]),
     ("or", "or 3,4,5", or_(3, 4, 5), [31]),
     ("subf", "subf 3,4,5", subf(3, 4, 5), [21, 31]),
     ("cmpl", "cmplw 3,4", cmplw(3, 4), [6, 7, 8, 9, 10, 31]),
@@ -507,6 +612,36 @@ def known_answers():
     status, out = run(State(gpr), stwux(4, 4, 5))
     cases.append(("stwux 4,4,5 stores the old RA 0x80003FF0 at 0x80004000 and sets r4=0x80004000",
                   status == "ok" and out.load(A, 4) == 0x80003FF0 and out.gpr[4] == A))
+    # Compiled-guest words, each computed by hand from the PEM pseudo-code (rlwimi: RA <- (rotl(RS,SH) & m) |
+    # (RA & ~m), m = MASK(MB,ME)). All four have SH 0 so the rotate is the identity; MB > ME so the run wraps and
+    # only the bits ME < i < MB are outside the mask (IBM numbering, bit 0 the most significant).
+    #   0x53a30774: rS r29, RA r3, MB 29, ME 26: zero bits 27,28 -> m = 0xFFFFFFE7, hole 0x00000018.
+    #     RS 0x13579BC7 (hole clear), RA 0xFEDCBA98 (hole 0x18 set): (RS & m) = 0x13579BC7, (RA & 0x18) = 0x18
+    #     -> 0x13579BC7 | 0x18 = 0x13579BDF.
+    #   0x53a307b6: rS r29, MB 30, ME 27: zero bits 28,29 -> m = 0xFFFFFFF3, hole 0x0000000C.
+    #     RS 0x2468ACE0, RA 0xFEDCBA9F: 0x2468ACE0 | (0x9F & 0x0C = 0x0C) -> 0x2468ACEC.
+    #   0x53c30774: rS r30 (same fields otherwise): RS 0x3C96E1A5, RA 0x71B8D2F9: (0xA5 & 0xE7 = 0xA5) |
+    #     (0xF9 & 0x18 = 0x18) -> 0x3C96E1BD.
+    #   0x53c307b6: rS r30, MB 30, ME 27: RS 0xC3E16930, RA 0x0F1E2D3F: (0x30 & 0xF3 = 0x30) |
+    #     (0x3F & 0x0C = 0x0C) -> 0xC3E1693C.
+    #   0x4d820020: bclr 12,2 (BO 12 = branch if CR[BI] set, no CTR use; BI 2 = CR0[EQ]): CR0 = EQ and
+    #     LR = 0x80003207 -> NIA = LR[0:29] || 0b00 = 0x80003204; with CR0 = LT the branch is not taken -> pc + 4.
+    for word, rs, rs_value, ra_value, expected in (
+            (0x53A30774, 29, 0x13579BC7, 0xFEDCBA98, 0x13579BDF),
+            (0x53A307B6, 29, 0x2468ACE0, 0xFEDCBA9F, 0x2468ACEC),
+            (0x53C30774, 30, 0x3C96E1A5, 0x71B8D2F9, 0x3C96E1BD),
+            (0x53C307B6, 30, 0xC3E16930, 0x0F1E2D3F, 0xC3E1693C)):
+        gpr = [0] * 32
+        gpr[rs], gpr[3] = rs_value, ra_value
+        status, out = run(State(gpr), word)
+        cases.append(("compiled rlwimi 0x%08x with rS r%d gives r3=0x%08x" % (word, rs, expected),
+                      status == "ok" and out.gpr[3] == expected and out.gpr[rs] == rs_value))
+    status, out = run(State(cr=CR_EQ, pc=0x80003100, lr=0x80003207), 0x4D820020)
+    cases.append(("bclr 0x4d820020 with CR0=EQ and LR=0x80003207 branches to 0x80003204",
+                  status == "ok" and out.pc == 0x80003204 and out.lr == 0x80003207))
+    status, out = run(State(cr=CR_LT, pc=0x80003100, lr=0x80003207), 0x4D820020)
+    cases.append(("bclr 0x4d820020 with CR0=LT falls through to pc+4",
+                  status == "ok" and out.pc == 0x80003104))
     for ea, size, expected in ((0x817FFFFF, 1, "ok"), (0x81800000, 1, "fault"), (0x817FFFFE, 2, "ok"),
                                (0x817FFFFF, 2, "fault"), (0x7FFFFFFF, 1, "fault"), (0x817FFFFC, 4, "ok")):
         cases.append(("window edge %08x width %d" % (ea, size), ("ok" if mapped(ea, size) and ea % size == 0
@@ -558,6 +693,15 @@ def derive_vec(v):
     tags[v.vid + ".out.cr"] = after.cr
     if v.mem:
         tags[v.vid + ".out.mem"] = after.load(v.mem[0], 4)
+    return tags
+
+
+def derive_branch(b):
+    tags = {b.vid + ".word": b.word, b.vid + ".in.cr": b.cr, b.vid + ".in.lr": b.lr, b.vid + ".in.pc": b.pc}
+    status, after = execute(State(cr=b.cr, pc=b.pc, lr=b.lr), b.word)
+    if status != "ok":
+        raise ValueError("branch vector %s is not a successful vector (%s)" % (b.vid, status))
+    tags[b.vid + ".out.pc"] = after.pc
     return tags
 
 
@@ -624,6 +768,8 @@ def all_tags():
 
     for v in VECTORS:
         add(derive_vec(v)); vectors += 1
+    for b in BRANCH_VECTORS:
+        add(derive_branch(b)); vectors += 1
     for r in REFUSALS:
         add(derive_refusal(r)); vectors += 1
     for m in MASK_FORMS:

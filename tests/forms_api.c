@@ -717,11 +717,181 @@ static const struct vector vectors[] = {
       0x817FFFFCu /* ref:stwux_last_word.mem_addr */, 0xA1B2C3D4u /* ref:stwux_last_word.in.mem */,
       { {4, 0x817FFFFCu /* ref:stwux_last_word.out.r4 */} }, 1,
       0x00000000u /* ref:stwux_last_word.out.cr */, 0x12345678u /* ref:stwux_last_word.out.mem */ },
+    /* rlwimi 3,4,0,8,15 */
+    { VG_LOGICAL, 0x5083021Eu /* ref:rlwimi_sh0_mid.word */,
+      { {3, 0xA5A5A5A5u /* ref:rlwimi_sh0_mid.in.r3 */}, {4, 0x12345678u /* ref:rlwimi_sh0_mid.in.r4 */} }, 2,
+      0x00000000u /* ref:rlwimi_sh0_mid.in.cr */,
+      0u, 0u,
+      { {3, 0xA534A5A5u /* ref:rlwimi_sh0_mid.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_sh0_mid.out.cr */, 0u },
+    /* rlwimi 3,4,31,0,31 */
+    { VG_LOGICAL, 0x5083F83Eu /* ref:rlwimi_sh31_full_mask.word */,
+      { {3, 0xFFFFFFFFu /* ref:rlwimi_sh31_full_mask.in.r3 */}, {4, 0x12345679u /* ref:rlwimi_sh31_full_mask.in.r4 */} }, 2,
+      0x00000000u /* ref:rlwimi_sh31_full_mask.in.cr */,
+      0u, 0u,
+      { {3, 0x891A2B3Cu /* ref:rlwimi_sh31_full_mask.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_sh31_full_mask.out.cr */, 0u },
+    /* rlwimi 3,4,4,16,16 */
+    { VG_LOGICAL, 0x50832420u /* ref:rlwimi_mb_eq_me.word */,
+      { {3, 0x00000000u /* ref:rlwimi_mb_eq_me.in.r3 */}, {4, 0x0FFFFFFFu /* ref:rlwimi_mb_eq_me.in.r4 */} }, 2,
+      0x00000000u /* ref:rlwimi_mb_eq_me.in.cr */,
+      0u, 0u,
+      { {3, 0x00008000u /* ref:rlwimi_mb_eq_me.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_mb_eq_me.out.cr */, 0u },
+    /* rlwimi 3,4,7,5,4 */
+    { VG_LOGICAL, 0x50833948u /* ref:rlwimi_mb_eq_me_plus1.word */,
+      { {3, 0xA5A5A5A5u /* ref:rlwimi_mb_eq_me_plus1.in.r3 */}, {4, 0x13579BDFu /* ref:rlwimi_mb_eq_me_plus1.in.r4 */} }, 2,
+      0x00000000u /* ref:rlwimi_mb_eq_me_plus1.in.cr */,
+      0u, 0u,
+      { {3, 0xABCDEF89u /* ref:rlwimi_mb_eq_me_plus1.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_mb_eq_me_plus1.out.cr */, 0u },
+    /* rlwimi 3,4,12,28,3 */
+    { VG_LOGICAL, 0x50836706u /* ref:rlwimi_wrap_mask.word */,
+      { {3, 0x0F0F0F0Fu /* ref:rlwimi_wrap_mask.in.r3 */}, {4, 0xFEDCBA98u /* ref:rlwimi_wrap_mask.in.r4 */} }, 2,
+      0x00000000u /* ref:rlwimi_wrap_mask.in.cr */,
+      0u, 0u,
+      { {3, 0xCF0F0F0Du /* ref:rlwimi_wrap_mask.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_wrap_mask.out.cr */, 0u },
+    /* rlwimi 3,4,0,12,19 */
+    { VG_LOGICAL, 0x50830326u /* ref:rlwimi_preserve_outside.word */,
+      { {3, 0xFFFFFFFFu /* ref:rlwimi_preserve_outside.in.r3 */}, {4, 0x00000000u /* ref:rlwimi_preserve_outside.in.r4 */} }, 2,
+      0x00000000u /* ref:rlwimi_preserve_outside.in.cr */,
+      0u, 0u,
+      { {3, 0xFFF00FFFu /* ref:rlwimi_preserve_outside.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_preserve_outside.out.cr */, 0u },
+    /* rlwimi 21,20,9,10,25 */
+    { VG_LOGICAL, 0x52954AB2u /* ref:rlwimi_other_regs.word */,
+      { {20, 0x89ABCDEFu /* ref:rlwimi_other_regs.in.r20 */}, {21, 0x76543210u /* ref:rlwimi_other_regs.in.r21 */} }, 2,
+      0x00000000u /* ref:rlwimi_other_regs.in.cr */,
+      0u, 0u,
+      { {21, 0x765BDF10u /* ref:rlwimi_other_regs.out.r21 */} }, 1,
+      0x00000000u /* ref:rlwimi_other_regs.out.cr */, 0u },
+    /* rlwimi 4,4,8,0,23 */
+    { VG_LOGICAL, 0x5084402Eu /* ref:rlwimi_rs_eq_ra.word */,
+      { {4, 0x12345678u /* ref:rlwimi_rs_eq_ra.in.r4 */} }, 1,
+      0x00000000u /* ref:rlwimi_rs_eq_ra.in.cr */,
+      0u, 0u,
+      { {4, 0x34567878u /* ref:rlwimi_rs_eq_ra.out.r4 */} }, 1,
+      0x00000000u /* ref:rlwimi_rs_eq_ra.out.cr */, 0u },
+    /* rlwimi 0,5,3,2,29 */
+    { VG_LOGICAL, 0x50A018BAu /* ref:rlwimi_ra_r0.word */,
+      { {0, 0xC0000003u /* ref:rlwimi_ra_r0.in.r0 */}, {5, 0x2468ACE0u /* ref:rlwimi_ra_r0.in.r5 */} }, 2,
+      0x00000000u /* ref:rlwimi_ra_r0.in.cr */,
+      0u, 0u,
+      { {0, 0xE3456703u /* ref:rlwimi_ra_r0.out.r0 */} }, 1,
+      0x00000000u /* ref:rlwimi_ra_r0.out.cr */, 0u },
+    /* rlwimi 3,29,0,29,26 */
+    { VG_LOGICAL, 0x53A30774u /* ref:rlwimi_compiled_r29_mb29.word */,
+      { {3, 0xFEDCBA98u /* ref:rlwimi_compiled_r29_mb29.in.r3 */}, {29, 0x13579BC7u /* ref:rlwimi_compiled_r29_mb29.in.r29 */} }, 2,
+      0x00000000u /* ref:rlwimi_compiled_r29_mb29.in.cr */,
+      0u, 0u,
+      { {3, 0x13579BDFu /* ref:rlwimi_compiled_r29_mb29.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_compiled_r29_mb29.out.cr */, 0u },
+    /* rlwimi 3,29,0,30,27 */
+    { VG_LOGICAL, 0x53A307B6u /* ref:rlwimi_compiled_r29_mb30.word */,
+      { {3, 0xFEDCBA9Fu /* ref:rlwimi_compiled_r29_mb30.in.r3 */}, {29, 0x2468ACE0u /* ref:rlwimi_compiled_r29_mb30.in.r29 */} }, 2,
+      0x00000000u /* ref:rlwimi_compiled_r29_mb30.in.cr */,
+      0u, 0u,
+      { {3, 0x2468ACECu /* ref:rlwimi_compiled_r29_mb30.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_compiled_r29_mb30.out.cr */, 0u },
+    /* rlwimi 3,30,0,29,26 */
+    { VG_LOGICAL, 0x53C30774u /* ref:rlwimi_compiled_r30_mb29.word */,
+      { {3, 0x71B8D2F9u /* ref:rlwimi_compiled_r30_mb29.in.r3 */}, {30, 0x3C96E1A5u /* ref:rlwimi_compiled_r30_mb29.in.r30 */} }, 2,
+      0x00000000u /* ref:rlwimi_compiled_r30_mb29.in.cr */,
+      0u, 0u,
+      { {3, 0x3C96E1BDu /* ref:rlwimi_compiled_r30_mb29.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_compiled_r30_mb29.out.cr */, 0u },
+    /* rlwimi 3,30,0,30,27 */
+    { VG_LOGICAL, 0x53C307B6u /* ref:rlwimi_compiled_r30_mb30.word */,
+      { {3, 0x0F1E2D3Fu /* ref:rlwimi_compiled_r30_mb30.in.r3 */}, {30, 0xC3E16930u /* ref:rlwimi_compiled_r30_mb30.in.r30 */} }, 2,
+      0x00000000u /* ref:rlwimi_compiled_r30_mb30.in.cr */,
+      0u, 0u,
+      { {3, 0xC3E1693Cu /* ref:rlwimi_compiled_r30_mb30.out.r3 */} }, 1,
+      0x00000000u /* ref:rlwimi_compiled_r30_mb30.out.cr */, 0u },
 };
 
 static int run_group(unsigned group) {
     for (size_t i = 0; i < COUNT(vectors); ++i)
         if (vectors[i].group == group) RUN(run_vector(&vectors[i]));
+    return 0;
+}
+
+/* Conditional branch to LR: the program loads r6 with the LR value, sets CR0 (when nonzero), moves r6 to LR
+ * with mtlr, then runs the word. The expected PC is a tagged literal; the word retires exactly once, and
+ * every GPR, CR, LR and CTR stays as set. */
+struct bvector { uint32_t word, cr_in, lr_in, pc_in, pc_out; };
+
+static const struct bvector bvectors[] = {
+    /* bclr 12,0 */
+    { 0x4D800020u /* ref:bclr_bi0_taken.word */, 0x80000000u /* ref:bclr_bi0_taken.in.cr */, 0x80003207u /* ref:bclr_bi0_taken.in.lr */,
+      0x80003110u /* ref:bclr_bi0_taken.in.pc */, 0x80003204u /* ref:bclr_bi0_taken.out.pc */ },
+    /* bclr 12,0 */
+    { 0x4D800020u /* ref:bclr_bi0_fall.word */, 0x40000000u /* ref:bclr_bi0_fall.in.cr */, 0x80003207u /* ref:bclr_bi0_fall.in.lr */,
+      0x80003110u /* ref:bclr_bi0_fall.in.pc */, 0x80003114u /* ref:bclr_bi0_fall.out.pc */ },
+    /* bclr 12,1 */
+    { 0x4D810020u /* ref:bclr_bi1_taken.word */, 0x40000000u /* ref:bclr_bi1_taken.in.cr */, 0x80003D0Fu /* ref:bclr_bi1_taken.in.lr */,
+      0x80003110u /* ref:bclr_bi1_taken.in.pc */, 0x80003D0Cu /* ref:bclr_bi1_taken.out.pc */ },
+    /* bclr 12,1 */
+    { 0x4D810020u /* ref:bclr_bi1_fall.word */, 0x20000000u /* ref:bclr_bi1_fall.in.cr */, 0x80003D0Fu /* ref:bclr_bi1_fall.in.lr */,
+      0x80003110u /* ref:bclr_bi1_fall.in.pc */, 0x80003114u /* ref:bclr_bi1_fall.out.pc */ },
+    /* bclr 12,2 */
+    { 0x4D820020u /* ref:bclr_bi2_taken.word */, 0x20000000u /* ref:bclr_bi2_taken.in.cr */, 0x80004003u /* ref:bclr_bi2_taken.in.lr */,
+      0x80003110u /* ref:bclr_bi2_taken.in.pc */, 0x80004000u /* ref:bclr_bi2_taken.out.pc */ },
+    /* bclr 12,2 */
+    { 0x4D820020u /* ref:bclr_bi2_fall.word */, 0x80000000u /* ref:bclr_bi2_fall.in.cr */, 0x80004003u /* ref:bclr_bi2_fall.in.lr */,
+      0x80003110u /* ref:bclr_bi2_fall.in.pc */, 0x80003114u /* ref:bclr_bi2_fall.out.pc */ },
+    /* bclr 12,2 */
+    { 0x4D820020u /* ref:bclr_bi2_cr_clear.word */, 0x00000000u /* ref:bclr_bi2_cr_clear.in.cr */, 0x80004003u /* ref:bclr_bi2_cr_clear.in.lr */,
+      0x8000310Cu /* ref:bclr_bi2_cr_clear.in.pc */, 0x80003110u /* ref:bclr_bi2_cr_clear.out.pc */ },
+    /* bclr 12,3 */
+    { 0x4D830020u /* ref:bclr_bi3_never.word */, 0x20000000u /* ref:bclr_bi3_never.in.cr */, 0x80004003u /* ref:bclr_bi3_never.in.lr */,
+      0x80003110u /* ref:bclr_bi3_never.in.pc */, 0x80003114u /* ref:bclr_bi3_never.out.pc */ },
+    /* bclr 12,4 */
+    { 0x4D840020u /* ref:bclr_bi4_never.word */, 0x80000000u /* ref:bclr_bi4_never.in.cr */, 0x80004003u /* ref:bclr_bi4_never.in.lr */,
+      0x80003110u /* ref:bclr_bi4_never.in.pc */, 0x80003114u /* ref:bclr_bi4_never.out.pc */ },
+    /* bclr 12,31 */
+    { 0x4D9F0020u /* ref:bclr_bi31_never.word */, 0x20000000u /* ref:bclr_bi31_never.in.cr */, 0x80004003u /* ref:bclr_bi31_never.in.lr */,
+      0x80003110u /* ref:bclr_bi31_never.in.pc */, 0x80003114u /* ref:bclr_bi31_never.out.pc */ },
+    /* bclr 12,0 */
+    { 0x4D800020u /* ref:bclr_lr_zero.word */, 0x80000000u /* ref:bclr_lr_zero.in.cr */, 0x00000000u /* ref:bclr_lr_zero.in.lr */,
+      0x80003110u /* ref:bclr_lr_zero.in.pc */, 0x00000000u /* ref:bclr_lr_zero.out.pc */ },
+    /* bclr 12,1 */
+    { 0x4D810020u /* ref:bclr_lr_all_ones.word */, 0x40000000u /* ref:bclr_lr_all_ones.in.cr */, 0xFFFFFFFFu /* ref:bclr_lr_all_ones.in.lr */,
+      0x80003110u /* ref:bclr_lr_all_ones.in.pc */, 0xFFFFFFFCu /* ref:bclr_lr_all_ones.out.pc */ },
+    /* bclr 12,2 */
+    { 0x4D820020u /* ref:bclr_lr_low_bits.word */, 0x20000000u /* ref:bclr_lr_low_bits.in.cr */, 0x80003203u /* ref:bclr_lr_low_bits.in.lr */,
+      0x80003110u /* ref:bclr_lr_low_bits.in.pc */, 0x80003200u /* ref:bclr_lr_low_bits.out.pc */ },
+};
+
+static int branch_state_is(gc_machine *m, const struct bvector *v, uint32_t pc) {
+    gc_registers r; gc_control_registers lr; gc_count_registers ctr;
+    CHECK(gc_read_registers(m, &r) == GC_OK && gc_read_control_registers(m, &lr) == GC_OK &&
+          gc_read_count_registers(m, &ctr) == GC_OK);
+    for (unsigned i = 0; i < 32; ++i) CHECK(r.gpr[i] == (i == 6 ? v->lr_in : 0u));
+    CHECK(r.pc == pc && r.cr == v->cr_in && lr.lr == v->lr_in && ctr.ctr == 0);
+    return 0;
+}
+
+static int run_branch(const struct bvector *v) {
+    const struct rv in[1] = {{6, v->lr_in}};
+    uint32_t words[16];
+    gc_machine *m = NULL; gc_progress p;
+    CHECK(cr_supported(v->cr_in));
+    size_t n = prologue(words, in, 1, v->cr_in);
+    words[n++] = UINT32_C(0x7c0803a6) | (6u << 21); /* mtlr r6 */
+    words[n] = v->word;
+    CHECK(ENTRY + 4u * (uint32_t)n == v->pc_in);
+    CHECK(build(words, n + 1, 0, 0, 0, 0, &m));
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(branch_state_is(m, v, v->pc_in) == 0);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1 && p.stop == GC_BUDGET_EXHAUSTED && p.pc == v->pc_out);
+    CHECK(branch_state_is(m, v, v->pc_out) == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+static int run_branches(void) {
+    for (size_t i = 0; i < COUNT(bvectors); ++i) RUN(run_branch(&bvectors[i]));
     return 0;
 }
 
@@ -824,6 +994,10 @@ static const struct mask_form mask_forms[] = {
     { 0, 0x7C0428ACu /* ref:mask_dcbf.word */, 0x03E00001u /* ref:mask_dcbf.mask */ },
     /* stwux 3,4,5 */
     { 1, 0x7C64296Eu /* ref:mask_stwux.word */, 0x00000001u /* ref:mask_stwux.mask */ },
+    /* rlwimi 3,4,5,6,7 */
+    { 0, 0x5083298Eu /* ref:mask_rlwimi.word */, 0x00000001u /* ref:mask_rlwimi.mask */ },
+    /* bclr 12,2 */
+    { 0, 0x4D820020u /* ref:mask_bclr.word */, 0x03E0F801u /* ref:mask_bclr.mask */ },
 };
 
 static int run_masks(int memory) {
@@ -1025,7 +1199,10 @@ static int forms_byte_half_stores(void) { return run_group(VG_STORES); }
 static int forms_update_indexed(void) { return run_group(VG_INDEXED); }
 static int forms_logical(void) { return run_group(VG_LOGICAL); }
 static int forms_arithmetic(void) { return run_group(VG_ARITH); }
-static int forms_compare_record(void) { return run_group(VG_COMPARE); }
+static int forms_compare_record(void) {
+    RUN(run_group(VG_COMPARE));
+    return run_branches();
+}
 static int forms_barriers(void) { return run_group(VG_BARRIERS); }
 
 static int forms_memory_edges(void) {
@@ -1060,6 +1237,7 @@ static int forms_synthetic_refused(void) {
     size_t n = 0;
 #define ADD(w) do { CHECK(n < COUNT(words)); words[n++] = (w); } while (0)
     for (size_t i = 0; i < COUNT(vectors); ++i) ADD(vectors[i].word);
+    for (size_t i = 0; i < COUNT(bvectors); ++i) ADD(bvectors[i].word);
     for (size_t i = 0; i < COUNT(refusals); ++i) ADD(refusals[i].word);
     for (size_t i = 0; i < COUNT(edge_forms); ++i) ADD(edge_forms[i].word);
     for (size_t i = 0; i < COUNT(time_base_words); ++i) ADD(time_base_words[i]);

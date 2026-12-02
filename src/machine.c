@@ -472,6 +472,21 @@ gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
     return (required & ~available) ? GC_UNSUPPORTED_CAPABILITY : GC_OK;
 }
 
+/* Rotate-left and MASK(MB,ME) for the M-form words rlwinm and rlwimi: SH, MB and ME come from bits
+ * 16-20, 21-25 and 26-30 and the rotated source is rS (the bits 6-10 slot). MB > ME wraps around. */
+static void rotate_and_mask(uint32_t source, uint32_t word, uint32_t *rotated, uint32_t *mask) {
+    const unsigned sh=(word >> 11) & 31u;
+    const unsigned mb=(word >> 6) & 31u;
+    const unsigned me=(word >> 1) & 31u;
+    uint32_t built=0;
+    *rotated=sh ? (source << sh) | (source >> (32u-sh)) : source;
+    for (unsigned bit=mb;;bit=(bit+1u)&31u) {
+        built |= UINT32_C(1) << (31u-bit);
+        if (bit==me) break;
+    }
+    *mask=built;
+}
+
 /* Validate a restricted instruction fully before changing its destination.
  * All guest arithmetic uses uint32_t modular operations, including EA and PC.
  */
@@ -489,17 +504,18 @@ static gc_stop step(gc_machine *m, uint32_t word) {
     case 24: r->gpr[ra] = r->gpr[rt] | (word & UINT32_C(0xffff)); break;
     case 21: {
         if (!family || (word & 1u)) return GC_UNSUPPORTED;
-        const unsigned sh=(word >> 11) & 31u;
-        const unsigned mb=(word >> 6) & 31u;
-        const unsigned me=(word >> 1) & 31u;
-        const uint32_t source=r->gpr[rt];
-        const uint32_t rotated=sh ? (source << sh) | (source >> (32u-sh)) : source;
-        uint32_t mask=0;
-        for (unsigned bit=mb;;bit=(bit+1u)&31u) {
-            mask |= UINT32_C(1) << (31u-bit);
-            if (bit==me) break;
-        }
+        uint32_t rotated, mask;
+        rotate_and_mask(r->gpr[rt], word, &rotated, &mask);
         r->gpr[ra]=rotated & mask;
+        break;
+    }
+    case 20: {
+        /* rlwimi, Rc 0 only: insert the rotated rS under the mask; RA bits outside the mask are kept.
+         * RA is a register here, never (RA|0). */
+        if (!family || (word & 1u)) return GC_UNSUPPORTED;
+        uint32_t rotated, mask;
+        rotate_and_mask(r->gpr[rt], word, &rotated, &mask);
+        r->gpr[ra]=(rotated & mask) | (r->gpr[ra] & ~mask);
         break;
     }
     case 31:
@@ -590,9 +606,13 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         }
         return GC_UNSUPPORTED;
     case 19:
-        if (!family || word!=UINT32_C(0x4e800020))
-            return GC_UNSUPPORTED;
-        next=m->lr & ~UINT32_C(3); break;
+        if (!family) return GC_UNSUPPORTED;
+        if (word==UINT32_C(0x4e800020)) { next=m->lr & ~UINT32_C(3); break; }
+        /* Conditional bclr: BO 12 (branch when CR bit BI is set, CTR untouched), reserved and BH zero,
+         * LK zero; BI is the only free field (bits 11-15). Every other BO, BH, LK or XO stays refused. */
+        if ((word & ~UINT32_C(0x001f0000))!=UINT32_C(0x4d800020)) return GC_UNSUPPORTED;
+        if ((r->cr >> (31u - ra)) & 1u) next=m->lr & ~UINT32_C(3);
+        break;
     case 32:
     case 36:
     case 37: {
