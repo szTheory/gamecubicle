@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
 status: executing
-stopped_at: Completed 19-07-PLAN.md
-last_updated: "2026-12-02T20:40:20.561Z"
+stopped_at: Completed 19-08-PLAN.md
+last_updated: "2026-12-02T20:53:45.819Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: 3c954e8416eeb62147b7894677601c7a2161c655
+state_head: 2e8e368909ff76a5225194a8044a90ea2a717289
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 8
+  completed_plans: 9
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 9 of 14
+Plan: 10 of 14
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T20:40:20.540Z
-**Stopped at:** Completed 19-07-PLAN.md
+**Last session:** 2026-12-02T20:53:45.801Z
+**Stopped at:** Completed 19-08-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -191,6 +191,7 @@ No user action is needed.
 | Phase 19 P05 | 75min | 2 tasks | 3 files |
 | Phase 19 P06 | 55min | 2 tasks | 3 files |
 | Phase 19 P07 | 70min | 2 tasks | 9 files |
+| Phase 19 P08 | 55min | 2 tasks | 5 files |
 
 ## Decisions
 
@@ -272,6 +273,7 @@ No user action is needed.
 - [Phase 19]: Oracle (19-05): DEC write anchors at the time base before the writing instruction; first pending fetch index 4 x (floor(i/4)+value+1); SRR1 entry copy list from the 750 user manual with the PEM difference recorded
 - [Phase 19]: 19-06: bench verdicts need >= 6 interleaved single-round invocations of 15 samples; surface single-round A/A spread was 0.856-1.285
 - [Phase 19]: 19-07: rfi refuses any refused SRR1 bit (oracle srr1_refusal_at_rfi), not only bits inside the restore mask
+- [Phase 19]: 19-08: SRR0/SRR1 SPR check sits before the time-base block; opcode-flip neighbours assert interrupt state unchanged rather than refusal
 
 ## Operator Next Steps
 
