@@ -632,8 +632,20 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             else return GC_UNSUPPORTED;
             break;
         }
+        if (m->has_intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c000124)) {
+            /* mtmsr rS: rS is the only free field. A source naming any refused bit is refused before any
+             * mutation; otherwise reserved bits read as zero and only the storable bits are kept. */
+            if (r->gpr[rt] & GC_MSR_REFUSED) return GC_UNSUPPORTED;
+            m->intr.msr=r->gpr[rt] & GC_MSR_STORABLE;
+            break;
+        }
         return GC_UNSUPPORTED;
     case 19:
+        if (m->has_intr && word==UINT32_C(0x4c000064)) {
+            /* rfi: refused before any mutation when SRR1 names a refused bit. */
+            if (!intr_rfi(&m->intr,&next)) return GC_UNSUPPORTED;
+            break;
+        }
         if (!family) return GC_UNSUPPORTED;
         if (word==UINT32_C(0x4e800020)) { next=m->lr & ~UINT32_C(3); break; }
         /* Conditional bclr: BO 12 (branch when CR bit BI is set, CTR untouched), reserved and BH zero,
@@ -749,6 +761,12 @@ static GC_NOINLINE void video_latch(gc_machine *m, unsigned parity, uint64_t at)
                    m->ram + scan.base + (uint64_t)row * scan.step, scan.stride_bytes);
     m->video_valid = 1;
 }
+/* External exception entry: cold, straight-line, no recursion. The entry retires nothing and adds no tick; the
+ * constant appears in a no-op expression so changing it breaks the static assertion in interrupt.h. */
+static GC_NOINLINE void deliver_external(gc_machine *m) {
+    m->registers.pc = intr_enter_external(&m->intr, m->registers.pc);
+    m->ticks += GC_INT_ENTRY_TICKS;
+}
 gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     if (!m || !out || budget > GC_MAX_BUDGET) return GC_INVALID_ARGUMENT;
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
@@ -767,6 +785,10 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
         }
         while (progress.retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
             if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
+            /* Delivery point, before the fetch, in the locked flag order: capability, EE, line. A call that ends
+             * exactly before delivery leaves pc at the instruction preceding entry (delivery happens at the
+             * first fetch of the next call), and nothing is delivered in a terminal state (the loop test). */
+            if (m->has_intr && (m->intr.msr & GC_MSR_EE) && m->intr.line) deliver_external(m);
             uint32_t pc = m->registers.pc;
             uint32_t word;
             if ((pc & 3u) || !mapped(m,pc, 4)) {

@@ -1,0 +1,297 @@
+/* CPU-01 tracer checks (stage 19i) for the homebrew-int-1 profile: the capability sums of all five profiles, the
+ * unchanged legacy profiles, one end-to-end exception round trip and the refusal of the new forms on the four
+ * legacy profiles.
+ *
+ * Programs are hand-assembled words wrapped in an in-test DOL image and created through gc_create_homebrew_ex;
+ * no producer, generated header or fixture is needed. The encoders share nothing with src/: every guest word
+ * is a literal in a tagged row. The private seams (a state hash, a snapshot and the external test line) come
+ * from src/test_int.h and the SI state hash from src/test_si.h; both exist only in the allocation-test variant
+ * of the library, which this test links without defining its allocation macro. The only thing taken from
+ * src/interrupt.h is its three derived mask macros, which are tied below to tagged literals by static assertions.
+ *
+ * Independence rule: a literal that carries a spec fact is followed by a tag comment made of the word ref, a
+ * colon and an id, with one tag per id. Each guest word row is a name string followed by a braced word list and
+ * is checked as a whole. tools/irq_reference.py derives every tagged value and every row from the manual tables
+ * (MSR bit numbers, the entry and rfi lists, the vector offset) and from the guest algorithm in words, never from
+ * emulator output; it shares no code with src/ and never runs the emulator. When a derived value and a literal
+ * disagree, find which one is wrong from the tables; do not edit either side to match the other. The command
+ * lines
+ *
+ *     python3 -I tools/irq_reference.py --check tests/int_api.c
+ *     python3 -I tools/irq_reference.py --self-test
+ *
+ * Every rule here is spec-derived, hardware-unverified; the manuals describe the 750 family, not the console
+ * processor, so this proves rule-following, not hardware accuracy.
+ */
+#include "gamecubicle/gamecubicle.h"
+#include "interrupt.h"
+#include "test_int.h"
+#include "test_si.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Private allocation-test hooks of the library variant (their header refuses to compile without the
+ * allocation macro, so the prototypes are repeated here). */
+int gc_test_alloc_fail_at(unsigned index);
+size_t gc_test_alloc_attempts(void);
+size_t gc_test_alloc_outstanding(void);
+
+#define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr, "%s:%d %s: %s\n", __FILE__, __LINE__, active, #x); return 1; } } while (0)
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+#define ENTRY UINT32_C(0x80003100)
+
+static unsigned checks;
+static const char *active = "int";
+
+/* Capability sums (static per profile). */
+#define CAPS_SYNTHETIC UINT32_C(7) /* ref:caps_synthetic */
+#define CAPS_FLAT UINT32_C(1543) /* ref:caps_flat */
+#define CAPS_VI UINT32_C(7719) /* ref:caps_vi */
+#define CAPS_SI UINT32_C(7735) /* ref:caps_si */
+#define CAPS_INT UINT32_C(15927) /* ref:caps_int */
+#define CAP_INTERRUPT UINT32_C(8192) /* ref:cap_interrupt */
+
+/* Derived masks, tied to the macros of src/interrupt.h at compile time. */
+_Static_assert(GC_MSR_ENTRY_CLEAR == UINT32_C(0x0004EF36) /* ref:msr_entry_clear */, "entry clear mask");
+_Static_assert(GC_SRR1_ENTRY_MASK == UINT32_C(0x87C0FFFF) /* ref:srr1_entry_mask */, "SRR1 entry mask");
+_Static_assert(GC_RFI_RESTORE_MASK == UINT32_C(0x0000FF73) /* ref:rfi_restore_mask */, "rfi restore mask");
+
+/* Scenario facts of the tracer: the external vector, MSR EE, and the oracle's evaluation of the round trip
+ * (delivery before the fourth fetch, then rfi, then the marker instruction). */
+#define VEC_EXT UINT32_C(0x80000500) /* ref:vec_ext */
+#define MSR_EE UINT32_C(0x00008000) /* ref:msr_ee */
+#define D0_SRR0 UINT32_C(0x8000310C) /* ref:sc_tracer_d0_srr0 */
+#define D0_SRR1 UINT32_C(0x00008000) /* ref:sc_tracer_d0_srr1 */
+#define D0_MSR UINT32_C(0x00000000) /* ref:sc_tracer_d0_msr */
+#define END_MSR UINT32_C(0x00008000) /* ref:sc_tracer_msr */
+#define END_PC UINT32_C(0x80003110) /* ref:sc_tracer_pc */
+#define END_RETIRED 6u /* ref:sc_tracer_retired */
+#define END_TICKS 18u /* ref:sc_tracer_ticks */
+#define END_EXT 1u /* ref:sc_tracer_ext */
+#define K_TICKS 3u /* ref:ticks_per_retired */
+#define ENTRY_TICKS 0u /* ref:entry_ticks */
+
+static void put(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+#define IMAGE_BYTES 2048u
+#define MAX_WORDS ((IMAGE_BYTES - 256u) / 8u)
+/* DOL image: header (256 bytes), a text section at ENTRY of the main words and, when handler words are given, a
+ * second text section at the external vector. Returns the image size. */
+static size_t dol_image(const uint32_t *words, size_t count, const uint32_t *handler, size_t handler_count,
+                        uint8_t *bytes) {
+    memset(bytes, 0, IMAGE_BYTES);
+    for (size_t i = 0; i < count; ++i) put(bytes + 256 + 4 * i, words[i]);
+    for (size_t i = 0; i < handler_count; ++i) put(bytes + 256 + 4 * count + 4 * i, handler[i]);
+    put(bytes, 256); put(bytes + 0x48, ENTRY); put(bytes + 0x90, (uint32_t)count * 4);
+    if (handler_count) {
+        put(bytes + 0x04, 256 + (uint32_t)count * 4); put(bytes + 0x4c, VEC_EXT); put(bytes + 0x94, (uint32_t)handler_count * 4);
+    }
+    put(bytes + 0xe0, ENTRY);
+    return 256 + (count + handler_count) * 4;
+}
+
+/* Any of the five profiles from literal words: synthetic through gc_create, the rest through the options
+ * constructor. */
+static int build(const uint32_t *words, size_t count, const uint32_t *handler, size_t handler_count,
+                 gc_profile_id profile, gc_machine **out) {
+    uint8_t bytes[IMAGE_BYTES];
+    if (!count || count + handler_count > MAX_WORDS) return 0;
+    if (profile == GC_PROFILE_SYNTHETIC) {
+        uint8_t small[256] = {0};
+        if (count > 64) return 0;
+        for (size_t i = 0; i < count; ++i) put(small + 4 * i, words[i]);
+        return gc_create(small, count * 4, out) == GC_OK;
+    }
+    const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
+    return gc_create_homebrew_ex(&options, bytes, dol_image(words, count, handler, handler_count, bytes), out) == GC_OK;
+}
+
+static const gc_profile_id legacy_profiles[] = {GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
+                                                GC_PROFILE_HOMEBREW_SI};
+static const uint32_t legacy_caps[] = {CAPS_SYNTHETIC, CAPS_FLAT, CAPS_VI, CAPS_SI};
+static const char *const legacy_names[] = {"synthetic-integer-1", "homebrew-flat-mem1-1", "homebrew-vi-1", "homebrew-si-1"};
+
+/* Guest word rows, each checked as a whole against the oracle's assembler. */
+static const struct { const char *name; uint32_t words[8]; } main_row =
+    {"int_tracer_main", {UINT32_C(0x3C600000), UINT32_C(0x60638000), UINT32_C(0x7C600124), UINT32_C(0x38A50001),
+                         UINT32_C(0x38A50001), UINT32_C(0x38A50001), UINT32_C(0x60000000), UINT32_C(0x60000000)}};
+static const struct { const char *name; uint32_t words[2]; } handler_row =
+    {"int_tracer_handler", {UINT32_C(0x38C60001), UINT32_C(0x4C000064)}};
+
+static int ticks_of(gc_machine *m, uint64_t *ticks) {
+    gc_guest_time t;
+    memset(&t, 0, sizeof(t)); t.struct_size = sizeof(t);
+    CHECK(gc_read_guest_time(m, &t) == GC_OK);
+    *ticks = t.ticks;
+    return 0;
+}
+
+static int int_profile_caps(void) {
+    const uint32_t program[] = {UINT32_C(0x60000000)};
+    gc_machine *m = NULL; uint32_t caps = 0; gc_profile_info info;
+    for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
+        CHECK(build(program, 1, NULL, 0, legacy_profiles[i], &m));
+        CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == legacy_caps[i]);
+        CHECK(gc_require_capabilities(m, GC_CAP_INTERRUPT) == GC_UNSUPPORTED_CAPABILITY);
+        CHECK(gc_test_int_state_hash(m) == 0);
+        gc_destroy(m); m = NULL;
+    }
+    CHECK(GC_CAP_INTERRUPT == CAP_INTERRUPT && GC_PROFILE_HOMEBREW_INT == 4);
+    CHECK(build(program, 1, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == CAPS_INT && caps == (CAPS_SI | CAP_INTERRUPT));
+    CHECK(gc_query_profile(m, &info) == GC_OK && info.id == GC_PROFILE_HOMEBREW_INT &&
+          strcmp(info.name, "homebrew-int-1") == 0 && strcmp(info.name, GC_HOMEBREW_INT_PROFILE) == 0);
+    CHECK(gc_require_capabilities(m, GC_CAP_INTERRUPT) == GC_OK && gc_require_capabilities(m, CAPS_INT) == GC_OK);
+    CHECK(gc_require_capabilities(m, GC_CAP_INTERRUPT | GC_CAP_AUDIO) == GC_UNSUPPORTED_CAPABILITY);
+    CHECK(gc_test_int_state_hash(m) != 0);
+    gc_destroy(m);
+    return 0;
+}
+
+static int int_legacy_sums(void) {
+    const uint32_t program[] = {UINT32_C(0x60000000)};
+    gc_machine *m = NULL; uint32_t caps = 0; gc_profile_info info;
+    static const int unknown[] = {5, 99};
+    for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
+        CHECK(build(program, 1, NULL, 0, legacy_profiles[i], &m));
+        CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == legacy_caps[i]);
+        CHECK(gc_query_profile(m, &info) == GC_OK && info.id == legacy_profiles[i] && strcmp(info.name, legacy_names[i]) == 0);
+        gc_destroy(m); m = NULL;
+    }
+    /* An unknown profile id is refused before any allocation and leaves the output untouched. */
+    uint8_t bytes[IMAGE_BYTES];
+    const size_t size = dol_image(program, 1, NULL, 0, bytes);
+    gc_machine *const sentinel = (gc_machine *)(uintptr_t)0x1000;
+    for (size_t i = 0; i < COUNT(unknown); ++i) {
+        gc_machine *out = sentinel;
+        gc_create_options o = {sizeof(o), 0, (gc_profile_id)unknown[i], GC_CONTENT_DOL};
+        CHECK(gc_test_alloc_fail_at(0) == 1);
+        CHECK(gc_create_homebrew_ex(&o, bytes, size, &out) == GC_INVALID_ARGUMENT && out == sentinel);
+        CHECK(gc_test_alloc_attempts() == 0 && gc_test_alloc_outstanding() == 0);
+    }
+    return 0;
+}
+
+static int int_tracer_roundtrip(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t snap[16]; uint64_t ticks;
+    uint64_t retired_total = 0;
+    CHECK(sizeof(main_row.words) / 4 == 8 && handler_row.words[1] == UINT32_C(0x4C000064));
+    /* Negative control: the line with EE clear delivers nothing. */
+    CHECK(build(main_row.words, 8, handler_row.words, 2, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[0] == 0 && snap[3] == 0);
+    CHECK(gc_test_int_set_line(m, 1) == 1 && gc_test_int_set_line(m, 2) == 0);
+    CHECK(gc_advance(m, 2, &pr) == GC_OK && pr.retired == 2 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == ENTRY + 8);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0 && snap[5] == 0 && snap[3] == 1 && snap[0] == 0);
+    CHECK(gc_reset(m) == GC_OK && gc_test_int_snapshot(m, snap) == 1 && snap[3] == 0 && snap[0] == 0);
+    gc_destroy(m); m = NULL;
+
+    CHECK(build(main_row.words, 8, handler_row.words, 2, GC_PROFILE_HOMEBREW_INT, &m));
+    /* lis, ori, mtmsr: EE is set, pc stops at the marker. */
+    CHECK(gc_advance(m, 3, &pr) == GC_OK && pr.retired == 3 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == D0_SRR0);
+    retired_total += pr.retired;
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[0] == MSR_EE && snap[3] == 0 && snap[4] == 0);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == (uint64_t)K_TICKS * retired_total);
+    /* Raise the line: the next call enters before its first fetch and retires the handler's first word. */
+    CHECK(gc_test_int_set_line(m, 1) == 1);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == VEC_EXT + 4);
+    retired_total += pr.retired;
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[6] == 1 && regs.gpr[5] == 0 && regs.pc == VEC_EXT + 4);
+    CHECK(gc_test_int_snapshot(m, snap) == 1);
+    CHECK(snap[1] == D0_SRR0 && snap[2] == D0_SRR1 && snap[0] == D0_MSR && snap[3] == 1 && snap[4] == END_EXT && snap[5] == 0);
+    /* Entry cost zero: one retired instruction since the last reading, three ticks, nothing for the entry. */
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == (uint64_t)K_TICKS * retired_total + ENTRY_TICKS);
+    /* Drop the line and run the rfi: back at the marker with EE restored. */
+    CHECK(gc_test_int_set_line(m, 0) == 1);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == D0_SRR0);
+    retired_total += pr.retired;
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[0] == END_MSR && snap[1] == D0_SRR0 && snap[4] == END_EXT);
+    /* The marker runs and the guest continues. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == END_PC);
+    retired_total += pr.retired;
+    CHECK(retired_total == END_RETIRED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[5] == 1 && regs.gpr[6] == 1 && regs.pc == END_PC);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == END_TICKS && ticks == (uint64_t)K_TICKS * END_RETIRED);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == END_EXT && snap[0] == END_MSR);
+    gc_destroy(m);
+    return 0;
+}
+
+/* mtmsr and rfi are refused on every legacy profile: GC_UNSUPPORTED, nothing retired, pc, registers, time and
+ * the SI hash unchanged, and no interrupt state exists to hash. */
+static int int_wrong_profile_refusal(void) {
+    static const struct { const char *name; uint32_t word; } forms[] = {
+        {"int_refuse_mtmsr", UINT32_C(0x7C600124) /* ref:w_mtmsr_r3 */},
+        {"int_refuse_rfi", UINT32_C(0x4C000064) /* ref:w_rfi */},
+    };
+    for (size_t f = 0; f < COUNT(forms); ++f) {
+        for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
+            gc_machine *m = NULL; gc_progress pr; gc_registers before, after; uint64_t hash, t0 = 0, t1 = 0;
+            const uint32_t program[] = {forms[f].word};
+            CHECK(build(program, 1, NULL, 0, legacy_profiles[i], &m));
+            CHECK(gc_read_registers(m, &before) == GC_OK);
+            hash = gc_test_si_state_hash(m);
+            if (legacy_profiles[i] >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t0) == 0);
+            CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED && pr.retired == 0 &&
+                  pr.instruction == forms[f].word);
+            CHECK(gc_read_registers(m, &after) == GC_OK && memcmp(&before, &after, sizeof(before)) == 0 && pr.pc == before.pc);
+            CHECK(gc_test_si_state_hash(m) == hash && gc_test_int_state_hash(m) == 0);
+            CHECK(gc_test_int_snapshot(m, (uint32_t[16]){0}) == 0 && gc_test_int_set_line(m, 1) == 0);
+            if (legacy_profiles[i] >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t1) == 0 && t1 == t0);
+            gc_destroy(m);
+        }
+    }
+    /* The same two words are accepted on the interrupt profile (with a clean SRR1 for the rfi). */
+    {
+        gc_machine *m = NULL; gc_progress pr;
+        const uint32_t program[] = {UINT32_C(0x7C600124), UINT32_C(0x4C000064)};
+        CHECK(build(program, 2, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+        CHECK(gc_advance(m, 2, &pr) == GC_OK && pr.retired == 2 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == 0);
+        gc_destroy(m);
+    }
+    return 0;
+}
+
+/* Negative control (enrolled in the canonical gate): the queried capability sum is compared with the tagged sum
+ * plus one, a deliberately wrong expectation, so the process must fail with exit status 42 and exactly the marker
+ * line on stderr; a harness that reported success here would prove nothing. */
+static int wrong_result(void) {
+    const uint32_t words[] = {UINT32_C(0x48000000)};
+    gc_machine *m = NULL; uint32_t caps = 0;
+    active = "wrong_result";
+    CHECK(build(words, COUNT(words), NULL, 0, GC_PROFILE_HOMEBREW_INT, &m) && gc_query_capabilities(m, &caps) == GC_OK);
+    ++checks;
+    if (caps != CAPS_INT + 1u) {
+        fprintf(stderr, "EXPECTED_INT_WRONG_RESULT observed=%u expected=%u\n", (unsigned)caps, (unsigned)(CAPS_INT + 1u));
+        gc_destroy(m); return 42;
+    }
+    gc_destroy(m); return 0;
+}
+
+int main(int argc, char **argv) {
+    struct test { const char *name; int (*run)(void); } tests[] = {
+        {"int_profile_caps", int_profile_caps},
+        {"int_legacy_sums", int_legacy_sums},
+        {"int_tracer_roundtrip", int_tracer_roundtrip},
+        {"int_wrong_profile_refusal", int_wrong_profile_refusal},
+    };
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
+    if (argc != 1) return 2;
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("{\"ndebug\":%s,\"cases\":[", ndebug);
+    int failed = 0;
+    for (size_t i = 0; i < COUNT(tests); ++i) {
+        active = tests[i].name; checks = 0;
+        int rc = tests[i].run();
+        if (rc || !checks) failed = 1;
+        printf("%s{\"name\":\"%s\",\"checks\":%u,\"status\":\"%s\"}", i ? "," : "", active, checks, rc ? "failed" : "passed");
+    }
+    puts("]}");
+    return failed;
+}
