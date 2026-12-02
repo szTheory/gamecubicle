@@ -154,6 +154,12 @@ def xl_form(bo, bi, xo, lk=0):
     return (19 << 26) | (bo << 21) | (bi << 16) | (xo << 1) | lk
 
 
+def bc_form(bo, bi, offset):
+    """Conditional branch bc (A Appendix A), AA and LK zero; bdnz is BO 16."""
+    require(offset % 4 == 0 and -(1 << 15) <= offset < (1 << 15), "conditional branch offset out of range")
+    return (16 << 26) | (bo << 21) | (bi << 16) | (offset & 0xFFFC)
+
+
 def b_form(offset, lk=0):
     require(offset % 4 == 0 and -(1 << 25) <= offset < (1 << 25), "branch offset out of range")
     return (18 << 26) | (offset & 0x03FFFFFC) | lk
@@ -206,6 +212,8 @@ def asm(line):
         return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU}[mnem], reg(ops[0]), ra, d)
     if mnem in ("b", "bl") and n == 1:
         return b_form(number(ops[0]), 1 if mnem == "bl" else 0)
+    if mnem == "bdnz" and n == 1:
+        return bc_form(16, 0, number(ops[0]))
     if mnem == "blr" and n == 0:
         return xl_form(20, 0, XO_BCLR)
     if mnem == "rfi" and n == 0:
@@ -245,6 +253,17 @@ ROWS = {
     "int_dec_write_ten": ["li r3,10", "mtdec r3", "nop", "nop", "nop", "nop", "nop", "nop"],
     "int_rfi_only": ["rfi"],
     "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
+    # stage 19d programs: the first three words set EE (see the delivery-rule scenarios)
+    "int_dlv_ee_gate": ["lis r3,0", "ori r3,r3,0x8000", "nop", "mtmsr r3", "nop", "nop"],
+    "int_dlv_ee_clear": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "li r3,0", "mtmsr r3", "nop", "nop", "nop"],
+    "int_dlv_srr0_b": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "b 0x34"],
+    "int_dlv_srr0_bdnz": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "li r4,2", "mtctr r4", "bdnz 0x2c"],
+    "int_dlv_srr0_blr": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "lis r4,0x8000", "ori r4,r4,0x3140", "mtlr r4",
+                         "blr"],
+    "int_dlv_main_ee": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "nop", "nop", "nop"],
+    "int_dlv_handler_nops": ["nop", "nop"],
+    "int_dlv_handler_rfi": ["rfi"],
+    "int_dlv_handler_clear": ["li r4,0", "mtsrr1 r4", "rfi"],
 }
 
 
@@ -418,6 +437,31 @@ SCENARIOS = {
     "refuse_rfi": {"budget": 4, "events": [("mtsrr1", 0, 0x4000), ("rfi", 1)]},
 }
 
+# Delivery-rule scenarios of stage 19d. The first three instructions of a guest program load EE into r3 and
+# store it (indices 0 and 1 build the value, index 2 is the mtmsr), because a guest cannot start with a loaded
+# register; the earlier catalog entries that put the mtmsr at index 0 describe the model alone. A ("jump", n, t)
+# event is a taken branch (b, a taken bdnz or blr) at index n whose next pc is the absolute address t.
+SCENARIOS.update({
+    # EE set at 2, cleared again at 4 while the line stays low, then the line is raised at 6: never delivered.
+    "ee_clear": {"budget": 8, "events": [("mtmsr", 2, EE), ("mtmsr", 4, 0), ("line", 6, 1)]},
+    "srr0_b": {"budget": 6, "events": [("mtmsr", 2, EE), ("jump", 3, PC0 + 0x40), ("line", 4, 1)]},
+    "srr0_bdnz": {"budget": 8, "events": [("mtmsr", 2, EE), ("jump", 5, PC0 + 0x40), ("line", 6, 1)]},
+    "srr0_blr": {"budget": 9, "events": [("mtmsr", 2, EE), ("jump", 6, PC0 + 0x40), ("line", 7, 1)]},
+    # Level held from the start; the handler is one rfi, so every fetch point after the mtmsr enters.
+    "storm3": {"budget": 64, "events": [("mtmsr", 2, EE), ("line", 0, 1)] + span("rfi", 3, 63)},
+    "reentry3": {"budget": 7, "events": [("mtmsr", 2, EE), ("line", 0, 1)] + span("rfi", 3, 6)},
+    # The handler content is zero memory: the model keeps going (index 3 is the instruction at the vector).
+    "vfault": {"budget": 4, "events": [("mtmsr", 2, EE), ("line", 0, 1)]},
+    # Handler: li r4,0 at 3, mtsrr1 r4 at 4, rfi at 5; SRR1 is zero so EE stays clear with the line still asserted.
+    "rfi_clear": {"budget": 8, "events": [("mtmsr", 2, EE), ("line", 3, 1), ("mtsrr1", 4, 0), ("rfi", 5)]},
+})
+# One scenario per MSR value that reaches entry: EE alone, each stored-inert bit with EE (EE is needed to deliver),
+# and every storable bit together.
+for _name in CLASS_INERT:
+    SCENARIOS["emask_" + _name.lower()] = {"budget": 5, "events": [("mtmsr", 2, EE | MSR_VALUE[_name]), ("line", 3, 1)]}
+SCENARIOS["emask_ee"] = {"budget": 5, "events": [("mtmsr", 2, EE), ("line", 3, 1)]}
+SCENARIOS["emask_all"] = {"budget": 5, "events": [("mtmsr", 2, MSR_STORABLE), ("line", 3, 1)]}
+
 
 def evaluate(p, scenario, pc0=PC0):
     events = scenario["events"]
@@ -477,6 +521,8 @@ def evaluate(p, scenario, pc0=PC0):
             else:
                 srr1 = event[2] & M32
             pc = (pc + 4) & M32
+        elif event[0] == "jump":
+            pc = event[2] & M32
         elif event[0] == "rfi":
             if rfi_refused(srr1):
                 out["refused"] = (n, "rfi")
@@ -590,7 +636,7 @@ REQUIRED = {
     "int_api.c": ("caps_synthetic", "caps_flat", "caps_vi", "caps_si", "caps_int", "cap_interrupt", "msr_entry_clear",
                   "srr1_entry_mask", "rfi_restore_mask", "vec_ext", "sc_tracer_d0_srr1", "sc_tracer_d0_msr"),
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
-    "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm_ext"),
+    "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
     "int_lifecycle_api.c": ("msr_reset_value", "dec_reset_value"),
     "int_dec_api.c": ("dec_reset_value", "dec_sign_bit", "dec_deadline_w0_i0", "dec_deadline_w1_i0",
@@ -851,6 +897,33 @@ def hand_cases(p):
     case("scn_refuse_mtmsr", t["refused"] == (0, "mtmsr") and t["retired"] == 0 and t["msr"] == 0)
     t = evaluate(p, SCENARIOS["refuse_rfi"])
     case("scn_refuse_rfi", t["refused"] == (1, "rfi") and t["retired"] == 1 and t["srr1"] == 0x4000)
+    # Stage 19d scenarios against literals derived by hand (index 2 is the mtmsr; PC0 = 0x80003100).
+    t = evaluate(p, SCENARIOS["ee_clear"])
+    case("scn_ee_clear", not t["deliveries"] and t["retired"] == 8 and t["ticks"] == 24 and t["msr"] == 0
+         and t["pc"] == 0x80003120)
+    for name, index in (("srr0_b", 4), ("srr0_bdnz", 6), ("srr0_blr", 7)):
+        t = evaluate(p, SCENARIOS[name])
+        case("scn_" + name, [(d["before"], d["srr0"]) for d in t["deliveries"]] == [(index, 0x80003140)]
+             and t["pc"] == 0x80000500 + 4 * (SCENARIOS[name]["budget"] - index))
+    t = evaluate(p, SCENARIOS["storm3"])
+    case("scn_storm3", t["ext"] == 61 and t["retired"] == 64 and t["ticks"] == 192
+         and all(d["srr0"] == 0x8000310C for d in t["deliveries"]))
+    t = evaluate(p, SCENARIOS["reentry3"])
+    case("scn_reentry3", [d["before"] for d in t["deliveries"]] == [3, 4, 5, 6] and t["msr"] == 0x8000
+         and t["pc"] == 0x8000310C)
+    t = evaluate(p, SCENARIOS["vfault"])
+    case("scn_vfault", [(d["vec"], d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]]
+         == [(0x80000500, 3, 0x8000310C, 0x8000, 0)])
+    t = evaluate(p, SCENARIOS["rfi_clear"])
+    case("scn_rfi_clear", [d["before"] for d in t["deliveries"]] == [3] and t["msr"] == 0 and t["srr1"] == 0
+         and t["retired"] == 8 and t["pc"] == 0x80003114)
+    case("scn_emask", all(evaluate(p, SCENARIOS["emask_" + n])["deliveries"][0]["msr"] == (0x1000 if n in ("me", "all") else 0)
+                          and evaluate(p, SCENARIOS["emask_" + n])["deliveries"][0]["srr1"]
+                          == (0xB936 if n == "all" else EE | (MSR_VALUE[n.upper()] if n != "ee" else 0))
+                          for n in ("ee", "ir", "dr", "fp", "me", "fe0", "fe1", "pm", "ri", "all")))
+    case("enc_dlv_rows", assemble_row("int_dlv_srr0_bdnz")[5] == 0x4200002C and assemble_row("int_dlv_srr0_blr")[5] == 0x7C8803A6
+         and assemble_row("int_dlv_srr0_b")[3] == 0x48000034)
+    case("enc_bdnz", asm("bdnz 0x38") == 0x42000038 and asm("bdnz -8") == 0x4200FFF8)
     case("scn_dec_write_does_not_cancel", evaluate(p, {"budget": 7, "events": [("mtdec", 0, 0), ("mtdec", 5, 1000)]})["pending"] == 1)  # latched at fetch 4, write at 5
     case("registry_resolves_scenario_and_word_ids", resolve("sc_storm_ext", p) == 63 and resolve("w_mtmsr_r3", p) == 0x7C600124
          and resolve("dec_deadline_w10_i0", p) == 44 and resolve("no_such_id", p) is None)
