@@ -522,3 +522,10 @@ Observations of this repository, not general laws.
 - Admission count: `tools/check.py` is admitted twice in Phase 19, this repair and the batched admission of plan 19-02; the
   milestone must not need a third. The repair admission changed only `source_sha256` (`--admit` also rewrites the live Python
   version in `reference_tools`; that line was restored by hand because only its version pattern is validated).
+- Probe outcome: the ISR guest was within the cut on the first pinned compile (1 of 3 used). The three new semantic forms (rfi,
+  mtmsr, mtspr DEC) were all declared assembly in `.text.asm`/`.vec*`; the compiled `.text` section contributed no counted
+  word, so the declared-versus-emergent split mattered only as a confirmation that emergent forms were zero.
+- Writing the guest with a physical rA=0 alias and branch-free spurious counting kept the compiler on existing forms; the freeze,
+  then guest, then report commit order held and the frozen region stayed byte-identical to the decision.
+- The decision pin check stays offline (`--check`); the git-backed comparison of the frozen region is a separate flag the gate
+  never runs, so a shallow clone cannot turn the canonical lanes red on a missing freezing commit.

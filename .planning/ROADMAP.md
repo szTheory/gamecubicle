@@ -93,6 +93,7 @@ Plans:
   - ORACLE-01 lives here, not in Phase 21, because its commit must strictly precede the first implementation commit, which occurs in this phase. Phase 20 and Phase 21 consume and extend the same oracle for the device lines and the guest; model changes after the Phase 19 commit need an explicit "model amendment" commit.
   - Phase 19 and 20 hand vectors prove their own requirements; GUEST-02 (Phase 21) consolidates them into the named inventory and mutant campaign and is not a prerequisite for either.
   - The per-mutant primary-case check, the bclr BO12, rlwimi and stwux mutants and consumer-counter controls live in the mutant harness and tests, not the gate, so the gate needs no fourth edit.
+  - PROBE-01 gate decision recorded: within-cut on the first pinned compile (1 of 3), margins semantic 2, total 3, declared-assembly semantic 1; three new semantic forms (rfi, mtmsr, mtspr DEC), all declared assembly, none emergent from compiled C, so the compiled guest and the `--irq` route stay in v0.7 (machine-read in `fixtures/irq-probe/gate-decision.json`, stage 19p landed).
   - If the probe forces the fallback, CPU, PI and device phases keep their hand-assembled evidence; GUEST-01 and the PKG-01 consumer route move to v0.8 and Phase 21 shrinks accordingly. If the bench fails, CPU-04 moves to Phase 20 and this roadmap and traceability are updated.
 
 ### Phase 20: PI, VI and SI interrupt lines
