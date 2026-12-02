@@ -13,10 +13,12 @@ profile reports everything `homebrew-vi-1` reports plus `GC_CAP_INPUT` (16), a s
 the video profile stays 7719, the flat profile 1543 and the synthetic profile 7, and none of them
 accepts `GC_CAP_INPUT`.
 
-This profile covers the SI register file and standard-pad transfers only. It has no poll scheduling
-and no public pad or rumble API yet; the poll-delivery path described below exists only behind a private
-test seam and is not a public or scheduled capability. Scheduling and the public API arrive in later phases (17 and 18) and are not described
-here as available. Nothing in this profile has been compared with hardware. What it does not claim:
+This profile covers the SI register file, manual standard-pad transfers, VI-clocked poll scheduling
+and a public host API for the four pads and for the rumble output (`gc_set_pad_port` and
+`gc_read_pad_output`). The poll schedule rides the existing video-interface half-line boundary, with no
+second deadline. The host stores a pad at any time; the guest sees it only when a poll or a transfer reads
+it. Nothing in this profile has been compared with hardware, and a physical controller, its calibration and
+its mapping stay host policy. What it does not claim:
 
 - spec-derived, hardware-unverified: every behavior below that no cited source fixes is a project rule.
 - rule-following, not hardware accuracy: agreement between the C code and the oracle shows that the rules are applied as written.
@@ -38,7 +40,7 @@ and an address in the window that no region claims faults.
 | 0x00 + 0x0C n | OUTBUF n | read/write | 23:0 (command 23:16, output byte 0 15:8, output byte 1 7:0); 31:24 read 0 | 0 |
 | 0x04 + 0x0C n | INBUFH n | read-only, a store is accepted and ignored | ERRSTAT 31, ERRLATCH 30, data 29:0 | 0 |
 | 0x08 + 0x0C n | INBUFL n | read-only, a store is accepted and ignored | data 31:0 | 0 |
-| 0x30 | SIPOLL | read/write | 25:0 (X 25:16, Y 15:8, EN 7:4, VBCPY 3:0); stored only, nothing is scheduled | 0 |
+| 0x30 | SIPOLL | read/write | 25:0 (X 25:16, Y 15:8, EN 7:4, VBCPY 3:0); X and EN (and the half-line width and field length) are latched at each field start and schedule the polls, see Poll schedule; Y is stored only | 0 |
 | 0x34 | SICOMCSR | mixed | see below | 0 |
 | 0x38 | SISR | mixed | see below | 0 |
 | 0x3C | SIEXILK | read/write | bit 31 only; stored, no behavior | 0 |
@@ -100,6 +102,124 @@ RDST. A poll while the lock is set is skipped: no write, no RDST, no queue and n
 poll instant retries. The alternative of applying the poll at unlock was rejected because it needs a
 snapshot slot. RDST set means new data, and an INBUF read clears it.
 
+## Poll schedule
+
+Polls are not a second clock. They are one more comparison inside the video-interface (VI) half-line
+boundary processing that already runs once per advance, so a poll lands on a model tick exactly like a
+VI field boundary does. The rules below are project rules, labeled spec-derived, hardware-unverified, and
+the code is checked against a literal derived from the same rules, so agreement shows rule-following, not
+hardware accuracy.
+
+- Latch at field start. At the VI latch point, at the start of every field, the half-line width (HLW), the
+  field length in half-lines and SIPOLL (X and EN) are latched. A store by an instruction that starts
+  before the field-start tick is seen by that latch; a store by an instruction that starts at or after it
+  is seen by the next field's latch. Reprogramming the VI or SIPOLL in mid-field changes nothing until the
+  next field start.
+- Closed form. With field n starting at tick F, the latched width HLW (the VI rule: the programmed value
+  in 342 to 511, otherwise 429), ticks per half-line 36 x HLW, the latched field length L in half-lines
+  and Xe = max(X, 7), poll k of that field is at tick F + (15 + 2 x Xe x k) x 36 x HLW while
+  15 + 2 x Xe x k <= L - 1 and EN is nonzero. The first poll is 15 half-lines of the latched width after
+  the field start and the step is 2 x Xe half-lines. A field of 15 half-lines or fewer polls nothing; 16
+  half-lines gives exactly one poll.
+- The X clamp. X below 7 behaves as 7, so X = 0 to 7 give the same schedule; EN, not X, is the way to
+  stop polling. Y stays stored only.
+- Per-port EN. SIPOLL bits 7:4 are latched; bit 7 enables channel 0 and bit 4 channel 3. A poll serves only
+  the enabled ports, in port order, at one instant. A port whose EN bit is clear keeps its INBUF words, its
+  SISR bits and its rumble record. EN = 0 for a whole field gives no poll and no state change.
+- The first field never polls: SIPOLL resets to 0.
+- Worked values at the reset VI (HLW 429, field length 525, 15 444 ticks per half-line, a field of
+  8 108 100 ticks). A guest storing 0x00F602F0 (X 246, Y 2, EN 0xF) during field 0 sees its polls in field 1
+  at tick 8 339 760 (field start plus 231 660) and 15 938 208 (field start plus 507 half-lines, 7 830 108);
+  the third would be past the field end. With HLW 342 programmed during field 0 (12 312 ticks per
+  half-line) the polls are at 8 292 780 and 14 350 284 and field 2 starts at 14 571 900.
+- One poll instant per call. A compile-time assertion in the VI code shows that the largest budget of one
+  advance call is shorter than the shortest half-line, so one call crosses at most one boundary, and a poll
+  rides that boundary, so no call spans two poll instants. Splitting a run into different advance calls changes no poll tick and no result.
+- Sampling rule. A poll at tick T delivers the host pad store as it stands after every set made at a tick
+  strictly before T. A set made at T or later is seen by the next poll. Example: for the poll at tick
+  8 339 760, a set at 8 339 757 (one instruction earlier) is delivered by that poll and a set at
+  8 339 760 is not. A manual TSTART samples the store at the start tick of the storing instruction, and no
+  other path reads the store.
+- Lock skip and retry. A poll that falls on a locked INBUF pair is skipped whole: no write, no RDST, no
+  queue; the schedule still advances, so the next instant polls the then-current store.
+- No interrupt is raised by any of this; a guest observes polls through SISR RDST bits and the INBUF
+  words.
+
+## Host pad API and lifecycle
+
+The host owns four pad ports and may store or replace a pad at any time with two public calls, both
+requiring `GC_CAP_INPUT` (only `homebrew-si-1` has it):
+
+```
+gc_status gc_set_pad_port(gc_machine *machine, uint32_t port, const gc_pad_port *pad);
+gc_status gc_read_pad_output(const gc_machine *machine, uint32_t port, gc_pad_output *out);
+```
+
+`gc_pad_port` is 24 bytes: `struct_size` 0, `flags` 4 (must be 0), `device` 8 (`GC_PAD_NONE` 0 or
+`GC_PAD_STANDARD` 1), `buttons` 12, `stick_x` 16, `stick_y` 17, `c_x` 18, `c_y` 19 (signed bytes),
+`trigger_l` 20, `trigger_r` 21 (unsigned) and `reserved` 22 (must be 0, 2 bytes). `gc_pad_output` is 24
+bytes: `struct_size` 0, `motor` 4, `generation` 8, `reserved` 12 and `change_tick` 16 (64 bits).
+`struct_size` must equal the structure size exactly; there is no larger-size tolerance. Layout and
+constants are fixed by static assertions in the machine source.
+
+- Refusal order of the set call, every failure leaving the machine untouched and using an existing status:
+  a NULL machine or pad is `GC_INVALID_ARGUMENT`; a profile without `GC_CAP_INPUT` is
+  `GC_UNSUPPORTED_CAPABILITY`, decided before `pad->struct_size` is read; then `GC_INVALID_ARGUMENT` for a
+  `struct_size` other than 24, a port above 3, nonzero flags, nonzero reserved, a device above
+  `GC_PAD_STANDARD` and buttons outside the mask 0x1F7F, in that order. A valid set is one whole commit.
+- Refusal order of the read call: NULL machine or out, then the capability (before `out->struct_size` is
+  read), then `struct_size` other than 24 and a port above 3. A refused read leaves `*out` untouched; a
+  successful read writes the whole structure with reserved 0. The read is const and idempotent.
+- Wire conversion. The button bits are the twelve `GC_PAD_*` macros whose values are the wire map of
+  Standard-pad commands. Sticks and C-stick are stored as the wire byte value + 128 (so -128 gives 0x00, -1
+  gives 0x7F, 0 gives 0x80 and 127 gives 0xFF); triggers are stored unchanged. The analog triggers are
+  independent of the digital `GC_PAD_L_CLICK` and `GC_PAD_R_CLICK` bits: any combination is stored and
+  delivered as given, and the host decides how a physical trigger sets both.
+- NONE. `GC_PAD_NONE` stores a canonical empty pad (zero buttons, sticks and triggers), so NONE is one
+  state and a repeated NONE set changes nothing; a poll of such a port reports no responder (NOREP). A NONE
+  set on a port whose motor level is running or stop-hard stops it at once (see Rumble output).
+- Guest time. Sets pass no guest time. Any number of sets between two advance calls is atomic with
+  respect to the guest, the latest set wins, a set equal to the stored pad changes nothing, and a set is
+  legal after a sticky stop and with no pending budget. A set is seen by the guest only through a poll or
+  a transfer, never at the call.
+- Pads are host device state, not guest state.
+
+| Operation | Pads | Guest SI state, poll latch and rumble records | VI beam | Allocation |
+|-----------|------|------------------------------------------------|---------|------------|
+| create | all NONE | zero | tick 0 | the same four attempts as `homebrew-vi-1` |
+| `gc_reset` | kept | zero | reset | none |
+| `gc_load_homebrew`, success | kept | zero | reset | the payload copy every homebrew profile makes |
+| any refusal or failed load | unchanged | unchanged | unchanged | none |
+| `gc_set_pad_port`, success | written | only the NONE transition stops a running motor | unchanged | none |
+| fault or completion (sticky) | set and read still work | last level kept, no ticks pass so no poll | unchanged | none |
+
+Replays start from create: pads persist across a reset and a load by design, so a replay that starts from
+a reset starts with the earlier pads. `gc_load` on this profile is synthetic-only and refuses with
+`GC_UNSUPPORTED_CONTENT`. Two machines share no pad or rumble state.
+
+## Rumble output
+
+Each port has a rumble record read with `gc_read_pad_output`: the normalized level `motor` (0 stop, 1 run, 2
+stop-hard; guest byte 3 and any other value read as stop), a `generation` that rises by one on every level
+change, and the `change_tick`, the model tick of the latest change (0 when no change has happened since
+create or reset). The level is the truth. The generation is a loss detector: a host that reads less often
+than the guest toggles still sees that something changed. There is no queue and no callback.
+
+- Delivery events. The record changes only when a poll, or a manual TSTART, delivers a command 0x40
+  (mode 3) from the port's OUTBUF to a standard pad on an attached port and the decoded level differs from
+  the stored one, and when a NONE set stops a running level. The same level changes nothing, not even the
+  generation. A poll takes the level at its poll tick; a TSTART takes it at the start tick of the storing
+  instruction; a NONE set takes the tick of the call.
+- Unchanged cases. A guest store to the motor byte is invisible until the next delivery. Other commands
+  (0x41, a mode other than 3, 0x00), a skipped poll (INBUF lock), a cleared EN bit, a disconnected port and
+  a NONE set on a stopped port leave the record as it is.
+- Reset and fault. A reset or a successful load zeroes every record. A sticky fault or completion keeps the
+  last level, because no further tick passes.
+- Host guidance. Stop haptics on any non-running status from advance, rate-limit your own haptics, and
+  treat the level as authoritative. All of this is spec-derived, hardware-unverified: the guest motor
+  encoding is the project's decode and the record is an output contract, not a statement about a physical
+  rumble motor.
+
 ## Oracle and independence
 
 `tools/si_reference.py` holds the tables above as literals (T1 register map, T2 bit fields, T3 mode-3
@@ -123,7 +243,7 @@ labeled spec-derived, hardware-unverified. Source letters refer to the Sources s
 | `inbuf_lock` | A: a high-word read locks both words until the low word is read; B needs no lock; D has none and clears RDST on either read | lock on a high read, released by a low read; a poll during the lock is skipped |
 | `siexilk_bit` | A and B: lock is bit 31; D uses bit 0 | bit 31 stored, no behavior |
 | `stick_range` | A: about 32 to 224; B: its own host clamp regions; D: center 0x80, radius 0x7F | wire bytes carried unchanged with 0x80 neutral; range and clamps are host policy |
-| `poll_y_unit` | A: Y polls per frame; B writes 2; D ignores Y and its comment fits per field | Y stored only in this phase |
+| `poll_y_unit` | A: Y polls per frame; B writes 2; D ignores Y and its comment fits per field | Y stored only |
 | `sicomcsr_channel_bits` | A unclear; B and D: bits 2:1 | bits 2:1 select the port |
 | `sipoll_reset` | B init writes X 246, Y 2; D resets X to 492 | every register resets to 0 |
 | `motor_value_3` | B masks the value with 3; D runs the motor only for 1 | 1 run, 2 stop-hard, every other value including 3 stops |
@@ -181,11 +301,29 @@ Public sources (retrieval 2026-12-01 by research; the A and B pages were not re-
 - `si_stream_fuzz`: seed 0x51A0F00D, 64 programs of at most 48 accesses, each replayed on a fresh machine
   after a fault. The final state digest 0x4E63F2594E9571B5 and the six event counters (faults 56,
   no-response 4, refusals 14, locks 32, RDST 18, TSTART 5) equal the oracle's, and every counter is nonzero.
+- `build/pad_api` (`tests/pad_api.c`, thirteen cases, in both the normal and the sanitizer lane):
+  `pad_set_contract` 5656 checks, `pad_set_refusals` 414, `pad_port_isolation` 1402, `pad_output_motor` 11071,
+  `pad_output_refusals` 280, `pad_lifecycle` 13369, `pad_alloc_counts` 2036, `poll_schedule_nominal` 6267,
+  `poll_schedule_reprogrammed` 3830, `poll_short_field_clamp` 13554, `poll_sampling_rule` 7403,
+  `poll_split_invariance` 43621412 and `poll_wrong_split` 1389. Its oracle check prints
+  `SI_REF_PASS vectors=19 tags=407`. The oracle derives the poll ticks, the delivered words and the rumble
+  records from the closed forms above, and the pad pairs from the API-level values.
+- `poll_split_invariance`: the same scenarios (the nominal timing over three fields, and a reprogrammed width
+  of 342 with a 27 and a 15 half-line field) run under budgets of 1, 17 and 4096 and a seeded random
+  partition (seed 0x2F6B1D93, digest 0xD3E0ED8267A87FFB) with host sets one instruction before a poll, at
+  it, after it and far from it. The observation at every cut, the final snapshot, the counters and the rumble
+  records are identical across partitions and equal the oracle's end state; the checkpoint digests equal the
+  oracle's (`split_a_checkpoint_digest` 0x3C48F36CC2514FF1, `split_b_checkpoint_digest` 0x6D0740D6AB7E8E7A).
+  `poll_wrong_split` runs the one-call-late split and shows a different, equally literal result (0x01811020
+  where the right split gives 0x1080AA55).
+- Two more exit-42 controls: `pad_api --wrong-result` and `pad_api --wrong-split` print
+  `EXPECTED_PAD_WRONG_RESULT` and `EXPECTED_PAD_WRONG_SPLIT` (each followed by key=value fields) on stderr
+  with empty stdout and exit 42, like the two controls below.
 - Two exit-42 controls: `si_api --wrong-result` and `si_transfer_api --wrong-result` each print
   `EXPECTED_SI_WRONG_RESULT` on stderr and exit 42, so a harness that reported success there would be
   shown to prove nothing. The gate accepts only that exact marker and code.
-- The gate enrolls the two executables by stage: stage 16a (`si_api`) and stage 16b (`si_transfer_api`), each
-  landed by a marker file and its CTest name in one commit. A receipt lists the landed stages, and phase
+- The gate enrolls the executables by stage: stage 16a (`si_api`), stage 16b (`si_transfer_api`) and stage 17
+  (`pad_api`), each landed by a marker file and its CTest name in one commit. A receipt lists the landed stages, and phase
   close compares them with the expected set recorded in the baseline.
 - Probe and gate outcome: one pinned compile of the draft guest gave the outcome within-cut with a margin of 2
   semantic and 3 total forms (the margin is small, a code edit can change the forms, so re-probe rather than
@@ -223,6 +361,25 @@ while the video block was the sole region; with the SI region present it is `fir
 detected. In `stride_0x10` the displaced SIPOLL, SICOMCSR and SISR registers are dropped, so it is a crude
 layout mutant; its detection shows the offsets are checked, not that each register moved in isolation.
 `trigger_click_swap` exchanges the two analog trigger bytes and the two digital click bits together.
+
+Phase 17 poll-hook scratch-copy check (`pad_api` cases only). This is non-canonical evidence run outside
+ctest on a scratch archive copy of the committed tree, with the unmutated control passing first (thirteen
+cases) and one build plus a run bounded at 120 s per mutant; a timeout or build error never counted as a
+detection, and there was none. It is not a substitute for the canonical mutation campaign, stage 18m, which
+a later phase runs.
+
+| Mutant | Failing cases |
+|--------|---------------|
+| `first_poll_14` (first poll 14 half-lines) | ten cases, including `poll_schedule_nominal`, `poll_split_invariance` and `poll_wrong_split` |
+| `step_x_not_2x` | eight cases, including `poll_schedule_nominal` and `poll_schedule_reprogrammed` |
+| `clamp_6` | `poll_short_field_clamp` |
+| `en_ignored` | `pad_output_motor`, `poll_schedule_nominal` |
+| `latch_at_poll_time` | `poll_schedule_nominal` |
+| `generation_bump_on_same_level` | `pad_port_isolation`, `pad_output_motor`, `poll_split_invariance` |
+| `reset_keeps_poll_latch` | `pad_lifecycle` |
+
+Poll latency is a project rule checked against a literal derived from the same rule, so every case above
+shows rule-following only.
 
 ## Sources
 

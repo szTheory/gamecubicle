@@ -162,12 +162,15 @@ have no frame API.
 A fourth profile, `homebrew-si-1`, is also created only through `gc_create_homebrew_ex`; it is
 documented in [its own profile document](docs/homebrew-si-profile.md). On top of
 `homebrew-vi-1` it adds one serial-interface register file behind the hardware window with four
-controller ports and manual standard-pad transfers. Poll delivery, the read lock and the RDST rules
-exist only behind a private test seam and are not reachable from the public API in this release. Its capability value is 7735 (7719 plus the input bit); the other three values are
+controller ports, manual standard-pad transfers, polls scheduled by the video-interface clock, and a
+public host API: `gc_set_pad_port` stores one port's pad (buttons, sticks, analog triggers) and
+`gc_read_pad_output` reads a port's rumble level, generation and change tick. Both need the input
+capability and refuse bad arguments without changing the machine; there is no rumble queue or callback.
+Its capability value is 7735 (7719 plus the input bit); the other three values are
 unchanged. Every rule is spec-derived and hardware-unverified: passing tests show rule-following
 and agreement with an independent register table, not hardware accuracy and not libogc or
-retail compatibility. Poll scheduling and a public pad or rumble API are not part of this
-profile in this release, and no interrupt is delivered.
+retail compatibility. Physical controller calibration and mapping are host policy, no interrupt is
+delivered, and no installed consumer route for pads exists yet.
 
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,

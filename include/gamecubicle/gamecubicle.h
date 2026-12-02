@@ -120,7 +120,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * GC_PROFILE_HOMEBREW_SI ("homebrew-si-1", GC_HOMEBREW_SI_PROFILE) has everything homebrew-vi-1
  * has and adds the INPUT capability and a serial-interface (SI) register file at 0xCC006400
  * reachable with aligned 32-bit accesses only; it is spec-derived, hardware-unverified,
- * and has no SI interrupt delivery.
+ * and has no SI interrupt delivery. Its polls are scheduled by the video-interface clock and the host drives
+ * the four pads and reads the rumble output with gc_set_pad_port and gc_read_pad_output (see below).
  * gc_load_homebrew accepts all three homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);
