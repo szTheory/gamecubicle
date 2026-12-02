@@ -127,46 +127,49 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest, with lane totals at or under the freshly measured pre-change baseline plus 8 s (interleaved minima of at least five runs, load recorded).
   5. Public documents state the exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), label every single-source or project-defined SI item "spec-derived, hardware-unverified" with a source-reading log and license retrieval dates, record the first-contact list for libogc `PAD_Init`, refresh the LibFuturo input-contract gaps and commit v0.7 to re-run the same guest behavior under interrupt delivery; the false "no interrupts, SI, audio or PAL" phrase is reworded everywhere in one commit with a mechanical phrase gate on `docs/libfuturo-fit.md`, the installed consumer calls `gc_read_guest_time`, and the SI probe self-test is in the canonical check.
 
-**Plans:** 11 plans
+**Plans:** 12 plans
 
 Plans:
 **Wave 1**
-- [ ] 18-01-PLAN.md — Independent guest model and literal tape oracle (`model amendment` commits: `--tape-digest`, `si_guest_api.c` group with a vector row), byte-identical guest sources (wave 1)
+- [ ] 18-00-PLAN.md — SEAM-02 amendment: arm OUTBUF in the deciding SI guest draft (four `port_stop` calls before SIPOLL), pinned re-probe (compile 2 of 3), amended gate pins and record, both lanes green (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 18-02-PLAN.md — Three interpreter forms (conditional `bclr` BO 12, `rlwimi`, `stwux`) with independent vectors and refusal neighbours, stwux neighbour moved in the same commit (wave 2)
+- [ ] 18-01-PLAN.md — Independent guest model and literal tape oracle (`model amendment` commits: `--tape-digest`, `si_guest_api.c` group with a vector row, timeline notes re-derived), byte-identical copies of the amended guest sources (wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 18-03-PLAN.md — `tools/build_si.py` (copied build_vi mechanisms), one pinned admission under a draft name, self-test, byte-identical rebuild, hook dry run (wave 3)
+- [ ] 18-02-PLAN.md — Three interpreter forms (conditional `bclr` BO 12, `rlwimi`, `stwux`) with independent vectors and refusal neighbours, stwux neighbour moved in the same commit (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 18-04-PLAN.md — Second and last reviewed `tools/check.py` edit (stage pin, hook patterns, IN-02 symbol, probe.elf, fixture.elf, memoized tape digest), rehearsed, one admission, three rounds per lane plus serial; a post-admission defect halts with a blocker (wave 4)
+- [ ] 18-03-PLAN.md — `tools/build_si.py` (copied build_vi mechanisms), one pinned admission under a draft name, self-test, byte-identical rebuild, hook dry run (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 18-05-PLAN.md — `si_guest_api` draft: shared guest run, ten cases, split invariance, four exit-42 controls, TIMEOUT measurement (wave 5)
+- [ ] 18-04-PLAN.md — Second and last reviewed `tools/check.py` edit (stage pin, hook patterns, IN-02 symbol, probe.elf, fixture.elf, memoized tape digest), rehearsed, one admission, three rounds per lane plus serial; a post-admission defect halts with a blocker (wave 5)
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 18-06-PLAN.md — Consumer `--pad` route with gc_read_guest_time: nominal replay through a scratch installation, fine/mixed partitions, wrong split, reset-keeps-pads (wave 6)
+- [ ] 18-05-PLAN.md — `si_guest_api` draft: shared guest run, ten cases, split invariance, four exit-42 controls, TIMEOUT measurement (wave 6)
 
 **Wave 7** *(blocked on Wave 6 completion)*
-- [ ] 18-07-PLAN.md — Consumer refusal matrix, TSTART/TCINT control, input refusals, reader bounds, palette wrong result; guarded package verification running the full replay set in both installed builds (wave 7)
+- [ ] 18-06-PLAN.md — Consumer `--pad` route with gc_read_guest_time: nominal replay through a scratch installation, fine/mixed partitions, wrong split, reset-keeps-pads (wave 7)
 
 **Wave 8** *(blocked on Wave 7 completion)*
-- [ ] 18-08-PLAN.md — Installed pad qualification section, rehearsed landing of stage 18g in one commit, three rounds per lane (wave 8)
+- [ ] 18-07-PLAN.md — Consumer refusal matrix, TSTART/TCINT control, input refusals, reader bounds, palette wrong result; guarded package verification running the full replay set in both installed builds (wave 8)
 
 **Wave 9** *(blocked on Wave 8 completion)*
-- [ ] 18-09-PLAN.md — Canonical planted-mutant campaign with unmutated control and digest cache, landing of stage 18m, cold round plus five warm rounds with warm minima gated (wave 9)
+- [ ] 18-08-PLAN.md — Installed pad qualification section, rehearsed landing of stage 18g in one commit, three rounds per lane (wave 9)
 
 **Wave 10** *(blocked on Wave 9 completion)*
-- [ ] 18-10-PLAN.md — Public deviations page draft, SI qualification and limits, LibFuturo input-contract gaps, forms and profile documents (wave 10)
+- [ ] 18-09-PLAN.md — Canonical planted-mutant campaign with unmutated control and digest cache, landing of stage 18m, cold round plus five warm rounds with warm minima gated (wave 10)
 
 **Wave 11** *(blocked on Wave 10 completion)*
-- [ ] 18-11-PLAN.md — Claim review (with the cold-cost limitation), landing of stage 18, warm-cache interleaved milestone cost series, declared-edit, frozen-file, symbol and order checks, sign-off and lessons (wave 11)
+- [ ] 18-10-PLAN.md — Public deviations page draft, SI qualification and limits, LibFuturo input-contract gaps, forms and profile documents (wave 11)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 18-11-PLAN.md — Claim review (with the cold-cost limitation), landing of stage 18, warm-cache interleaved milestone cost series, declared-edit, frozen-file, symbol and order checks, sign-off and lessons (wave 12)
 
 **Planning notes**:
-  - Stage-landing plans: 3 of 11 (18-08 lands 18g, 18-09 lands 18m, 18-11 lands 18). Plans are fully serialized because same-wave plans would share build trees or canonical receipts (CONTEXT Amendment, 2026-12-01).
+  - Stage-landing plans: 3 of 12 (18-08 lands 18g, 18-09 lands 18m, 18-11 lands 18). Plans are fully serialized because same-wave plans would share build trees or canonical receipts (CONTEXT Amendment, 2026-12-01).
   - Cuts kept: no PPM contact sheet, exactly one seeded SI fuzz stream, no bench workload, no `gc_read_pad_port`; the producer self-test stays manual; mutant campaigns stay out of ctest or use serial resource locks, and a timeout is never a detection.
-  - The v0.5 lesson applies: re-probe if the guest source changes after the Phase 16 gate decision.
+  - The v0.5 lesson applies: re-probe if the guest source changes after the Phase 16 gate decision. Execution of 18-01 found that the deciding draft never armed OUTBUF before polling (it ignored every pad), so 18-00 amends the source, re-probes it (compile 2 of 3) and amends the gate decision before any other plan runs (CONTEXT Amendment, 2026-12-02).
 
 ## Progress
 
@@ -174,7 +177,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
 | 17. VI-clocked polling, host pad API and lifecycle | 6/6 | Complete    | 2026-12-01 |
-| 18. Input-driven compiled guest and installed evidence | 0/11 | Planned | - |
+| 18. Input-driven compiled guest and installed evidence | 0/12 | Planned | - |
 
 ## Rolling Horizons
 

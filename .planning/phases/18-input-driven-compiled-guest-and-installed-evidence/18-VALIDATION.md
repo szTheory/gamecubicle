@@ -38,6 +38,7 @@ created: "2026-12-01"
 
 ## Wave 0 Requirements
 
+- [ ] 18-00 SEAM-02 amendment: OUTBUF-arming fix in the deciding guest, pinned re-probe (compile 2 of 3), `probe_si.py --check` green with the amended pins
 - [ ] guest model/oracle amendment, forms (bclr BO12, rlwimi, stwux) with independent vectors
 - [ ] `tools/build_si.py`, draft `fixtures/si/` admission; second check.py admission before any landing
 
