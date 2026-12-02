@@ -52,3 +52,9 @@ All phase behaviors have automated verification.
 - [ ] `nyquist_compliant: true` set in frontmatter
 
 **Approval:** pending
+
+## Stage pin
+
+expected_stages_phase17_close: ["16a", "16b", "17"]
+
+The Phase 17 close compares every close receipt's si_stages_landed with this pin, because a deleted marker can drop a stage silently (LESSONS Phase 16, WR-02 deferred to the Phase 18 admission).
