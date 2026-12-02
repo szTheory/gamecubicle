@@ -26,6 +26,8 @@ appear. A vector row is `{ "name", { word, ... } }`: the straight-line guest wor
     python3 -I tools/si_reference.py --tags --file si_transfer_api.c
     python3 -I tools/si_reference.py --rows --file si_api.c
     python3 -I tools/si_reference.py --tags --file pad_api.c
+    python3 -I tools/si_reference.py --tags --file si_guest_api.c
+    python3 -I tools/si_reference.py --tape-digest
 """
 import argparse
 import ast
@@ -41,7 +43,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import forms_reference as isa  # noqa: E402  (tracked repo file, imported read-only)
 
-GROUPS = ("si_api.c", "si_transfer_api.c", "pad_api.c")
+GROUPS = ("si_api.c", "si_transfer_api.c", "pad_api.c", "si_guest_api.c")
 ALLOWED_IMPORTS = frozenset({"argparse", "ast", "hashlib", "json", "pathlib", "re", "sys", "tempfile",
                              "struct", "fractions", "forms_reference"})
 M32 = 0xFFFFFFFF
@@ -1510,6 +1512,424 @@ def pad_other_steps(tables, p1, p2):
             ("until", p2 // 3 + 98), ("w", out_off(0), 0x00400201, "mode2")])
 
 
+# --- si_guest_api.c: the input-driven guest, its literal tape and the digests -------------------------
+# Written from the header comment algorithm of the amended guest draft (arming with the output word 0x00400300 before
+# the poll register store, one status read per frame, drawing from the kept words), the poll rules above and the
+# literal tape in fixtures/si/oracle.json. It never reads a guest binary or any emulator output. Every number the
+# comment algorithm cannot fix is a named premise below, labeled spec-derived, hardware-unverified.
+
+ORACLE_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "si" / "oracle.json"
+ORACLE_MAX_BYTES = 1 << 20
+GUEST_ARM_WORD = 0x00400300          # header steps 2 and 3: mode-3 poll command with a zero motor byte
+GUEST_POLL_WORD = 0x00F602F0         # header step 2: 246 lines between polls, 2 polls, all four ports, no VB copy
+GUEST_ENTRY = 0x80003100             # the link script's text origin
+GUEST_XFB = {"A": 0x80100000, "B": 0x81000000}
+GUEST_BANDS = (0, 80, 160, 240)      # header step 4: band origins in words
+GUEST_BODIES = 8                     # header step 1: two frames per pass, four passes
+GUEST_ROW_WORDS = 320                # 640 samples x 2 bytes / 4
+GUEST_GROUP_WORDS = 2560             # header: group g starts 2,560 words x g into a buffer
+GUEST_STATUS_WRITE = 0x80000000      # the write request: a store the register file ignores
+GUEST_ROW_BYTES = 1280
+GUEST_FIELD_ROWS = 240
+GUEST_WAIT_LIMIT = 4000000           # the bounded wait of header step 5
+# Premises the comment algorithm cannot fix (spec-derived, hardware-unverified); the model asserts them.
+GUEST_SETUP_RETIRED_MAX = 500        # video setup, arming and the poll register store retire fewer than this
+GUEST_WRAP_SLACK = 100               # a frame body starts its SI accesses within this many retired instructions of a wrap
+GUEST_FLIP_SLACK = 20                # the base-register flip follows the wrap by about this many retired instructions
+GUEST_BODY_RETIRED_MAX = 20000       # one frame body (status read, four port steps, four 8 x 8 blocks) retires fewer than this
+GUEST_WAIT_ITER_MIN = 3              # one pass of the bounded wait retires at least this many instructions
+ORDER_LATCH = 9                      # a field-end latch sees every event at or before its tick
+
+
+def _strict_pairs(pairs):
+    out = {}
+    for key, value in pairs:
+        require(key not in out, "oracle.json: duplicate key " + key)
+        out[key] = value
+    return out
+
+
+def _refuse_constant(name):
+    raise ValueError("oracle.json: non-finite constant " + name)
+
+
+def _refuse_float(text):
+    raise ValueError("oracle.json: float literal " + text)
+
+
+def load_guest_oracle(path=None):
+    """The literal oracle file, strict: duplicate keys, non-finite and float values and oversize files are refused."""
+    path = Path(path) if path else ORACLE_PATH
+    raw = path.read_bytes()
+    require(len(raw) <= ORACLE_MAX_BYTES, "oracle.json exceeds the size cap")
+    oracle = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_pairs, parse_constant=_refuse_constant,
+                        parse_float=_refuse_float)
+    require(isinstance(oracle, dict), "oracle.json: top level is not an object")
+    return oracle
+
+
+def guest_geometry(tables):
+    rules = poll_rules(tables)
+    half = rules["sample_ticks"] * rules["hlw_nominal"]
+    return {"H": half, "F": rules["field_nominal"] * half, "K": rules["k"], "rules": rules}
+
+
+def guest_palette(oracle):
+    """The 32 palette words of the guest's input table from the header rule: port n owns words 8n..8n+7, indexes 0..3
+    plain and 4..7 bright, Y = 0x30 + 0x30 x button + 0x10 x bright, one chroma pair per port (the pairs are literal data)."""
+    words = []
+    for cb, cr in oracle["chroma_pairs"]:
+        for index in range(8):
+            y = 0x30 + 0x30 * (index & 3) + 0x10 * (index >> 2)
+            words.append((y << 24) | (cb << 16) | (y << 8) | cr)
+    return words
+
+
+def guest_row_offsets():
+    return [GUEST_GROUP_WORDS * group for group in range(32)]
+
+
+def tape_store(entry, variant):
+    """The host store of one tape tuple (None for a NONE set); signed sticks map to the wire by adding 128."""
+    if entry["device"] == "none":
+        return None
+    require(entry["device"] == "standard", "unknown tape device " + str(entry["device"]))
+    store = wire_store({"buttons": entry["buttons"], "sx": entry["stick_x"], "sy": entry["stick_y"],
+                        "cx": entry["c_x"], "cy": entry["c_y"], "tl": entry["trigger_l"], "tr": entry["trigger_r"]})
+    for edit in variant.get("store", ()):
+        store = edit(store)
+    return store
+
+
+def run_guest(tables, oracle, variant=None, tape=None, pads0=None, check_premises=True):
+    """One run of the guest on the timed model: every body, flip and the final stop against the polls and the tape.
+    Returns draws, per-latch rumble records, the displayed buffer and bodies completed at each latch, the polls each
+    body reads, the samples and the kept words. variant: named wrong rules for the self-test (see guest_variants)."""
+    variant = variant or {}
+    tape = oracle["tape"] if tape is None else tape
+    P = params(tables)
+    geo = guest_geometry(tables)
+    F, K = geo["F"], geo["K"]
+    palette = guest_palette(oracle)
+    offsets = guest_row_offsets()
+    model = Model(tables)
+    for port, store in enumerate(pads0 or [None] * 4):
+        if store is not None:
+            model.host(("pad", port, store))
+    out_off = P["outbuf"][0]
+    stride = variant.get("port_stride", P["outbuf"][1])
+    sisr_off = P["sisr"][0]
+
+    def access(op, off, value=0):
+        ok, got = model.access(op, off, value)
+        require(ok, "guest access faulted at 0x%X" % off)
+        return got
+
+    model.now = 0
+    if not variant.get("no_arming"):
+        for port in range(4):
+            access("w32", out_off + P["outbuf"][1] * port, GUEST_ARM_WORD)
+            access("w32", sisr_off, GUEST_STATUS_WRITE)
+    beam = PollBeam(tables, [(GUEST_SETUP_RETIRED_MAX, "sipoll", P["sipoll"][0], GUEST_POLL_WORD)])
+    wraps = [None] + [beam.field(2 * j)["start"] for j in range(1, GUEST_BODIES + 2)]   # wrap j: the start of frame j + 1
+    body_ticks = [None, K * GUEST_SETUP_RETIRED_MAX] + [wraps[j - 1] + K * GUEST_WRAP_SLACK for j in range(2, GUEST_BODIES + 1)]
+    if "body_tick" in variant:
+        body_ticks = [None] + [variant["body_tick"](j, beam, geo) for j in range(1, GUEST_BODIES + 1)]
+    flip_ticks = [None] + [wraps[j] + K * GUEST_FLIP_SLACK for j in range(1, GUEST_BODIES + 1)]
+    stop_tick = wraps[GUEST_BODIES + 1] + K * GUEST_WRAP_SLACK
+    polls = beam.poll_events(wraps[GUEST_BODIES + 1] + 3 * F)
+    final = next(p for p in polls if p[0] > stop_tick)
+    fields = final[2] + 1                                   # the first latch after the final stop is delivered
+    polls = [p for p in polls if p[0] <= fields * F]
+    if check_premises:
+        set_ticks = [e["tick"] for e in tape]
+        for j in range(1, GUEST_BODIES + 1):
+            start, end = body_ticks[j], body_ticks[j] + K * GUEST_BODY_RETIRED_MAX
+            require(not any(start < t <= end for t, _, _ in polls) and not any(start < t <= end for t in set_ticks),
+                    "body %d overlaps a poll or a set" % j)
+            require(end < wraps[j], "body %d does not end before wrap %d" % (j, j))
+            require((wraps[j] - start) // (K * GUEST_WAIT_ITER_MIN) < GUEST_WAIT_LIMIT, "wait %d could time out" % j)
+        require((wraps[GUEST_BODIES + 1] - stop_tick + K * GUEST_WRAP_SLACK) // (K * GUEST_WAIT_ITER_MIN) < GUEST_WAIT_LIMIT,
+                "final wait could time out")
+        require(all(tape[i]["tick"] <= tape[i + 1]["tick"] and tape[i]["tick"] % K == 0 for i in range(len(tape) - 1)),
+                "tape is not ascending in multiples of the instruction time")
+    events = []
+
+    def add(tick, order, kind, arg):
+        events.append((tick, order, len(events), kind, arg))
+
+    for tick, en, field in polls:
+        add(tick, ORDER_POLL, "poll", (en, field))
+    for entry in tape:
+        add(entry["tick"], ORDER_SET, "set", entry)
+    for j in range(1, GUEST_BODIES + 1):
+        add(body_ticks[j], ORDER_ACCESS, "body", j)
+        add(flip_ticks[j], ORDER_ACCESS, "flip", j)
+    add(stop_tick, ORDER_ACCESS, "stop", None)
+    for serial in range(1, fields + 1):
+        add(serial * F, ORDER_LATCH, "latch", serial)
+    kept = [[0, 0, 0] for _ in range(4)]
+    draws, rumble, displayed, completed, seen = [], [], [], [], {}
+    flips = bodies = 0
+    poll_log = []                                           # (tick, field) of every poll, in order
+    for tick, _, _, kind, arg in sorted(events, key=lambda e: e[:3]):
+        model.now = tick
+        if kind == "poll":
+            poll_log.append((tick, arg[1]))
+            for port in range(4):
+                if arg[0] >> (3 - port) & 1:
+                    model.poll(port)
+        elif kind == "set":
+            host_set(model, arg["port"], tape_store(arg, variant))
+        elif kind == "flip":
+            flips += 1
+        elif kind == "stop":
+            for port in range(4):
+                access("w32", stride * port, GUEST_ARM_WORD)
+                access("w32", sisr_off, GUEST_STATUS_WRITE)
+        elif kind == "latch":
+            rumble.append([(model.motor[p], model.generation[p], model.change_tick[p]) for p in range(4)])
+            displayed.append("B" if flips % 2 == 1 else "A")
+            completed.append(bodies)
+        else:                                               # a frame body: one status read, four port steps, four blocks
+            j = arg
+            bodies += 1
+            status = access("r32", sisr_off)
+            seen[j] = {}
+            for port in range(4):
+                if (status >> (24 - 8 * port)) & 0x20:
+                    base = stride * port
+                    high = access("r32", base + 4)
+                    low = access("r32", base + 8)
+                    kept[port] = [high, low, kept[port][2] + 1]
+                    motor = 1 if low & 0x80 else 2 if low & 0x8000 else 0
+                    if variant.get("swap_motor") and motor:
+                        motor = 3 - motor
+                    access("w32", base, GUEST_ARM_WORD + motor)
+                    access("w32", sisr_off, GUEST_STATUS_WRITE)
+                    seen[j][port] = (True, high >> 31)
+                else:
+                    seen[j][port] = (False, 0)
+            for port in range(4):
+                high, low = kept[port][0], kept[port][1]
+                word = palette[8 * port + 4 * int(bool(low & 0x80)) + ((high >> 24) & 3)]
+                draws.append({"frame": j, "port": port, "buffer": "B" if j % 2 == 1 else "A",
+                              "column": GUEST_BANDS[port] + ((high >> 10) & 0x3F), "group": (high >> 3) & 0x1F,
+                              "palette_word": word})
+    body_poll = {}
+    for j in range(1, GUEST_BODIES + 1):
+        before = [p for p in poll_log if p[0] <= body_ticks[j]]
+        body_poll[j] = before[-1] if before else None
+    return {"fields": fields, "draws": draws, "rumble": rumble, "displayed": "".join(displayed), "completed": completed,
+            "samples": [kept[p][2] for p in range(4)], "kept": [(kept[p][0], kept[p][1]) for p in range(4)],
+            "seen": seen, "body_poll": body_poll, "body_ticks": body_ticks[1:], "wraps": wraps[1:],
+            "stop_tick": stop_tick, "flips": flips, "poll_log": poll_log, "geometry": geo}
+
+
+def final_pads(tape, variant=None):
+    """The host store each port holds after the whole tape (what a reset keeps)."""
+    pads = [None] * 4
+    for entry in tape:
+        pads[entry["port"]] = tape_store(entry, variant or {})
+    return pads
+
+
+def fnv1a64_runs(data, h=FNV_BASIS):
+    """FNV-1a-64 continuing from state h, skipping zero runs: n zero bytes multiply the state by FNV_PRIME**n because
+    XOR with 0 is the identity. Equal to the plain byte loop (the self-test compares them)."""
+    for match in re.finditer(rb"\x00+|[^\x00]+", data):
+        chunk = match.group(0)
+        if chunk[0] == 0:
+            h = (h * pow(FNV_PRIME, len(chunk), 1 << 64)) & M64
+        else:
+            for byte in chunk:
+                h = ((h ^ byte) * FNV_PRIME) & M64
+    return h
+
+
+def guest_field_bytes(buffer, parity):
+    """The raw bytes of one latched field: buffer rows parity, parity + 2, ... (top field rows 0, 2, 4, ...)."""
+    return b"".join(bytes(buffer[(2 * i + parity) * GUEST_ROW_BYTES:(2 * i + parity + 1) * GUEST_ROW_BYTES])
+                    for i in range(GUEST_FIELD_ROWS))
+
+
+def guest_pixel_digest(run):
+    """FNV-1a-64 over the concatenation of every latched field's raw bytes in serial order."""
+    buffers = {"A": bytearray(GUEST_ROW_BYTES * 2 * GUEST_FIELD_ROWS), "B": bytearray(GUEST_ROW_BYTES * 2 * GUEST_FIELD_ROWS)}
+    offsets = guest_row_offsets()
+    pending = list(run["draws"])
+    h, total = FNV_BASIS, 0
+    for serial in range(1, run["fields"] + 1):
+        while pending and pending[0]["frame"] <= run["completed"][serial - 1]:
+            draw = pending.pop(0)
+            buffer = buffers[draw["buffer"]]
+            for line in range(8):
+                start = 4 * (offsets[draw["group"]] + line * GUEST_ROW_WORDS + draw["column"])
+                buffer[start:start + 32] = draw["palette_word"].to_bytes(4, "big") * 8
+        field = guest_field_bytes(buffers[run["displayed"][serial - 1]], (serial - 1) % 2)
+        h = fnv1a64_runs(field, h)
+        total += len(field)
+    return h, total
+
+
+def guest_rumble_digest(run):
+    """FNV-1a-64 over one record per latched field and port: motor (1 byte), generation (4 bytes little-endian)."""
+    data = b"".join(bytes([motor]) + generation.to_bytes(4, "little")
+                    for serial in run["rumble"] for motor, generation, _ in serial)
+    return fnv1a64(data)
+
+
+_GUEST = []
+
+
+def guest_run():
+    """The shipped run and its two digests, computed once per process."""
+    if not _GUEST:
+        check_rows(TABLES)
+        oracle = load_guest_oracle()
+        run = run_guest(TABLES, oracle)
+        pixels, total = guest_pixel_digest(run)
+        require(total == run["fields"] * GUEST_ROW_BYTES * GUEST_FIELD_ROWS, "field byte count")
+        _GUEST.append((oracle, run, {"fields": run["fields"], "bytes": total, "fnv1a64": pixels,
+                                     "rumble_fnv1a64": guest_rumble_digest(run)}))
+    return _GUEST[0]
+
+
+def tape_digest_line():
+    digest = guest_run()[2]
+    return json.dumps({"bytes": digest["bytes"], "fields": digest["fields"], "fnv1a64": "%016x" % digest["fnv1a64"],
+                       "rumble_fnv1a64": "%016x" % digest["rumble_fnv1a64"]}, sort_keys=True)
+
+
+def guest_timeline():
+    """JSON-compatible timeline of the shipped run, derived from the header algorithm, the poll rules and the tape."""
+    oracle, run, _ = guest_run()
+    geo = run["geometry"]
+    F, H = geo["F"], geo["H"]
+    beam = PollBeam(TABLES, [(GUEST_SETUP_RETIRED_MAX, "sipoll", params(TABLES)["sipoll"][0], GUEST_POLL_WORD)])
+    first_field = next(n for n in range(10) if beam.field(n)["polls"])
+    field = beam.field(first_field)
+    out = {"poll_halflines": [(t - field["start"]) // H for t in field["polls"]],
+           "first_poll_field": first_field,
+           "body_poll_fields": [run["body_poll"][j][1] for j in range(2, GUEST_BODIES + 1)],
+           "wrap_ticks": run["wraps"][:GUEST_BODIES + 1],
+           "displayed_buffers": run["displayed"],
+           "bodies_completed": list(run["completed"]),
+           "fields": run["fields"],
+           "tape_set_fields": sorted({e["tick"] // F for e in oracle["tape"]}),
+           "disconnect": None}
+    none = [e for e in oracle["tape"] if e["device"] == "none"]
+    if none:
+        port = none[0]["port"]
+        later = [e["tick"] for e in oracle["tape"] if e["port"] == port and e["device"] == "standard" and e["tick"] > none[0]["tick"]]
+        pending = next((j for j in range(1, GUEST_BODIES + 1) if run["seen"][j][port] == (True, 1)), None)
+        no_rdst = next((j for j in range(1, GUEST_BODIES + 1) if pending and j > pending and not run["seen"][j][port][0]), None)
+        out["disconnect"] = {"pending_rdst": pending, "no_rdst": no_rdst,
+                             "reattach_field": min(later) // F if later else None}
+    return out
+
+
+def guest_oracle_problems(oracle, run, tables=None):
+    """Every literal table of the oracle file that differs from the model's derivation (empty when they agree)."""
+    problems = []
+    palette, offsets = guest_palette(oracle), guest_row_offsets()
+    if oracle.get("palette_words") != palette:
+        problems.append("palette_words differ from the header rule")
+    if oracle.get("row_offsets") != offsets:
+        problems.append("row_offsets differ from 2560 x group")
+    for key, value in (("poll_word", GUEST_POLL_WORD), ("arm_word", GUEST_ARM_WORD), ("entry", GUEST_ENTRY),
+                       ("xfb_a", GUEST_XFB["A"]), ("xfb_b", GUEST_XFB["B"]), ("row_words", GUEST_ROW_WORDS),
+                       ("stride_bytes", GUEST_ROW_BYTES), ("group_words", GUEST_GROUP_WORDS),
+                       ("frames", GUEST_BODIES), ("waits", GUEST_BODIES + 1), ("fields", run["fields"]),
+                       ("field_bytes", GUEST_ROW_BYTES * GUEST_FIELD_ROWS), ("band_origins", list(GUEST_BANDS)),
+                       ("field_ticks", run["geometry"]["F"]), ("halfline_ticks", run["geometry"]["H"]),
+                       ("poll_halflines", [15, 507])):
+        if oracle.get(key) != value:
+            problems.append("%s: literal %r, derived %r" % (key, oracle.get(key), value))
+    if oracle.get("displayed_buffers") != run["displayed"]:
+        problems.append("displayed_buffers differ")
+    if oracle.get("bodies_completed") != run["completed"]:
+        problems.append("bodies_completed differ")
+    if oracle.get("draws") != run["draws"]:
+        literal = oracle.get("draws") or []
+        index = next((i for i in range(min(len(literal), len(run["draws"]))) if literal[i] != run["draws"][i]), min(len(literal), len(run["draws"])))
+        problems.append("draws differ at index %d: literal %r, derived %r" % (
+            index, literal[index] if index < len(literal) else None, run["draws"][index] if index < len(run["draws"]) else None))
+    expected = [[{"motor": m, "generation": g, "change_tick": t} for m, g, t in serial] for serial in run["rumble"]]
+    if oracle.get("rumble") != expected:
+        literal = oracle.get("rumble") or []
+        index = next((i for i in range(min(len(literal), len(expected))) if literal[i] != expected[i]), min(len(literal), len(expected)))
+        problems.append("rumble differs at serial %d" % (index + 1))
+    mailbox = {"frames": GUEST_BODIES, "timeout": 0, "samples": run["samples"]}
+    if oracle.get("mailbox") != mailbox:
+        problems.append("mailbox: literal %r, derived %r" % (oracle.get("mailbox"), mailbox))
+    return problems
+
+
+def derive_guest(d, tables):
+    g = "si_guest_api.c"
+    P = params(tables)
+    oracle, run, digest = guest_run()
+    geo = run["geometry"]
+    d.add(g, "guest_poll_word", GUEST_POLL_WORD)
+    d.add(g, "guest_arm_word", GUEST_ARM_WORD)
+    d.add(g, "guest_entry", GUEST_ENTRY)
+    d.add(g, "guest_xfb_a", GUEST_XFB["A"])
+    d.add(g, "guest_xfb_b", GUEST_XFB["B"])
+    d.add(g, "guest_row_words", GUEST_ROW_WORDS, "dec")
+    d.add(g, "guest_group_words", GUEST_GROUP_WORDS, "dec")
+    d.add(g, "guest_field_ticks", geo["F"], "dec")
+    d.add(g, "guest_halfline_ticks", geo["H"], "dec")
+    d.add(g, "guest_frames", GUEST_BODIES, "dec")
+    d.add(g, "guest_waits", GUEST_BODIES + 1, "dec")
+    d.add(g, "guest_fields", digest["fields"], "dec")
+    d.add(g, "guest_bytes", digest["bytes"], "dec")
+    d.add(g, "guest_field_bytes", GUEST_ROW_BYTES * GUEST_FIELD_ROWS, "dec")
+    d.add(g, "guest_fnv1a64", digest["fnv1a64"], "w64")
+    d.add(g, "guest_rumble_fnv1a64", digest["rumble_fnv1a64"], "w64")
+    for port, band in enumerate(GUEST_BANDS):
+        d.add(g, "guest_band_%d" % port, band, "dec")
+    for index, word in enumerate(guest_palette(oracle)):
+        d.add(g, "guest_palette_%02d" % index, word)
+    for group, offset in enumerate(guest_row_offsets()):
+        d.add(g, "guest_row_offset_%02d" % group, offset, "dec")
+    for k, entry in enumerate(oracle["tape"]):
+        store = tape_store(entry, {}) or {"buttons": 0, "sx": 0, "sy": 0, "cx": 0, "cy": 0, "tl": 0, "tr": 0}
+        prefix = "guest_tape_%02d_" % k
+        d.add(g, prefix + "tick", entry["tick"], "dec")
+        d.add(g, prefix + "port", entry["port"], "dec")
+        d.add(g, prefix + "device", 1 if entry["device"] == "standard" else 0, "dec")
+        d.add(g, prefix + "buttons", store["buttons"])
+        for name in ("sx", "sy", "cx", "cy", "tl", "tr"):
+            d.add(g, prefix + name, store[name], "dec")
+    for draw in run["draws"]:
+        prefix = "guest_draw_%d_%d_" % (draw["frame"], draw["port"])
+        d.add(g, prefix + "column", draw["column"], "dec")
+        d.add(g, prefix + "group", draw["group"], "dec")
+        d.add(g, prefix + "word", draw["palette_word"])
+    for serial, records in enumerate(run["rumble"], 1):
+        for port, (motor, generation, tick) in enumerate(records):
+            prefix = "guest_rumble_%02d_%d_" % (serial, port)
+            d.add(g, prefix + "motor", motor, "dec")
+            d.add(g, prefix + "generation", generation, "dec")
+            d.add(g, prefix + "change_tick", tick, "dec")
+    for serial in range(1, run["fields"] + 1):
+        d.add(g, "guest_displayed_%02d" % serial, 1 if run["displayed"][serial - 1] == "B" else 0, "dec")
+        d.add(g, "guest_completed_%02d" % serial, run["completed"][serial - 1], "dec")
+    d.add(g, "guest_mailbox_frames", GUEST_BODIES, "dec")
+    for port, count in enumerate(run["samples"]):
+        d.add(g, "guest_mailbox_samples_%d" % port, count, "dec")
+    out = lambda ch: P["outbuf"][0] + P["outbuf"][1] * ch
+    d.add_vector(g, tables, "guest_arm_poll", [([], [("w", out(c), GUEST_ARM_WORD) for c in range(4)]
+                                                   + [("w", P["sipoll"][0], GUEST_POLL_WORD), ("r", P["sipoll"][0], "sipoll"),
+                                                      ("r", out(0), "outbuf0"), ("r", out(3), "outbuf3")])])
+    derive_guest_extra(d, tables, oracle, run)
+
+
+def derive_guest_extra(d, tables, oracle, run):
+    """Task 2 adds the reset and partition tags here."""
+
+
 class Derived:
     def __init__(self):
         self.tags = {group: {} for group in GROUPS}
@@ -1530,7 +1950,7 @@ class Derived:
         self.add(group, "%s_words" % name, len(vec["words"]), "dec")
 
 
-def derive(tables):
+def derive(tables, guest=True):
     d = Derived()
     P = params(tables)
     static_tags_api(d, tables, P)
@@ -1553,6 +1973,8 @@ def derive(tables):
     for key in ("faults", "norep", "unrun", "locks", "rdst", "tstart"):
         d.add(g, "si_fuzz_" + key, fuzz[key], "dec")
     derive_pad(d, tables)
+    if guest:
+        derive_guest(d, tables)
     return d
 
 
@@ -1762,6 +2184,25 @@ def known_answers(d=None):
                     and -(-40 // 17) + -(-60 // 17) == 3 + 4))
     answers.append(("the first TSTART store is instruction 11 (6 prologue words, 3 for the SIBUF store, 2 to build the word), tick 33",
                     6 + 3 + 2 == 11 and 3 * 11 == 33 and pd["rumble_tstart_a_change_tick"][0] == 33))
+    gt = d.tags["si_guest_api.c"]
+    if gt:
+        answers.append(("the guest poll word is X 246, Y 2, EN 0xF: 0x00F602F0, and its entry is the link origin 0x80003100",
+                        gt["guest_poll_word"][0] == (246 << 16) | (2 << 8) | (0xF << 4) == 0x00F602F0
+                        and gt["guest_entry"][0] == 0x80003100))
+        answers.append(("the arming word is command 0x40, mode 3, motor 0: 0x00400300",
+                        gt["guest_arm_word"][0] == (0x40 << 16) | (3 << 8) == 0x00400300))
+        answers.append(("a neutral pad reads 0x00808080: block column 32 and row group 16, drawn by body 2 of port 0",
+                        (0x00808080 >> 10) & 0x3F == 32 and (0x00808080 >> 3) & 0x1F == 16
+                        and gt["guest_draw_2_0_column"][0] == 32 and gt["guest_draw_2_0_group"][0] == 16))
+        answers.append(("body 1 sees no poll: it draws the zero-state block at each band origin, group 0, palette word 8n",
+                        all(gt["guest_draw_1_%d_column" % n][0] == (0, 80, 160, 240)[n] and gt["guest_draw_1_%d_group" % n][0] == 0
+                            and gt["guest_draw_1_%d_word" % n][0] == gt["guest_palette_%02d" % (8 * n)][0] for n in range(4))))
+        answers.append(("nine waits of two fields reach the 19th latch: 19 x 307200 = 5836800 bytes and 2 x 8108100 = 16216200",
+                        gt["guest_fields"][0] == 19 and gt["guest_bytes"][0] == 19 * 307200 == 5836800
+                        and 2 * 8108100 == 16216200 and gt["guest_field_ticks"][0] == 8108100))
+        answers.append(("skipping zero runs gives the byte loop: 3 zero bytes then 'a' and a lone zero both agree",
+                        fnv1a64_runs(b"\0\0\0a") == fnv1a64(b"\0\0\0a") and fnv1a64_runs(b"\0") == fnv1a64(b"\0")
+                        and fnv1a64_runs(b"") == FNV_BASIS))
     return answers
 
 
@@ -1819,7 +2260,7 @@ def run_variant(edit, patches):
     globals().update(patches)
     try:
         try:
-            changed = derive(tables)
+            changed = derive(tables, guest=False)
         except (ValueError, IndexError, KeyError):
             return "the model refuses to derive"
         if not all(passed for _, passed in known_answers(changed)):
@@ -1968,6 +2409,56 @@ def self_test():
     if shipped != derived().tags[group] or not all(passed for _, passed in known_answers()):
         print("SI_REF_FAIL: a model variant changed the shipped model", file=sys.stderr)
         return 1
+    # si_guest_api.c group controls: a changed literal and a dropped row are each caught under their own SI_REF line
+    group = "si_guest_api.c"
+    text = synthetic_text(group)
+    first = TAG.search(text)
+    name = first.group("id")
+    for expect, mutated in (("SI_REF_MISMATCH " + name, text[:first.start("lit")] + "UINT32_C(0x00000001)" + text[first.end("lit"):]),
+                            ("SI_REF_MISSING row:guest_arm_poll", re.sub(r'^\{ "guest_arm_poll", \{[^}]*\} \},\n', "", text, count=1, flags=re.M))):
+        require(mutated != text, "control: si_guest_api.c mutation did not change the text")
+        found, _, _ = check_text(mutated, group)
+        if not any(line.startswith(expect) for line in found):
+            print("SI_REF_FAIL: mutation not caught: " + expect, file=sys.stderr)
+            return 1
+        cases += 1
+    # the zero-run digest fast path equals the plain byte loop on zero runs at the start, middle and end, of length 0, 1 and long
+    probes = [b"", b"\0", b"\0" * 5000, b"\0" * 5000 + b"abc", b"abc" + b"\0" * 5000, b"abc" + b"\0" + b"xyz",
+              b"ab" + b"\0" * 4097 + b"cd" + b"\0" * 3, b"\1\2\3", b"\0" * 70000 + b"\xff" + b"\0" * 70000]
+    if not all(fnv1a64_runs(blob) == fnv1a64(blob) for blob in probes) or \
+            fnv1a64_runs(probes[3], fnv1a64_runs(probes[4])) != fnv1a64(probes[4] + probes[3]):
+        print("SI_REF_FAIL: the zero-run digest fast path differs from the byte loop", file=sys.stderr)
+        return 1
+    cases += 1
+    # the literal oracle equals the derivation, and each kind of drift in a copy is noticed; the loader is strict
+    oracle, run, _ = guest_run()
+    if guest_oracle_problems(oracle, run):
+        print("SI_REF_FAIL: oracle.json differs from the derivation: " + guest_oracle_problems(oracle, run)[0], file=sys.stderr)
+        return 1
+    cases += 1
+    drifts = (("palette_words", lambda o: o["palette_words"].__setitem__(5, o["palette_words"][5] ^ 1)),
+              ("draws", lambda o: o["draws"][9].__setitem__("column", o["draws"][9]["column"] + 1)),
+              ("rumble", lambda o: o["rumble"][-1][1].__setitem__("generation", o["rumble"][-1][1]["generation"] + 1)))
+    for label, drift in drifts:
+        broken = json.loads(json.dumps(oracle))
+        drift(broken)
+        if not guest_oracle_problems(broken, run):
+            print("SI_REF_FAIL: oracle drift not noticed: " + label, file=sys.stderr)
+            return 1
+        cases += 1
+    with tempfile.TemporaryDirectory(prefix="si-reference-selftest-oracle-") as directory:
+        for label, payload in (("duplicate key", b'{"a": 1, "a": 2}'), ("non-finite value", b'{"a": NaN}'),
+                               ("float value", b'{"a": 1.5}'), ("oversize file", b'{"a": "' + b"x" * ORACLE_MAX_BYTES + b'"}')):
+            bad = Path(directory) / "oracle.json"
+            bad.write_bytes(payload)
+            try:
+                load_guest_oracle(bad)
+            except ValueError:
+                cases += 1
+                continue
+            print("SI_REF_FAIL: the oracle loader accepted a " + label, file=sys.stderr)
+            return 1
+    group = "pad_api.c"
     pt = d.tags[group]
     if pt["wrong_split_expected_inbufh"][0] == pt["wrong_split_shifted_inbufh"][0] or pt["wrong_split_expected_set_tick"][0] == pt["wrong_split_shifted_set_tick"][0]:
         print("SI_REF_FAIL: the wrong-split pair does not differ", file=sys.stderr)
@@ -1986,10 +2477,14 @@ def main():
     parser.add_argument("--tags", action="store_true", help="print the tag table of --file")
     parser.add_argument("--rows", action="store_true", help="print the vector rows of --file")
     parser.add_argument("--file", metavar="NAME", help="vector group for --tags and --rows")
+    parser.add_argument("--tape-digest", action="store_true", help="print the pixel and rumble digests of the literal tape run")
     args = parser.parse_args()
     try:
         if args.self_test:
             return self_test()
+        if args.tape_digest:
+            print(tape_digest_line())
+            return 0
         if args.check_doc:
             return check_doc(args.check_doc)
         if args.check:
