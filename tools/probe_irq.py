@@ -37,8 +37,11 @@ draft guest or report exists:
   probe_irq.py --check                  offline recomputation; zero producer invocations
   probe_irq.py --rebuild --archive A    explicit isolated replay compared byte for byte
   probe_irq.py --self-test              offline controls on a synthetic root
+  probe_irq.py --check-frozen-history   explicit, git-backed: the frozen region equals its form at the
+                                        freezing commit of gate-decision.json (never run by --check,
+                                        --self-test, tools/check.py or CMake; a shallow clone may lack the commit)
 
-Markers on stdout: PROBE_IRQ_CHECK_PASS, PROBE_IRQ_GENERATE_PASS, PROBE_IRQ_REBUILD_PASS,
+Markers on stdout: PROBE_IRQ_CHECK_PASS, PROBE_IRQ_HISTORY_PASS, PROBE_IRQ_GENERATE_PASS, PROBE_IRQ_REBUILD_PASS,
 PROBE_IRQ_SELFTEST_PASS cases=N. Failures print PROBE_IRQ_FAIL: <reason> to stderr and exit 1.
 """
 import argparse
@@ -796,8 +799,10 @@ def generate(root, build):
     return report
 
 
-def check(root):
-    """Offline: recompute from committed bytes. Zero producer invocations."""
+def check(root, require_decision=False):
+    """Offline: recompute from committed bytes. Zero producer invocations.
+
+    When gate-decision.json exists (or require_decision is set) every decision pin is verified too."""
     fixture = Path(root) / FIXTURE_DIR
     committed = read_bounded(fixture / REPORT_NAME, JSON_LIMIT)
     report = strict_json(committed)
@@ -836,7 +841,9 @@ def check(root):
                                source_inline_asm(fixture))
         require(canonical(expected) == committed, 'report mismatch')
         verified_by = 'rebuild'
-    return {'forms_verified_by': verified_by, 'guest_producer_invocations': 0,
+    decision_verified = verify_decision_file(fixture, committed, report, sources, require_decision)
+    return {'decision_verified': decision_verified,
+            'forms_verified_by': verified_by, 'guest_producer_invocations': 0,
             'elf_linked': report['elf_linked'], 'cut_verdict': report['cut_verdict'],
             'cut_failed_bounds': report['cut_failed_bounds'],
             'new_form_count': report['new_form_count'],
@@ -846,6 +853,91 @@ def check(root):
             'attribution_missing': report['attribution_missing'],
             'c_inline_asm': report['c_inline_asm'],
             'margins': margins(report), 'report_sha256': sha(committed)}
+
+
+# --- gate decision record (outside the frozen region) -----------------------------------------
+
+DECISION_NAME = 'gate-decision.json'
+DECISION_OUTCOMES = {'within-cut': 'within-cut', 'constrained-reprobed': 'within-cut', 'moved-to-v0.8': 'over-cut'}
+DECISION_KEYS = frozenset({
+    'schema', 'phase', 'gate', 'outcome', 'date', 'producer', 'freezing_commit', 'probe_report_sha256',
+    'probe_elf_sha256', 'deciding_sources_sha256', 'counting_rule_sha256', 'margin', 'compiles_used',
+    'earlier_variants'})
+MARGIN_KEYS = frozenset({'semantic', 'total', 'declared_asm_semantic', 'emergent_semantic'})
+HEX64 = re.compile(r'[0-9a-f]{64}')
+HEX40 = re.compile(r'[0-9a-f]{40}')
+
+
+def decision_margin(report):
+    """Margins recorded in the decision: the report margins plus the headroom of emergent semantic
+    forms against the semantic cap (the cut has no separate emergent bound)."""
+    result = dict(margins(report))
+    result['emergent_semantic'] = CUT_SEMANTIC_MAX - report.get('compiled_emergent_semantic_count', 0)
+    return result
+
+
+def verify_decision(decision, committed, report_sha, elf_sha, sources, report, rule_sha):
+    """Pure: the decision must equal what the committed report, product and frozen region say."""
+    require(type(decision) is dict and set(decision) == DECISION_KEYS, 'decision keys')
+    require(canonical(decision) == committed, 'decision format')
+    require(decision['schema'] == SCHEMA and decision['phase'] == 19 and decision['gate'] == 'PROBE-01',
+            'decision identity')
+    require(decision['outcome'] in DECISION_OUTCOMES, 'decision outcome')
+    require(DECISION_OUTCOMES[decision['outcome']] == report.get('cut_verdict'), 'decision verdict')
+    require(type(decision['freezing_commit']) is str and HEX40.fullmatch(decision['freezing_commit']),
+            'decision freezing commit')
+    require(decision['probe_report_sha256'] == report_sha, 'decision report sha256')
+    require(decision['probe_elf_sha256'] == elf_sha, 'decision product sha256')
+    require(decision['deciding_sources_sha256'] == sources, 'decision source sha256')
+    require(decision['counting_rule_sha256'] == rule_sha and report.get('counting_rule_sha256') == rule_sha,
+            'decision counting rule')
+    require(decision['margin'] == decision_margin(report), 'decision margin')
+    compiles = decision['compiles_used']
+    require(type(compiles) is int and 1 <= compiles <= ITERATION_BUDGET, 'decision compiles')
+    earlier = decision['earlier_variants']
+    require(type(earlier) is list and len(earlier) == compiles - 1, 'decision earlier variants')
+    for variant in earlier:
+        require(type(variant) is dict and set(variant) == {'initial_report_sha256', 'initial_elf_sha256',
+                                                           'initial_sources_sha256'}, 'decision earlier variants')
+    for value in (decision['probe_report_sha256'], decision['probe_elf_sha256'], decision['counting_rule_sha256'],
+                  *decision['deciding_sources_sha256'].values()):
+        require(type(value) is str and HEX64.fullmatch(value), 'decision pin format')
+
+
+def verify_decision_file(fixture, report_bytes, report, sources, require_decision):
+    path = Path(fixture) / DECISION_NAME
+    if not path.exists():
+        require(not require_decision, 'decision missing')
+        return False
+    committed = read_bounded(path, JSON_LIMIT)
+    decision = strict_json(committed)
+    product = read_bounded(Path(fixture) / PRODUCT_NAME, ELF_LIMIT)
+    verify_decision(decision, committed, sha(report_bytes), sha(product), sources, report, frozen_region_sha())
+    return True
+
+
+def compare_frozen_region(old_text, new_text, refreeze_recorded=False):
+    """Pure: the sentinel-delimited region of two file texts must be byte-identical."""
+    same = frozen_region_text(old_text) == frozen_region_text(new_text)
+    require(same or refreeze_recorded, 'frozen region changed')
+    return same
+
+
+def check_frozen_history(root):
+    """Explicit, never part of --check: compare the working region with the one at the freezing commit."""
+    fixture = Path(root) / FIXTURE_DIR
+    decision = strict_json(read_bounded(fixture / DECISION_NAME, JSON_LIMIT))
+    commit = decision.get('freezing_commit')
+    require(type(commit) is str and HEX40.fullmatch(commit), 'decision freezing commit')
+    shown = subprocess.run(['git', '-C', str(root), 'show', commit + ':tools/probe_irq.py'],
+                           capture_output=True, timeout=30)
+    require(shown.returncode == 0, 'freezing commit unavailable')
+    old_text = shown.stdout.decode('utf-8')
+    new_text = (Path(root) / 'tools' / 'probe_irq.py').read_text(encoding='utf-8')
+    notes = sorted((Path(root) / '.planning' / 'phases').glob('19-*/19-GATE-DECISION.md'))
+    refrozen = any(re.search(r'^Refreeze:', note.read_text(encoding='utf-8'), re.M) for note in notes)
+    same = compare_frozen_region(old_text, new_text, refrozen)
+    return {'frozen_region_identical': same, 'freezing_commit': commit}
 
 
 def producer_build(archive, sidecar, openssl):
@@ -1397,6 +1489,111 @@ def self_test():
         expect(first_error_line('error: not a directory a/b/', ()), PATH_WITHHELD, 'trailing slash residue')
         expect(set(private_directories('/x y/z')) >= {'/x y/z', str(Path.home()), str(ROOT)}, True, 'private set')
 
+    def good_decision_context():
+        report = {'cut_verdict': 'within-cut', 'new_form_count_semantic': 3, 'new_form_count': 3,
+                  'declared_asm_semantic_count': 3, 'compiled_emergent_semantic_count': 0,
+                  'counting_rule_sha256': 'c' * 64}
+        sources = {'guest.c': 'a' * 64, 'link.ld': 'b' * 64, 'start.s': 'd' * 64}
+        decision = {'schema': SCHEMA, 'phase': 19, 'gate': 'PROBE-01', 'outcome': 'within-cut',
+                    'date': '2026-01-01', 'producer': 'x', 'freezing_commit': 'e' * 40,
+                    'probe_report_sha256': '1' * 64, 'probe_elf_sha256': '2' * 64,
+                    'deciding_sources_sha256': dict(sources), 'counting_rule_sha256': 'c' * 64,
+                    'margin': decision_margin(report), 'compiles_used': 1, 'earlier_variants': []}
+        return decision, report, sources
+
+    def run_decision(decision, report, sources, rule='c' * 64):
+        verify_decision(decision, canonical(decision), '1' * 64, '2' * 64, sources, report, rule)
+
+    def drift(value):
+        return value[:-1] + ('0' if value[-1] != '0' else '1')
+
+    @case('decision_pins_and_mutations')
+    def _():
+        decision, report, sources = good_decision_context()
+        run_decision(decision, report, sources)
+        expect(decision['margin'], {'semantic': 2, 'total': 3, 'declared_asm_semantic': 1,
+                                    'emergent_semantic': 5}, 'margin')
+        for key, marker in (('probe_report_sha256', 'decision report sha256'),
+                            ('probe_elf_sha256', 'decision product sha256'),
+                            ('counting_rule_sha256', 'decision counting rule')):
+            mutated = dict(decision)
+            mutated[key] = drift(decision[key])
+            expect_marker(lambda: run_decision(mutated, report, sources), marker, key + ' drift')
+        mutated = dict(decision)
+        mutated['deciding_sources_sha256'] = dict(sources, **{'guest.c': drift(sources['guest.c'])})
+        expect_marker(lambda: run_decision(mutated, report, sources), 'decision source sha256', 'source drift')
+        expect_marker(lambda: run_decision(decision, report, sources, rule=drift('c' * 64)),
+                      'decision counting rule', 'frozen region drift')
+        mutated = dict(decision, margin=dict(decision['margin'], total=2))
+        expect_marker(lambda: run_decision(mutated, report, sources), 'decision margin', 'margin drift')
+        mutated = dict(decision, compiles_used=2)
+        expect_marker(lambda: run_decision(mutated, report, sources), 'decision earlier variants', 'compile count')
+        mutated = dict(decision, compiles_used=ITERATION_BUDGET + 1)
+        expect_marker(lambda: run_decision(mutated, report, sources), 'decision compiles', 'budget')
+
+    @case('decision_outcome_and_verdict_must_agree')
+    def _():
+        decision, report, sources = good_decision_context()
+        for outcome in ('moved-to-v0.8',):
+            mutated = dict(decision, outcome=outcome)
+            expect_marker(lambda: run_decision(mutated, report, sources), 'decision verdict', outcome)
+        over = dict(report, cut_verdict='over-cut')
+        expect_marker(lambda: run_decision(decision, over, sources), 'decision verdict', 'report over the cut')
+        expect_marker(lambda: run_decision(dict(decision, outcome='unknown'), report, sources),
+                      'decision outcome', 'unknown outcome')
+        run_decision(dict(decision, outcome='constrained-reprobed'), report, sources)
+        moved = dict(decision, outcome='moved-to-v0.8')
+        run_decision(moved, over, sources)
+
+    @case('decision_keys_and_format_refused')
+    def _():
+        decision, report, sources = good_decision_context()
+        missing = dict(decision)
+        del missing['margin']
+        expect_marker(lambda: run_decision(missing, report, sources), 'decision keys', 'missing key')
+        extra = dict(decision, surprise=1)
+        expect_marker(lambda: run_decision(extra, report, sources), 'decision keys', 'extra key')
+        unsorted = (json.dumps(decision, indent=2) + '\n').encode('ascii')
+        expect_marker(lambda: verify_decision(decision, unsorted, '1' * 64, '2' * 64, sources, report, 'c' * 64),
+                      'decision format', 'unsorted keys')
+        expect_marker(lambda: strict_json(b'{"a": 1, "a": 2}'), 'report format', 'duplicate key')
+
+    @case('decision_file_demanded_and_loaded')
+    def _():
+        elf = build_elf(2, [enc_d(14, 3, 0, 1)], [('probe_main', True)])
+        with tempfile.TemporaryDirectory(prefix='gamecubicle-probe-irq-selftest-') as base:
+            root = synthetic_root(base, 'decided')
+            fixture = root / FIXTURE_DIR
+            generate(root, lambda fixture_: BuildResult(None, elf, None))
+            expect(check(root)['decision_verified'], False, 'optional when absent')
+            expect_marker(lambda: check(root, require_decision=True), 'decision missing', 'marker demanded')
+            report_bytes = (fixture / REPORT_NAME).read_bytes()
+            report = strict_json(report_bytes)
+            decision = {'schema': SCHEMA, 'phase': 19, 'gate': 'PROBE-01', 'outcome': report['cut_verdict'],
+                        'date': '2026-01-01', 'producer': 'x', 'freezing_commit': 'e' * 40,
+                        'probe_report_sha256': sha(report_bytes), 'probe_elf_sha256': sha(elf),
+                        'deciding_sources_sha256': source_digests(fixture),
+                        'counting_rule_sha256': frozen_region_sha(), 'margin': decision_margin(report),
+                        'compiles_used': 1, 'earlier_variants': []}
+            if decision['outcome'] == 'over-cut':
+                decision['outcome'] = 'moved-to-v0.8'
+            (fixture / DECISION_NAME).write_bytes(canonical(decision))
+            expect(check(root, require_decision=True)['decision_verified'], True, 'verified')
+            decision['probe_report_sha256'] = drift(decision['probe_report_sha256'])
+            (fixture / DECISION_NAME).write_bytes(canonical(decision))
+            expect_marker(lambda: check(root), 'decision report sha256', 'drifted pin on disk')
+
+    @case('frozen_region_history_comparison')
+    def _():
+        body = FROZEN_BEGIN + 'A = 1\n' + FROZEN_END
+        before = 'head\n' + body + '\ntail\n'
+        expect(compare_frozen_region(before, 'other head\n' + body + '\nother tail\n'), True, 'outside edits')
+        flipped = before.replace('A = 1', 'A = 2')
+        expect_marker(lambda: compare_frozen_region(before, flipped), 'frozen region changed', 'one byte')
+        expect(compare_frozen_region(before, flipped, refreeze_recorded=True), False, 'recorded refreeze')
+        expect_marker(lambda: compare_frozen_region(before, 'no sentinels here\n'), 'frozen region',
+                      'sentinel missing')
+
     for name, function in results:
         try:
             function()
@@ -1428,7 +1625,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     modes = parser.add_mutually_exclusive_group(required=True)
-    for flag in ('--generate', '--check', '--rebuild', '--self-test'):
+    for flag in ('--generate', '--check', '--rebuild', '--self-test', '--check-frozen-history'):
         modes.add_argument(flag, action='store_true')
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--archive', type=Path)
@@ -1439,8 +1636,13 @@ def main(argv=None):
         return self_test()
     root = args.root.resolve()
     if args.check:
-        result = check(root)
+        result = check(root, require_decision=True)
         print('PROBE_IRQ_CHECK_PASS ' + json.dumps(result, sort_keys=True))
+        return 0
+    if args.check_frozen_history:
+        result = check_frozen_history(root)
+        print('PROBE_IRQ_HISTORY_DETAIL ' + json.dumps(result, sort_keys=True))
+        print('PROBE_IRQ_HISTORY_PASS')
         return 0
     require(args.archive is not None, 'explicit archive required')
     sidecar = args.sidecar or args.archive.with_name(args.archive.name + '.minisig')

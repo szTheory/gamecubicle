@@ -1,0 +1,25 @@
+{
+  "compiles_used": 1,
+  "counting_rule_sha256": "2cc0b9142cef314384dc3e4542bb4522770e2f3979ce07b6c6b92829d694c812",
+  "date": "2026-12-02",
+  "deciding_sources_sha256": {
+    "guest.c": "f09b93f21e17fe2e168515881287403de33536edf99487f36d86d80be37ce15f",
+    "link.ld": "7020272eb6c39d647bb014e9c7827187ea78959dbde614c13bea88b758511858",
+    "start.s": "1ca48f475dca3283e154c17fcc655538d9481c6d3159b3bbc8c157eb7eb6194a"
+  },
+  "earlier_variants": [],
+  "freezing_commit": "2d08c9a64dab1808552b24544b37cc55f863914f",
+  "gate": "PROBE-01",
+  "margin": {
+    "declared_asm_semantic": 1,
+    "emergent_semantic": 5,
+    "semantic": 2,
+    "total": 3
+  },
+  "outcome": "within-cut",
+  "phase": 19,
+  "probe_elf_sha256": "e1dfb90558a5c07715f885d0ef0470f562c18472f4ae46cb491b99d2bfcb1900",
+  "probe_report_sha256": "ea6bec00a38b4a64861e6aaa97bf54d9e7536a2ffc767acc1233ba2b8afba8bf",
+  "producer": "zig 0.17.1 aarch64-macos",
+  "schema": 1
+}
