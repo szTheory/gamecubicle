@@ -1,16 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.7
-milestone_name: Interrupt/exception substrate
-status: ready_to_plan
-last_updated: "2026-12-02T17:30:00.000Z"
+current_phase: 19
+current_phase_name: Gate repair, probe and CPU exception substrate
+status: executing
+stopped_at: Completed 19-01-PLAN.md
+last_updated: "2026-12-02T19:33:48.892Z"
 last_activity: 2026-12-02
+last_activity_desc: Phase 19 execution started
+state_head: 968bcc3378db050fe10d59231b8e0f41fa5f7dfd
 progress:
   total_phases: 3
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_plans: 14
+  completed_plans: 1
+milestone_name: Interrupt/exception substrate
 ---
 
 # Project State
@@ -21,14 +25,14 @@ See [PROJECT.md](PROJECT.md) (updated 2026-12-02), [milestone history](MILESTONE
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 19 — gate repair, probe and CPU exception substrate (v0.7 interrupt/exception substrate); v0.6 shipped locally 2026-12-02
+**Current focus:** Phase 19 — Gate repair, probe and CPU exception substrate
 
 ## Current Position
 
-Phase: 19 of 21 (Gate repair, probe and CPU exception substrate)
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-02 — v0.7 roadmap created (phases 19-21, 20 of 20 requirements mapped)
+Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
+Plan: 2 of 14
+Status: Ready to execute
+Last activity: 2026-12-02 — Phase 19 execution started
 
 Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
 
@@ -127,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T16:47:35.724Z
-**Stopped at:** context exhaustion at 76% (2026-12-02)
+**Last session:** 2026-12-02T19:33:48.873Z
+**Stopped at:** Completed 19-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -179,6 +183,7 @@ No user action is needed.
 | Phase 18 P09 | 35min | 3 tasks | 2 files |
 | Phase 18 P10 | 15min | 2 tasks | 6 files |
 | Phase 18 P11 | 35min | 3 tasks | 5 files |
+| Phase 19 P01 | 40min | 3 tasks | 7 files |
 
 ## Decisions
 
@@ -252,6 +257,7 @@ No user action is needed.
 - [Phase 18]: 18-05: tagged wrong-split landing tick (grid from tick 0) disagrees with the oracle's restart-rule call counts; test asserts only the grid-independent window, amendment deferred to the 18-08 admission re-bind
 - [Phase 18]: si_guest_api TIMEOUT 14 s = max(10, ceil(4 x 3.40 s sanitizer runtime under host load)); wrong-split landing tick derived on the cut-restart call grid (113,241,156)
 - [Phase 18]: 18-09: stage 18m landed; campaign cached by input digest (cold about 40 s, warm 0.1 ms); warm minima 17.23 s normal and 16.25 s sanitizer within bounds
+- [Phase 19]: 19-01: repoint archived gate-decision path instead of copying into fixtures
 
 ## Operator Next Steps
 
