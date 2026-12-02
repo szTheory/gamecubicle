@@ -1,0 +1,985 @@
+#!/usr/bin/env python3
+"""Independent interrupt, MSR and decrementer oracle behind the tagged literals of the interrupt tests.
+
+Authoring rule (printed by --labels). Every fact below is derived from a cited public manual table
+or from the algorithm written in the header comment of fixtures/irq-probe/guest.c. While this file was
+written, no file of .planning/research/ was opened and neither src/ nor any test was read; the
+emulator never runs here. It imports only the Python standard library, imports no repository module
+and shares no code with src/ or with any other tool. A value is never edited to match the emulator:
+when a derived value and a C literal disagree, find which one is wrong from the tables.
+
+Independence is process-level, not source-level: values here are process-independent, not
+source-independent, and prove rule-following, not hardware accuracy. Both manuals cited below belong
+to the PowerPC 750 family, not to the GameCube processor; every project rule that a manual does not fix
+is labeled project-defined and hardware-unverified.
+
+Source letters (details and retrieval dates in 19-ORACLE-SOURCES.md):
+  A  MPC750 RISC Microprocessor Family User's Manual, MPC750UM/D Rev. 1 (12/2001)
+  B  Programming Environments Manual for 32-Bit Implementations of the PowerPC Architecture,
+     MPCFPE32B Rev. 3 (9/2005)
+  C  the header comment of fixtures/irq-probe/guest.c (the guest algorithm in words)
+  D  the public project profile documents (capability sums, model clock)
+
+A tag is a C literal followed by a comment `ref:<id>`; a guest word row is a name string followed by a
+braced word list. For every tag id this script can derive, the literal must match; ids a file group
+requires must be present.
+
+    python3 -I tools/irq_reference.py --self-test
+    python3 -I tools/irq_reference.py --check tests/int_api.c
+    python3 -I tools/irq_reference.py --tags --file tests/int_api.c
+    python3 -I tools/irq_reference.py --labels
+    python3 -I tools/irq_reference.py --check-history [--since REV]
+"""
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+M32 = 0xFFFFFFFF
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+# --- 1. MSR table (sources A Table 4-4 and B Table 2-9: IBM bit numbers, 0 is the most significant) -----
+
+def bit(number):
+    """Value of IBM bit `number` of a 32-bit register: 1 shifted by (31 minus the bit number)."""
+    require(0 <= number <= 31, "bit number out of range")
+    return 1 << (31 - number)
+
+
+MSR_BITS = (("POW", 13), ("ILE", 15), ("EE", 16), ("PR", 17), ("FP", 18), ("ME", 19), ("FE0", 20), ("SE", 21),
+            ("BE", 22), ("FE1", 23), ("IP", 25), ("IR", 26), ("DR", 27), ("PM", 29), ("RI", 30), ("LE", 31))
+MSR_NUMBER = dict(MSR_BITS)
+MSR_VALUE = {name: bit(number) for name, number in MSR_BITS}
+
+# Classes (project-defined, hardware-unverified): EE changes behavior, the next group is stored inertly,
+# the third is refused before any mutation, every other bit is reserved and reads as zero.
+CLASS_BEHAVIOR = ("EE",)
+CLASS_INERT = ("IR", "DR", "FP", "ME", "FE0", "FE1", "PM", "RI")
+CLASS_REFUSED = ("PR", "POW", "SE", "BE", "IP", "ILE", "LE")
+
+
+def mask_of(names):
+    mask = 0
+    for name in names:
+        mask |= MSR_VALUE[name]
+    return mask
+
+
+def mask_of_bits(numbers):
+    mask = 0
+    for number in numbers:
+        mask |= bit(number)
+    return mask
+
+
+# Masks rebuilt from the manuals' bit lists, never typed as hex.
+#   entry SRR1 copy list: bit 0 (full-function reserved, A Table 4-4 note 1), bits 5-9 and 16-31 (A 4.3.2 step 3)
+SRR1_ENTRY_BITS = [0] + list(range(5, 10)) + list(range(16, 32))
+#   entry MSR clear list: the cells that are "0" in the external and decrementer rows of A Table 4-6
+ENTRY_CLEARED_NAMES = ("POW", "EE", "PR", "FP", "FE0", "SE", "BE", "FE1", "IR", "DR", "PM", "RI")
+#   rfi restore list: MSR[16:23, 25:27, 30:31] <- SRR1 (B, instruction description of rfi)
+RFI_RESTORE_BITS = list(range(16, 24)) + [25, 26, 27] + [30, 31]
+
+SRR1_ENTRY_MASK = mask_of_bits(SRR1_ENTRY_BITS)
+MSR_ENTRY_CLEAR = mask_of(ENTRY_CLEARED_NAMES)
+RFI_RESTORE_MASK = mask_of_bits(RFI_RESTORE_BITS)
+MSR_STORABLE = mask_of(CLASS_BEHAVIOR + CLASS_INERT)
+MSR_REFUSED = mask_of(CLASS_REFUSED)
+MSR_RESET_VALUE = 0                      # project-defined: EE clear after reset
+EE = MSR_VALUE["EE"]
+
+# Vectors: offset from A Table 4-2 and B; the base is the project's cached alias of RAM, not the manual's
+# physical base selected by MSR[IP].
+VECTOR_BASE = 0x80000000                 # project-defined cached alias
+OFFSET_EXT = 0x500
+OFFSET_DEC = 0x900
+
+# Model clock (project-defined, source D): 3 ticks per retired instruction, time base = ticks / 12.
+TICKS_PER_RETIRED = 3
+TICKS_PER_TB = 12
+ENTRY_TICKS = 0                          # project-defined: delivery and entry cost zero ticks
+DEC_RESET_VALUE = 0xFFFFFFFF             # project-defined (B says all zeros)
+DEC_SIGN_BIT = 0x80000000
+
+SPR = {"lr": 8, "ctr": 9, "dec": 22, "srr0": 26, "srr1": 27}   # A Table 2-48, B Table 8-? SPR list
+
+
+class Params:
+    """Every rule the delivery model uses, replaceable by a mutant in the self-test."""
+
+    def __init__(self, srr1_mask=SRR1_ENTRY_MASK, entry_clear=MSR_ENTRY_CLEAR, restore=RFI_RESTORE_MASK,
+                 dec_cross_offset=1, external_first=True):
+        self.srr1_mask = srr1_mask
+        self.entry_clear = entry_clear
+        self.restore = restore
+        self.dec_cross_offset = dec_cross_offset
+        self.external_first = external_first
+
+
+MODEL = Params()
+
+
+# --- 3. Instruction encoders from the field layouts (A Appendix A, B instruction pages) -------------------
+
+def d_form(op, rt, ra, imm):
+    require(0 <= op < 64 and 0 <= rt < 32 and 0 <= ra < 32, "D-form field out of range")
+    require(-0x8000 <= imm <= 0xFFFF, "D-form immediate out of range")
+    return (op << 26) | (rt << 21) | (ra << 16) | (imm & 0xFFFF)
+
+
+def x_form(op, rt, ra, rb, xo, rc=0):
+    return (op << 26) | (rt << 21) | (ra << 16) | (rb << 11) | (xo << 1) | rc
+
+
+def spr_field(number):
+    """The SPR number is split into two 5-bit halves that are swapped in the instruction (A Table 2-48 note)."""
+    require(0 <= number < 1024, "SPR number out of range")
+    return ((number & 0x1F) << 5) | (number >> 5)
+
+
+def xfx_spr(rt, number, xo):
+    return (31 << 26) | (rt << 21) | (spr_field(number) << 11) | (xo << 1)
+
+
+def xl_form(bo, bi, xo, lk=0):
+    return (19 << 26) | (bo << 21) | (bi << 16) | (xo << 1) | lk
+
+
+def b_form(offset, lk=0):
+    require(offset % 4 == 0 and -(1 << 25) <= offset < (1 << 25), "branch offset out of range")
+    return (18 << 26) | (offset & 0x03FFFFFC) | lk
+
+
+# Primary opcodes and extended opcodes read from the opcode-sorted listing (A Table A-2).
+OP_ADDI, OP_ADDIS, OP_ORI, OP_ORIS, OP_LWZ, OP_STW, OP_STWU = 14, 15, 24, 25, 32, 36, 37
+XO_MFMSR, XO_MTMSR, XO_MFSPR, XO_MTSPR, XO_RFI, XO_ISYNC, XO_BCLR, XO_SYNC = 83, 146, 339, 467, 50, 150, 16, 598
+
+
+def reg(text):
+    match = re.fullmatch(r"r([0-9]|[12][0-9]|3[01])", text.strip())
+    require(match is not None, "bad register: " + text)
+    return int(match[1])
+
+
+def number(text):
+    return int(text.strip(), 0)
+
+
+def sprn(text):
+    text = text.strip().lower()
+    return SPR[text] if text in SPR else number(text)
+
+
+def disp(text):
+    match = re.fullmatch(r"\s*(-?(?:0[xX][0-9A-Fa-f]+|[0-9]+))\s*\(\s*(r[0-9]+)\s*\)\s*", text)
+    require(match is not None, "bad displacement operand: " + text)
+    return number(match[1]), reg(match[2])
+
+
+def asm(line):
+    """Assemble one mnemonic line with the encoders above."""
+    parts = line.strip().split(None, 1)
+    mnem = parts[0].lower()
+    ops = [o for o in re.split(r",(?![^()]*\))", parts[1])] if len(parts) > 1 else []
+    n = len(ops)
+    if mnem == "nop" and n == 0:
+        return d_form(OP_ORI, 0, 0, 0)
+    if mnem == "li" and n == 2:
+        return d_form(OP_ADDI, reg(ops[0]), 0, number(ops[1]))
+    if mnem == "lis" and n == 2:
+        return d_form(OP_ADDIS, reg(ops[0]), 0, number(ops[1]))
+    if mnem in ("addi", "addis") and n == 3:
+        return d_form(OP_ADDI if mnem == "addi" else OP_ADDIS, reg(ops[0]), reg(ops[1]), number(ops[2]))
+    if mnem in ("ori", "oris") and n == 3:
+        return d_form(OP_ORI if mnem == "ori" else OP_ORIS, reg(ops[1]), reg(ops[0]), number(ops[2]))
+    if mnem in ("lwz", "stw", "stwu") and n == 2:
+        d, ra = disp(ops[1])
+        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU}[mnem], reg(ops[0]), ra, d)
+    if mnem in ("b", "bl") and n == 1:
+        return b_form(number(ops[0]), 1 if mnem == "bl" else 0)
+    if mnem == "blr" and n == 0:
+        return xl_form(20, 0, XO_BCLR)
+    if mnem == "rfi" and n == 0:
+        return xl_form(0, 0, XO_RFI)
+    if mnem == "isync" and n == 0:
+        return xl_form(0, 0, XO_ISYNC)
+    if mnem == "sync" and n == 0:
+        return x_form(31, 0, 0, 0, XO_SYNC)
+    if mnem == "mfmsr" and n == 1:
+        return x_form(31, reg(ops[0]), 0, 0, XO_MFMSR)
+    if mnem == "mtmsr" and n == 1:
+        return x_form(31, reg(ops[0]), 0, 0, XO_MTMSR)
+    if mnem == "mfspr" and n == 2:
+        return xfx_spr(reg(ops[0]), sprn(ops[1]), XO_MFSPR)
+    if mnem == "mtspr" and n == 2:
+        return xfx_spr(reg(ops[1]), sprn(ops[0]), XO_MTSPR)
+    simple = {"mflr": ("mfspr", "lr"), "mfctr": ("mfspr", "ctr"), "mfdec": ("mfspr", "dec"),
+              "mfsrr0": ("mfspr", "srr0"), "mfsrr1": ("mfspr", "srr1")}
+    if mnem in simple and n == 1:
+        return xfx_spr(reg(ops[0]), SPR[simple[mnem][1]], XO_MFSPR)
+    simple = {"mtlr": "lr", "mtctr": "ctr", "mtdec": "dec", "mtsrr0": "srr0", "mtsrr1": "srr1"}
+    if mnem in simple and n == 1:
+        return xfx_spr(reg(ops[0]), SPR[simple[mnem]], XO_MTSPR)
+    raise ValueError("cannot assemble: " + line)
+
+
+# Guest word rows: name -> mnemonic list. Registers r3 and r4 carry values, r5 and r6 count.
+ROWS = {
+    # tracer: load EE, set it, three marker increments; handler: one increment then rfi
+    "int_tracer_main": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "addi r5,r5,1", "addi r5,r5,1",
+                        "addi r5,r5,1", "nop", "nop"],
+    "int_tracer_handler": ["addi r6,r6,1", "rfi"],
+    "int_msr_roundtrip": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "mfmsr r4", "li r3,0", "mtmsr r3",
+                          "mfmsr r5", "nop"],
+    "int_srr_roundtrip": ["li r3,0x1234", "mtsrr0 r3", "mfsrr0 r4", "mtsrr1 r3", "mfsrr1 r5", "nop"],
+    "int_dec_write": ["li r3,0", "mtdec r3", "mfdec r4", "nop", "nop", "nop", "mfdec r5", "nop"],
+    "int_dec_write_ten": ["li r3,10", "mtdec r3", "nop", "nop", "nop", "nop", "nop", "nop"],
+    "int_rfi_only": ["rfi"],
+    "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
+}
+
+
+def assemble_row(name):
+    return [asm(line) for line in ROWS[name]]
+
+
+# --- 4. Pure delivery functions (A 4.3.2 and Table 4-6, B Table 6-12 and Table 6-17) ----------------------
+
+def mtmsr_refused(value):
+    """Project-defined: a value with any refused bit set is refused before any mutation."""
+    return value & MSR_REFUSED != 0
+
+
+def mtmsr_store(value):
+    """Project-defined: reserved bits read as zero, so only behavior and stored-inert bits are kept."""
+    return value & MSR_STORABLE
+
+
+def entry(p, msr, srr0_next, vector_offset):
+    """Exception entry: SRR0 is the next instruction, SRR1 is MSR under the entry mask, MSR is cleared under
+    the clear mask with LE copied from ILE, and the vector is the cached alias plus the offset."""
+    srr1 = msr & p.srr1_mask
+    after = msr & ~p.entry_clear & M32
+    if msr & MSR_VALUE["ILE"]:
+        after |= MSR_VALUE["LE"]
+    return {"srr0": srr0_next & M32, "srr1": srr1, "msr": after, "vector": VECTOR_BASE + vector_offset}
+
+
+def rfi_refused(srr1):
+    """Project-defined: SRR1 with any refused bit set is refused before any mutation."""
+    return srr1 & MSR_REFUSED != 0
+
+
+def rfi(p, msr, srr0, srr1):
+    """MSR bits in the restore mask come from SRR1; the next pc is SRR0 with the two low bits cleared."""
+    return {"msr": (msr & ~p.restore & M32) | (srr1 & p.restore), "pc": srr0 & 0xFFFFFFFC}
+
+
+def delivery(p, msr, line, dec_pending):
+    """Which vector offset is taken before the next fetch, or None (EE set, external before decrementer)."""
+    if not msr & EE:
+        return None
+    if p.external_first:
+        if line:
+            return OFFSET_EXT
+        if dec_pending:
+            return OFFSET_DEC
+    else:
+        if dec_pending:
+            return OFFSET_DEC
+        if line:
+            return OFFSET_EXT
+    return None
+
+
+def tb_at(retired):
+    """Time base before the fetch of instruction index `retired` (model clock, never hardware cycles)."""
+    return retired * TICKS_PER_RETIRED // TICKS_PER_TB
+
+
+# --- 5. Decrementer: brute force per time-base tick, closed form, cross-check ----------------------------
+
+def dec_refused(value):
+    """Project-defined deviation: a write with the sign bit set would signal a request by itself (B 2.3.13.1)
+    and is refused before any mutation."""
+    return value & DEC_SIGN_BIT != 0
+
+
+def dec_brute_first_pending(value, index, horizon, start_tb=None):
+    """Smallest fetch index n in (index, horizon] before which the latched request is set, or None. The
+    register counts down one per time-base tick from the time base before the writing instruction, and a
+    request is signaled whenever bit 0 changes from 0 to 1 (B 2.3.13.1)."""
+    anchor = tb_at(index) if start_tb is None else start_tb
+    dec = value
+    simulated = anchor
+    for n in range(index + 1, horizon + 1):
+        target = tb_at(n)
+        while simulated < target:
+            previous = dec
+            dec = (dec - 1) & M32
+            simulated += 1
+            if previous >> 31 == 0 and dec >> 31 == 1:
+                return n
+    return None
+
+
+def dec_closed_first_pending(p, value, index, horizon):
+    """Closed form of the same first index: the crossing happens at time base anchor + value + 1; the first
+    fetch whose time base has reached it is the ceiling of 12 x crossing / 3."""
+    crossing = tb_at(index) + value + p.dec_cross_offset
+    n = -(-(TICKS_PER_TB * crossing) // TICKS_PER_RETIRED)
+    return n if n <= horizon else None
+
+
+def dec_brute_read(value, index, at):
+    dec = value
+    for _ in range(tb_at(index), tb_at(at)):
+        dec = (dec - 1) & M32
+    return dec
+
+
+def dec_closed_read(value, index, at):
+    return (value - (tb_at(at) - tb_at(index))) & M32
+
+
+class Lcg:
+    """A fixed 64-bit linear congruential generator (the MMIX constants), so seeds replay identically."""
+
+    def __init__(self, seed):
+        self.state = seed & 0xFFFFFFFFFFFFFFFF
+
+    def next(self):
+        self.state = (self.state * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF
+        return self.state >> 17
+
+    def below(self, bound):
+        return self.next() % bound
+
+
+HORIZON = 1600
+DEC_TABLE = (0, 1, 2, 3, 4, 5, 11, 0x7FFFFFFF)
+DEC_REFUSED_TABLE = (0x80000000, 0xFFFFFFFF)
+DEC_INDEXES = (0, 1, 2, 3, 4, 7)
+DEC_SEED = 0x19050019
+
+
+def dec_agreement(p, value, index):
+    if dec_refused(value):
+        return True
+    return dec_brute_first_pending(value, index, HORIZON) == dec_closed_first_pending(p, value, index, HORIZON)
+
+
+def dec_random_failures(p, count=2000, seed=DEC_SEED):
+    rng = Lcg(seed)
+    bad = 0
+    for _ in range(count):
+        index = rng.below(41)
+        pick = rng.below(10)
+        value = rng.below(300) if pick < 8 else rng.below(0x80000000)
+        if not dec_agreement(p, value, index):
+            bad += 1
+        at = index + 1 + rng.below(300)
+        if dec_brute_read(value, index, at) != dec_closed_read(value, index, at):
+            bad += 1
+    return bad
+
+
+# --- 7. Scenario catalog with an event-level evaluator ---------------------------------------------------
+# Events: ("line", n, level) set by the host at the fetch point n before delivery; the others belong to the
+# instruction with retired index n: ("mtmsr", n, value) ("mtdec", n, value) ("mtsrr0", n, v) ("mtsrr1", n, v)
+# ("rfi", n). A handler's first instruction has the index of the fetch point that entered it.
+PC0 = 0x80003100
+
+
+def span(kind, first, last):
+    return [(kind, n) for n in range(first, last + 1)]
+
+
+SCENARIOS = {
+    "tracer": {"budget": 6, "events": [("mtmsr", 2, 0x8000), ("line", 3, 1), ("line", 4, 0), ("rfi", 4)]},
+    "ee_gate": {"budget": 6, "events": [("line", 0, 1), ("mtmsr", 3, 0x8000)]},
+    "enable_pending": {"budget": 2, "events": [("line", 0, 1), ("mtmsr", 0, 0x8000)]},
+    "entry_line": {"budget": 3, "events": [("mtmsr", 0, 0x8000), ("line", 2, 1)]},
+    "reentry": {"budget": 4, "events": [("mtmsr", 0, 0x8000), ("line", 0, 1)] + span("rfi", 1, 3)},
+    "storm": {"budget": 64, "events": [("mtmsr", 0, 0x8000), ("line", 0, 1)] + span("rfi", 1, 63)},
+    "dec_ext_priority": {"budget": 7, "events": [("mtdec", 0, 0), ("mtmsr", 1, 0x8000), ("line", 4, 1),
+                                                 ("rfi", 4), ("line", 5, 0), ("rfi", 5)]},
+    "dec_cut": {"budget": 5, "events": [("mtmsr", 0, 0x8000), ("mtdec", 2, 0)]},
+    "refuse_mtmsr": {"budget": 4, "events": [("mtmsr", 0, 0x4000)]},
+    "refuse_rfi": {"budget": 4, "events": [("mtsrr1", 0, 0x4000), ("rfi", 1)]},
+}
+
+
+def evaluate(p, scenario, pc0=PC0):
+    events = scenario["events"]
+    lines = {}
+    work = {}
+    for event in events:
+        if event[0] == "line":
+            lines.setdefault(event[1], []).append(event[2])
+        else:
+            require(event[1] not in work, "two instruction events at one index")
+            work[event[1]] = event
+    msr = MSR_RESET_VALUE
+    srr0 = srr1 = 0
+    line = 0
+    pending = 0
+    cross = DEC_RESET_VALUE + p.dec_cross_offset      # anchored at time base 0 by the reset value
+    n, pc = 0, pc0
+    out = {"deliveries": [], "ext": 0, "dec": 0, "refused": None}
+    while True:
+        for level in lines.get(n, ()):
+            line = level
+        tb = tb_at(n)
+        while cross <= tb:
+            pending = 1
+            cross += 1 << 32
+        if n >= scenario["budget"]:
+            break
+        offset = delivery(p, msr, line, pending)
+        if offset is not None:
+            result = entry(p, msr, pc, offset)
+            srr0, srr1, msr, pc = result["srr0"], result["srr1"], result["msr"], result["vector"]
+            if offset == OFFSET_DEC:
+                pending = 0
+                out["dec"] += 1
+            else:
+                out["ext"] += 1
+            out["deliveries"].append({"vec": result["vector"], "before": n, "srr0": result["srr0"],
+                                      "srr1": result["srr1"], "msr": result["msr"]})
+        event = work.get(n)
+        if event is None:
+            pc = (pc + 4) & M32
+        elif event[0] == "mtmsr":
+            if mtmsr_refused(event[2]):
+                out["refused"] = (n, "mtmsr")
+                break
+            msr = mtmsr_store(event[2])
+            pc = (pc + 4) & M32
+        elif event[0] == "mtdec":
+            if dec_refused(event[2]):
+                out["refused"] = (n, "mtdec")
+                break
+            cross = tb_at(n) + event[2] + p.dec_cross_offset      # a write never clears the latched request
+            pc = (pc + 4) & M32
+        elif event[0] in ("mtsrr0", "mtsrr1"):
+            if event[0] == "mtsrr0":
+                srr0 = event[2] & M32
+            else:
+                srr1 = event[2] & M32
+            pc = (pc + 4) & M32
+        elif event[0] == "rfi":
+            if rfi_refused(srr1):
+                out["refused"] = (n, "rfi")
+                break
+            result = rfi(p, msr, srr0, srr1)
+            msr, pc = result["msr"], result["pc"]
+        else:
+            raise ValueError("unknown event " + event[0])
+        n += 1
+    out.update({"retired": n, "ticks": n * TICKS_PER_RETIRED + 0 * ENTRY_TICKS, "tb": tb_at(n), "msr": msr,
+                "srr0": srr0, "srr1": srr1, "pc": pc, "pending": pending})
+    return out
+
+
+def scenario_field(p, name, field):
+    result = evaluate(p, SCENARIOS[name])
+    match = re.fullmatch(r"d([0-9]+)_(vec|before|srr0|srr1|msr)", field)
+    if match:
+        k = int(match[1])
+        return result["deliveries"][k][match[2]] if k < len(result["deliveries"]) else None
+    simple = {"ext": result["ext"], "dec": result["dec"], "retired": result["retired"], "ticks": result["ticks"],
+              "tb": result["tb"], "msr": result["msr"], "srr0": result["srr0"], "srr1": result["srr1"],
+              "pc": result["pc"], "deliveries": len(result["deliveries"]), "pending": result["pending"],
+              "refused": 0 if result["refused"] is None else 1,
+              "refused_at": M32 if result["refused"] is None else result["refused"][0]}
+    return simple.get(field)
+
+
+# --- tag registry -----------------------------------------------------------------------------------------
+
+def static_tags(p):
+    cap_bits = {"synthetic": [1, 2, 4], "flat_add": [512, 1024], "vi_add": [2048, 4096, 32], "si_add": [16],
+                "int_add": [8192]}
+    synthetic = sum(cap_bits["synthetic"])
+    flat = synthetic + sum(cap_bits["flat_add"])
+    vi = flat + sum(cap_bits["vi_add"])
+    si = vi + sum(cap_bits["si_add"])
+    tags = {"caps_synthetic": synthetic, "caps_flat": flat, "caps_vi": vi, "caps_si": si,
+            "caps_int": si + sum(cap_bits["int_add"]), "cap_interrupt": sum(cap_bits["int_add"]),
+            "msr_entry_clear": p.entry_clear, "srr1_entry_mask": p.srr1_mask, "rfi_restore_mask": p.restore,
+            "msr_storable_mask": MSR_STORABLE, "msr_refused_mask": MSR_REFUSED, "msr_reset_value": MSR_RESET_VALUE,
+            "vec_base": VECTOR_BASE, "vec_off_ext": OFFSET_EXT, "vec_off_dec": OFFSET_DEC,
+            "vec_ext": VECTOR_BASE + OFFSET_EXT, "vec_dec": VECTOR_BASE + OFFSET_DEC,
+            "ticks_per_retired": TICKS_PER_RETIRED, "ticks_per_tb": TICKS_PER_TB, "entry_ticks": ENTRY_TICKS,
+            "dec_reset_value": DEC_RESET_VALUE, "dec_sign_bit": DEC_SIGN_BIT,
+            # guest header constants (source C)
+            "pi_mask_on": (1 << 8) | (1 << 3), "pi_ack_si_mask": 1 << 8, "dec_arm_guest": 0x00F00000,
+            "di0_high": 0x1001, "di1_high": 0x1107, "si_poll_guest": 0x00F602F0, "xfb_a": 0x80100000,
+            "xfb_b": 0x81000000, "isr_state_base": 0x80000A00, "pc_entry": PC0}
+    for name, _ in MSR_BITS:
+        tags["msr_" + name.lower()] = MSR_VALUE[name]
+    return tags
+
+
+WORD_ID = re.compile(r"w_([a-z0-9]+)((?:_[a-z0-9]+)*)")
+WORD_FORMAT = {"stw": "{0},{1}({2})", "lwz": "{0},{1}({2})", "stwu": "{0},{1}({2})"}
+
+
+def word_value(identifier):
+    match = WORD_ID.fullmatch(identifier)
+    if match is None:
+        return None
+    mnem, rest = match[1], match[2].split("_")[1:]
+    operands = []
+    for token in rest:
+        if re.fullmatch(r"r[0-9]+", token) or token in SPR:
+            operands.append(token)
+        elif re.fullmatch(r"x[0-9a-f]+", token):
+            operands.append("0x" + token[1:])
+        elif re.fullmatch(r"i[0-9]+", token):
+            operands.append(token[1:])
+        elif re.fullmatch(r"m[0-9]+", token):
+            operands.append("-" + token[1:])
+        else:
+            return None
+    fmt = WORD_FORMAT.get(mnem)
+    text = mnem + (" " + (fmt.format(*operands) if fmt else ",".join(operands)) if operands else "")
+    try:
+        return asm(text)
+    except (ValueError, KeyError, IndexError):
+        return None
+
+
+def resolve(identifier, p=MODEL):
+    tags = static_tags(p)
+    if identifier in tags:
+        return tags[identifier]
+    value = word_value(identifier)
+    if value is not None:
+        return value
+    match = re.fullmatch(r"dec_deadline_w([0-9]+)_i([0-9]+)", identifier)
+    if match:
+        value, index = int(match[1]), int(match[2])
+        return None if dec_refused(value) or value > M32 else dec_closed_first_pending(p, value, index, 1 << 62)
+    match = re.fullmatch(r"dec_read_w([0-9]+)_i([0-9]+)_n([0-9]+)", identifier)
+    if match:
+        value, index, at = (int(match[k]) for k in (1, 2, 3))
+        return None if dec_refused(value) or at <= index else dec_closed_read(value, index, at)
+    if identifier.startswith("sc_"):
+        for name in sorted(SCENARIOS, key=len, reverse=True):
+            if identifier.startswith("sc_" + name + "_"):
+                return scenario_field(p, name, identifier[len("sc_" + name) + 1:])
+    return None
+
+
+REQUIRED = {
+    "int_api.c": ("caps_synthetic", "caps_flat", "caps_vi", "caps_si", "caps_int", "cap_interrupt", "msr_entry_clear",
+                  "srr1_entry_mask", "rfi_restore_mask", "vec_ext", "sc_tracer_d0_srr1", "sc_tracer_d0_msr"),
+    "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
+    "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm_ext"),
+    "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
+    "int_lifecycle_api.c": ("msr_reset_value", "dec_reset_value"),
+    "int_dec_api.c": ("dec_reset_value", "dec_sign_bit", "dec_deadline_w0_i0", "dec_deadline_w1_i0",
+                      "dec_deadline_w10_i0", "dec_deadline_w0_i2"),
+    "int_lines_api.c": ("vec_ext",),
+    "int_state_api.c": ("msr_reset_value",),
+    "irq_unit_api.c": ("vec_ext", "vec_dec"),
+    "irq_guest_api.c": ("pi_mask_on", "pi_ack_si_mask", "dec_arm_guest"),
+}
+
+
+# --- check ---------------------------------------------------------------------------------------------------
+
+LITERAL = (r"UINT(?:32|64)_C\(\s*(?:0[xX][0-9A-Fa-f]+|[0-9]+)\s*\)|0[xX][0-9A-Fa-f]+[uUlL]*|[0-9]+[uUlL]*")
+TAG = re.compile(r"(?P<lit>" + LITERAL + r")[\s;,)]*/\*\s*ref:(?P<id>[A-Za-z0-9_.]+)\s*\*/")
+BAD_TAG = re.compile(r"(?P<lit>" + LITERAL + r")[\s;,)]*/\*\s*(?P<pre>[A-Za-z_]+)ref:(?P<id>[A-Za-z0-9_.]+)\s*\*/")
+ROW = re.compile(r'\{\s*"(?P<name>[a-z0-9_]+)"\s*,\s*\{(?P<words>[^{}]*)\}')
+
+
+def parse_literal(text):
+    text = text.strip()
+    if text.startswith("UINT"):
+        text = text[text.index("(") + 1:text.rindex(")")]
+    return int(text.rstrip("uUlL").strip(), 0)
+
+
+def c_tags(text):
+    found = {}
+    for match in TAG.finditer(text):
+        found.setdefault(match["id"], []).append(parse_literal(match["lit"]))
+    return found
+
+
+def c_rows(text):
+    rows = {}
+    for match in ROW.finditer(text):
+        rows.setdefault(match["name"], []).append([parse_literal(w) for w in match["words"].split(",") if w.strip()])
+    return rows
+
+
+def check_text(text, group, p=MODEL):
+    """Return (problem lines, row count, tag count)."""
+    found = c_tags(text)
+    mangled = {m["id"] for m in BAD_TAG.finditer(text)}
+    if not found and not mangled:
+        return ["IRQ_REF_MISSING no_tags"], 0, 0
+    required = REQUIRED.get(group, ())
+    problems = []
+    for identifier in sorted(set(found) | mangled | set(required)):
+        if identifier not in found:
+            problems.append("IRQ_REF_MISSING " + identifier)
+            continue
+        expected = resolve(identifier, p)
+        if expected is None:
+            problems.append("IRQ_REF_MISSING " + identifier)
+        elif len(found[identifier]) != 1:
+            problems.append("IRQ_REF_MISMATCH %s duplicate_tags=%d" % (identifier, len(found[identifier])))
+        elif found[identifier][0] != expected:
+            problems.append("IRQ_REF_MISMATCH %s expected=0x%08X found=0x%08X" % (identifier, expected,
+                                                                                    found[identifier][0]))
+    rows = c_rows(text)
+    for name in sorted(rows):
+        if name not in ROWS:
+            problems.append("IRQ_REF_MISSING row:" + name)
+        elif len(rows[name]) != 1 or rows[name][0] != assemble_row(name):
+            problems.append("IRQ_REF_MISMATCH row:%s expected_words=%d found_words=%s" % (
+                name, len(ROWS[name]), [len(r) for r in rows[name]]))
+    if not rows:
+        problems.append("IRQ_REF_MISSING no_rows")
+    return problems, len(rows), len(found)
+
+
+def check_file(path):
+    group = Path(path).name
+    problems, rows, tags = check_text(Path(path).read_text(), group)
+    for line in problems:
+        print(line)
+    if problems:
+        return 1
+    print("IRQ_REF_PASS vectors=%d tags=%d" % (rows, tags))
+    return 0
+
+
+def print_tags(file_argument):
+    path = Path(file_argument)
+    if path.is_file():
+        ids = sorted(c_tags(path.read_text()))
+    else:
+        ids = list(REQUIRED.get(path.name, ()))
+    for identifier in ids:
+        value = resolve(identifier)
+        if value is not None:
+            print("%s=UINT32_C(0x%08X)" % (identifier, value))
+    return 0
+
+
+# --- labels ------------------------------------------------------------------------------------------------
+
+# (rule, kind, source count, note). Kinds: architecture-fact, project-defined, hardware-unverified.
+LABELS = (
+    ("msr_bit_numbers", "architecture-fact", 2, "A Table 4-4, B Table 2-9; 750-family manuals, not the console CPU"),
+    ("srr1_entry_copy_list", "architecture-fact", 2, "A 4.3.2 step 3 lists bits 5-9 and 16-31 (bit 0 by Table 4-4 note 1); B Table 6-12 lists 16-23, "
+     "25-27, 30-31; the extra bits are reserved or PM (A only) and the project masks them"),
+    ("entry_msr_cleared_bits", "architecture-fact", 2, "A Table 4-6 and B Table 6-12 (PM only in A); LE copies ILE"),
+    ("rfi_restore_list", "architecture-fact", 1, "B rfi page lists MSR[16:23, 25:27, 30:31]; A says only that rfi copies SRR1 back"),
+    ("vector_offsets_0500_0900", "architecture-fact", 2, "A Table 4-2, B Table 6-2"),
+    ("srr0_is_next_instruction", "architecture-fact", 1, "B Table 6-12 and Table 6-17"),
+    ("ee_gates_external_and_dec", "architecture-fact", 2, "A Table 4-4 and B Table 6-4"),
+    ("priority_external_over_decrementer", "architecture-fact", 2, "A Table 4-3 (4 over 6), B Table 6-4 (5 over 6)"),
+    ("external_request_not_cancelled_by_entry", "architecture-fact", 2, "B 6.5.5, A 4.5.5 (INT stays asserted until the handler runs)"),
+    ("dec_bit0_transition_request", "architecture-fact", 2, "B 2.3.13.1 and 6.5.9, A Table 4-2"),
+    ("dec_one_pending_cancelled_when_taken", "architecture-fact", 1, "B 6.5.9"),
+    ("spr_numbers_srr0_srr1_dec", "architecture-fact", 2, "A Table 2-48, B SPR encoding listing"),
+    ("opcode_xo_mfmsr_mtmsr_mfspr_mtspr_rfi", "architecture-fact", 2, "A Table A-2, B instruction pages"),
+    ("spr_field_half_swap", "architecture-fact", 2, "A Table 2-48 note, B"),
+    ("delivery_latency_and_entry_cost_zero", "project-defined", 0, "entry adds no ticks and retires nothing; hardware-unverified"),
+    ("vector_base_cached_alias", "project-defined", 0, "0x80000000 plus offset instead of the manual's physical IP base; hardware-unverified"),
+    ("dec_write_does_not_cancel_latched_request", "project-defined", 0, "manuals are silent on a write; hardware-unverified"),
+    ("dec_refused_sign_bit_write", "project-defined", 0, "a write with bit 0 set is refused; hardware-unverified"),
+    ("dec_reset_value_all_ones", "project-defined", 0, "B gives all zeros; the project resets to 0xFFFFFFFF"),
+    ("model_clock_3_ticks_12_per_tb", "project-defined", 1, "D (profile document); never hardware cycles"),
+    ("dec_anchor_before_writing_instruction", "project-defined", 1, "D: a time-base read sees the time base before the instruction"),
+    ("refused_msr_bit_set_by_mtmsr", "project-defined", 0, "PR, POW, SE, BE, IP, ILE, LE refused before mutation; hardware-unverified"),
+    ("srr1_refusal_at_rfi", "project-defined", 0, "any refused bit in SRR1 refuses the rfi before mutation; hardware-unverified"),
+    ("srr1_write_stores_raw", "project-defined", 0, "mtspr SRR1 keeps all 32 bits so garbage is observable at rfi"),
+    ("reserved_bit_masking", "project-defined", 0, "mtmsr keeps behavior and stored-inert bits only; hardware-unverified"),
+    ("msr_reset_value_zero", "project-defined", 1, "EE clear after reset; B gives all zeros as well"),
+    ("capability_bits", "project-defined", 1, "D profile documents (sums 7, 1543, 7719, 7735, 15927)"),
+    ("guest_constants", "project-defined", 1, "C header comment of the probe guest"),
+    ("test_seam_line", "project-defined", 0, "the external line is reachable only through a private test seam"),
+    ("no_delivery_at_budget_end", "project-defined", 0, "a call that exhausts its budget delivers at the first fetch of the next call"),
+)
+
+
+def print_labels():
+    for line in __doc__.strip().split("\n\n")[0:2]:
+        print(line)
+    print()
+    print("Sentence: values here are process-independent, not source-independent, and prove rule-following, "
+          "not hardware accuracy.")
+    print()
+    for rule, kind, count, note in LABELS:
+        print("IRQ_REF_LABEL %s kind=%s sources=%d note=%s" % (rule, kind, count, note))
+    return 0
+
+
+# --- history ------------------------------------------------------------------------------------------------
+
+def git(*arguments):
+    result = subprocess.run(["git", "-C", str(ROOT)] + list(arguments), capture_output=True, text=True)
+    require(result.returncode == 0, "git failed: " + " ".join(arguments) + ": " + result.stderr.strip())
+    return result.stdout
+
+
+def check_history(since):
+    oracle = git("log", "--diff-filter=A", "--format=%H", "--reverse", "--", "tools/irq_reference.py").split()
+    if not oracle:
+        print("IRQ_REF_HISTORY_FAIL no_oracle_commit")
+        return 1
+    oracle = oracle[0]
+    if since is None:
+        starts = git("log", "--diff-filter=A", "--format=%H", "--reverse", "--", ":(glob).planning/phases/19-*/19-CONTEXT.md").split()
+        if not starts:
+            print("IRQ_REF_HISTORY_FAIL no_phase_start")
+            return 1
+        since = starts[0]
+    scope = [":(glob)src/**", ":(glob)include/**", ":(glob)tests/int_*", ":(glob)tests/irq_*"]
+    commits = git("log", "--format=%H", "--reverse", since + "..HEAD", "--", *scope).split()
+    first = commits[0] if commits else None
+    if first is not None:
+        strict = first != oracle and subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", oracle, first]).returncode == 0
+        if not strict:
+            print("IRQ_REF_HISTORY_FAIL implementation_not_after_oracle first_impl=%s oracle=%s" % (first[:12], oracle[:12]))
+            return 1
+    print("IRQ_REF_HISTORY_PASS oracle=%s first_impl=%s" % (oracle[:12], first[:12] if first else "none"))
+    return 0
+
+
+# --- self-test -----------------------------------------------------------------------------------------------
+
+def hand_cases(p):
+    """(name, condition) pairs checked against literals derived by hand in the comments."""
+    cases = []
+
+    def case(name, condition):
+        cases.append((name, bool(condition)))
+
+    # Masks rebuilt from bit lists equal the locked literals (the only place those hex values appear).
+    case("mask_srr1_entry", p.srr1_mask == 0x87C0FFFF)
+    case("mask_entry_clear", p.entry_clear == 0x4EF36)
+    case("mask_rfi_restore", p.restore == 0xFF73)
+    case("class_partition_disjoint", MSR_STORABLE & MSR_REFUSED == 0 and CLASS_BEHAVIOR[0] in ("EE",))
+    case("class_masks_exact", MSR_STORABLE == 0xB936 and MSR_REFUSED == 0x54641)  # hand sums: 0x40000+0x10000+0x4000+0x400+0x200+0x40+1
+    case("every_bit_in_one_class", set(CLASS_BEHAVIOR + CLASS_INERT + CLASS_REFUSED) == set(MSR_VALUE)
+         and len(CLASS_BEHAVIOR + CLASS_INERT + CLASS_REFUSED) == len(MSR_VALUE))
+    case("entry_mask_covers_storable", MSR_STORABLE & ~p.srr1_mask == 0)
+    # Encoders (fields derived by hand in known_answers).
+    case("enc_nop", asm("nop") == 0x60000000)
+    case("enc_blr", asm("blr") == 0x4E800020)
+    case("enc_mtlr", asm("mtlr r0") == 0x7C0803A6)
+    case("enc_mflr", asm("mflr r0") == 0x7C0802A6)
+    case("enc_lis_ori", asm("lis r3,0x8000") == 0x3C608000 and asm("ori r3,r3,0x8000") == 0x60638000)
+    case("enc_stw_lwz", asm("stw r5,8(r4)") == 0x90A40008 and asm("lwz r5,8(r4)") == 0x80A40008)
+    case("enc_b_bl", asm("b 8") == 0x48000008 and asm("bl -4") == 0x4BFFFFFD)
+    case("enc_li_neg", asm("li r3,-1") == 0x3860FFFF)
+    case("enc_sync_isync", asm("sync") == 0x7C0004AC and asm("isync") == 0x4C00012C)
+    case("enc_simplified_forms_agree", asm("mtdec r3") == asm("mtspr dec,r3") and asm("mfsrr1 r4") == asm("mfspr r4,srr1"))
+    case("row_assembly_matches_tags", assemble_row("int_tracer_handler")[1] == word_value("w_rfi")
+         and word_value("w_mtmsr_r3") == asm("mtmsr r3"))
+    # Entry and rfi.
+    e = entry(p, 0x8000, 0x80003110, OFFSET_EXT)
+    case("entry_ee_only", e["srr1"] == 0x8000 and e["msr"] == 0 and e["vector"] == 0x80000500 and e["srr0"] == 0x80003110)
+    e = entry(p, MSR_STORABLE, 0x80000000, OFFSET_DEC)
+    case("entry_all_storable", e["srr1"] == 0xB936 and e["msr"] == 0x1000 and e["vector"] == 0x80000900)
+    case("entry_keeps_me_only", entry(p, MSR_VALUE["ME"], 0, OFFSET_EXT)["msr"] == MSR_VALUE["ME"])
+    case("entry_clears_each_cleared_bit", all(entry(p, MSR_VALUE[n], 0, OFFSET_EXT)["msr"] == 0 for n in ENTRY_CLEARED_NAMES))
+    case("entry_ile_copies_to_le", entry(p, MSR_VALUE["ILE"], 0, OFFSET_EXT)["msr"] == MSR_VALUE["ILE"] | MSR_VALUE["LE"])  # ILE is not altered by entry
+    r = rfi(p, 0, 0x80003103, 0x8000)
+    case("rfi_restores_ee_and_aligns", r["msr"] == 0x8000 and r["pc"] == 0x80003100)
+    case("rfi_all_storable", rfi(p, 0, 0, MSR_STORABLE)["msr"] == 0xB932)
+    case("rfi_keeps_unrestored_pm", rfi(p, MSR_VALUE["PM"], 0, 0)["msr"] == MSR_VALUE["PM"])
+    case("rfi_garbage_refused", rfi_refused(0x4000) and rfi_refused(0x1) and not rfi_refused(0xB936))
+    case("mtmsr_refusals", all(mtmsr_refused(MSR_VALUE[n]) for n in CLASS_REFUSED) and not mtmsr_refused(MSR_STORABLE))
+    case("mtmsr_masks_reserved", mtmsr_store(0xFFFFFFFF & ~MSR_REFUSED) == MSR_STORABLE)
+    case("delivery_ee_gate", delivery(p, 0, 1, 1) is None and delivery(p, EE, 0, 0) is None)
+    case("delivery_external_first", delivery(p, EE, 1, 1) == OFFSET_EXT and delivery(p, EE, 0, 1) == OFFSET_DEC)
+    case("clock_model", tb_at(0) == 0 and tb_at(3) == 0 and tb_at(4) == 1 and tb_at(44) == 11)
+    # DEC: closed form against brute force.
+    for value in DEC_TABLE:
+        case("dec_agree_%d" % value, all(dec_agreement(p, value, i) for i in DEC_INDEXES))
+    case("dec_sign_bit_refused", all(dec_refused(v) for v in DEC_REFUSED_TABLE) and not dec_refused(0x7FFFFFFF))
+    case("dec_random_2000", dec_random_failures(p) == 0)
+    case("dec_read_wrap", dec_closed_read(0, 0, 4) == 0xFFFFFFFF and dec_brute_read(0, 0, 8) == 0xFFFFFFFE)
+    # Scenarios against literals derived by hand (see known answers for the derivations).
+    t = evaluate(p, SCENARIOS["tracer"])
+    case("scn_tracer", len(t["deliveries"]) == 1 and t["deliveries"][0] == {"vec": 0x80000500, "before": 3,
+         "srr0": 0x8000310C, "srr1": 0x8000, "msr": 0} and t["retired"] == 6 and t["msr"] == 0x8000
+         and t["pc"] == 0x80003110 and t["ext"] == 1 and t["ticks"] == 18)
+    t = evaluate(p, SCENARIOS["ee_gate"])
+    case("scn_ee_gate", [d["before"] for d in t["deliveries"]] == [4] and t["deliveries"][0]["srr0"] == 0x80003110
+         and t["pc"] == 0x80000508 and t["msr"] == 0)
+    t = evaluate(p, SCENARIOS["enable_pending"])
+    case("scn_enable_pending", [d["before"] for d in t["deliveries"]] == [1] and t["deliveries"][0]["srr0"] == 0x80003104)
+    t = evaluate(p, SCENARIOS["entry_line"])
+    case("scn_entry_line", [d["before"] for d in t["deliveries"]] == [2] and t["deliveries"][0]["srr0"] == 0x80003108)
+    t = evaluate(p, SCENARIOS["reentry"])
+    case("scn_reentry", [d["before"] for d in t["deliveries"]] == [1, 2, 3] and t["ext"] == 3
+         and all(d["srr0"] == 0x80003104 for d in t["deliveries"]) and t["msr"] == 0x8000 and t["pc"] == 0x80003104)
+    t = evaluate(p, SCENARIOS["storm"])
+    case("scn_storm_bounded", t["ext"] == 63 and t["retired"] == 64 and t["ticks"] == 192)
+    t = evaluate(p, SCENARIOS["dec_ext_priority"])
+    case("scn_dec_ext_priority", [(d["vec"], d["before"]) for d in t["deliveries"]] == [(0x80000500, 4), (0x80000900, 5)]
+         and t["dec"] == 1 and t["ext"] == 1 and t["pending"] == 0 and t["msr"] == 0x8000 and t["retired"] == 7)
+    t = evaluate(p, SCENARIOS["dec_cut"])
+    case("scn_dec_cut", [(d["vec"], d["before"], d["srr0"]) for d in t["deliveries"]] == [(0x80000900, 4, 0x80003110)]
+         and t["dec"] == 1)
+    t = evaluate(p, SCENARIOS["refuse_mtmsr"])
+    case("scn_refuse_mtmsr", t["refused"] == (0, "mtmsr") and t["retired"] == 0 and t["msr"] == 0)
+    t = evaluate(p, SCENARIOS["refuse_rfi"])
+    case("scn_refuse_rfi", t["refused"] == (1, "rfi") and t["retired"] == 1 and t["srr1"] == 0x4000)
+    case("scn_dec_write_does_not_cancel", evaluate(p, {"budget": 7, "events": [("mtdec", 0, 0), ("mtdec", 5, 1000)]})["pending"] == 1)  # latched at fetch 4, write at 5
+    case("registry_resolves_scenario_and_word_ids", resolve("sc_storm_ext", p) == 63 and resolve("w_mtmsr_r3", p) == 0x7C600124
+         and resolve("dec_deadline_w10_i0", p) == 44 and resolve("no_such_id", p) is None)
+    return cases
+
+
+def known_answers(p):
+    """Hand-derived known answers; each tuple is (name, text, condition)."""
+    out = []
+
+    def known(name, text, condition):
+        out.append((name, text, bool(condition)))
+
+    # DEC: a write at index i anchors at tb(i) = floor(3i/12) = floor(i/4). The register passes 0 -> 0xFFFFFFFF
+    # at time base anchor + value + 1, and the first fetch whose time base reached it is 4 x that value.
+    #   write 0 at index 0: crossing tb 1, fetch 4.    write 1 at index 0: crossing tb 2, fetch 8.
+    #   write 10 at index 0: crossing tb 11, fetch 44.  write 0 at index 2 (start tick 6, tb 0): tb 1, fetch 4.
+    for value, index, expected in ((0, 0, 4), (1, 0, 8), (10, 0, 44), (0, 2, 4)):
+        brute = dec_brute_first_pending(value, index, HORIZON)
+        closed = dec_closed_first_pending(p, value, index, HORIZON)
+        suffix = "" if index == 0 else " at_index=%d" % index
+        known("dec_deadline", "write=%d pending_before_index=%d%s" % (value, expected, suffix),
+              brute == expected == closed)
+    # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
+    e = entry(p, 0x8000, 0, OFFSET_EXT)
+    known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
+          e["srr1"] == 0x8000 and e["msr"] == 0)
+    # MSR of every storable bit (EE 0x8000, FP 0x2000, ME 0x1000, FE0 0x800, FE1 0x100, IR 0x20, DR 0x10, PM 4,
+    # RI 2 = 0xB936): only ME (0x1000) is outside the clear list, so the MSR after entry is 0x1000.
+    e = entry(p, 0xB936, 0, OFFSET_DEC)
+    known("entry_all_storable", "msr=0x0000B936 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
+          e["srr1"] == 0xB936 and e["msr"] == 0x1000)
+    # rfi with SRR1 = 0x8000 restores EE: EE (bit 16) is inside the restore list, so 0x8000; SRR0 0x80003103 loses its low bits.
+    r = rfi(p, 0, 0x80003103, 0x8000)
+    known("rfi_restore_ee", "srr1=0x00008000 msr_after=0x%08X pc=0x%08X" % (r["msr"], r["pc"]),
+          r["msr"] == 0x8000 and r["pc"] == 0x80003100)
+    # rfi with every storable bit: every storable bit but PM (bit value 4, outside the restore list) comes back: 0xB932.
+    r = rfi(p, 0, 0, 0xB936)
+    known("rfi_restore_storable", "srr1=0x0000B936 msr_after=0x%08X" % r["msr"], r["msr"] == 0xB932)
+    # MSR bit values by hand: 1 << (31 - n): EE (16) 0x8000, FP (18) 0x2000, ME (19) 0x1000, POW (13) 0x40000, ILE (15) 0x10000.
+    known("msr_bit_values", "ee=0x%X fp=0x%X me=0x%X pow=0x%X ile=0x%X" % tuple(MSR_VALUE[n] for n in ("EE", "FP", "ME", "POW", "ILE")),
+          (MSR_VALUE["EE"], MSR_VALUE["FP"], MSR_VALUE["ME"], MSR_VALUE["POW"], MSR_VALUE["ILE"]) == (0x8000, 0x2000, 0x1000, 0x40000, 0x10000))
+    # Masks from bit lists: SRR1 copy 0x80000000 | 0x07C00000 | 0xFFFF; clear list sum; restore 0xFF00 | 0x70 | 3.
+    known("mask_srr1_entry", "value=0x%08X" % p.srr1_mask, p.srr1_mask == 0x80000000 + 0x07C00000 + 0xFFFF)
+    known("mask_entry_clear", "value=0x%08X" % p.entry_clear, p.entry_clear == 0x40000 + 0x8000 + 0x4000 + 0x2000 + 0x800 + 0x400 + 0x200 + 0x100 + 0x20 + 0x10 + 4 + 2)
+    known("mask_rfi_restore", "value=0x%08X" % p.restore, p.restore == 0xFF00 + 0x70 + 3)
+    # Vectors: cached alias 0x80000000 plus offsets 0x500 and 0x900.
+    known("vectors", "ext=0x%08X dec=0x%08X" % (VECTOR_BASE + OFFSET_EXT, VECTOR_BASE + OFFSET_DEC),
+          (VECTOR_BASE + OFFSET_EXT, VECTOR_BASE + OFFSET_DEC) == (0x80000500, 0x80000900))
+    # Encodings by hand. mtmsr r3: 31<<26 = 0x7C000000, rS 3<<21 = 0x600000, XO 146<<1 = 0x124 -> 0x7C600124.
+    # mfmsr r3: XO 83<<1 = 0xA6 -> 0x7C6000A6. rfi: 19<<26 = 0x4C000000, XO 50<<1 = 0x64 -> 0x4C000064.
+    known("encodings_msr", "mtmsr_r3=0x%08X mfmsr_r3=0x%08X rfi=0x%08X" % (asm("mtmsr r3"), asm("mfmsr r3"), asm("rfi")),
+          (asm("mtmsr r3"), asm("mfmsr r3"), asm("rfi")) == (0x7C600124, 0x7C6000A6, 0x4C000064))
+    # mtspr dec,r3: SPR 22 = 00000 10110 -> halves swapped 10110 00000 = 0x2C0, shifted by 11 = 0x160000,
+    # plus 0x7C000000, rS 0x600000 and XO 467<<1 = 0x3A6 -> 0x7C7603A6. mfspr r4,srr0: SPR 26 = 00000 11010 ->
+    # 11010 00000 = 0x340 << 11 = 0x1A0000, rD 4<<21 = 0x800000, XO 339<<1 = 0x2A6 -> 0x7C9A02A6.
+    known("encodings_spr", "mtdec_r3=0x%08X mfsrr0_r4=0x%08X" % (asm("mtdec r3"), asm("mfsrr0 r4")),
+          (asm("mtdec r3"), asm("mfsrr0 r4")) == (0x7C7603A6, 0x7C9A02A6))
+    # Tracer: EE by mtmsr at index 2, line before fetch 3: SRR0 is the address after three instructions
+    # (0x80003100 + 12), SRR1 0x8000, MSR after 0; rfi at index 4 restores EE and returns to the marker.
+    t = evaluate(p, SCENARIOS["tracer"])
+    d0 = t["deliveries"][0]
+    known("tracer_entry", "before=%d srr0=0x%08X srr1=0x%08X msr_after=0x%08X" % (d0["before"], d0["srr0"], d0["srr1"], d0["msr"]),
+          (d0["before"], d0["srr0"], d0["srr1"], d0["msr"]) == (3, 0x8000310C, 0x8000, 0) and t["msr"] == 0x8000)
+    # Storm: line held, rfi restores EE each time; one entry per fetch point 1 to 63 of a 64-instruction budget.
+    t = evaluate(p, SCENARIOS["storm"])
+    known("storm_bound", "retired=%d entries=%d" % (t["retired"], t["ext"]), (t["retired"], t["ext"]) == (64, 63))
+    # Clock: 44 retired instructions are 132 ticks, which is time base 11.
+    known("clock", "retired=44 ticks=%d tb=%d" % (44 * TICKS_PER_RETIRED, tb_at(44)), (44 * TICKS_PER_RETIRED, tb_at(44)) == (132, 11))
+    # Capability sums by hand: 7 + 512 + 1024 = 1543; + 2048 + 4096 + 32 = 7719; + 16 = 7735; + 8192 = 15927.
+    tags = static_tags(p)
+    known("capability_sums", "synthetic=%d flat=%d vi=%d si=%d int=%d" % tuple(tags[k] for k in ("caps_synthetic", "caps_flat", "caps_vi", "caps_si", "caps_int")),
+          tuple(tags[k] for k in ("caps_synthetic", "caps_flat", "caps_vi", "caps_si", "caps_int")) == (7, 1543, 7719, 7735, 15927))
+    # Guest constants: PI mask bit 3 (0x8) and bit 8 (0x100) make 0x108; the SI acknowledge store keeps 0x100.
+    known("guest_pi_masks", "on=0x%X ack_si=0x%X" % (tags["pi_mask_on"], tags["pi_ack_si_mask"]),
+          (tags["pi_mask_on"], tags["pi_ack_si_mask"]) == (0x108, 0x100))
+    return out
+
+
+def self_test():
+    cases = hand_cases(MODEL)
+    known = known_answers(MODEL)
+    failures = [name for name, ok in cases if not ok] + ["known:" + name for name, _, ok in known if not ok]
+    # Mutation self-check: the same case lists must reject a wrong mask and a DEC off-by-one.
+    mutants = (("srr1_mask_bit", Params(srr1_mask=SRR1_ENTRY_MASK ^ bit(12))),
+               ("clear_mask_bit", Params(entry_clear=MSR_ENTRY_CLEAR ^ MSR_VALUE["ME"])),
+               ("restore_mask_bit", Params(restore=RFI_RESTORE_MASK | MSR_VALUE["PM"])),
+               ("dec_off_by_one", Params(dec_cross_offset=2)),
+               ("dec_off_by_one_low", Params(dec_cross_offset=0)),
+               ("priority_swapped", Params(external_first=False)))
+    mutant_lines = []
+    for name, mutant in mutants:
+        caught = any(not ok for _, ok in hand_cases(mutant)) or any(not ok for _, _, ok in known_answers(mutant))
+        mutant_lines.append((name, caught))
+        if not caught:
+            failures.append("mutant_accepted:" + name)
+    total = len(cases) + len(mutant_lines)
+    if failures:
+        print("IRQ_REF_SELFTEST_FAIL " + ",".join(failures))
+        return 1
+    for name, _ in cases:
+        print("IRQ_REF_CASE " + name)
+    for name, _ in mutant_lines:
+        print("IRQ_REF_CASE mutant_rejected_" + name)
+    for name, text, _ in known:
+        print("IRQ_REF_KNOWN %s %s" % (name, text))
+    print("IRQ_REF_SELFTEST_PASS cases=%d known_answers=%d" % (total, len(known)))
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Independent interrupt and decrementer oracle")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--check", metavar="FILE")
+    parser.add_argument("--tags", action="store_true")
+    parser.add_argument("--file", metavar="FILE")
+    parser.add_argument("--labels", action="store_true")
+    parser.add_argument("--check-history", action="store_true")
+    parser.add_argument("--since", metavar="REV")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if args.check:
+        return check_file(args.check)
+    if args.tags:
+        parser.error("--tags needs --file") if not args.file else None
+        return print_tags(args.file)
+    if args.labels:
+        return print_labels()
+    if args.check_history:
+        return check_history(args.since)
+    parser.error("one mode is required")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
