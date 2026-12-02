@@ -526,6 +526,10 @@ def static_tags(p):
             "pi_mask_on": (1 << 8) | (1 << 3), "pi_ack_si_mask": 1 << 8, "dec_arm_guest": 0x00F00000,
             "di0_high": 0x1001, "di1_high": 0x1107, "si_poll_guest": 0x00F602F0, "xfb_a": 0x80100000,
             "xfb_b": 0x81000000, "isr_state_base": 0x80000A00, "pc_entry": PC0}
+    # SPR numbers (A Table 2-48): the project's moves and the neighbours that stay refused.
+    for name, number_ in (("lr", 8), ("ctr", 9), ("dec", 22), ("srr0", 26), ("srr1", 27), ("tbl", 268), ("tbu", 269),
+                          ("sprg0", 272), ("sprg1", 273), ("sprg2", 274), ("sprg3", 275)):
+        tags["spr_" + name] = number_
     for name, _ in MSR_BITS:
         tags["msr_" + name.lower()] = MSR_VALUE[name]
     return tags
