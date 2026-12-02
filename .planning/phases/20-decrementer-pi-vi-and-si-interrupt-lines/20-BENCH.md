@@ -82,3 +82,28 @@ BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid
 Attempt A passes every rule of the pre-registered procedure at a valid noise level with both canonical lanes green on the measured code. Attempt B was not needed. The decrementer plan may land on the split loop.
 
 overhead_decision: proceed 2026-12-02
+
+## After DEC (plan 03)
+pre-task commit: c178769
+
+Newly executed in plan 20-03 on the same macOS host (Darwin arm64, Apple clang 21.0.0, bench flags unchanged), working tree whose `src/` and `include/` equal commit c178769 (`git diff --quiet c178769 -- src include` exits 0): the capability-split loop of plan 01 with the decrementer of plan 02. Frozen procedure of plan 01, one sitting: twelve single-round invocations of 15 samples, `aa1, c1, ..., aa6, c6` (`--rev 783b47c --rev 783b47c` and `--rev 783b47c --tree .`), `nice -n 10`, files `build/bench-20-03-aa<k>.json` and `build/bench-20-03-c<k>.json`. Thresholds unchanged; no stored derived flag exists in the tree.
+
+Load (one-minute `uptime` read before each invocation, coarse resolution): 8.17 (aa1 to c2), 8.56 (aa3 to c3, aa4), 8.59 (c4 to aa6), 8.54 (c6). The load was higher than in the plan 01 sittings (2.5 to 4.7) and the sitting passes the noise rule regardless; no desktop focus was taken.
+
+A/A of this sitting (pooled B over A): surface 1.000 (per round 1.198, 1.031, 0.840, 1.274, 1.184, 0.924), store_loop 0.944 (0.944, 0.893, 0.987, 0.838, 0.882, 1.005), si_guest 1.092 (1.051, 0.995, 1.054, 1.014, 1.030, 1.159); all within the noise bound 1.10, the sitting is valid (si_guest 1.092 is 0.8% under the bound).
+
+| Workload | A min (ns) | B min (ns) | ratio or ns/instr | bound | result |
+|---|---|---|---|---|---|
+| surface | 3500 | 3500 | B/A 1.000 (per round 0.930, 0.911, 1.097, 0.911, 1.286, 0.832) | <= 1.15 | pass |
+| store_loop | 1487292 | 1558375 | B/A 1.048 (per round 1.126, 0.852, 0.896, 0.974, 1.154, 1.007) | <= 1.20 | pass |
+| si_guest | 616167 | 612792 | B/A 0.995 (per round 1.062, 1.136, 0.979, 0.951, 0.978, 1.004) | <= 1.15 | pass |
+| int_ee0 | n/a | 670250 | 2.557 ns/instr = 1.094 x same-tree si_guest | <= 1.20 x | pass |
+| int_isr | n/a | 582500 | 2.222 ns/instr = 0.869 x same-tree int_ee0 | <= 1.5 x | pass |
+
+int_isr entries per sample: every candidate-side int_isr sample (six invocations of 15 samples) passed the exact-count check of `tools/bench_advance.c` (65536 entries per sample, `ISR_ENTRIES`); the harness aborts a sample on drift, and all six candidate files carry int_isr results, so a storm that stopped delivering cannot produce these numbers. Per-invocation pooled minima of int_isr: 582500, 583916, 582708, 644667, 670417, 587208 ns (8.89 ns per entry at the best, four instructions each). int_ee0 minima per invocation: 732125, 692875, 670250, 721125, 720334, 722083 ns. The decrementer is not armed in any workload (DEC holds its reset value, crossing at time base 2^32), so these workloads measure the cost of the settle test in the EE-set path, not a DEC delivery.
+
+BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid decision=proceed
+
+Scope: warm minima, one host, local regression evidence, not hardware cycles. The decrementer adds work only inside the `intr` instantiation after the EE test, and the legacy instantiation has no delivery test, as measured here (surface 1.000, store_loop 1.048, si_guest 0.995).
+
+dec_cost_decision: proceed 2026-12-02
