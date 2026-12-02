@@ -1192,6 +1192,24 @@ static const uint32_t neighbor_words[] = {
     0x4C00012Cu /* ref:neighbor_isync.word */,
     /* icbi 4,5 */
     0x7C042FACu /* ref:neighbor_icbi.word */,
+    /* bclr 4,2 */
+    0x4C820020u /* ref:neighbor_bclr_bo4.word */,
+    /* bclrl 12,2 */
+    0x4D820021u /* ref:neighbor_bclr_lk1.word */,
+    /* bcctr 12,2 */
+    0x4D820420u /* ref:neighbor_bcctr.word */,
+    /* rlwimi. 3,29,0,30,27 */
+    0x53A307B7u /* ref:neighbor_rlwimi_rc1.word */,
+    /* bclr 16,2 */
+    0x4E020020u /* ref:neighbor_bclr_bo16.word */,
+    /* bclr 18,2 */
+    0x4E420020u /* ref:neighbor_bclr_bo18.word */,
+    /* bclr 13,2 */
+    0x4DA20020u /* ref:neighbor_bclr_bo13.word */,
+    /* bclr 15,2 */
+    0x4DE20020u /* ref:neighbor_bclr_bo15.word */,
+    /* bclr 12,2,1 */
+    0x4D820820u /* ref:neighbor_bclr_bh1.word */,
 };
 
 static int forms_byte_half_loads(void) { return run_group(VG_LOADS); }
