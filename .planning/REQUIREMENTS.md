@@ -72,12 +72,38 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| GATE-01 | Phase 19 | Pending |
+| GATE-02 | Phase 19 | Pending |
+| PROBE-01 | Phase 19 | Pending |
+| PROBE-02 | Phase 19 | Pending |
+| ORACLE-01 | Phase 19 | Pending |
+| CPU-01 | Phase 19 | Pending |
+| CPU-02 | Phase 19 | Pending |
+| CPU-03 | Phase 19 | Pending |
+| CPU-04 | Phase 19 | Pending |
+| CPU-05 | Phase 19 | Pending |
+| API-02 | Phase 19 | Pending |
+| PI-01 | Phase 20 | Pending |
+| PI-02 | Phase 20 | Pending |
+| VI-01 | Phase 20 | Pending |
+| API-01 | Phase 20 | Pending |
+| GUEST-01 | Phase 21 | Pending |
+| GUEST-02 | Phase 21 | Pending |
+| PKG-01 | Phase 21 | Pending |
+| PKG-02 | Phase 21 | Pending |
+| PKG-03 | Phase 21 | Pending |
+
+Placement notes: ORACLE-01 sits in Phase 19 because its commit must strictly precede the first
+implementation commit, which is in Phase 19. If the PROBE-02 fallback fires, GUEST-01 and the PKG-01 `--irq`
+route move to v0.8; if the hot-loop bench fails, CPU-04 moves to Phase 20 (traceability updated then).
+GUEST-02 consolidates hand-assembled controls and mutants in Phase 21; earlier phases carry their own hand
+vectors for the requirements they close.
 
 **Coverage:**
-- v0.7 requirements: 19 total
-- Mapped to phases: 0
-- Unmapped: 19 ⚠️
+- v0.7 requirements: 20 total (the 19 stated at definition was a miscount: 2 GATE, 2 PROBE, 5 CPU, 2 PI, 1 VI, 2 API, 1 ORACLE, 2 GUEST, 3 PKG)
+- Mapped to phases: 20
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-02*
-*Last updated: 2026-12-02 after initial definition*
+*Last updated: 2026-12-02 after roadmap creation (traceability)*

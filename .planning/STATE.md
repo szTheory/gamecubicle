@@ -2,11 +2,11 @@
 gsd_state_version: "1.0"
 milestone: v0.7
 milestone_name: Interrupt/exception substrate
-status: planning
-last_updated: "2026-12-02T17:09:08.643Z"
+status: ready_to_plan
+last_updated: "2026-12-02T17:30:00.000Z"
 last_activity: 2026-12-02
 progress:
-  total_phases: 0
+  total_phases: 3
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -21,14 +21,16 @@ See [PROJECT.md](PROJECT.md) (updated 2026-12-02), [milestone history](MILESTONE
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Planning next milestone (v0.7 interrupt/exception substrate with VI and SI delivery proposed); v0.6 shipped locally 2026-12-02
+**Current focus:** Phase 19 — gate repair, probe and CPU exception substrate (v0.7 interrupt/exception substrate); v0.6 shipped locally 2026-12-02
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-12-02 — Milestone v0.7 started
+Phase: 19 of 21 (Gate repair, probe and CPU exception substrate)
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-02 — v0.7 roadmap created (phases 19-21, 20 of 20 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -86,9 +88,21 @@ existing installed consumers, canonical inventories and mutants, public limits a
 no cited source fixes is project-defined and hardware-unverified. If the probe fails the gate, the compiled
 guest, consumer route and their requirements move to v0.7.
 
+v0.7 plan of record (selection: [synthesis](research/v0.7-SYNTHESIS.md), [adversarial](research/v0.7-ADVERSARIAL.md), [sequencing](research/v0.7-SEQUENCING-PRODUCT.md)):
+Phase 19 first repoints the archived gate-decision path (the canonical gate is red on main), lands one monotone batched
+`tools/check.py` admission, probes the real final ISR guest (PROBE-01/02 fallback gate), commits `tools/irq_reference.py`
+(ORACLE-01) strictly before the first implementation commit, runs a hot-loop bench before DEC lands, then adds the
+additive `homebrew-int-1` profile (id 4, capability 15927) with MSR/SRR0/SRR1/DEC, rfi, pre-fetch 0x500/0x900 delivery at
+zero ticks, and the shared reset/load lifecycle. Phase 20 adds PI cause/mask, the VI and SI level lines, the VI 0x6C stored
+register and the 56-byte read-only inspector. Phase 21 adds the compiled ISR guest (integration smoke), at least 15
+hand-assembled controls and planted mutants, the `--irq` route in the two existing installed consumers, canonical
+inventories and public documents. If the probe fails the cut, a hand-assembled double ships and the compiled guest and
+consumer route move to v0.8; if the bench fails, DEC moves to Phase 20. Hardware facts rest on 750-family manuals ("Gekko
+equals 750" is inference); single-source or conflicting items are project-defined and hardware-unverified.
+
 ## Blockers and Limits
 
-No blocker. The pinned producer is cached outside the repo for replays. GX/EFB, interrupts, SI,
+The canonical gate is red on main until Phase 19 plan one repoints the archived `16-GATE-DECISION.md` path. The pinned producer is cached outside the repo for replays. GX/EFB, interrupts, SI,
 audio, calibrated color, general ABI/libogc, retail boot, hardware/cycle accuracy, other hosts,
 hosted CI, LibFuturo adoption (no YUYV format, analog axes, four-port identity or rumble output
 in its current contract, read read-only 2026-11-25) and playable-game compatibility remain
@@ -102,7 +116,7 @@ because the verification projection reads stale after later phases changed cover
 
 | Item | Status | Owner |
 |------|--------|-------|
-| check.py gate gaps: marker deleted with its pin line, SI proof hook accepts any JSON, mutant primary case not enforced, forms bclr BO12/rlwimi/stwux not mutated, consumer pad counters self-reported without per-counter negative controls | Deferred to a v0.7 reviewed admission | next milestone |
+| check.py gate gaps: marker deleted with its pin line, SI proof hook accepts any JSON, mutant primary case not enforced, forms bclr BO12/rlwimi/stwux not mutated, consumer pad counters self-reported without per-counter negative controls | Scheduled in v0.7 Phase 19 (GATE-02, one batched reviewed admission; mutant, forms and consumer-counter items move to the harness and tests) | Phase 19 |
 | Serial-lane and cold-cache mutant-campaign cost above baseline+8 s | Warm-cache reading accepted by owner 2026-12-02 | none |
 | Hosted CI unavailable; local headless evidence only | Open | owner gate |
 | SI behavior beyond cited sources project-defined, hardware-unverified | Labeled in public docs | none |
@@ -117,9 +131,9 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 **Stopped at:** context exhaustion at 76% (2026-12-02)
 **Resume file:** None
 
-Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
+Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: GSD workflow — discuss/plan Phase 16, then `/gsd-autonomous` per AUTONOMY.md.
+Next actor: GSD workflow — discuss/plan Phase 19, then `/gsd-autonomous` per AUTONOMY.md.
 No user action is needed.
 
 ## Performance Metrics
@@ -242,4 +256,4 @@ No user action is needed.
 ## Operator Next Steps
 
 
-- Start the next milestone with /gsd-new-milestone
+- Discuss and plan Phase 19 with /gsd-discuss-phase 19, then /gsd-plan-phase 19 (or /gsd-autonomous)
