@@ -4,18 +4,17 @@ milestone: v0.6
 current_phase: 17
 current_phase_name: VI-clocked polling, host pad API and lifecycle
 current_plan: Not started
-status: planning
+status: executing
 stopped_at: Phase 16 complete, ready to plan Phase 17
-last_updated: "2026-12-01T23:46:19.842Z"
+last_updated: "2026-12-02T02:10:16.948Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 16 complete, transitioned to Phase 17
-state_head: bcde5287415644006b62fc1e78ec50ee8cdb7e78
+state_head: 70fd0d4b0fc98bf61a0f62062e51efba2e139dda
 progress:
   total_phases: 3
   completed_phases: 1
-  total_plans: 8
+  total_plans: 14
   completed_plans: 8
-  percent: 33
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +31,10 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 17 — VI-clocked polling, host pad API and lifecycle
+Phase: 17 (VI-clocked polling, host pad API and lifecycle) — READY TO EXECUTE
 Current Plan: Not started
-Total Plans in Phase: 8
-Status: Ready to plan
+Total Plans in Phase: 6
+Status: Ready to execute
 Last activity: 2026-12-01 — Phase 16 complete, transitioned to Phase 17
 
 Progress: [███░░░░░░░] 33% (0 of 3 phases)
