@@ -27,8 +27,8 @@
 
 ### Host API
 
-- [ ] **PAD-01**: `gc_set_pad_port` and the `gc_pad_port` struct (device NONE or STANDARD, wire button bits in project names, int8 stick offsets from neutral, analog triggers independent of L/R click bits) validate exact `struct_size`, port below `GC_PAD_PORTS` and reserved bits, update the host store immediately between calls, and refuse invalid input with no state change and no new `gc_status`.
-- [ ] **PAD-02**: `gc_read_pad_output` reports per-port motor level (stop, run, stop-hard), a generation counter and the change tick; it updates only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and refusals preserve poisoned outputs.
+- [x] **PAD-01**: `gc_set_pad_port` and the `gc_pad_port` struct (device NONE or STANDARD, wire button bits in project names, int8 stick offsets from neutral, analog triggers independent of L/R click bits) validate exact `struct_size`, port below `GC_PAD_PORTS` and reserved bits, update the host store immediately between calls, and refuse invalid input with no state change and no new `gc_status`.
+- [x] **PAD-02**: `gc_read_pad_output` reports per-port motor level (stop, run, stop-hard), a generation counter and the change tick; it updates only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and refusals preserve poisoned outputs.
 - [ ] **PAD-03**: Create starts with all four ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing; four ports differ simultaneously with no cross-port leakage; allocation counts after create are unchanged and a private SI state-hash seam is part of every refusal test.
 
 ### Independent oracle
@@ -87,8 +87,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | POLL-01 | Phase 17 | Complete |
 | POLL-02 | Phase 17 | Complete |
 | POLL-03 | Phase 17 | Pending |
-| PAD-01 | Phase 17 | Pending |
-| PAD-02 | Phase 17 | Pending |
+| PAD-01 | Phase 17 | Complete |
+| PAD-02 | Phase 17 | Complete |
 | PAD-03 | Phase 17 | Pending |
 | ORACLE-02 | Phase 18 | Pending |
 | GUEST-01 | Phase 18 | Pending |

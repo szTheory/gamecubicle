@@ -90,7 +90,7 @@ Plans:
   4. `gc_read_pad_output` reports each port's motor level (stop, run, stop-hard), generation counter and change tick; it changes only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and is preserved when an operation is refused.
   5. Create starts with all ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing as proven by the private SI state-hash seam in every refusal test; allocation counts after create are unchanged.
 
-**Plans:** 3/6 plans executed
+**Plans:** 4/6 plans executed
 
 Plans:
 **Wave 1**
@@ -103,7 +103,7 @@ Plans:
 - [x] 17-03-PLAN.md — Poll hook inside VI boundary processing (field-start SIPOLL latch, +15 half-lines, 2 x max(X, 7) step, per-port EN), tick plumbing, motor generation and change tick, hash extension; four poll cases in `tests/pad_api_draft.c` (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 17-04-PLAN.md — Public `gc_set_pad_port` / `gc_read_pad_output` with frozen layouts and refusal order, shared setter; contract, refusal, isolation and rumble cases (wave 4)
+- [x] 17-04-PLAN.md — Public `gc_set_pad_port` / `gc_read_pad_output` with frozen layouts and refusal order, shared setter; contract, refusal, isolation and rumble cases (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 17-05-PLAN.md — Lifecycle and allocation cases, split invariance at nominal and HLW 342/short-field timing, wrong-split case, `--wrong-result` and `--wrong-split`, bounded non-canonical scratch-copy poll mutants, runtime record (wave 5)
@@ -137,7 +137,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
-| 17. VI-clocked polling, host pad API and lifecycle | 3/6 | In Progress | - |
+| 17. VI-clocked polling, host pad API and lifecycle | 4/6 | In Progress | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons
