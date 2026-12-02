@@ -751,7 +751,7 @@ def check(root):
             'margins': margins(report), 'report_sha256': sha(committed)}
 
 
-GATE_DECISION = '.planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md'
+GATE_DECISION = '.planning/milestones/v0.6-phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md'
 PIN_NAMES = ('probe_report_sha256', 'probe_elf_sha256', 'deciding_source_sha256')
 
 

@@ -61,7 +61,7 @@ ROOT = build_surface.ROOT
 FIXTURE = ROOT / 'fixtures/si'
 PROBE_REPORT = ROOT / 'fixtures/si-probe/probe-report.json'
 PROBE_ELF = ROOT / 'fixtures/si-probe/probe.elf'
-GATE_DECISION = ROOT / '.planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md'
+GATE_DECISION = ROOT / '.planning/milestones/v0.6-phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md'
 SOURCE_NAMES = ('si_guest.c', 'start.s', 'link.ld')
 # Source pins. si_guest.c is the amended deciding variant (compile 2 of the SEAM-02 re-probe, 16-GATE-DECISION.md
 # front matter deciding_source_sha256), not the compile-1 initial draft.

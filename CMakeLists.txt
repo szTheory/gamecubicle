@@ -188,7 +188,7 @@ if(BUILD_TESTING)
     DEPENDS tools/build_si.py tools/probe_si.py fixtures/si/fixture.elf fixtures/si/admission.json
       fixtures/si/si_guest.c fixtures/si/start.s fixtures/si/link.ld
       fixtures/si/recipe.json fixtures/si/oracle.json fixtures/si-probe/probe-report.json
-      .planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md VERBATIM)
+      .planning/milestones/v0.6-phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md VERBATIM)
   add_executable(si_guest_api tests/si_guest_api.c "${GUEST_DIR}/si_fixture.h")
   target_include_directories(si_guest_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(si_guest_api PRIVATE GameCubicle::gamecubicle)
