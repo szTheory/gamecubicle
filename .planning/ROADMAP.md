@@ -127,14 +127,14 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest, with lane totals at or under the freshly measured pre-change baseline plus 8 s (interleaved minima of at least five runs, load recorded).
   5. Public documents state the exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), label every single-source or project-defined SI item "spec-derived, hardware-unverified" with a source-reading log and license retrieval dates, record the first-contact list for libogc `PAD_Init`, refresh the LibFuturo input-contract gaps and commit v0.7 to re-run the same guest behavior under interrupt delivery; the false "no interrupts, SI, audio or PAL" phrase is reworded everywhere in one commit with a mechanical phrase gate on `docs/libfuturo-fit.md`, the installed consumer calls `gc_read_guest_time`, and the SI probe self-test is in the canonical check.
 
-**Plans:** 12 plans
+**Plans:** 1/12 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 18-00-PLAN.md — SEAM-02 amendment: arm OUTBUF in the deciding SI guest draft (four `port_stop` calls before SIPOLL), pinned re-probe (compile 2 of 3), amended gate pins and record, both lanes green (wave 1)
+- [x] 18-00-PLAN.md — SEAM-02 amendment: arm OUTBUF in the deciding SI guest draft (four `port_stop` calls before SIPOLL), pinned re-probe (compile 2 of 3), amended gate pins and record, both lanes green (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 18-01-PLAN.md — Independent guest model and literal tape oracle (`model amendment` commits: `--tape-digest`, `si_guest_api.c` group with a vector row, timeline notes re-derived), byte-identical copies of the amended guest sources (wave 2)
+- [x] 18-01-PLAN.md — Independent guest model and literal tape oracle (`model amendment` commits: `--tape-digest`, `si_guest_api.c` group with a vector row, timeline notes re-derived), byte-identical copies of the amended guest sources (wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 18-02-PLAN.md — Three interpreter forms (conditional `bclr` BO 12, `rlwimi`, `stwux`) with independent vectors and refusal neighbours, stwux neighbour moved in the same commit (wave 3)
@@ -177,7 +177,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
 | 17. VI-clocked polling, host pad API and lifecycle | 6/6 | Complete    | 2026-12-01 |
-| 18. Input-driven compiled guest and installed evidence | 0/12 | Planned | - |
+| 18. Input-driven compiled guest and installed evidence | 1/12 | In Progress | - |
 
 ## Rolling Horizons
 

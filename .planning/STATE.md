@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: Not started
+current_plan: 01
 status: executing
-stopped_at: Phase 17 complete, ready to plan Phase 18
-last_updated: "2026-12-02T05:22:19.168Z"
+stopped_at: Completed 18-00-PLAN.md
+last_updated: "2026-12-02T05:34:57.851Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 17 complete, transitioned to Phase 18
-state_head: 3028d5b01b042d95c78f87b970594843b51d8eaa
+last_activity_desc: Completed 18-00 (guest arming fix, compile-2 re-probe, gate amendment)
+state_head: ddef6c792ce67edf8ecc07eef140cce64fd42d11
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 14
+  completed_plans: 15
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T03:19:11.409Z
-**Stopped at:** Phase 17 complete, ready to plan Phase 18
+**Last session:** 2026-12-02T05:34:57.682Z
+**Stopped at:** Completed 18-00-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -158,6 +158,7 @@ No user action is needed.
 | Phase 17 P04 | 55min | 3 tasks | 4 files |
 | Phase 17 P05 | 15min | 3 tasks | 1 files |
 | Phase 17 P06 | 60min | 3 tasks | 9 files |
+| Phase 18 P00 | 25min | 3 tasks | 5 files |
 
 ## Decisions
 
@@ -224,6 +225,7 @@ No user action is needed.
 - [Phase 17]: 17-04: si_host_set is the one setter shared by gc_set_pad_port and the private seam; NONE stores a canonical empty pad and stops a running motor (generation +1); no raw-store path was needed
 - [Phase 17]: 17-05: poll checkpoint words are read on twin machines and set ticks are built from tagged poll ticks, pinned by the oracle cut, call and digest tags (no model amendment)
 - [Phase 17]: Stage 17 landed in one commit with pad_api TIMEOUT 14 (4 x 3.466 s sanitizer); Phase 17 close minima 13.87 s normal and 14.76 s sanitizer
+- [Phase 18]: 18-00: compile-2 bytes reused unregenerated; six-word refused set accepted; one compile left
 
 ## Operator Next Steps
 
