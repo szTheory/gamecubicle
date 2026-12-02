@@ -1829,7 +1829,113 @@ def guest_timeline():
     return out
 
 
-def guest_oracle_problems(oracle, run, tables=None):
+GUEST_PARTITION_BUDGETS = (("nominal", 4096), ("fine", 17))   # sets applied at their exact ticks (cuts at every set)
+GUEST_WRONG_BUDGET = 4096                                         # the wrong split: one set left uncut lands at the end of its call
+
+
+def guest_reset_summary(run, reset_run):
+    """Compact derived record of a reset after the replay: the guest reruns from tick 0 against the kept pads."""
+    require([d for d in reset_run["draws"] if d["frame"] == 1] == [d for d in run["draws"] if d["frame"] == 1],
+            "reset frame 1 differs from the first run")
+    draws = []
+    for port in range(4):
+        rows = {(d["column"], d["group"], d["palette_word"]) for d in reset_run["draws"] if d["port"] == port and d["frame"] >= 2}
+        require(len(rows) == 1, "reset draws differ across frames 2 to 8")
+        column, group, word = rows.pop()
+        draws.append({"port": port, "column": column, "group": group, "palette_word": word})
+    records = reset_run["rumble"]
+    first = next(i for i, rec in enumerate(records, 1) if any(m or g for m, g, _ in rec))
+    steady = records[first - 1]
+    require(all(records[i] == steady for i in range(first - 1, len(records) - 1)), "reset rumble is not steady")
+    record = lambda rec: [{"motor": m, "generation": g, "change_tick": tick} for m, g, tick in rec]
+    return {"first_serial": first, "draws": draws, "steady": record(steady), "final": record(records[-1]),
+            "samples": list(reset_run["samples"])}
+
+
+def guest_wrong_summary(tables, oracle, run, budget=GUEST_WRONG_BUDGET):
+    """The wrong split: every set is cut exactly except the one set a poll follows within one call, which is left
+    uncut and so lands at the end of the call of `budget` instructions that contains its tick, after that poll.
+    Returns that set, and where the run changes (ports, first latched serial of the pixels and of the rumble)."""
+    K = run["geometry"]["K"]
+    ends = [K * budget * (-(-(e["tick"] // K) // budget)) for e in oracle["tape"]]
+    polls = [tick for tick, _ in run["poll_log"]]
+    crossing = [any(e["tick"] < tick <= end for tick in polls) for e, end in zip(oracle["tape"], ends)]
+    late = [{"port": e["port"], "tick": e["tick"], "landing_tick": end}
+            for e, end, cross in zip(oracle["tape"], ends, crossing) if cross]
+    moved = [dict(e, tick=end if cross else e["tick"]) for e, end, cross in zip(oracle["tape"], ends, crossing)]
+    wrong = run_guest(tables, oracle, tape=moved)
+    ports = {a["port"] for a, b in zip(run["draws"], wrong["draws"]) if a != b}
+    ports |= {p for s in range(run["fields"]) for p in range(4) if run["rumble"][s][p] != wrong["rumble"][s][p]}
+    shown = lambda r, s: [(x["frame"], x["port"], x["column"], x["group"], x["palette_word"]) for x in r["draws"]
+                          if x["buffer"] == r["displayed"][s - 1] and x["frame"] <= r["completed"][s - 1]]
+    return {"late_sets": late, "changed_ports": sorted(ports),
+            "first_serial_bytes": next((s for s in range(1, run["fields"] + 1) if shown(run, s) != shown(wrong, s)), None),
+            "first_serial_rumble": next((s for s in range(1, run["fields"] + 1) if run["rumble"][s - 1] != wrong["rumble"][s - 1]), None)}
+
+
+_GUEST_EXTRA = []
+
+
+def guest_extras():
+    """The reset summary, the partitions (with the derived wrong-split effect) and the call counts, once per process."""
+    if not _GUEST_EXTRA:
+        oracle, run, _ = guest_run()
+        reset_run = run_guest(TABLES, oracle, tape=[], pads0=final_pads(oracle["tape"]))
+        wrong = guest_wrong_summary(TABLES, oracle, run)
+        require(len(wrong["late_sets"]) == 1 and len(wrong["changed_ports"]) == 1, "the wrong split must move exactly one set across a poll")
+        late = wrong["late_sets"][0]
+        partitions = [{"name": name, "budget": budget, "cut_at_sets": True} for name, budget in GUEST_PARTITION_BUDGETS]
+        partitions.append({"name": "mixed", "seed": SPLIT_SEED, "max_budget": MAX_BUDGET, "cut_at_sets": True})
+        partitions.append({"name": "wrong", "budget": GUEST_WRONG_BUDGET, "cut_at_sets": "all_but_late_set", "late_set_port": late["port"],
+                           "late_set_tick": late["tick"], "landing_tick": late["landing_tick"],
+                           "changed_port": wrong["changed_ports"][0], "first_changed_serial_bytes": wrong["first_serial_bytes"],
+                           "first_changed_serial_rumble": wrong["first_serial_rumble"]})
+        K, F = run["geometry"]["K"], run["geometry"]["F"]
+        end, cuts = run["fields"] * F // K, [e["tick"] // K for e in oracle["tape"]]
+        calls = {"nominal": split_calls(cuts, end, budget=4096), "fine": split_calls(cuts, end, budget=17),
+                 "mixed": split_calls(cuts, end, seed=SPLIT_SEED), "wrong": split_calls([c for c in cuts if c != late["tick"] // K], end, budget=GUEST_WRONG_BUDGET)}
+        _GUEST_EXTRA.append({"reset": guest_reset_summary(run, reset_run), "partitions": partitions, "calls": calls})
+    return _GUEST_EXTRA[0]
+
+
+def guest_variants():
+    """The six named wrong guest rules (run on a copy of the model; each must change a draw or a rumble record)."""
+    def swap_xy(store):
+        return dict(store, sx=store["sy"], sy=store["sx"])
+
+    def swap_trigger_click(store):
+        buttons = store["buttons"]
+        return dict(store, buttons=(buttons & ~0x60) | (0x20 if store["tr"] & 0x80 else 0) | (0x40 if store["tl"] & 0x80 else 0),
+                    tl=0xFF if buttons & 0x40 else 0, tr=0xFF if buttons & 0x20 else 0)
+
+    def body_reads_first_poll(j, beam, geo):               # body j reads the half-line 15 poll of field 2j-3
+        if j == 1:
+            return geo["K"] * GUEST_SETUP_RETIRED_MAX
+        return beam.field(2 * j - 3)["polls"][0] + geo["K"] * GUEST_WRAP_SLACK
+
+    return [("variant_body_reads_first_poll", {"body_tick": body_reads_first_poll}),
+            ("variant_trigger_click_swapped", {"store": (swap_trigger_click,)}),
+            ("variant_rumble_polarity_swapped", {"swap_motor": True}),
+            ("variant_port_stride_wrong", {"port_stride": 0x10}),
+            ("variant_stick_xy_swapped", {"store": (swap_xy,)}),
+            ("variant_no_arming", {"no_arming": True})]
+
+
+def guest_variant_caught(variant):
+    """Why a wrong guest rule is noticed (a changed draw or rumble record), or None when it passes unnoticed."""
+    oracle, run, _ = guest_run()
+    try:
+        other = run_guest(TABLES, oracle, variant=variant, check_premises=False)
+    except (ValueError, IndexError, KeyError):
+        return "the model refuses to run"
+    if other["draws"] != run["draws"]:
+        return "a block draw changes"
+    if other["rumble"] != run["rumble"]:
+        return "a rumble record changes"
+    return None
+
+
+def guest_oracle_problems(oracle, run, extras=None):
     """Every literal table of the oracle file that differs from the model's derivation (empty when they agree)."""
     problems = []
     palette, offsets = guest_palette(oracle), guest_row_offsets()
@@ -1863,6 +1969,17 @@ def guest_oracle_problems(oracle, run, tables=None):
     mailbox = {"frames": GUEST_BODIES, "timeout": 0, "samples": run["samples"]}
     if oracle.get("mailbox") != mailbox:
         problems.append("mailbox: literal %r, derived %r" % (oracle.get("mailbox"), mailbox))
+    if extras is not None:
+        last = {}
+        for entry in oracle["tape"]:
+            last[entry["port"]] = entry
+        reset = oracle.get("reset") or {}
+        derived = dict(extras["reset"], kept_pads=[last[p] for p in range(4)])
+        for key in sorted(derived):
+            if reset.get(key) != derived[key]:
+                problems.append("reset.%s: literal %r, derived %r" % (key, reset.get(key), derived[key]))
+        if oracle.get("partitions") != extras["partitions"]:
+            problems.append("partitions: literal %r, derived %r" % (oracle.get("partitions"), extras["partitions"]))
     return problems
 
 
@@ -1927,7 +2044,32 @@ def derive_guest(d, tables):
 
 
 def derive_guest_extra(d, tables, oracle, run):
-    """Task 2 adds the reset and partition tags here."""
+    g = "si_guest_api.c"
+    extras = guest_extras()
+    reset = extras["reset"]
+    d.add(g, "guest_reset_first_serial", reset["first_serial"], "dec")
+    for port in range(4):
+        draw, steady, final = reset["draws"][port], reset["steady"][port], reset["final"][port]
+        d.add(g, "guest_reset_draw_%d_column" % port, draw["column"], "dec")
+        d.add(g, "guest_reset_draw_%d_group" % port, draw["group"], "dec")
+        d.add(g, "guest_reset_draw_%d_word" % port, draw["palette_word"])
+        for label, record in (("steady", steady), ("final", final)):
+            d.add(g, "guest_reset_%d_%s_motor" % (port, label), record["motor"], "dec")
+            d.add(g, "guest_reset_%d_%s_generation" % (port, label), record["generation"], "dec")
+            d.add(g, "guest_reset_%d_%s_change_tick" % (port, label), record["change_tick"], "dec")
+        d.add(g, "guest_reset_samples_%d" % port, reset["samples"][port], "dec")
+    for part in extras["partitions"]:
+        name = part["name"]
+        d.add(g, "guest_partition_%s_budget" % name, part.get("budget", part.get("max_budget")), "dec")
+        d.add(g, "guest_partition_%s_calls" % name, extras["calls"][name], "dec")
+    d.add(g, "guest_partition_mixed_seed", SPLIT_SEED)
+    wrong = extras["partitions"][-1]
+    d.add(g, "guest_wrong_set_port", wrong["late_set_port"], "dec")
+    d.add(g, "guest_wrong_set_tick", wrong["late_set_tick"], "dec")
+    d.add(g, "guest_wrong_landing_tick", wrong["landing_tick"], "dec")
+    d.add(g, "guest_wrong_changed_port", wrong["changed_port"], "dec")
+    d.add(g, "guest_wrong_first_serial_bytes", wrong["first_changed_serial_bytes"], "dec")
+    d.add(g, "guest_wrong_first_serial_rumble", wrong["first_changed_serial_rumble"], "dec")
 
 
 class Derived:
@@ -2432,20 +2574,33 @@ def self_test():
     cases += 1
     # the literal oracle equals the derivation, and each kind of drift in a copy is noticed; the loader is strict
     oracle, run, _ = guest_run()
-    if guest_oracle_problems(oracle, run):
-        print("SI_REF_FAIL: oracle.json differs from the derivation: " + guest_oracle_problems(oracle, run)[0], file=sys.stderr)
+    extras = guest_extras()
+    if guest_oracle_problems(oracle, run, extras):
+        print("SI_REF_FAIL: oracle.json differs from the derivation: " + guest_oracle_problems(oracle, run, extras)[0], file=sys.stderr)
         return 1
     cases += 1
     drifts = (("palette_words", lambda o: o["palette_words"].__setitem__(5, o["palette_words"][5] ^ 1)),
               ("draws", lambda o: o["draws"][9].__setitem__("column", o["draws"][9]["column"] + 1)),
-              ("rumble", lambda o: o["rumble"][-1][1].__setitem__("generation", o["rumble"][-1][1]["generation"] + 1)))
+              ("rumble", lambda o: o["rumble"][-1][1].__setitem__("generation", o["rumble"][-1][1]["generation"] + 1)),
+              ("reset", lambda o: o["reset"]["steady"][1].__setitem__("motor", 2)),
+              ("partitions", lambda o: o["partitions"][3].__setitem__("first_changed_serial_bytes", 16)))
     for label, drift in drifts:
         broken = json.loads(json.dumps(oracle))
         drift(broken)
-        if not guest_oracle_problems(broken, run):
+        if not guest_oracle_problems(broken, run, extras):
             print("SI_REF_FAIL: oracle drift not noticed: " + label, file=sys.stderr)
             return 1
         cases += 1
+    shipped_guest = (json.dumps(run["draws"]), json.dumps(run["rumble"]))
+    for name, variant in guest_variants():
+        reason = guest_variant_caught(variant)
+        if reason is None:
+            print("SI_REF_FAIL: guest variant not caught: " + name, file=sys.stderr)
+            return 1
+        cases += 1
+    if shipped_guest != (json.dumps(guest_run()[1]["draws"]), json.dumps(guest_run()[1]["rumble"])):
+        print("SI_REF_FAIL: a guest variant changed the shipped run", file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory(prefix="si-reference-selftest-oracle-") as directory:
         for label, payload in (("duplicate key", b'{"a": 1, "a": 2}'), ("non-finite value", b'{"a": NaN}'),
                                ("float value", b'{"a": 1.5}'), ("oversize file", b'{"a": "' + b"x" * ORACLE_MAX_BYTES + b'"}')):
