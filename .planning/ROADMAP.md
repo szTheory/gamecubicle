@@ -90,7 +90,24 @@ Plans:
   4. `gc_read_pad_output` reports each port's motor level (stop, run, stop-hard), generation counter and change tick; it changes only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and is preserved when an operation is refused.
   5. Create starts with all ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing as proven by the private SI state-hash seam in every refusal test; allocation counts after create are unchanged.
 
-**Plans**: TBD (about 5 expected)
+**Plans:** 0/5 plans complete
+
+Plans:
+**Wave 1**
+- [ ] 17-01-PLAN.md — Independent poll model in `tools/si_reference.py` (PollBeam, sampling rule, rumble records, `pad_api.c` tag vocabulary, partition seed, wrong-split pair), five conflict rows with doc rows, stage pin and `model_commit`; no src/include/tests/CMake edits (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 17-02-PLAN.md — Poll hook inside VI boundary processing (field-start SIPOLL latch, +15 half-lines, 2 x max(X, 7) step, per-port EN), tick plumbing, motor generation and change tick, hash extension; four poll cases in `tests/pad_api_draft.c` (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 17-03-PLAN.md — Public `gc_set_pad_port` / `gc_read_pad_output` with frozen layouts and refusal order, shared setter; contract, refusal, isolation and rumble cases (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 17-04-PLAN.md — Lifecycle and allocation cases, split invariance at nominal and HLW 342/short-field timing, wrong-split case, `--wrong-result` and `--wrong-split`, bounded scratch-copy poll mutants, runtime record (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 17-05-PLAN.md — Profile document headings and public wording, then one commit landing `tests/pad_api.c` with its CTest registration and TIMEOUT; three green rounds per lane plus serial, declared-edit, symbol and model-order checks, sign-off and lessons (wave 5)
+
 **Planning notes**:
   - The Python guest model plan precedes the poll-implementation plan (Wave 1 or earlier); project-defined items it contains (first-poll offset and cadence, RDST polarity, INBUF lock) are labeled "spec-derived, hardware-unverified" from the start.
   - Open source checks listed in the adversarial review (RDST clear point, INBUF lock against a second code source, first-poll offset and X units, motor-field delivery events) are resolved or logged before the poll specification freezes.
@@ -117,7 +134,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
-| 17. VI-clocked polling, host pad API and lifecycle | 0/TBD | Not started | - |
+| 17. VI-clocked polling, host pad API and lifecycle | 0/5 | Planned | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons
