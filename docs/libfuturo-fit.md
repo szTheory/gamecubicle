@@ -35,6 +35,32 @@ The frame API is a native one and carries its limits with it, each on one line:
 - no hardware timing
 - no interrupts, audio or PAL
 
+## Input contract gaps
+
+Read-only observation, 2026-12-02: the public header of LibFuturo at commit 4177a43 (commit date 2026-11-23) was
+read again for the input route that `homebrew-si-1` now exercises natively and through an installed consumer.
+Nothing in the sibling project was changed, copied or built, and this is a dated observation of one commit, not a
+claim about any current version. It repeats and extends the 2026-11-25 note above.
+
+What that header's input contract lacks for this route:
+
+- Analog axes: the input record is one 32-bit button mask. There is no main-stick or C-stick value.
+- Analog triggers: no trigger value exists, so nothing can carry an analog trigger together with an independent
+  digital click, which the GameCube route needs as separate values.
+- Four-port identity: the bit layouts documented in the header use at most two ports of eight bits each, so a
+  fourth port and per-port device identity have no place to live.
+- Disconnect state: there is no way to say that a port has no device, held across a field, and then reattach it.
+- Rumble output: the record is input only, and there is no output the host can read back per port.
+- A video format: the formats are GRAY8, RGB24 and INDEX8, with no packed YUYV, so the raw field copy-out of the
+  video profile has no matching format.
+- Sampling point: the only input sampling rule is at the start of an advance call. The native route stores a pad
+  at a named guest-time tick and the installed consumer cuts its calls at those ticks to land the store exactly; a
+  start-of-advance sample can carry the same result only if the caller also cuts the budget at every change.
+
+The native route does not wait for any of this: the installed consumer drives the same machine through the native
+interface. Adoption stays unqualified and no extension is requested or selected here. A future contract would be
+compared field by field under the qualification gate below.
+
 ## Boundary matrix
 
 | Boundary | Native requirement | Implemented here | Evidence needed for an external route |

@@ -275,7 +275,8 @@ written.
 | First-poll offset and X units | Adopted from the one code source: first poll 15 half-lines of the latched width after the field start, step 2 x X half-lines, X floor 7. A states lines and a minimum of 7. Logged as `poll_first_offset` and `poll_x_unit`; Y stays stored-only (`poll_y_unit`). |
 | Motor-field delivery events | D delivers output data only through the SISR write that sets WR and its poll path does not consult EN. The project reads OUTBUF at each poll and at TSTART, honors the latched EN bit and keeps the SISR bit-31 write a no-op. Logged as `motor_delivery_event` and `poll_en_gate`. The register-latch rule is logged as `poll_latch_point`. |
 
-Public sources (retrieval 2026-12-01 by research; the A and B pages were not re-fetched):
+Public sources (the D files were read by research on 2026-12-01 and not re-fetched; the A, B and C pages were
+fetched again on 2026-12-02, see Sources and [the deviations page](si-deviations.md)):
 
 - D, poll constants and step: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/Core/HW/VideoInterface.cpp
 - D, INBUF reads and output path: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/Core/HW/SI/SI.cpp
@@ -334,8 +335,8 @@ Public sources (retrieval 2026-12-01 by research; the A and B pages were not re-
 
 Scratch-copy mutation checks (each ran on an archive copy of the committed tree outside the repository, after an
 unmutated control that passed, with one build and a targeted CTest run limited to 120 s; a build error or a
-timeout never counted as a detection). They are outside the canonical check; the canonical mutation campaign is
-planned for a later phase.
+timeout never counted as a detection). They are outside the canonical check; the canonical planted-mutant
+campaign of the SI route (stage 18m) is described after the Phase 17 table below.
 
 | Campaign | Mutant | Detecting cases |
 |----------|--------|-----------------|
@@ -367,8 +368,7 @@ layout mutant; its detection shows the offsets are checked, not that each regist
 Phase 17 poll-hook scratch-copy check (`pad_api` cases only). This is non-canonical evidence run outside
 ctest on a scratch archive copy of the committed tree, with the unmutated control passing first (thirteen
 cases) and one build plus a run bounded at 120 s per mutant; a timeout or build error never counted as a
-detection, and there was none. It is not a substitute for the canonical mutation campaign, stage 18m, which
-a later phase runs.
+detection, and there was none. It is not a substitute for the canonical mutation campaign, stage 18m.
 
 | Mutant | Failing cases |
 |--------|---------------|
@@ -383,13 +383,38 @@ a later phase runs.
 Poll latency is a project rule checked against a literal derived from the same rule, so every case above
 shows rule-following only.
 
+### Admitted guest, installed route and canonical campaign
+
+- Three interpreter forms (a conditional `bclr`, `rlwimi` and `stwux`) run the admitted guest; see
+  [the homebrew profile](homebrew-profile.md#forms-of-the-compiled-si-guest). The guest source is
+  `fixtures/si/si_guest.c`, an original freestanding C program compiled once by the pinned producer into a
+  2,556-byte ELF that equals the probe ELF; its source keeps its "draft, not admitted" header comment because it
+  is byte-identical to the source the gate decided on, and the gate decision was amended on 2026-12-02 for the
+  missing output-register arming (second pinned compile of a budget of three).
+- `build/si_guest_api` (`tests/si_guest_api.c`, ten cases, both lanes): the guest layout, the tapes (neutral,
+  corners, trigger and click, buttons, four ports, a disconnect held across a field), the rumble records and split
+  invariance. Every raw scanned-out pixel of 19 field serials and every rumble record equals the literal tape of
+  `tools/si_reference.py`, with four exit-42 controls (`--wrong-byte`, `--wrong-port`, `--swap-trigger-click`,
+  `--swap-word`). The oracle check prints `SI_REF_PASS vectors=1 tags=792`.
+- Installed route: `--pad <partition> <file>` in the initial and relocated consumer builds, with the literal tape,
+  `gc_read_guest_time` before every store, three call partitions, a wrong-split control, reset-keeps-pads and a
+  refusal matrix; the package receipt carries a `pad_output` entry equal to the model's digests. Details are in
+  [the qualification record](qualification.md#installed-pad-qualification).
+- Canonical campaign (`tools/si_mutants.py`): an unmutated control and eight planted mutants applied exactly once
+  on a scratch copy (`latch_point`, `ge_vs_gt`, `port_stride`, `stick_xy_swap`, `trigger_vs_click`,
+  `rumble_polarity`, `write1_clear`, `region_fall_through`); each is detected by a landed case, and a timeout, build
+  error or survivor is never a detection. Results are cached by a digest of the inputs.
+- The limits and every project-defined choice are collected on [the deviations page](si-deviations.md); the
+  four phrases above hold for all of it.
+
 ## Sources
 
 Public sources read for facts only. Nothing is vendored or quoted; offsets, bit positions and byte
-layouts are re-expressed in project words and the project's own table layout. No page was fetched while
-this document was written; every source line below is marked as not re-fetched.
+layouts are re-expressed in project words and the project's own table layout. The pages marked below were
+re-fetched on 2026-12-02 with their SHA-256 digests and the portion read recorded on
+[the deviations page](si-deviations.md); the rest are marked as not re-fetched.
 
-- A: community GameCube register document, serial-interface, processor-interface and joy-bus chapters, https://hitmen.c02.at/files/yagcd/yagcd/chap5.html and https://hitmen.c02.at/files/yagcd/yagcd/chap9.html. License status: no license text found. Retrieval: not re-fetched.
-- B: homebrew library code that ran on hardware, `si.c`, `pad.c` and their headers, https://github.com/devkitPro/libogc. License status: zlib-style repository license, with BSD notices on some portions; the pad and serial-interface files carried no per-file header in the copy read. Retrieval: not re-fetched.
-- C: joybus header library, https://github.com/loopj/libjoybus. License status: MIT. Retrieval: not re-fetched.
+- A: community GameCube register document, serial-interface, processor-interface and joy-bus chapters, https://hitmen.c02.at/files/yagcd/yagcd/chap5.html and https://hitmen.c02.at/files/yagcd/yagcd/chap9.html. License status: no copyright, license or usage terms found in the first 100,000 of 139,349 text characters of chapter 5 read in research, nor by a search of all bytes fetched again on 2026-12-02; chapter 9 was recalled and not re-fetched. Retrieval: chapter 5 re-fetched 2026-12-02, chapter 9 not re-fetched.
+- B: homebrew library code that ran on hardware, `si.c`, `pad.c` and their headers, https://github.com/devkitPro/libogc. License status: the repository host reports the name "Other" with SPDX identifier NOASSERTION; the license file begins "libogc copyright (C) 2004 - 2025 Michael Wiedenbauer (shagkur) Dave Murphy (WinterMute)" and "This software is provided 'as-is', without any express or implied warranty", and grants use, alteration and redistribution subject to three restrictions; the pad and serial-interface files carry no per-file header. Retrieval: `pad.c`, `si.c` and the license re-fetched 2026-12-02.
+- C: joybus header library, https://github.com/loopj/libjoybus. License status: the license file begins "MIT License" and "Copyright (c) 2026 James Smith". Retrieval: license file re-fetched 2026-12-02; the header text read earlier was not re-fetched.
 - D: emulator source, SI and processor-interface files, https://github.com/dolphin-emu/dolphin, corroboration only. License status: GPL-2.0-or-later per file, so facts only: no code, comment or table copied and never an expected-value source. Retrieval: not re-fetched.

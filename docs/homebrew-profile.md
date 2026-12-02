@@ -145,6 +145,29 @@ the guest compiled to that were already implemented are `addi` (63), `bl` (25), 
 statement about other compilers or sources; the guest itself is specified in
 [the VI profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).
 
+### Forms of the compiled SI guest
+
+Three further forms run on the homebrew profiles, found by the amended gate probe of the admitted SI guest
+(`fixtures/si-probe/probe-report.json`): `bclr` with BO 12 and LK 0 (return to the link register when the named
+condition-register bit is set), `rlwimi` with Rc 0 (rotate the source left, then insert it under a mask
+into the destination, keeping the bits outside the mask) and `stwux` with Rc 0 (an indexed store with update).
+They are decoded from their fields for any register choice, not matched against the compiled words; the
+compile that was admitted produced six refused words that differ only by register fields. Only the forms are
+admitted, so the "twelve forms" above remain the earlier list and these three come on top of it.
+
+| Form (primary/extended opcode) | Behavior | Refused or faulting variants |
+|---|---|---|
+| `bclr` (19/16) | With BO 12 the branch is taken when CR bit BI is set. The target is LR with its low two bits cleared; otherwise the next instruction runs. LR is not changed. | Any other BO, LK set, a nonzero branch-hint field or reserved bits are unsupported; `bcctr` and `bclrl` stay refused. |
+| `rlwimi` (20) | RA gets `(ROTL32(RS, SH) AND mask) OR (RA AND NOT mask)` with the mask built from MB and ME, wrapping when MB is above ME. RA = r0 is a register here, not zero. | Rc = 1 is unsupported: there is no CR0 record for this form. |
+| `stwux` (31/183) | Address `RA+RB`; stores RS as an aligned mapped word. RA receives the address only after the store succeeded, and RS = RA stores the old value. | RA = 0 and Rc = 1 are unsupported; a misaligned, wrapped or unmapped address faults with RA and memory unchanged. |
+
+The synthetic profile refuses every one of them with its state unchanged. Independent vectors from the
+instruction-set pseudo-code (`tools/forms_reference.py`, which shares no code with the core) cover edge shifts,
+masks that wrap, both register variants of the compiled rotate-insert words and the first and last mapped
+words for the store; nine tagged neighbour encodings are pinned as refused. These policies are project
+definitions: the semantics come from the instruction-set documents and agree with the core by test, with no
+hardware observed. They do not establish general PowerPC or Gekko compatibility.
+
 ## Compiled software-surface fixture
 
 `fixtures/surface/fixture.elf` is the separately admitted original C loop that
@@ -513,7 +536,7 @@ evidence is described in the private-allocation section. DOL, original ELF and c
 ELF all execute through the independent installed/relocated consumer with literal semantic/reset assertions.
 
 No hosted CI, hardware/cycles, other producer/runtime compatibility, firmware/disc boot, region/revision,
-MMU/cache, FPU/paired-single, GX/VI, SI, DSP/ARAM/audio, DI/EXI/persistence, game
+MMU/cache, FPU/paired-single, GX or hardware VI behavior, SI beyond the project-defined `homebrew-si-1` register file and pad route, DSP/ARAM/audio, DI/EXI/persistence, game
 compatibility, LibFuturo adoption, publication/license/software release is implied.
 Physical hardware and hosted execution were not observed.
 

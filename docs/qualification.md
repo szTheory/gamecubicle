@@ -27,9 +27,10 @@ installed surface-output route and one installed raw-video route:
   Installed VI qualification).
 - `homebrew-si-1` (capability 7735, the other three values unchanged): a serial-interface register
   file with four ports, standard-pad transfers, polls scheduled by the video-interface clock, and a public
-  host API (`gc_set_pad_port`, `gc_read_pad_output`) with a rumble record, has native evidence only (no
-  installed consumer route), checked by three test programs against an independent oracle, a seeded stream
-  fuzz and a split-invariance proof. It is spec-derived and hardware-unverified: agreement shows
+  host API (`gc_set_pad_port`, `gc_read_pad_output`) with a rumble record, has native evidence from four
+  test programs against an independent oracle, a seeded stream fuzz, a split-invariance proof and the
+  admitted SI guest, plus an installed `--pad` consumer route (see Installed pad qualification and SI
+  qualification). It is spec-derived and hardware-unverified: agreement shows
   rule-following, not hardware accuracy, and no libogc or retail compatibility is claimed. Poll latency is
   a project rule; no SI interrupt is delivered; controller calibration and mapping are host policy. Details
   and the scratch-copy mutation tables (non-canonical, outside ctest) are in
@@ -261,6 +262,71 @@ its tick. The limits are the profile's, each on one line here:
 
 The route is a rule check of this project's own pad semantics, not a controller, timing, rumble
 motor or compatibility result. See [the profile document](homebrew-si-profile.md).
+
+## SI qualification
+
+What the SI evidence consists of, in one place. Each item is a rule check against this project's own written
+rules and an independent Python model, not a hardware or library result.
+
+- Interpreter forms. Three instruction forms were added for the admitted guest: a conditional branch to the link
+  register with branch-option 12, `rlwimi` and `stwux`. Each is decoded from its fields and has independent
+  vectors derived from the instruction-set pseudo-code in a stdlib script that shares no code with the core
+  (`tools/forms_reference.py`, 275 vectors and 902 tags in the check at this writing), plus tagged refusal
+  neighbours and a refusal on the synthetic profile. The compiled guest's six refused words (four rotate-insert
+  words in two register variants, one conditional return and one indexed store) now execute because the forms are general, not because the core compares
+  against those words. See [the homebrew profile](homebrew-profile.md#forms-of-the-compiled-si-guest).
+- The guest. An original freestanding C program, 2,556 bytes, compiled by the pinned producer and admitted with
+  its source, recipe, literal oracle and product digest, the oracle committed before the product. It arms each
+  port, schedules polls, moves and recolors blocks in the double-buffered video frame per input and drives the
+  rumble field. The gate decision that admitted its source was amended on 2026-12-02 (OUTBUF arming before the
+  poll, a second pinned compile of a budget of three); the source keeps its "draft, not admitted" header comment
+  because it is byte-identical to the source decided on, and the admission record is the statement of admission.
+- Native tests. `si_api` (6 cases), `si_transfer_api` (6), `pad_api` (13) and `si_guest_api` (10 cases) run in the
+  normal and the sanitizer lane. `si_guest_api` compares every raw scanned-out pixel of 19 field serials and the
+  rumble records with a literal tape from the independent model, and has four exit-42 controls (a wrong byte, a wrong
+  port, swapped trigger and click, a swapped word). Split invariance holds across calls of different sizes as
+  long as each pad store lands at its tick.
+- Mutant campaign. `tools/si_mutants.py` runs an unmutated control and eight planted mutants (a poll latch point,
+  a port-bound comparison, the port stride, a stick axis swap, a trigger-versus-click swap, a rumble polarity,
+  a write-one-to-clear rule and a region fall-through) on scratch copies, each applied exactly once; a survivor, a
+  timeout or a build error is never counted as a detection. It is enrolled as the canonical stage 18m.
+- Installed route. The two installed builds replay the tape through `gc_set_pad_port`, `gc_read_guest_time` and
+  the video and pad read-outs, as described in Installed pad qualification.
+- Stage pin. The landed SI stages are compared with a pinned list inside the canonical check, so a deleted
+  marker file fails the gate.
+
+The limits that frame all of it, each on one line:
+
+- spec-derived, hardware-unverified
+- rule-following, not hardware accuracy
+- no SI interrupt delivery
+- no libogc or retail compatibility claim
+
+Where the project had to choose, the choice and its label are on [the deviations page](si-deviations.md).
+
+## SI limits
+
+- No interrupt delivery of any kind: the SI, PI and decrementer paths do not exist, and the guest polls status
+  bits. The same guest behavior is committed to be re-run under interrupt delivery in v0.7.
+- No audio, DSP or ARAM, no GX or EFB (the guest draws into the external frame buffer and the frame API reads a
+  field-end snapshot), no PAL, no hardware timing, no transfer latency and a transfer-start bit that is never
+  busy. Time is model ticks of retired instructions, never hardware cycles.
+- No libogc `PAD_Init` first contact: the list of what it touches that is absent (SIEXILK behavior, the video
+  register at offset 0x6C, decrementer alarms, SI interrupt delivery and low-memory globals) is on the deviations
+  page as a first-contact list, not as a compatibility claim.
+- Only the standard pad is answered, in analog mode 3. Calibration, stick range, mapping, physical controllers and
+  the rumble motor are host policy.
+- Every single-source or project-defined item (first poll offset and cadence, RDST polarity, INBUF lock, origin,
+  ID third byte, click threshold, no-response timeout, transfer latency) is spec-derived, hardware-unverified.
+- The independent model and the core agree under project rules written by the same project. Independence is
+  process-level, and the sources it read share one lineage.
+- The source-reading log is dated and says which pages were fetched and which were recalled; protected content,
+  firmware and games are not used.
+- The canonical gate caches the mutant campaign by a digest of its inputs. A first run with an empty cache, a
+  changed source tree or a forced fresh run costs materially more than a warm run, because it builds and runs every
+  mutant. The cost bound is gated on warm-cache minima of at least five interleaved runs; cold and serial runs are
+  measured and reported and are not gated. This is a known limitation of the local check, not a result about the
+  emulator.
 
 ## Evidence inventory
 

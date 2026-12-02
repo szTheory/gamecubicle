@@ -100,11 +100,12 @@ build-consumer/gamecubicle_consumer build/generated/original-dol.dol build/gener
 build-consumer/gamecubicle_consumer --compiled fixtures/compiled/fixture.elf
 build-consumer/gamecubicle_consumer --surface fixtures/surface/fixture.elf build/surface.pgm
 build-consumer/gamecubicle_consumer --vi fixtures/vi/fixture.elf
+build-consumer/gamecubicle_consumer --pad nominal fixtures/si/fixture.elf
 ```
 
 The demonstration reader caps legacy files at 512 bytes, compiled-mode files at
-1024 bytes, the exact surface ELF route at 1080 bytes and the exact VI ELF route at
-2128 bytes; the core byte-span cap
+1024 bytes, the exact surface ELF route at 1080 bytes, the exact VI ELF route at
+2128 bytes and the exact pad ELF route at 2556 bytes; the core byte-span cap
 is 32 MiB. Each route has its own reader and invocation.
 No-argument consumer invocation retains the original synthetic mode. Canonical checks
 perform the stronger independent source/input copying and relocation proof automatically.
@@ -169,8 +170,15 @@ capability and refuse bad arguments without changing the machine; there is no ru
 Its capability value is 7735 (7719 plus the input bit); the other three values are
 unchanged. Every rule is spec-derived and hardware-unverified: passing tests show rule-following
 and agreement with an independent register table, not hardware accuracy and not libogc or
-retail compatibility. Physical controller calibration and mapping are host policy, no interrupt is
-delivered, and no installed consumer route for pads exists yet.
+retail compatibility. Physical controller calibration and mapping are host policy and no interrupt is
+delivered. Running the guest needed three more instruction forms (a conditional return through the link
+register, `rlwimi` and `stwux`), each with independent vectors and refusal neighbours. The profile has an admitted compiled guest (an original freestanding C program, 2,556 bytes) that
+polls the four ports through raw registers, draws per input into the video frame buffer and drives rumble. The
+installed package replays a literal pad tape through `--pad <partition> <file>` (nominal, fine, mixed or wrong
+call partitions) and compares every latched pixel and rumble record with its own literals, in both the initial
+and the relocated build. The limits and the project-defined choices are listed on
+[the deviations page](docs/si-deviations.md); it is a rule check against this project's own rules, not a
+controller, timing, rumble-motor or compatibility result.
 
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,
