@@ -97,3 +97,8 @@ I found no correctness, memory-safety or security defects in the core. The autho
 _Reviewed: 2026-12-02_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Disposition (orchestrator, 2026-12-02)
+
+- WR-01: deferred, not fixed. The fix edits `tools/check.py`, which would force a third `fixtures/original-sum.json` admission and break the GATE-02 "no later edit in the milestone" property. Fold the fix into the first unavoidable gate edit (or a Phase 21 gate-hardening plan), then make the oracle `--tape-digest` check raise on any nonzero exit other than unknown-flag. The cross-check is not yet exercised: `irq_output` lands in Phase 21.
+- IN-01..IN-04: not applied (Info is outside the default fix scope). IN-01 (header comment wording) should be corrected when Phase 20 lands the decrementer.
