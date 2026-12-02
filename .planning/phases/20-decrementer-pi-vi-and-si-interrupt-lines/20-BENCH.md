@@ -54,3 +54,31 @@ Reading. X0 reproduces the regression a second time (surface 1.303, a third inde
 Code observations (newly read, Apple clang 21.0.0, the bench flags, `-S` and `nm -n` of `src/machine.c`): `step` is inlined into `gc_advance` in the baseline, X0 and X1 (no `step` symbol, no call to it); `gc_advance` is 5572 bytes at the baseline, 5532 at X0 and 5876 at X1, so code size does not track the slowdown (the fastest variant is the largest); `deliver_external` is a separate 68-byte function at X0, called only on the delivery path. The size figures are code observations, not a cause.
 
 Fix design chosen: attempt A, the capability split of the plan. Because the delivery test is isolated as the carrier and the interrupt decode forms are not, the split removes the test (and the interrupt-capability read) from the legacy per-instruction loop by compiling the slice loop twice from one always-inline body that takes the capability as a constant; the legacy instantiation then contains no delivery test at all. The interrupt-only decode forms stay where they are for attempt A (X2 says they are not the carrier); attempt B (cold decode of those forms) is held in reserve and, per X2, expected to add little, which is said here before the attempts and not adjusted afterwards.
+
+## Fix attempt A
+
+Design (capability split, as chosen in the Diagnosis): in `src/machine.c` the per-slice inner loop became the always-inline function `run_slice(m, progress, end, intr)` and the instruction function `step` became always-inline with a constant `intr` argument (it replaces the four `m->has_intr` tests in the interrupt-only decode forms). `gc_advance` reads `m->has_intr` once per call and instantiates `run_slice` twice, `run_slice(..., 1)` and `run_slice(..., 0)`, so the legacy instantiation has neither the delivery test in front of the fetch nor the interrupt-only decode forms. No stored flag was added: delivery still evaluates `intr_pending` (a pure function of the interrupt state) in the order capability, EE, sources. `src/vi.h`, the slice-end computation, the entry-ticks constant and its static assertion are untouched (diffed against a24d49f). The comment above the loop no longer claims a single `step` call site and says the split exists because the legacy loop must not pay for the interrupt feature.
+
+Behavior check: both canonical lanes were run on exactly this code state before the measurement and pass (`python3 tools/check.py --build-dir build`, then `python3 tools/check.py --build-dir build-sanitizers --sanitizers`); stage reports, receipts and capability sums are as before.
+
+Measurement: sitting 1 of attempt A, twelve single-round invocations of 15 samples (`aa1, c1, ..., aa6, c6`), `nice -n 10`, files `build/bench-20-01-a-aa<k>.json` and `build/bench-20-01-a-c<k>.json`. One-minute load before the invocations: 4.67 (aa1 to c3), 4.38 (aa4 to aa6), 4.34 (c6); after 4.34 (five-minute 3.79). Every `int_isr` sample also passed the exact entry-count check (65536 entries per sample).
+
+A/A of this sitting (pooled B over A): surface 1.013 (per round 1.000, 0.928, 1.080, 1.083, 0.974, 1.061), store_loop 1.043 (1.296, 1.043, 0.921, 1.073, 1.087, 0.961), si_guest 0.952 (0.997, 1.004, 1.014, 0.949, 0.951, 0.950); all within the noise bound, the sitting is valid.
+
+| Workload | A min (ns) | B min (ns) | ratio or ns/instr | bound | result |
+|---|---|---|---|---|---|
+| surface | 3291 | 3208 | B/A 0.975 (per round 0.934, 0.975, 1.096, 0.900, 1.000, 0.911) | <= 1.15 | pass |
+| store_loop | 1627792 | 1494416 | B/A 0.918 (per round 0.883, 1.086, 1.026, 0.970, 0.918, 0.928) | <= 1.20 | pass |
+| si_guest | 564333 | 592375 | B/A 1.050 (per round 1.017, 1.085, 0.923, 1.016, 1.015, 1.048) | <= 1.15 | pass |
+| int_ee0 | n/a | 638916 | 2.437 ns/instr = 1.079 x same-tree si_guest 2.260 | <= 1.20 x | pass |
+| int_isr | n/a | 546250 | 2.084 ns/instr = 0.855 x same-tree int_ee0 2.437 | <= 1.5 x | pass |
+
+The regression of the reproduction (surface 1.286, store_loop 1.195, si_guest 1.126) is gone under the unchanged rule and thresholds. One sitting is the evidence; the per-round spread of the 3-microsecond surface window is large (0.900 to 1.096), which is why the rule pools six rounds. Scope: warm minima, one host, local regression evidence, not hardware cycles.
+
+BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid decision=proceed
+
+## Overhead decision
+
+Attempt A passes every rule of the pre-registered procedure at a valid noise level with both canonical lanes green on the measured code. Attempt B was not needed. The decrementer plan may land on the split loop.
+
+overhead_decision: proceed 2026-12-02

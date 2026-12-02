@@ -105,8 +105,10 @@ static uint32_t signed_immediate(uint32_t word) {
 }
 #if defined(__GNUC__) || defined(__clang__)
 #define GC_NOINLINE __attribute__((noinline))
+#define GC_ALWAYS_INLINE inline __attribute__((always_inline))
 #else
 #define GC_NOINLINE
+#define GC_ALWAYS_INLINE inline
 #endif
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
@@ -517,8 +519,12 @@ static void rotate_and_mask(uint32_t source, uint32_t word, uint32_t *rotated, u
 
 /* Validate a restricted instruction fully before changing its destination.
  * All guest arithmetic uses uint32_t modular operations, including EA and PC.
+ * `intr` is the interrupt capability as a compile-time constant of the caller's instantiation (the body is
+ * always-inline and gc_advance instantiates it twice): a legacy profile executes the instantiation with
+ * intr == 0, which contains no interrupt-only decode form and no test of the capability. The value passed is
+ * always m->has_intr, so behavior is the one the flag selected before the split.
  */
-static gc_stop step(gc_machine *m, uint32_t word) {
+static GC_ALWAYS_INLINE gc_stop step(gc_machine *m, uint32_t word, const int intr) {
     gc_registers *r = &m->registers;
     const unsigned op = word >> 26;
     const unsigned rt = (word >> 21) & 31u, ra = (word >> 16) & 31u;
@@ -619,12 +625,12 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) {
             m->ctr=r->gpr[rt]; break;
         }
-        if (m->has_intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0000a6)) {
+        if (intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0000a6)) {
             /* mfmsr rD: rD is the only free field; the stored MSR always satisfies the storable invariant. */
             r->gpr[rt]=m->intr.msr;
             break;
         }
-        if (m->has_intr &&
+        if (intr &&
             ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) || (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0003a6))) {
             /* mfspr (XO 339) and mtspr (XO 467) of SPR 26 (SRR0) and 27 (SRR1) only; rD or rS is free and every
              * other bit is pinned. The split field holds the low five bits of the number in the rA slot and the
@@ -651,7 +657,7 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             else return GC_UNSUPPORTED;
             break;
         }
-        if (m->has_intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c000124)) {
+        if (intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c000124)) {
             /* mtmsr rS: rS is the only free field. A source naming any refused bit is refused before any
              * mutation; otherwise reserved bits read as zero and only the storable bits are kept. */
             if (r->gpr[rt] & GC_MSR_REFUSED) return GC_UNSUPPORTED;
@@ -660,7 +666,7 @@ static gc_stop step(gc_machine *m, uint32_t word) {
         }
         return GC_UNSUPPORTED;
     case 19:
-        if (m->has_intr && word==UINT32_C(0x4c000064)) {
+        if (intr && word==UINT32_C(0x4c000064)) {
             /* rfi: refused before any mutation when SRR1 names a refused bit. */
             if (!intr_rfi(&m->intr,&next)) return GC_UNSUPPORTED;
             break;
@@ -786,15 +792,43 @@ static GC_NOINLINE void deliver_external(gc_machine *m) {
     m->registers.pc = intr_enter_external(&m->intr, m->registers.pc);
     m->ticks += GC_INT_ENTRY_TICKS;
 }
+/* The per-instruction slice loop, specialized on the interrupt capability. It is an always-inline body that
+ * gc_advance instantiates twice with a constant `intr`, selected once per call from the machine's capability
+ * byte: the legacy instantiation (intr == 0) has no delivery test in front of the fetch and no interrupt-only
+ * decode form in step, because a legacy profile must not pay per instruction for a feature it does not have
+ * (the pre-registered hot-loop rule measured that cost; see 20-BENCH.md). Two step() call sites exist now, one
+ * per instantiation. Delivery point, before the fetch, in the locked order: capability here (the constant),
+ * then EE, then the sources by priority inside intr_pending. A call that ends exactly before delivery leaves
+ * pc at the instruction preceding entry (delivery happens at the first fetch of the next call), and nothing
+ * is delivered in a terminal state (the loop test). */
+static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uint32_t end, const int intr) {
+    while (progress->retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
+        if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
+        if (intr && intr_pending(&m->intr)) deliver_external(m);
+        uint32_t pc = m->registers.pc;
+        uint32_t word;
+        if ((pc & 3u) || !mapped(m,pc, 4)) {
+            if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
+        } else word = read_word(m->ram + (pc - m->ram_base));
+        gc_stop result = step(m, word, intr);
+        if (result != GC_BUDGET_EXHAUSTED) {
+            m->terminal = result; m->fault_instruction = word; break;
+        }
+        ++progress->retired;
+        m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
+        if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
+    }
+}
 gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     if (!m || !out || budget > GC_MAX_BUDGET) return GC_INVALID_ARGUMENT;
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
     if (!budget) { *out = progress; return GC_OK; }
-    /* One loop, one step() call site: the outer loop only cuts the run into slices that end at the
-     * instruction whose end tick reaches the next VI deadline (the untimed profiles run one slice of
-     * the whole budget). An instruction observes the device as of the ticks accumulated before it, so
-     * a boundary at tick T is seen by every instruction that starts at tick T or later; the boundary
-     * is processed after the slice that reached it, at most once per call (see src/vi.h). */
+    const int intr = m->has_intr;
+    /* The outer loop only cuts the run into slices that end at the instruction whose end tick reaches the
+     * next VI deadline (the untimed profiles run one slice of the whole budget). An instruction observes the
+     * device as of the ticks accumulated before it, so a boundary at tick T is seen by every instruction that
+     * starts at tick T or later; the boundary is processed after the slice that reached it, at most once per
+     * call (see src/vi.h). */
     while (progress.retired < budget && m->terminal == GC_BUDGET_EXHAUSTED) {
         uint32_t end = budget;
         if (m->timed) {
@@ -802,26 +836,8 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
             if (room < (uint64_t)(budget - progress.retired) * GC_TICKS_PER_RETIRED)
                 end = progress.retired + (uint32_t)((room + GC_TICKS_PER_RETIRED - 1u) / GC_TICKS_PER_RETIRED);
         }
-        while (progress.retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
-            if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
-            /* Delivery point, before the fetch, in the locked order: capability flag here, then EE, then the sources by
-             * priority inside intr_pending. A call that ends
-             * exactly before delivery leaves pc at the instruction preceding entry (delivery happens at the
-             * first fetch of the next call), and nothing is delivered in a terminal state (the loop test). */
-            if (m->has_intr && intr_pending(&m->intr)) deliver_external(m);
-            uint32_t pc = m->registers.pc;
-            uint32_t word;
-            if ((pc & 3u) || !mapped(m,pc, 4)) {
-                if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
-            } else word = read_word(m->ram + (pc - m->ram_base));
-            gc_stop result = step(m, word);
-            if (result != GC_BUDGET_EXHAUSTED) {
-                m->terminal = result; m->fault_instruction = word; break;
-            }
-            ++progress.retired;
-            m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
-            if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
-        }
+        if (intr) run_slice(m, &progress, end, 1);
+        else run_slice(m, &progress, end, 0);
         if (m->timed && m->ticks >= m->vi.next_tick) {
             /* The boundary tick and the parity of the field that is ending are read before the call (the
              * parity flips and next_tick advances inside); the latch runs in this call, before the
