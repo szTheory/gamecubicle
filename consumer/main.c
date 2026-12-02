@@ -387,10 +387,426 @@ cleanup:
     gc_destroy(machine);
     return result;
 }
+/* The PAD route replays a hand-copied literal tape of pad states against the admitted homebrew-si-1 guest through
+ * the installed header and archive only, reads every latched field and every port's rumble record, and compares
+ * them with this application's own literal expectation (block draws, palette, row offsets, rumble records, reset
+ * expectation). Nothing here is read from a generated header or computed by the core. Everything is spec-derived
+ * and hardware-unverified, and says nothing about a physical controller. A set is applied between two gc_advance
+ * calls after exactly tick / 3 retired instructions (3 model ticks per instruction), and gc_read_guest_time is
+ * read before every set to assert that tick. */
+#define PAD_PRODUCT_SIZE 2556u
+#define PAD_CAPABILITIES 7735u
+#define PAD_TICKS_PER_INSTRUCTION 3u
+#define PAD_TAPE_COUNT 28u
+#define PAD_FIELDS 19u
+#define PAD_FRAMES 8u
+#define PAD_FIELD_TICKS UINT64_C(8108100)
+#define PAD_ROW_WORDS 320u
+#define PAD_ROW_BYTES (4u * PAD_ROW_WORDS)
+#define PAD_FIELD_ROWS 240u
+#define PAD_FIELD_BYTES (PAD_ROW_BYTES * PAD_FIELD_ROWS)
+#define PAD_END_RETIRED (PAD_FIELDS * PAD_FIELD_TICKS / PAD_TICKS_PER_INSTRUCTION)
+#define PAD_MAILBOX UINT32_C(0x80008000)
+#define PAD_MAILBOX_WORDS 20u
+#define PAD_NOMINAL_BUDGET 4096u
+#define PAD_FINE_BUDGET 17u
+#define PAD_MIXED_SEED UINT32_C(0x2F6B1D93)
+#define PAD_WRONG_SET_PORT 2u
+#define PAD_WRONG_SET_TICK UINT64_C(113235405)
+#define PAD_PORTS GC_PAD_PORTS
+
+struct pad_tuple { uint64_t tick; uint8_t port, device; uint16_t buttons; int8_t sx, sy, cx, cy; uint8_t tl, tr; };
+struct pad_draw { uint16_t column; uint8_t group; uint32_t word; };
+struct pad_rumble { uint8_t motor; uint32_t generation; uint64_t tick; };
+static const uint16_t pad_band_origin[4] = {0, 80, 160, 240};
+
+static const uint32_t pad_palette[32] = {
+    UINT32_C(0x306030A0), UINT32_C(0x606060A0), UINT32_C(0x906090A0), UINT32_C(0xC060C0A0),
+    UINT32_C(0x406040A0), UINT32_C(0x706070A0), UINT32_C(0xA060A0A0), UINT32_C(0xD060D0A0),
+    UINT32_C(0x30A03060), UINT32_C(0x60A06060), UINT32_C(0x90A09060), UINT32_C(0xC0A0C060),
+    UINT32_C(0x40A04060), UINT32_C(0x70A07060), UINT32_C(0xA0A0A060), UINT32_C(0xD0A0D060),
+    UINT32_C(0x30503050), UINT32_C(0x60506050), UINT32_C(0x90509050), UINT32_C(0xC050C050),
+    UINT32_C(0x40504050), UINT32_C(0x70507050), UINT32_C(0xA050A050), UINT32_C(0xD050D050),
+    UINT32_C(0x30B030B0), UINT32_C(0x60B060B0), UINT32_C(0x90B090B0), UINT32_C(0xC0B0C0B0),
+    UINT32_C(0x40B040B0), UINT32_C(0x70B070B0), UINT32_C(0xA0B0A0B0), UINT32_C(0xD0B0D0B0),
+};
+static const uint32_t pad_row_offset[32] = {
+    0, 2560, 5120, 7680, 10240, 12800, 15360, 17920,
+    20480, 23040, 25600, 28160, 30720, 33280, 35840, 38400,
+    40960, 43520, 46080, 48640, 51200, 53760, 56320, 58880,
+    61440, 64000, 66560, 69120, 71680, 74240, 76800, 79360,
+};
+static const struct pad_tuple pad_tape[PAD_TAPE_COUNT] = {
+    {9652500, 0, 1, 0x0000, 0, 0, 0, 0, 0, 0},
+    {9652500, 1, 1, 0x0000, 0, 0, 0, 0, 0, 0},
+    {9652500, 2, 1, 0x0000, 0, 0, 0, 0, 0, 0},
+    {9652500, 3, 1, 0x0000, 0, 0, 0, 0, 0, 0},
+    {25868700, 0, 1, 0x0100, -128, -128, 0, 0, 0, 0},
+    {25868700, 1, 1, 0x0200, -128, 127, 0, 0, 0, 0},
+    {25868700, 2, 1, 0x0300, 127, -128, 0, 0, 0, 0},
+    {25868700, 3, 1, 0x0000, 127, 127, 0, 0, 0, 0},
+    {42084900, 0, 1, 0x0000, -64, 64, 0, 0, 0, 128},
+    {42084900, 1, 1, 0x0000, 64, -64, 0, 0, 128, 0},
+    {42084900, 2, 1, 0x0060, 0, 0, 0, 0, 0, 0},
+    {42084900, 3, 1, 0x0000, 32, -32, 0, 0, 127, 127},
+    {58301100, 0, 1, 0x1F7F, 127, -128, 0, 0, 0, 0},
+    {58301100, 1, 1, 0x0100, -1, 1, 0, 0, 0, 0},
+    {58301100, 2, 1, 0x0200, 1, -1, 0, 0, 0, 0},
+    {58301100, 3, 1, 0x1C00, -127, 126, 0, 0, 0, 0},
+    {74517300, 0, 1, 0x0104, -96, 96, -64, 32, 16, 32},
+    {74517300, 1, 1, 0x0208, 96, -96, 64, -32, 48, 192},
+    {74517300, 2, 1, 0x0610, 16, 48, 8, -8, 160, 64},
+    {74517300, 3, 1, 0x1301, -16, -48, 120, -120, 255, 255},
+    {90733500, 0, 1, 0x0400, 112, 112, 0, 0, 0, 128},
+    {90733500, 1, 1, 0x0300, -32, 32, 0, 0, 128, 0},
+    {90733500, 2, 1, 0x0001, 8, -8, 0, 0, 0, 0},
+    {90733500, 3, 0, 0x0000, 0, 0, 0, 0, 0, 0},
+    {106949700, 0, 1, 0x0000, -128, 127, 0, 0, 0, 0},
+    {106949700, 1, 1, 0x0200, 127, 127, 0, 0, 0, 128},
+    {113235405, 2, 1, 0x0100, -128, -128, 0, 0, 255, 127},
+    {123165900, 3, 1, 0x0001, 0, 0, 0, 0, 0, 0},
+};
+static const struct pad_draw pad_draws[8][4] = {
+    {{0, 0, UINT32_C(0x306030A0)}, {80, 0, UINT32_C(0x30A03060)}, {160, 0, UINT32_C(0x30503050)}, {240, 0, UINT32_C(0x30B030B0)}},
+    {{32, 16, UINT32_C(0x306030A0)}, {112, 16, UINT32_C(0x30A03060)}, {192, 16, UINT32_C(0x30503050)}, {272, 16, UINT32_C(0x30B030B0)}},
+    {{0, 0, UINT32_C(0x606060A0)}, {80, 31, UINT32_C(0x90A09060)}, {223, 0, UINT32_C(0xC050C050)}, {303, 31, UINT32_C(0x30B030B0)}},
+    {{16, 24, UINT32_C(0x406040A0)}, {128, 8, UINT32_C(0x30A03060)}, {192, 16, UINT32_C(0x30503050)}, {280, 12, UINT32_C(0x30B030B0)}},
+    {{63, 0, UINT32_C(0xC060C0A0)}, {111, 16, UINT32_C(0x60A06060)}, {192, 15, UINT32_C(0x90509050)}, {240, 31, UINT32_C(0x30B030B0)}},
+    {{8, 28, UINT32_C(0x606060A0)}, {136, 4, UINT32_C(0xA0A0A060)}, {196, 22, UINT32_C(0x90509050)}, {268, 10, UINT32_C(0xD0B0D0B0)}},
+    {{60, 30, UINT32_C(0x406040A0)}, {104, 20, UINT32_C(0xC0A0C060)}, {194, 15, UINT32_C(0x30503050)}, {268, 10, UINT32_C(0xD0B0D0B0)}},
+    {{0, 31, UINT32_C(0x306030A0)}, {143, 31, UINT32_C(0xA0A0A060)}, {160, 0, UINT32_C(0x60506050)}, {268, 10, UINT32_C(0xD0B0D0B0)}},
+};
+static const struct pad_rumble pad_rumble_table[19][4] = {
+    {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
+    {{1, 1, 48880260}, {2, 1, 48880260}, {0, 0, 0}, {0, 0, 0}},
+    {{1, 1, 48880260}, {2, 1, 48880260}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 2, 65096460}, {0, 2, 65096460}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 2, 65096460}, {0, 2, 65096460}, {0, 0, 0}, {0, 0, 0}},
+    {{0, 2, 65096460}, {1, 3, 81312660}, {2, 1, 81312660}, {1, 1, 81312660}},
+    {{0, 2, 65096460}, {1, 3, 81312660}, {2, 1, 81312660}, {0, 2, 90733500}},
+    {{1, 3, 97528860}, {2, 4, 97528860}, {0, 2, 97528860}, {0, 2, 90733500}},
+    {{1, 3, 97528860}, {2, 4, 97528860}, {0, 2, 97528860}, {0, 2, 90733500}},
+    {{0, 4, 113745060}, {1, 5, 113745060}, {2, 3, 113745060}, {0, 2, 90733500}},
+    {{0, 4, 113745060}, {1, 5, 113745060}, {2, 3, 113745060}, {1, 3, 129451608}},
+    {{0, 4, 113745060}, {1, 5, 113745060}, {2, 3, 113745060}, {1, 3, 129451608}},
+    {{0, 4, 113745060}, {1, 5, 113745060}, {2, 3, 113745060}, {1, 3, 129451608}},
+    {{0, 4, 113745060}, {0, 6, 146177460}, {0, 4, 146177460}, {0, 4, 146177460}},
+};
+static const uint8_t pad_displayed[19] = {0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0};
+static const uint8_t pad_completed[19] = {1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 8, 8, 8};
+static const uint32_t pad_mailbox_samples[4] = {7, 7, 7, 6};
+static const struct pad_draw pad_reset_draws[4] = {{0, 31, UINT32_C(0x306030A0)}, {143, 31, UINT32_C(0xA0A0A060)}, {160, 0, UINT32_C(0x60506050)}, {272, 16, UINT32_C(0x30B030B0)}};
+static const struct pad_rumble pad_reset_steady[4] = {{0, 0, 0}, {1, 1, 16447860}, {2, 1, 16447860}, {0, 0, 0}};
+static const struct pad_rumble pad_reset_final[4] = {{0, 0, 0}, {0, 2, 146177460}, {0, 2, 146177460}, {0, 0, 0}};
+static const uint32_t pad_reset_samples[4] = {7, 7, 7, 7};
+/* first_serial 3 */
+
+enum { PAD_NOMINAL, PAD_FINE, PAD_MIXED, PAD_WRONG };
+
+struct pad_run {
+    gc_machine *machine;
+    unsigned policy;
+    int tape_on, reset_run;
+    uint32_t rng;
+    uint64_t retired, calls;
+    unsigned next, seen;
+    uint64_t digest, rumble_digest;
+    unsigned sets, reads;
+};
+
+static uint8_t pad_buffers[2][2u * PAD_FIELD_BYTES];
+static uint8_t pad_frame[PAD_FIELD_BYTES];
+static unsigned pad_next_frame;
+
+static void pad_put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+static uint32_t pad_get32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+static uint32_t pad_xorshift(uint32_t *s) {
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    return *s = x;
+}
+static int pad_fail(const char *reason, unsigned field, unsigned port, unsigned long long offset,
+                    unsigned long long observed, unsigned long long expected) {
+    fprintf(stderr, "CONSUMER_PAD_RESULT_FAIL reason=%s field=%u port=%u offset=%llu observed=%llu expected=%llu\n",
+            reason, field, port, offset, observed, expected);
+    return 1;
+}
+
+/* One 8 x 8 block: eight rows of eight words at the row group's offset plus the column, the palette word repeated. */
+static void pad_paint(uint8_t *buffer, const struct pad_draw *d) {
+    for (unsigned line = 0; line < 8u; ++line) {
+        const size_t start = (size_t)pad_row_offset[d->group] + (size_t)line * PAD_ROW_WORDS + d->column;
+        for (unsigned column = 0; column < 8u; ++column) pad_put32(buffer + 4u * (start + column), d->word);
+    }
+}
+
+/* Paint the frames completed by this serial (odd frames into buffer B = 1, even into A = 0); a reset rerun uses the
+ * kept pads, so every frame after the first draws the same four blocks. */
+static void pad_paint_frames(const struct pad_run *r, unsigned serial) {
+    while (pad_next_frame <= PAD_FRAMES && pad_next_frame <= pad_completed[serial - 1u]) {
+        for (unsigned port = 0; port < PAD_PORTS; ++port) {
+            const struct pad_draw *d = (r->reset_run && pad_next_frame > 1u) ? &pad_reset_draws[port]
+                                                                             : &pad_draws[pad_next_frame - 1u][port];
+            pad_paint(pad_buffers[pad_next_frame % 2u], d);
+        }
+        ++pad_next_frame;
+    }
+}
+
+static int pad_rumble_compare(const struct pad_run *r, unsigned serial, unsigned port, const gc_pad_output *o,
+                              const struct pad_rumble *e) {
+    const char *reason = r->reset_run ? "reset" : "rumble";
+    if (o->struct_size != sizeof(*o) || o->reserved != 0)
+        return pad_fail(reason, serial, port, 3, o->reserved, 0);
+    if (o->motor != e->motor) return pad_fail(reason, serial, port, 0, o->motor, e->motor);
+    if (o->generation != e->generation) return pad_fail(reason, serial, port, 1, o->generation, e->generation);
+    if (o->change_tick != e->tick) return pad_fail(reason, serial, port, 2, o->change_tick, e->tick);
+    return 0;
+}
+
+/* After a call: when a new field has latched, read it and every port's rumble record (a call is far shorter than
+ * the distance from a field end to the next poll or set, so the record is the record at the latch) and compare
+ * both with the literal expectation. Returns 0 on success, 1 on a result failure, 2 on a core failure. */
+static int pad_observe(struct pad_run *r) {
+    gc_video_info info, again;
+    memset(&info, 0, sizeof(info));
+    info.struct_size = (uint32_t)sizeof(info);
+    const gc_status status = gc_query_video(r->machine, &info);
+    if (status == GC_NO_FRAME) return 0;
+    if (status != GC_OK) { fprintf(stderr, "CONSUMER_CORE_FAIL route=PAD status=%u\n", (unsigned)status); return 1; }
+    if (info.field_serial == r->seen) return 0;
+    const unsigned serial = r->seen + 1u;
+    if (r->seen >= PAD_FIELDS || info.field_serial != serial || info.flags != 0 || info.format != GC_VIDEO_YUYV422 ||
+        info.width != 2u * PAD_ROW_WORDS || info.height != PAD_FIELD_ROWS || info.stride_bytes != PAD_ROW_BYTES ||
+        info.required_bytes != PAD_FIELD_BYTES || info.parity != r->seen % 2u ||
+        info.latch_tick != PAD_FIELD_TICKS * serial)
+        return pad_fail(r->reset_run ? "reset" : "raw", serial, 0, 0, info.field_serial, serial);
+    memset(&again, 0, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again);
+    if (gc_read_video(r->machine, &again, pad_frame, sizeof(pad_frame)) != GC_OK || memcmp(&again, &info, sizeof(info)) != 0)
+        return pad_fail(r->reset_run ? "reset" : "raw", serial, 0, 0, again.field_serial, serial);
+    pad_paint_frames(r, serial);
+    const uint8_t *buffer = pad_buffers[pad_displayed[serial - 1u]];
+    const unsigned parity = r->seen % 2u;
+    for (unsigned row = 0; row < PAD_FIELD_ROWS; ++row) {
+        const uint8_t *expected = buffer + (size_t)(2u * row + parity) * PAD_ROW_BYTES;
+        const uint8_t *got = pad_frame + (size_t)row * PAD_ROW_BYTES;
+        if (memcmp(expected, got, PAD_ROW_BYTES) != 0) {
+            for (unsigned i = 0; i < PAD_ROW_BYTES; ++i) {
+                if (expected[i] == got[i]) continue;
+                unsigned port = 0;
+                while (port + 1u < PAD_PORTS && i / 4u >= pad_band_origin[port + 1u]) ++port;
+                return pad_fail(r->reset_run ? "reset" : "raw", serial, port, (unsigned long long)row * PAD_ROW_BYTES + i,
+                                got[i], expected[i]);
+            }
+        }
+    }
+    for (size_t i = 0; i < PAD_FIELD_BYTES; ++i) r->digest = (r->digest ^ pad_frame[i]) * VI_FNV_PRIME;
+    for (uint32_t port = 0; port < PAD_PORTS; ++port) {
+        gc_pad_output out;
+        memset(&out, 0, sizeof(out));
+        out.struct_size = (uint32_t)sizeof(out);
+        if (gc_read_pad_output(r->machine, port, &out) != GC_OK) {
+            fputs("CONSUMER_CORE_FAIL route=PAD status=rumble\n", stderr);
+            return 1;
+        }
+        const struct pad_rumble *expected = &pad_rumble_table[serial - 1u][port];
+        if (r->reset_run) expected = serial < 3u ? &pad_rumble_table[0][0] : serial < PAD_FIELDS ? &pad_reset_steady[port] : &pad_reset_final[port];
+        if (pad_rumble_compare(r, serial, port, &out, expected)) return 1;
+        const uint8_t bytes[5] = {(uint8_t)out.motor, (uint8_t)out.generation, (uint8_t)(out.generation >> 8),
+                                  (uint8_t)(out.generation >> 16), (uint8_t)(out.generation >> 24)};
+        for (unsigned i = 0; i < sizeof(bytes); ++i) r->rumble_digest = (r->rumble_digest ^ bytes[i]) * VI_FNV_PRIME;
+    }
+    ++r->seen;
+    return 0;
+}
+
+static int pad_late_set(unsigned index) {
+    return pad_tape[index].port == PAD_WRONG_SET_PORT && pad_tape[index].tick == PAD_WRONG_SET_TICK;
+}
+
+/* gc_read_guest_time before the set, asserting the exact tick, then the set. */
+static int pad_apply(struct pad_run *r, unsigned index) {
+    const struct pad_tuple *e = &pad_tape[index];
+    gc_guest_time now;
+    memset(&now, 0, sizeof(now));
+    now.struct_size = (uint32_t)sizeof(now);
+    if (gc_read_guest_time(r->machine, &now) != GC_OK || now.ticks_per_retired != PAD_TICKS_PER_INSTRUCTION ||
+        now.ticks != r->retired * PAD_TICKS_PER_INSTRUCTION)
+        return pad_fail("time", 0, e->port, index, now.ticks, r->retired * PAD_TICKS_PER_INSTRUCTION);
+    ++r->reads;
+    if (r->policy == PAD_WRONG && pad_late_set(index)) {
+        /* Lands after the poll that follows its tick by one instruction, within one call of the tick. */
+        if (now.ticks <= e->tick + PAD_TICKS_PER_INSTRUCTION ||
+            now.ticks - e->tick > (uint64_t)PAD_NOMINAL_BUDGET * PAD_TICKS_PER_INSTRUCTION)
+            return pad_fail("time", 0, e->port, index, now.ticks, e->tick);
+    } else if (now.ticks != e->tick) {
+        return pad_fail("time", 0, e->port, index, now.ticks, e->tick);
+    }
+    gc_pad_port pad;
+    memset(&pad, 0, sizeof(pad));
+    pad.struct_size = (uint32_t)sizeof(pad);
+    pad.device = e->device ? GC_PAD_STANDARD : GC_PAD_NONE;
+    if (e->device) {
+        pad.buttons = e->buttons;
+        pad.stick_x = e->sx; pad.stick_y = e->sy; pad.c_x = e->cx; pad.c_y = e->cy;
+        pad.trigger_l = e->tl; pad.trigger_r = e->tr;
+    }
+    const gc_status status = gc_set_pad_port(r->machine, e->port, &pad);
+    if (status != GC_OK) { fprintf(stderr, "CONSUMER_CORE_FAIL route=PAD status=%u\n", (unsigned)status); return 1; }
+    ++r->sets;
+    return 0;
+}
+
+static uint32_t pad_budget(struct pad_run *r) {
+    switch (r->policy) {
+    case PAD_FINE: return PAD_FINE_BUDGET;
+    case PAD_MIXED: return 1u + pad_xorshift(&r->rng) % PAD_NOMINAL_BUDGET;
+    default: return PAD_NOMINAL_BUDGET;
+    }
+}
+
+/* Retire the whole run in calls of the policy's budget, each trimmed to the next cut (every tape tick; the wrong
+ * policy leaves the one late set uncut so it lands after the call that contains its tick). */
+static int pad_drive(struct pad_run *r) {
+    memset(pad_buffers, 0, sizeof(pad_buffers));
+    pad_next_frame = 1;
+    r->retired = 0; r->calls = 0; r->next = 0; r->seen = 0;
+    while (r->retired < PAD_END_RETIRED) {
+        while (r->tape_on && r->next < PAD_TAPE_COUNT &&
+               pad_tape[r->next].tick / PAD_TICKS_PER_INSTRUCTION <= r->retired) {
+            const int rc = pad_apply(r, r->next);
+            if (rc) return rc;
+            ++r->next;
+        }
+        uint64_t limit = PAD_END_RETIRED;
+        if (r->tape_on) {
+            for (unsigned i = r->next; i < PAD_TAPE_COUNT; ++i) {
+                if (r->policy == PAD_WRONG && pad_late_set(i)) continue;
+                if (pad_tape[i].tick / PAD_TICKS_PER_INSTRUCTION < limit) limit = pad_tape[i].tick / PAD_TICKS_PER_INSTRUCTION;
+                break;
+            }
+        }
+        uint64_t n = pad_budget(r);
+        if (limit <= r->retired) return pad_fail("time", 0, 0, r->next, limit, r->retired);
+        if (n > limit - r->retired) n = limit - r->retired;
+        gc_progress progress;
+        memset(&progress, 0, sizeof(progress));
+        if (gc_advance(r->machine, (uint32_t)n, &progress) != GC_OK || progress.retired != n ||
+            progress.stop != GC_BUDGET_EXHAUSTED) {
+            fprintf(stderr, "CONSUMER_CORE_FAIL route=PAD status=advance\n");
+            return 1;
+        }
+        r->retired += n;
+        ++r->calls;
+        const int rc = pad_observe(r);
+        if (rc) return rc;
+    }
+    if (r->seen != PAD_FIELDS) return pad_fail(r->reset_run ? "reset" : "raw", r->seen, 0, 0, r->seen, PAD_FIELDS);
+    uint8_t raw[4u * PAD_MAILBOX_WORDS];
+    if (gc_read_memory(r->machine, PAD_MAILBOX, raw, sizeof(raw)) != GC_OK) {
+        fputs("CONSUMER_CORE_FAIL route=PAD status=memory\n", stderr);
+        return 1;
+    }
+    const uint32_t *samples = r->reset_run ? pad_reset_samples : pad_mailbox_samples;
+    if (pad_get32(raw) != PAD_FRAMES) return pad_fail(r->reset_run ? "reset" : "raw", 0, 0, 0, pad_get32(raw), PAD_FRAMES);
+    if (pad_get32(raw + 4) != 0) return pad_fail(r->reset_run ? "reset" : "raw", 0, 0, 1, pad_get32(raw + 4), 0);
+    for (unsigned port = 0; port < PAD_PORTS; ++port)
+        if (pad_get32(raw + 4u * (6u + 4u * port)) != samples[port])
+            return pad_fail(r->reset_run ? "reset" : "raw", 0, port, 6u + 4u * port, pad_get32(raw + 4u * (6u + 4u * port)), samples[port]);
+    return 0;
+}
+
+/* The guest's drawing rule gives port p a palette word from its own eight (plain or bright, bits 25:24); a literal
+ * draw outside that set is a transcription error in this file, refused before any guest runs. */
+static int pad_tables_ok(void) {
+    for (unsigned frame = 0; frame < PAD_FRAMES; ++frame)
+        for (unsigned port = 0; port < PAD_PORTS; ++port) {
+            int found = 0;
+            for (unsigned i = 0; i < 8u; ++i) found |= pad_draws[frame][port].word == pad_palette[8u * port + i];
+            if (!found) return 0;
+        }
+    for (unsigned port = 0; port < PAD_PORTS; ++port) {
+        int found = 0;
+        for (unsigned i = 0; i < 8u; ++i) found |= pad_reset_draws[port].word == pad_palette[8u * port + i];
+        if (!found) return 0;
+    }
+    return 1;
+}
+
+static int pad_route(const char *path, const char *partition) {
+    static const char *const names[4] = {"nominal", "fine", "mixed", "wrong"};
+    unsigned policy = 4;
+    for (unsigned i = 0; i < 1; ++i) if (strcmp(partition, names[i]) == 0) policy = i;
+    if (policy == 4) { fputs("CONSUMER_INPUT_FAIL route=PAD reason=argument\n", stderr); return 2; }
+    static uint8_t image[PAD_PRODUCT_SIZE + 1u];
+    size_t size;
+    const char *reason = read_fixture(path, image, PAD_PRODUCT_SIZE, &size);
+    if (!reason && size != PAD_PRODUCT_SIZE) reason = "size";
+    if (reason) { fprintf(stderr, "CONSUMER_INPUT_FAIL route=PAD reason=%s\n", reason); return 2; }
+    gc_machine *machine = NULL;
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_SI, GC_CONTENT_ELF};
+    gc_status status = gc_create_homebrew_ex(&options, image, size, &machine);
+    if (status != GC_OK) {
+        if (status == GC_MALFORMED_CONTENT || status == GC_UNSUPPORTED_CONTENT) {
+            fputs("CONSUMER_INPUT_FAIL route=PAD reason=load\n", stderr);
+            return 2;
+        }
+        fprintf(stderr, "CONSUMER_CORE_FAIL route=PAD status=%u\n", (unsigned)status);
+        return 1;
+    }
+    memset(image, 0, sizeof(image)); /* Original input cannot supply later execution or reset. */
+    int result = 1, rc;
+    gc_profile_info profile;
+    uint32_t capabilities;
+    struct pad_run run;
+    unsigned reset_count = 0, sets = 0;
+    uint64_t pixel_digest = 0, rumble_digest = 0;
+    if (gc_query_profile(machine, &profile) != GC_OK || profile.id != GC_PROFILE_HOMEBREW_SI ||
+        strcmp(profile.name, "homebrew-si-1") != 0 || strcmp(GC_HOMEBREW_SI_PROFILE, "homebrew-si-1") != 0 ||
+        gc_query_capabilities(machine, &capabilities) != GC_OK || capabilities != PAD_CAPABILITIES) {
+        fputs("CONSUMER_PAD_RESULT_FAIL reason=profile_or_capability\n", stderr);
+        goto cleanup;
+    }
+    if (!pad_tables_ok()) {
+        fputs("CONSUMER_PAD_RESULT_FAIL reason=tables\n", stderr);
+        goto cleanup;
+    }
+    memset(&run, 0, sizeof(run));
+    run.machine = machine; run.policy = policy; run.tape_on = 1; run.rng = PAD_MIXED_SEED;
+    run.digest = VI_FNV_BASIS; run.rumble_digest = VI_FNV_BASIS;
+    rc = pad_drive(&run);
+    if (rc) { result = rc; goto cleanup; }
+    pixel_digest = run.digest; rumble_digest = run.rumble_digest; sets = run.sets;
+
+
+    printf("CONSUMER_PASS route=PAD profile=homebrew-si-1 partition=%s fields=%u bytes=%llu fnv1a64=%016llx "
+           "rumble_fnv1a64=%016llx sets=%u guest_time_reads=%u reset=%u refusals=0 tstart=0\n",
+           partition, PAD_FIELDS, (unsigned long long)PAD_FIELDS * PAD_FIELD_BYTES, (unsigned long long)pixel_digest,
+           (unsigned long long)rumble_digest, sets, run.reads, reset_count);
+    result = 0;
+cleanup:
+    gc_destroy(machine);
+    return result;
+}
+
 int main(int argc,char **argv) {
     if(argc>=2 && strcmp(argv[1],"--vi")==0) {
         if(argc!=3) {fputs("CONSUMER_INPUT_FAIL route=VI reason=argument\n",stderr);return 2;}
         return vi_route(argv[2]);
+    }
+    if(argc>=2 && strcmp(argv[1],"--pad")==0) {
+        if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=PAD reason=argument\n",stderr);return 2;}
+        return pad_route(argv[2],argv[3]);
     }
     if(argc>=2 && strcmp(argv[1],"--surface")==0) {
         if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=SURFACE reason=argument\n",stderr);return 2;}
