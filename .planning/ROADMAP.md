@@ -90,7 +90,7 @@ Plans:
   4. `gc_read_pad_output` reports each port's motor level (stop, run, stop-hard), generation counter and change tick; it changes only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and is preserved when an operation is refused.
   5. Create starts with all ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing as proven by the private SI state-hash seam in every refusal test; allocation counts after create are unchanged.
 
-**Plans:** 2/6 plans executed
+**Plans:** 3/6 plans executed
 
 Plans:
 **Wave 1**
@@ -100,7 +100,7 @@ Plans:
 - [x] 17-02-PLAN.md — Model self-test controls, five conflict rows with their doc rows in one commit, poll specification source checks, stage pin, pre-phase symbol list and `model_commit`; no src/include/tests/CMake edits (wave 2)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 17-03-PLAN.md — Poll hook inside VI boundary processing (field-start SIPOLL latch, +15 half-lines, 2 x max(X, 7) step, per-port EN), tick plumbing, motor generation and change tick, hash extension; four poll cases in `tests/pad_api_draft.c` (wave 3)
+- [x] 17-03-PLAN.md — Poll hook inside VI boundary processing (field-start SIPOLL latch, +15 half-lines, 2 x max(X, 7) step, per-port EN), tick plumbing, motor generation and change tick, hash extension; four poll cases in `tests/pad_api_draft.c` (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 17-04-PLAN.md — Public `gc_set_pad_port` / `gc_read_pad_output` with frozen layouts and refusal order, shared setter; contract, refusal, isolation and rumble cases (wave 4)
@@ -137,7 +137,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
-| 17. VI-clocked polling, host pad API and lifecycle | 2/6 | In Progress | - |
+| 17. VI-clocked polling, host pad API and lifecycle | 3/6 | In Progress | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons

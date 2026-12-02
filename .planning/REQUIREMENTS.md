@@ -21,8 +21,8 @@
 
 ### Poll scheduling and sampling
 
-- [ ] **POLL-01**: Polls are evaluated inside VI boundary processing: SIPOLL (X, EN, VBCPY) latches at field start, the first poll lands 15 half-lines of the latched width after field start and then every 2X half-lines, X below 7 clamps or disables, a field of 15 half-lines or fewer polls nothing, and the one-boundary-per-call static assertion is kept.
-- [ ] **POLL-02**: The single sampling rule holds: the poll instant copies the host store into INBUF and sets RDST, a manual transfer samples the store at the TSTART store, no other path reads it, and a set made after tick T is seen only by polls at ticks greater than T; poll results are written at the poll tick, never lazily at read time.
+- [x] **POLL-01**: Polls are evaluated inside VI boundary processing: SIPOLL (X, EN, VBCPY) latches at field start, the first poll lands 15 half-lines of the latched width after field start and then every 2X half-lines, X below 7 clamps or disables, a field of 15 half-lines or fewer polls nothing, and the one-boundary-per-call static assertion is kept.
+- [x] **POLL-02**: The single sampling rule holds: the poll instant copies the host store into INBUF and sets RDST, a manual transfer samples the store at the TSTART store, no other path reads it, and a set made after tick T is seen only by polls at ticks greater than T; poll results are written at the poll tick, never lazily at read time.
 - [ ] **POLL-03**: Poll schedule, results and rumble delivery are identical across advance partitions that contain the input set ticks (budgets 1, 17, 4096 and a randomized partition), are checked at nominal and at reprogrammed (HLW 342, short field) VI timing, and a wrong-split control that moves a set by one call fails.
 
 ### Host API
@@ -84,8 +84,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SI-02 | Phase 16 | Complete |
 | SI-03 | Phase 16 | Complete |
 | ORACLE-01 | Phase 16 | Complete |
-| POLL-01 | Phase 17 | Pending |
-| POLL-02 | Phase 17 | Pending |
+| POLL-01 | Phase 17 | Complete |
+| POLL-02 | Phase 17 | Complete |
 | POLL-03 | Phase 17 | Pending |
 | PAD-01 | Phase 17 | Pending |
 | PAD-02 | Phase 17 | Pending |
