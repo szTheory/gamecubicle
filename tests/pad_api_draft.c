@@ -47,6 +47,7 @@ static const char *active = "pad_api";
 #define TPH_NOM ((uint64_t)15444 /* ref:poll_tph_nominal */)
 #define FIRST_TICKS_NOM ((uint64_t)231660 /* ref:poll_first_ticks_nominal */)
 #define NOM_F0_POLLS ((uint64_t)0 /* ref:nom_f0_polls */)
+#define NOM_FIELD_TICKS ((uint64_t)8108100 /* ref:nom_field_ticks */)
 #define NOM_FIELD1 ((uint64_t)8108100 /* ref:nom_field1_tick */)
 #define NOM_FIELD2 ((uint64_t)16216200 /* ref:nom_field2_tick */)
 #define NOM_P1_TICK ((uint64_t)8339760 /* ref:nom_p1_tick */)
@@ -58,6 +59,7 @@ static const char *active = "pad_api";
 #define NOM_F2P1_R ((uint64_t)5482620 /* ref:nom_f2_p1_retired */)
 #define NOM_F2P2_R ((uint64_t)8015436 /* ref:nom_f2_p2_retired */)
 #define X8_STEP_HL ((uint64_t)16 /* ref:x8_step_halflines */)
+#define X_MIN ((uint64_t)7 /* ref:poll_x_min */)
 #define TPH_342 ((uint64_t)12312 /* ref:poll_tph_hlw342 */)
 #define FIRST_TICKS_342 ((uint64_t)184680 /* ref:poll_first_ticks_hlw342 */)
 #define REP_FIELD1 ((uint64_t)8108100 /* ref:rep_field1_tick */)
@@ -223,6 +225,8 @@ static const struct row rows[] = {
       34 /* ref:lock_probe_words */, 20 /* ref:lock_probe_arm_retired */ },
     { "tstart_motor", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60000, 0x80A30084, 0x90A60004, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60008, 0x80A30084, 0x90A6000C, 0x3C804003, 0x608403A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60010, 0x80A30084, 0x90A60014, 0x48000000 },
       37 /* ref:tstart_motor_words */, 0 },
+    { "arm_split_b", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800000, 0x60840156, 0xB0870006, 0x3C800000, 0x60840000, 0xB0870000, 0x3C800000, 0x60840007, 0xB087000C, 0x3C800000, 0x60840008, 0xB087000E, 0x3C8000F6, 0x608402F0, 0x90830030, 0x48000000 },
+      34 /* ref:arm_split_b_words */, 32 /* ref:arm_split_b_arm_retired */ },
     { "motor_poll", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x608402F0, 0x90830030, 0x3D000051, 0x6108112A, 0x7D0903A6, 0x42000000, 0x3C800040, 0x60840303, 0x90830000, 0x3D000002, 0x61089796, 0x7D0903A6, 0x42000000, 0x3C800040, 0x60840302, 0x90830000, 0x48000000 },
       36 /* ref:motor_poll_words */, 20 /* ref:motor_poll_arm_retired */ },
 };
@@ -354,6 +358,7 @@ static int nominal_instants(void) {
     RUN(instants(r.m, &n1));
     CHECK(n1 - n0 == NOM_F0_POLLS);
     CHECK(NOM_P1_TICK == NOM_FIELD1 + FIRST_TICKS_NOM && FIRST_TICKS_NOM == FIRST_HL * TPH_NOM);
+    CHECK(NOM_FIELD1 == NOM_FIELD_TICKS && NOM_FIELD2 == 2u * NOM_FIELD_TICKS && NOM_F2P1_TICK == NOM_P1_TICK + NOM_FIELD_TICKS);
     CHECK(NOM_P1_TICK == 3u * NOM_P1_R && NOM_P2_TICK == 3u * NOM_P2_R);
     CHECK(NOM_F2P1_TICK == 3u * NOM_F2P1_R && NOM_F2P2_TICK == 3u * NOM_F2P2_R);
     RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
@@ -619,6 +624,7 @@ static int clamp_x(void) {
         gc_destroy(r.m);
     }
     CHECK(x_cases[4].step_hl != seven->step_hl && x_cases[4].polls != seven->polls);
+    CHECK(seven->step_hl == 2u * X_MIN && x_cases[0].step_hl == 2u * X_MIN); /* X below the minimum counts as the minimum */
     return 0;
 }
 
@@ -698,17 +704,36 @@ static const uint32_t tstart_words[6] = {
 };
 /* A TSTART transfer samples the store at the storing instruction: a set made at the start tick of the second store is
  * seen by it, a set made one instruction after the third store is not. */
+/* The instructions that read the two buffer words of each transfer back (the retired index of each load; the store of
+ * the word into the trace follows it). */
+static const uint64_t tstart_load_r[3][2] = {
+    { 12 /* ref:tstart_motor_buf0_a_retired */, 14 /* ref:tstart_motor_buf1_a_retired */ },
+    { 22 /* ref:tstart_motor_buf0_b_retired */, 24 /* ref:tstart_motor_buf1_b_retired */ },
+    { 32 /* ref:tstart_motor_buf0_c_retired */, 34 /* ref:tstart_motor_buf1_c_retired */ },
+};
 static int sampling_tstart(void) {
     const struct row *row = find_row("tstart_motor");
     struct run r;
     uint32_t t[6];
     CHECK(row != NULL);
     RUN(start_row("tstart_motor", &r));
+    /* Each word reaches the trace two instructions after its load and not before. */
+    RUN(run_to(&r, tstart_load_r[0][0] + 1u));
+    RUN(read_trace(r.m, 6, t));
+    CHECK(t[0] == 0u);
+    RUN(run_to(&r, tstart_load_r[0][1] + 2u));
+    RUN(read_trace(r.m, 6, t));
+    CHECK(t[0] == tstart_words[0] && t[1] == tstart_words[1] && t[2] == 0u);
     RUN(run_to(&r, TSTART_B_R));
     RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, tstart_load_r[1][1] + 2u));
+    RUN(read_trace(r.m, 6, t));
+    CHECK(t[2] == tstart_words[2] && t[3] == tstart_words[3] && t[4] == 0u);
     RUN(run_to(&r, TSTART_C_R + 1u));
     RUN(set_api(r.m, 0, &pad_alt2));
-    RUN(run_to(&r, row->count - 1u));
+    CHECK(TSTART_C_R + 1u == tstart_load_r[2][0]); /* the set lands right before the third transfer is read back */
+    RUN(run_to(&r, tstart_load_r[2][1] + 2u));
+    CHECK(tstart_load_r[2][1] + 2u == row->count - 1u);
     RUN(read_trace(r.m, 6, t));
     CHECK(memcmp(t, tstart_words, sizeof(t)) == 0);
     CHECK(TSTART_A_R < TSTART_B_R && TSTART_B_R < TSTART_C_R);
@@ -779,10 +804,38 @@ static int sampling_lock_retry(void) {
     return 0;
 }
 
+/* What the skipped poll leaves: after the second poll of field 1 the buffer still holds the first poll's words, the
+ * high word read at the first poll cleared the data-ready bit of port 0, and a read of the high word again keeps the
+ * lock. The low word read then releases it. */
+#define LOCK_P2_RDST0 ((uint32_t)0 /* ref:lock_p2_rdst0 */)
+static int sampling_lock_state(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[4], ev[5];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R));
+    p_read(&p, OFF_INBUFH(0));
+    RUN(p_until(&p, NOM_P2_R + 2u));
+    p_read(&p, OFF_SISR); p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, end));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[2] == LOCK_SKIPS);
+    RUN(read_trace(r.m, 4, t));
+    CHECK(t[0] == pad_words[0][0] && t[0] == UINT32_C(0x01811020) /* ref:lock_p2_inbufh */);
+    CHECK(((t[1] >> 29) & 1u) == LOCK_P2_RDST0);
+    CHECK(t[2] == pad_words[0][0] && t[3] == UINT32_C(0x30405060) /* ref:lock_p2_inbufl */);
+    gc_destroy(r.m);
+    return 0;
+}
+
 static int poll_sampling_rule(void) {
     RUN(sampling_sets());
     RUN(sampling_tstart());
     RUN(sampling_lock());
+    RUN(sampling_lock_state());
     RUN(sampling_lock_retry());
     return 0;
 }
@@ -1966,6 +2019,424 @@ static int pad_alloc_counts(void) {
     return 0;
 }
 
+/* ---- poll_split_invariance ---- */
+
+/* Split invariance: what a guest and a host can observe depends on guest ticks and on the ticks of the host's sets, never
+ * on how the host cut its advance calls. Two scenarios, each a literal schedule of host sets (a tick, a port and a pad or
+ * NONE; sets on both sides of a poll tick, exactly at one and one instruction before and after one): a, the nominal
+ * timing over three polled fields (two polls per field), and b, the half-line width reprogrammed to 342 in field 0, a
+ * field of 27 half-lines and a short field of 15 in turn (one poll in each odd field). Four partitions: every call 1
+ * instruction, 17, 4096, and the seeded draws 1 + d % 4096, each trimmed to the next set instruction index, so every
+ * partition contains the set ticks and a call is cut exactly where a set is applied. Set ticks are built from oracle tick
+ * literals and the oracle's field geometry (27 and 15 half-lines of the reprogrammed width); the calls, the end state
+ * and a digest of every poll checkpoint pin the schedule to the oracle. */
+#define SPLIT_SEED UINT32_C(0x2F6B1D93) /* ref:pad_split_seed */
+#define SPLIT_DRAWS ((unsigned)64 /* ref:pad_partition_draws */)
+#define PARTITION_DIGEST UINT64_C(0xD3E0ED8267A87FFB) /* ref:pad_partition_digest */
+#define FNV_BASIS UINT64_C(0xcbf29ce484222325)
+#define FNV_PRIME UINT64_C(0x00000100000001b3)
+
+static uint64_t fnv_u32(uint64_t h, uint32_t v) {
+    for (unsigned i = 0; i < 4u; ++i) h = (h ^ (uint8_t)(v >> (8u * i))) * FNV_PRIME;
+    return h;
+}
+static uint32_t xorshift32(uint32_t *s) {
+    uint32_t x = *s;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    return *s = x;
+}
+
+struct sset { uint64_t tick; unsigned port; const struct api_pad *pad; }; /* a NULL pad is a NONE store */
+struct split_port { uint32_t h, l, level, generation; uint64_t tick; };
+struct split_tags {
+    uint64_t end, polls, cuts, digest, calls[4]; /* calls: budget 1, 17, 4096 and the seeded partition */
+    struct split_port port[4];
+    uint32_t sisr, ev[5];
+};
+static const struct split_tags split_a_tags = {
+    10810800 /* ref:split_a_end_retired */, 6 /* ref:split_a_polls */, 6 /* ref:split_a_cuts */,
+    UINT64_C(0x3C48F36CC2514FF1) /* ref:split_a_checkpoint_digest */,
+    { 10810800 /* ref:split_a_calls_b1 */, 635934 /* ref:split_a_calls_b17 */, 2643 /* ref:split_a_calls_b4096 */, 5317 /* ref:split_a_calls_seeded */ },
+    {
+        { UINT32_C(0x01811020) /* ref:split_a_p0_inbufh */, UINT32_C(0x30405060) /* ref:split_a_p0_inbufl */, 1 /* ref:split_a_p0_level */, 1 /* ref:split_a_p0_generation */, 8339760 /* ref:split_a_p0_change_tick */ },
+        { UINT32_C(0x02807987) /* ref:split_a_p1_inbufh */, UINT32_C(0x7789C864) /* ref:split_a_p1_inbufl */, 2 /* ref:split_a_p1_level */, 1 /* ref:split_a_p1_generation */, 8339760 /* ref:split_a_p1_change_tick */ },
+        { UINT32_C(0x1080AA55) /* ref:split_a_p2_inbufh */, UINT32_C(0xAC532E2F) /* ref:split_a_p2_inbufl */, 0 /* ref:split_a_p2_level */, 0 /* ref:split_a_p2_generation */, 0 /* ref:split_a_p2_change_tick */ },
+        { UINT32_C(0xCAA801FE) /* ref:split_a_p3_inbufh */, UINT32_C(0x02FD03FC) /* ref:split_a_p3_inbufl */, 0 /* ref:split_a_p3_level */, 0 /* ref:split_a_p3_generation */, 0 /* ref:split_a_p3_change_tick */ },
+    },
+    UINT32_C(0x20202028) /* ref:split_a_sisr */,
+    { 1 /* ref:split_a_ev_norep */, 0 /* ref:split_a_ev_unrun */, 0 /* ref:split_a_ev_locks */, 23 /* ref:split_a_ev_rdst */, 0 /* ref:split_a_ev_tstart */ }, /* no-response, refusals, lock skips, delivered, TSTART */
+};
+static const struct split_tags split_b_tags = {
+    3158244 /* ref:split_b_end_retired */, 3 /* ref:split_b_polls */, 5 /* ref:split_b_cuts */,
+    UINT64_C(0x6D0740D6AB7E8E7A) /* ref:split_b_checkpoint_digest */,
+    { 3158244 /* ref:split_b_calls_b1 */, 185782 /* ref:split_b_calls_b17 */, 775 /* ref:split_b_calls_b4096 */, 1606 /* ref:split_b_calls_seeded */ },
+    {
+        { UINT32_C(0xD080AA55) /* ref:split_b_p0_inbufh */, UINT32_C(0xAC532E2F) /* ref:split_b_p0_inbufl */, 0 /* ref:split_b_p0_level */, 2 /* ref:split_b_p0_generation */, 9326985 /* ref:split_b_p0_change_tick */ },
+        { UINT32_C(0x02807987) /* ref:split_b_p1_inbufh */, UINT32_C(0x7789C864) /* ref:split_b_p1_inbufl */, 2 /* ref:split_b_p1_level */, 1 /* ref:split_b_p1_generation */, 8292780 /* ref:split_b_p1_change_tick */ },
+        { UINT32_C(0x1080AA55) /* ref:split_b_p2_inbufh */, UINT32_C(0xAC532E2F) /* ref:split_b_p2_inbufl */, 0 /* ref:split_b_p2_level */, 0 /* ref:split_b_p2_generation */, 0 /* ref:split_b_p2_change_tick */ },
+        { UINT32_C(0x02807987) /* ref:split_b_p3_inbufh */, UINT32_C(0x7789C864) /* ref:split_b_p3_inbufl */, 0 /* ref:split_b_p3_level */, 0 /* ref:split_b_p3_generation */, 0 /* ref:split_b_p3_change_tick */ },
+    },
+    UINT32_C(0x28202020) /* ref:split_b_sisr */,
+    { 1 /* ref:split_b_ev_norep */, 0 /* ref:split_b_ev_unrun */, 0 /* ref:split_b_ev_locks */, 11 /* ref:split_b_ev_rdst */, 0 /* ref:split_b_ev_tstart */ }, /* no-response, refusals, lock skips, delivered, TSTART */
+};
+
+/* The two schedules, built once from the oracle's tick literals. */
+#define SPLIT_NSETS_A 10u
+#define SPLIT_NSETS_B 9u
+static struct sset sets_a[SPLIT_NSETS_A], sets_b[SPLIT_NSETS_B];
+static uint64_t polls_a[6], polls_b[3], end_a, end_b; /* poll ticks and end ticks */
+static void split_setup(void) {
+    const uint64_t f = NOM_FIELD_TICKS;
+    for (unsigned port = 0; port < PORTS; ++port) {
+        sets_a[port] = (struct sset){ 0, port, &pads[port] };
+        sets_b[port] = (struct sset){ 0, port, &pads[port] };
+    }
+    /* Scenario a: nominal timing, fields 1 to 3. The polls of field 3 are those of field 1 two fields later. */
+    polls_a[0] = NOM_P1_TICK; polls_a[1] = NOM_P2_TICK; polls_a[2] = NOM_F2P1_TICK; polls_a[3] = NOM_F2P2_TICK;
+    polls_a[4] = NOM_P1_TICK + 2u * f; polls_a[5] = NOM_P2_TICK + 2u * f;
+    end_a = 4u * f;
+    sets_a[4] = (struct sset){ polls_a[0] - 3u, 0, &pad_alt };         /* one instruction before the first poll */
+    sets_a[5] = (struct sset){ polls_a[1], 0, &pads[0] };              /* exactly at the second poll: seen by the next */
+    sets_a[6] = (struct sset){ polls_a[2] + 3u, 1, &pad_alt2 };        /* one instruction after */
+    sets_a[7] = (struct sset){ polls_a[3] - 3u, 2, &pad_alt };
+    sets_a[8] = (struct sset){ polls_a[4], 3, NULL };                  /* NONE exactly at a poll */
+    sets_a[9] = (struct sset){ polls_a[5] + 300u, 3, &pads[3] };       /* a store well after a poll */
+    /* Scenario b: the width 342 from field 1; field 1 has 27 half-lines, field 2 has 15, and so on in turn. */
+    const uint64_t long_hl = short_cases[0].f1_halflines, short_hl = short_cases[0].halflines;
+    const uint64_t f2 = REP_FIELD1 + long_hl * TPH_342, f3 = f2 + short_hl * TPH_342, f4 = f3 + long_hl * TPH_342;
+    const uint64_t f5 = f4 + short_hl * TPH_342, f6 = f5 + long_hl * TPH_342;
+    polls_b[0] = REP_P1_TICK; polls_b[1] = f3 + FIRST_TICKS_342; polls_b[2] = f5 + FIRST_TICKS_342;
+    end_b = f6;
+    sets_b[4] = (struct sset){ polls_b[0] - 3u, 0, &pad_alt };
+    sets_b[5] = (struct sset){ f2 + 3000u, 3, &pad_alt2 };             /* inside the short field, no poll near */
+    sets_b[6] = (struct sset){ polls_b[1], 1, &pad_alt2 };
+    sets_b[7] = (struct sset){ polls_b[1] + 3u, 2, &pad_alt };
+    sets_b[8] = (struct sset){ polls_b[2] - 3u, 0, NULL };
+}
+
+/* A scenario's description. */
+struct scen {
+    const char *row;
+    const struct sset *sets;
+    unsigned nsets, npolls;
+    const uint64_t *polls;
+    uint64_t end_ticks;
+    const struct split_tags *tags;
+};
+
+/* The partition driver. Calls retire min(draw, next cut - retired) instructions; the sets of a cut are applied when
+ * the call that ends at it returns, after the observation of that cut. Cuts are the instruction indices of the sets. */
+enum { POLICY_1, POLICY_17, POLICY_4096, POLICY_SEEDED, POLICY_COUNT };
+struct drv {
+    gc_machine *m;
+    const struct sset *sets;
+    unsigned nsets, next, policy;
+    uint64_t retired, calls, fold, seen_cut;
+    uint32_t rng, sum;
+    unsigned ninstants;
+    uint64_t instant_at[8];
+    uint32_t instant_delta[8];
+};
+static int drv_init(struct drv *d, gc_machine *m, const struct sset *sets, unsigned nsets, unsigned policy) {
+    memset(d, 0, sizeof(*d));
+    d->m = m; d->sets = sets; d->nsets = nsets; d->policy = policy;
+    d->rng = SPLIT_SEED; d->fold = FNV_BASIS; d->seen_cut = UINT64_MAX;
+    return 0;
+}
+static uint64_t cut_of(const struct drv *d) { return d->sets[d->next].tick / 3u; }
+static uint32_t draw(struct drv *d) {
+    switch (d->policy) {
+    case POLICY_1: return 1u;
+    case POLICY_17: return 17u;
+    case POLICY_4096: return GC_MAX_BUDGET;
+    default: return 1u + xorshift32(&d->rng) % GC_MAX_BUDGET;
+    }
+}
+/* The observation at a cut: the state hash, the five counters and the four rumble records, folded into one digest. */
+static int observe_cut(struct drv *d) {
+    uint32_t ev[5];
+    CHECK(gc_test_si_events(d->m, ev) == 1);
+    d->fold = fnv_u32(fnv_u32(d->fold, (uint32_t)gc_test_si_state_hash(d->m)), (uint32_t)(gc_test_si_state_hash(d->m) >> 32));
+    for (unsigned i = 0; i < 5u; ++i) d->fold = fnv_u32(d->fold, ev[i]);
+    for (uint32_t port = 0; port < PORTS; ++port) {
+        gc_pad_output o;
+        RUN(read_out(d->m, port, &o));
+        d->fold = fnv_u32(fnv_u32(fnv_u32(d->fold, o.motor), o.generation), (uint32_t)o.change_tick);
+    }
+    return 0;
+}
+static int apply_set(struct drv *d, const struct sset *s) {
+    if (s->pad) return set_api(d->m, s->port, s->pad);
+    return set_none(d->m, s->port);
+}
+/* One-instruction calls watch the poll instants: the call after which the outcome counter rose. */
+static int watch_instants(struct drv *d) {
+    uint32_t ev[5];
+    CHECK(gc_test_si_events(d->m, ev) == 1);
+    const uint32_t sum = ev[0] + ev[1] + ev[2] + ev[3];
+    if (sum != d->sum) {
+        CHECK(d->ninstants < COUNT(d->instant_at));
+        d->instant_at[d->ninstants] = d->retired;
+        d->instant_delta[d->ninstants++] = sum - d->sum;
+        d->sum = sum;
+    }
+    return 0;
+}
+static int drive_to(struct drv *d, uint64_t target) {
+    while (d->retired < target) {
+        while (d->next < d->nsets && cut_of(d) == d->retired) {
+            if (d->retired > 0 && d->seen_cut != d->retired) { RUN(observe_cut(d)); d->seen_cut = d->retired; }
+            RUN(apply_set(d, &d->sets[d->next]));
+            ++d->next;
+        }
+        uint64_t limit = target;
+        if (d->next < d->nsets && cut_of(d) < limit) limit = cut_of(d);
+        CHECK(limit > d->retired);
+        uint64_t n = draw(d);
+        if (n > limit - d->retired) n = limit - d->retired;
+        gc_progress pr;
+        CHECK(gc_advance(d->m, (uint32_t)n, &pr) == GC_OK && pr.retired == n && pr.stop == GC_BUDGET_EXHAUSTED);
+        d->retired += n;
+        ++d->calls;
+        if (d->policy == POLICY_1) RUN(watch_instants(d));
+    }
+    return 0;
+}
+
+/* The calls a partition needs, from the schedule alone: the fixed budget or the seeded draws, trimmed to the next cut. */
+static uint64_t calls_needed(const struct sset *sets, unsigned nsets, uint64_t end, unsigned policy) {
+    uint64_t retired = 0, calls = 0;
+    uint32_t rng = SPLIT_SEED;
+    unsigned i = 0;
+    while (retired < end) {
+        while (i < nsets && sets[i].tick / 3u <= retired) ++i;
+        const uint64_t limit = (i < nsets && sets[i].tick / 3u < end) ? sets[i].tick / 3u : end;
+        uint64_t n = policy == POLICY_1 ? 1u : policy == POLICY_17 ? 17u : policy == POLICY_4096 ? GC_MAX_BUDGET
+                                                                                                 : 1u + xorshift32(&rng) % GC_MAX_BUDGET;
+        if (n > limit - retired) n = limit - retired;
+        retired += n;
+        ++calls;
+    }
+    return calls;
+}
+
+/* What a run shows at its end. */
+struct final {
+    struct snap s;
+    uint8_t trace[64];
+    uint32_t ev[5];
+    gc_pad_output out[4];
+    uint64_t fold, calls;
+    unsigned ninstants;
+    uint64_t instant_at[8];
+    uint32_t instant_delta[8];
+};
+static int run_split(const struct scen *sc, unsigned policy, struct final *f) {
+    const struct row *row = find_row(sc->row);
+    struct drv d;
+    gc_machine *m = NULL;
+    CHECK(row != NULL && build(row->words, row->count, &m));
+    RUN(drv_init(&d, m, sc->sets, sc->nsets, policy));
+    RUN(drive_to(&d, sc->end_ticks / 3u));
+    memset(f, 0, sizeof(*f));
+    RUN(take(m, &f->s));
+    CHECK(gc_read_memory(m, TRACE_BASE, f->trace, sizeof(f->trace)) == GC_OK);
+    CHECK(gc_test_si_events(m, f->ev) == 1);
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(read_out(m, port, &f->out[port]));
+    f->fold = d.fold; f->calls = d.calls; f->ninstants = d.ninstants;
+    memcpy(f->instant_at, d.instant_at, sizeof(f->instant_at));
+    memcpy(f->instant_delta, d.instant_delta, sizeof(f->instant_delta));
+    gc_destroy(m);
+    return 0;
+}
+
+/* The checkpoint of every poll, observed on a twin of the scenario: the same schedule of sets and a guest that has the
+ * row, a counted delay to just after the poll instant and then reads SISR and the four pairs. The rumble records are read
+ * at the poll instant itself, before any set of that tick. 21 words per poll in the oracle's layout: per port INBUFH,
+ * INBUFL, level, generation and change tick (low 32 bits), then SISR. */
+static int checkpoint_words(const struct scen *sc, unsigned poll, uint32_t w[21]) {
+    const struct row *row = find_row(sc->row);
+    struct prog p;
+    struct drv d;
+    uint32_t t[9];
+    gc_pad_output o[4];
+    CHECK(row != NULL);
+    const uint64_t at = sc->polls[poll] / 3u;
+    p_from_row(&p, row, row->count - 1u, 0);
+    RUN(p_until(&p, at + 4u));
+    p_read(&p, OFF_SISR);
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end = p.index;
+    p_finish(&p);
+    gc_machine *m = NULL;
+    CHECK(build(p.w, p.n, &m));
+    RUN(drv_init(&d, m, sc->sets, sc->nsets, POLICY_SEEDED));
+    RUN(drive_to(&d, at));
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(read_out(m, port, &o[port]));
+    RUN(drive_to(&d, end + 1u));
+    RUN(read_trace(m, 9, t));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        w[5 * port] = t[1 + 2 * port]; w[5 * port + 1] = t[2 + 2 * port];
+        w[5 * port + 2] = o[port].motor; w[5 * port + 3] = o[port].generation; w[5 * port + 4] = (uint32_t)o[port].change_tick;
+    }
+    w[20] = t[0];
+    gc_destroy(m);
+    return 0;
+}
+
+static int same_final(const struct final *a, const struct final *b) {
+    CHECK(same_snap(&a->s, &b->s));
+    CHECK(memcmp(a->trace, b->trace, sizeof(a->trace)) == 0);
+    CHECK(memcmp(a->ev, b->ev, sizeof(a->ev)) == 0);
+    for (unsigned port = 0; port < PORTS; ++port) CHECK(out_equal(&a->out[port], &b->out[port]));
+    CHECK(a->fold == b->fold);
+    return 0;
+}
+
+static int split_scenario(const struct scen *sc) {
+    const struct split_tags *g = sc->tags;
+    struct final f[POLICY_COUNT];
+    uint32_t cp[6][21];
+    uint64_t digest = FNV_BASIS;
+    CHECK(sc->npolls == g->polls && sc->npolls <= COUNT(cp));
+    CHECK(sc->end_ticks == 3u * g->end);
+    /* The schedule is the oracle's: its set instruction indices, as many cuts as the oracle counts, and its call counts. */
+    unsigned cuts = 0;
+    uint64_t last = 0;
+    for (unsigned i = 0; i < sc->nsets; ++i) {
+        CHECK(sc->sets[i].tick % 3u == 0 && sc->sets[i].tick >= last);
+        if (sc->sets[i].tick / 3u > 0 && sc->sets[i].tick / 3u < g->end && sc->sets[i].tick != last) ++cuts;
+        last = sc->sets[i].tick;
+    }
+    CHECK(cuts == g->cuts);
+    for (unsigned k = 0; k < POLICY_COUNT; ++k) CHECK(calls_needed(sc->sets, sc->nsets, g->end, k) == g->calls[k]);
+    /* Every partition: the same cut observations, the same end state, equal to the oracle where it has a literal. */
+    for (unsigned k = 0; k < POLICY_COUNT; ++k) {
+        RUN(run_split(sc, k, &f[k]));
+        CHECK(f[k].calls == g->calls[k]);
+        RUN(same_final(&f[0], &f[k]));
+    }
+    CHECK(f[0].s.ticks == sc->end_ticks);
+    for (unsigned i = 0; i < 5u; ++i) CHECK(f[0].ev[i] == g->ev[i]);
+    CHECK(f[0].ev[0] + f[0].ev[1] + f[0].ev[2] + f[0].ev[3] == g->polls * PORTS);
+    for (unsigned port = 0; port < PORTS; ++port) {
+        CHECK(f[0].out[port].motor == g->port[port].level && f[0].out[port].generation == g->port[port].generation);
+        CHECK(f[0].out[port].change_tick == g->port[port].tick);
+    }
+    /* One-instruction calls see each poll instant at the instruction the oracle places it. */
+    CHECK(f[0].ninstants == g->polls);
+    for (unsigned i = 0; i < sc->npolls; ++i) CHECK(f[0].instant_at[i] == sc->polls[i] / 3u && f[0].instant_delta[i] == PORTS);
+    /* The words at every poll instant, and the digest over all of them. */
+    for (unsigned i = 0; i < sc->npolls; ++i) {
+        RUN(checkpoint_words(sc, i, cp[i]));
+        for (unsigned j = 0; j < 21u; ++j) digest = fnv_u32(digest, cp[i][j]);
+    }
+    CHECK(digest == g->digest);
+    /* The last poll is the last change of the registers: the final words are the last checkpoint's. */
+    const uint32_t *lastw = cp[sc->npolls - 1u];
+    for (unsigned port = 0; port < PORTS; ++port) CHECK(lastw[5 * port] == g->port[port].h && lastw[5 * port + 1] == g->port[port].l);
+    CHECK(lastw[20] == g->sisr);
+    return 0;
+}
+
+static int poll_split_invariance(void) {
+    uint32_t s = SPLIT_SEED;
+    uint64_t h = FNV_BASIS;
+    split_setup();
+    /* The seeded partition itself: 64 draws, their digest. */
+    for (unsigned i = 0; i < SPLIT_DRAWS; ++i) h = fnv_u32(h, 1u + xorshift32(&s) % GC_MAX_BUDGET);
+    CHECK(h == PARTITION_DIGEST);
+    const struct scen a = { "arm_nominal", sets_a, SPLIT_NSETS_A, 6, polls_a, end_a, &split_a_tags };
+    const struct scen b = { "arm_split_b", sets_b, SPLIT_NSETS_B, 3, polls_b, end_b, &split_b_tags };
+    RUN(split_scenario(&a));
+    RUN(split_scenario(&b));
+    return 0;
+}
+
+/* ---- poll_wrong_split ---- */
+
+/* The wrong split of the control. The set that the first poll must see is made one instruction before the poll tick by a
+ * right call split. A host that lets one call run through the poll tick and applies the set afterwards (tick 8339760, the
+ * poll's own tick) makes the poll sample the old store: the oracle has both results and they differ. */
+#define WS_EXPECTED_H UINT32_C(0x1080AA55) /* ref:wrong_split_expected_inbufh */
+#define WS_EXPECTED_L UINT32_C(0xAC532E2F) /* ref:wrong_split_expected_inbufl */
+#define WS_SHIFTED_H UINT32_C(0x01811020) /* ref:wrong_split_shifted_inbufh */
+#define WS_SHIFTED_L UINT32_C(0x30405060) /* ref:wrong_split_shifted_inbufl */
+#define WS_EXPECTED_SET_TICK ((uint64_t)8339757 /* ref:wrong_split_expected_set_tick */)
+#define WS_SHIFTED_SET_TICK ((uint64_t)8339760 /* ref:wrong_split_shifted_set_tick */)
+#define WS_POLL_TICK ((uint64_t)8339760 /* ref:wrong_split_poll_tick */)
+
+/* The first poll of the nominal guest with a replacement set for port 0 at the given tick (after the call that ends at
+ * it); the two words the guest then reads from port 0. */
+static int ws_words(uint64_t set_tick, uint32_t t[2]) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    CHECK(arm != NULL && set_tick % 3u == 0);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, set_tick / 3u));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 2, t));
+    gc_destroy(r.m);
+    return 0;
+}
+
+static int poll_wrong_split(void) {
+    uint32_t right[2], wrong[2];
+    CHECK(WS_EXPECTED_SET_TICK + 3u == WS_POLL_TICK && WS_SHIFTED_SET_TICK == WS_POLL_TICK && WS_POLL_TICK == NOM_P1_TICK);
+    CHECK(WS_EXPECTED_H != WS_SHIFTED_H && WS_EXPECTED_L != WS_SHIFTED_L);
+    RUN(ws_words(WS_EXPECTED_SET_TICK, right));
+    CHECK(right[0] == WS_EXPECTED_H && right[1] == WS_EXPECTED_L);
+    CHECK(right[0] == alt_words[0] && right[1] == alt_words[1]); /* the replacement pad's words */
+    RUN(ws_words(WS_SHIFTED_SET_TICK, wrong));
+    CHECK(wrong[0] == WS_SHIFTED_H && wrong[1] == WS_SHIFTED_L);
+    CHECK(wrong[0] == pad_words[0][0] && wrong[1] == pad_words[0][1]); /* the old store's words */
+    CHECK(wrong[0] != right[0] && wrong[1] != right[1]);
+    return 0;
+}
+
+/* The failing controls. Each runs a wrong expectation and must fail with exit status 42, an empty stdout and the marker
+ * on stderr; a harness that reported success here would prove nothing. --wrong-split runs the wrong call split and
+ * expects the right split's word; --wrong-result expects the first poll's word for port 0 plus one. */
+static int wrong_split_control(void) {
+    uint32_t t[2];
+    active = "wrong_split";
+    RUN(ws_words(WS_SHIFTED_SET_TICK, t));
+    ++checks;
+    if (t[0] != WS_EXPECTED_H) {
+        fprintf(stderr, "EXPECTED_PAD_WRONG_SPLIT observed=0x%08x expected=0x%08x\n", (unsigned)t[0], (unsigned)WS_EXPECTED_H);
+        return 42;
+    }
+    return 0;
+}
+static int wrong_result_control(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[1];
+    active = "wrong_result";
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_INBUFH(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 1, t));
+    gc_destroy(r.m);
+    ++checks;
+    if (t[0] != pad_words[0][0] + 1u) {
+        fprintf(stderr, "EXPECTED_PAD_WRONG_RESULT observed=0x%08x expected=0x%08x\n", (unsigned)t[0], (unsigned)(pad_words[0][0] + 1u));
+        return 42;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"pad_set_contract", pad_set_contract},
@@ -1975,12 +2446,15 @@ int main(int argc, char **argv) {
         {"pad_output_refusals", pad_output_refusals},
         {"pad_lifecycle", pad_lifecycle},
         {"pad_alloc_counts", pad_alloc_counts},
+        {"poll_split_invariance", poll_split_invariance},
+        {"poll_wrong_split", poll_wrong_split},
         {"poll_schedule_nominal", poll_schedule_nominal},
         {"poll_schedule_reprogrammed", poll_schedule_reprogrammed},
         {"poll_short_field_clamp", poll_short_field_clamp},
         {"poll_sampling_rule", poll_sampling_rule},
     };
-    (void)argv;
+    if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result_control();
+    if (argc == 2 && strcmp(argv[1], "--wrong-split") == 0) return wrong_split_control();
     if (argc != 1) return 2;
 #ifdef NDEBUG
     const char *ndebug = "true";
