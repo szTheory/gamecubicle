@@ -250,11 +250,81 @@ and which parity the boundary has already flipped.
 - Local lane totals about 17 s normal and 21 s sanitizer at close (host load varied 4 to 13).
 - Notable: one extra admission for the review fix; no new dependency, matrix or consumer build.
 
+## v0.6 — SI standard-pad input and rumble
+
+**Shipped:** 2026-12-02 (local checkpoint, not a release)
+**Phases:** 3 | **Plans:** 26 | **Requirements:** 21 of 21 | **Audit:** `tech_debt`, no blockers
+
+### What Was Built
+A region-table MMIO seam and the additive `homebrew-si-1` profile (capability 7735) with a
+32-bit SI register file and standard-pad commands; polls evaluated on the VI half-line clock
+under one sampling rule; the public `gc_set_pad_port` / `gc_read_pad_output` API with a
+reset/load pad-retention policy; an original pinned-compiler guest that turns a literal input
+tape into scanned-out pixels and rumble; a `--pad` route in the same two installed/relocated
+consumer builds; canonical SI inventories, a planted-mutant campaign, bounded parallel ctest
+and public limits and deviations.
+
+### What Worked
+- Oracle-first order: the independent SI model and its literal tape were committed before the
+  product code that they check, in each of the three phases, and the one later model amendment
+  (call-grid counting) was found by a control, not by a green test.
+- Stage-gated enrollment: inventories were enrolled as inert data in one early reviewed
+  `tools/check.py` admission and switched on stage by stage, with a pinned stage list. Only two
+  admissions were needed in the milestone.
+- The executor, verifier, security and auditor loops each caught real defects (review warnings,
+  superseded digests, the swapped `--pad` argument order in four documents) before close.
+- The mutant campaign (control plus exact-once mutants, digest cache) detected 8 of 8 on its
+  first run and 13 SI register/transfer mutants earlier, each for its intended reason.
+
+### What Was Inefficient
+- Plan-check revision loops: several plans needed two or three checker rounds over documentary
+  gaps and verify-command wording rather than design problems.
+- The Phase 16 gate decision was taken on a guest draft that never armed OUTBUF, so it ignored
+  every pad. The defect surfaced only at 18-01 execution and cost a gate amendment (18-00), a
+  re-probe (compile 2 of 3) and a serialized replan.
+- Serial-lane cost (about 31 s and 49 s) and cold-cache campaign cost (about 55 to 62 s) exceed
+  the +8 s bound; only the warm-cache reading (18.05 s and 17.50 s) is within it, which the owner
+  accepted. Cold cost was learned late, at 18-09 and 18-11.
+- State tooling failed on the STATE.md format more than once; phase counts, percent and
+  `requirements-completed` frontmatter were hand-repaired, and three Phase 18 requirements ended
+  without a frontmatter entry.
+- Verification fingerprints cover shared files, so all three phases read `stale` at close even
+  though each VERIFICATION.md says `passed`; the close is recorded as an override.
+
+### Patterns Established
+- Exercise the guest's first behavior in a hand-assembled double before pinning a compile gate.
+- Land stages by a pin file plus marker-gated data, rehearse each landing in a non-git scratch
+  copy, and keep a wrong-result control per hook.
+- Measure cost as warm and cold, serial and parallel, and state which reading gates before the
+  first landing, not after the last.
+- Label every SI item with no cited source "spec-derived, hardware-unverified" at the line it
+  appears, with a source-reading log.
+
+### Key Lessons
+1. A pre-implementation gate (probe, cut) is only as good as the draft it measured; re-run the
+   draft's observable behavior, not just its compile output.
+2. Bound the cold-cache and serial cost of every new campaign when it is first enrolled.
+3. Self-reported counters and hooks that accept any payload are claims, not proof; add
+   negative controls or tighten the hook pattern in the same admission.
+4. Do documentation correctness checks (argument order, example commands) against the code in
+   the gate, not by review: the docs gate checked headings and phrases only.
+
+### Cost Observations
+- Model mix: mostly sonnet executors, reviewers and verifiers; a smaller share on planner and
+  plan-checker roles (profile `adaptive`); no exact split is recorded.
+- Local lane minima at close: 18.05 s normal and 17.50 s sanitizer warm; cold 61.74 s and
+  54.96 s; serial 30.83 s and 49.08 s. Host load 5 to 9.
+- Notable: no new dependency, no third consumer build, zero recurring producer invocations.
+
 ## Cross-milestone trends
 
-All five milestones benefited from early executable tracers, independent semantic oracles,
+All six milestones benefited from early executable tracers, independent semantic oracles,
 actual installed consumption, exact negative controls and local cost receipts. They
 exposed archive-summary parsing and path-fingerprint bookkeeping limits: verify and
 reconcile rather than trusting generated counts. No broad quality/speed trend or hosted
-savings is established from five local milestones. Hardware correctness remains distinct
+savings is established from six local milestones. Hardware correctness remains distinct
 from deterministic execution and agreement between implementations.
+
+Across v0.5 and v0.6, stale verification fingerprints and late-learned cost (cold cache,
+serial lanes) recurred: fix wording and bookkeeping before final verification, and measure
+every cost reading before the landing that makes it expensive.
