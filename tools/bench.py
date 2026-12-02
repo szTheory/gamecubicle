@@ -9,6 +9,7 @@ workload drift, never for a slowdown. Numbers are a local regression baseline (p
 cache), not hardware cycles, with no absolute threshold.
 """
 import argparse
+import contextlib
 import hashlib
 import io
 import json
@@ -29,7 +30,12 @@ DRIVER = ROOT / 'tools/bench_advance.c'
 DEFAULT_FIXTURE = ROOT / 'fixtures/surface/fixture.elf'
 FIXTURE_SIZE = 1080
 MIN_SAMPLES = 9
-WORKLOADS = ('surface', 'store_loop')
+WORKLOADS = ('surface', 'store_loop', 'si_guest', 'int_ee0', 'int_isr')
+LEGACY_WORKLOADS = ('surface', 'store_loop', 'si_guest')  # every tree can run these
+INT_WORKLOADS = ('int_ee0', 'int_isr')  # only a tree whose public header defines the int profile macro
+INT_PROFILE_MACRO = 'GC_HOMEBREW_INT_PROFILE'
+DEFAULT_SI_FIXTURE = ROOT / 'fixtures/si/fixture.elf'
+SI_FIXTURE_CAP = 4096
 FLAGS = ['-std=c17', '-O3', '-DNDEBUG', '-Wall', '-Wextra', '-Wpedantic', '-Werror']
 ARCHIVE_LIMIT = 256 * 1024 * 1024
 
@@ -63,6 +69,30 @@ def check_fixture(path):
     data = read_fixture(path)
     if len(data) != FIXTURE_SIZE or hashlib.sha256(data).hexdigest() != build_surface.PRODUCT_SHA:
         fail('fixture identity (size or SHA-256 differs from the admitted surface fixture)')
+
+
+def check_si_fixture(path):
+    with open(path, 'rb') as handle:
+        data = handle.read(SI_FIXTURE_CAP + 1)
+    if not data or len(data) > SI_FIXTURE_CAP:
+        fail('si fixture size (empty or above %d bytes)' % SI_FIXTURE_CAP)
+
+
+def elf_entry_offset(data):
+    """(virtual entry address, file offset of the entry word) of a big-endian ELF32 image, bounds-checked."""
+    import struct
+    if data[:4] != b'\x7fELF' or data[4] != 1 or data[5] != 2:
+        fail('not a big-endian ELF32 image')
+    entry, phoff = struct.unpack('>II', data[24:32])
+    phentsize, phnum = struct.unpack('>HH', data[42:46])
+    for index in range(phnum):
+        base = phoff + index * phentsize
+        kind, offset, vaddr, _paddr, filesz = struct.unpack('>IIIII', data[base:base + 20])
+        if kind == 1 and vaddr <= entry < vaddr + filesz:
+            position = offset + (entry - vaddr)
+            if position + 4 <= len(data):
+                return entry, position
+    fail('ELF entry is not inside a loadable segment')
 
 
 def below_root(path, root):
@@ -128,36 +158,53 @@ def extract_rev(sha, destination):
         archive.extractall(destination, filter='data')
 
 
-def build_tree(tree, binary):
+def tree_has_int_profile(tree):
+    header = Path(tree) / 'include/gamecubicle/gamecubicle.h'
+    return ('#define ' + INT_PROFILE_MACRO) in header.read_text()
+
+
+def tree_workloads(tree):
+    """The workload set this tree can run; the others are reported n/a, which is not a failure."""
+    return LEGACY_WORKLOADS + (INT_WORKLOADS if tree_has_int_profile(tree) else ())
+
+
+def build_tree(tree, binary, seam=False):
+    """Compile the driver against the tree's own sources and header.
+
+    seam=True builds the separate int_isr binary: the same sources with the allocation-test macro
+    (which is what carries the private test seams) and the tree's private src directory on the
+    include path. It is built only for a tree that defines the int profile macro.
+    """
     tree = Path(tree)
     sources = sorted((tree / 'src').glob('*.c'))
     if not (tree / 'include/gamecubicle/gamecubicle.h').is_file() or not sources:
         fail('tree lacks include/gamecubicle/gamecubicle.h or src/*.c')
-    result = command(['cc'] + FLAGS + ['-I' + str(tree / 'include')] + sources + [DRIVER, '-o', binary],
+    extra = ['-DBENCH_ISR_ONLY', '-DGC_TEST_ALLOCATIONS=1', '-I' + str(tree / 'src')] if seam else []
+    result = command(['cc'] + FLAGS + extra + ['-I' + str(tree / 'include')] + sources + [DRIVER, '-o', binary],
                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if result.returncode:
         fail('compile failed: ' + result.stdout[-2000:])
 
 
-def parse_run(stdout, samples):
+def parse_run(stdout, samples, expected):
     rows = {}
     for line in stdout.splitlines():
         row = json.loads(line)
         if (set(row) != {'workload', 'clock', 'samples', 'ns', 'retired_per_sample'} or
-                row['workload'] not in WORKLOADS or row['workload'] in rows or
+                row['workload'] not in expected or row['workload'] in rows or
                 not isinstance(row['clock'], str) or row['samples'] != samples or
                 not isinstance(row['ns'], list) or len(row['ns']) != samples or
                 not all(type(v) is int and v >= 0 for v in row['ns']) or
                 type(row['retired_per_sample']) is not int or row['retired_per_sample'] <= 0):
             fail('driver output shape')
         rows[row['workload']] = row
-    if set(rows) != set(WORKLOADS):
+    if set(rows) != set(expected):
         fail('driver output lacks a workload')
     return rows
 
 
-def run_driver(binary, fixture, samples):
-    result = command([binary, fixture, '--samples', samples], stdout=subprocess.PIPE,
+def run_driver(binary, fixture, si_fixture, samples, expected):
+    result = command([binary, fixture, '--samples', samples, '--si-fixture', si_fixture], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE, text=True)
     if result.returncode == 3:
         fail('workload drift: ' + result.stderr.strip())
@@ -166,7 +213,7 @@ def run_driver(binary, fixture, samples):
     for line in result.stderr.splitlines():
         if line.startswith('BENCH_WARN'):
             print(line, file=sys.stderr)
-    return parse_run(result.stdout, samples)
+    return parse_run(result.stdout, samples, expected)
 
 
 def describe_host():
@@ -174,8 +221,8 @@ def describe_host():
     return '%s %s' % (platform.system(), platform.machine()), version.stdout.splitlines()[0].strip()
 
 
-def benchmark(trees, fixture, rounds, samples, work):
-    binaries = []
+def benchmark(trees, fixture, si_fixture, rounds, samples, work):
+    binaries = []  # per tree: list of (binary, expected workload set)
     descriptions = []
     for index, (kind, value) in enumerate(trees):
         label = 'AB'[index]
@@ -188,19 +235,31 @@ def benchmark(trees, fixture, rounds, samples, work):
         else:
             tree = Path(value).resolve()
             descriptions.append('working tree')
+        expected = tree_workloads(tree)
         binary = work / ('bench-' + label)
         build_tree(tree, binary)
-        binaries.append(binary)
-    pooled = [{name: {'clock': None, 'ns': [], 'retired': None} for name in WORKLOADS} for _ in binaries]
+        runs = [(binary, tuple(w for w in expected if w != 'int_isr'))]
+        if 'int_isr' in expected:
+            seam_binary = work / ('bench-seam-' + label)
+            build_tree(tree, seam_binary, seam=True)
+            runs.append((seam_binary, ('int_isr',)))
+        binaries.append(runs)
+    pooled = [{name: {'clock': None, 'ns': [], 'retired': None} for name in expected_names(runs)}
+              for runs in binaries]
     for _ in range(rounds):
-        for index, binary in enumerate(binaries):  # interleaved A,B,A,B
-            for name, row in run_driver(binary, fixture, samples).items():
-                slot = pooled[index][name]
-                if slot['clock'] not in (None, row['clock']) or slot['retired'] not in (None, row['retired_per_sample']):
-                    fail('driver identity changed between rounds')
-                slot.update(clock=row['clock'], retired=row['retired_per_sample'])
-                slot['ns'].extend(row['ns'])
+        for index, runs in enumerate(binaries):  # interleaved A,B,A,B
+            for binary, expected in runs:
+                for name, row in run_driver(binary, fixture, si_fixture, samples, expected).items():
+                    slot = pooled[index][name]
+                    if slot['clock'] not in (None, row['clock']) or slot['retired'] not in (None, row['retired_per_sample']):
+                        fail('driver identity changed between rounds')
+                    slot.update(clock=row['clock'], retired=row['retired_per_sample'])
+                    slot['ns'].extend(row['ns'])
     return descriptions, pooled
+
+
+def expected_names(runs):
+    return [name for _, names in runs for name in names]
 
 
 def summarize(pooled_slot):
@@ -226,6 +285,10 @@ def report(descriptions, pooled, rounds, samples):
         label = 'AB'[index]
         summary[label] = {}
         for name in WORKLOADS:
+            if name not in slots:
+                summary[label][name] = None
+                print('%s %s %8s' % (label, name.ljust(10), 'n/a'))
+                continue
             row = summarize(slots[name])
             summary[label][name] = row
             print('%s %s %8d %11.1f %14.3f %17.3f %8d  %s' % (label, name.ljust(10), row['min_ns'],
@@ -248,6 +311,7 @@ def parse_arguments(argv):
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--samples', type=int, default=MIN_SAMPLES)
     parser.add_argument('--fixture', type=Path, default=DEFAULT_FIXTURE)
+    parser.add_argument('--si-fixture', type=Path, default=DEFAULT_SI_FIXTURE)
     parser.add_argument('--json-out', type=Path)
     parser.add_argument('--self-test', action='store_true')
     return parser.parse_args(argv)
@@ -281,14 +345,14 @@ def self_test():
         # 2. The built driver detects workload drift (and accepts the pristine fixture).
         binary = work / 'bench-selftest'
         build_tree(ROOT, binary)
-        pristine = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES], stdout=subprocess.PIPE,
+        pristine = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE], stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, text=True)
         require(pristine.returncode == 0 and 'BENCH_DRIFT' not in pristine.stderr, 'pristine fixture not accepted')
         require(good[196:200] != bytes(4), 'drift control bytes already zero')
         # Offset 196 is the first word of compiled_main (0x80003110): zero is refused at retirement 4.
         corrupt = work / 'drift.elf'
         corrupt.write_bytes(good[:196] + bytes(4) + good[200:])
-        drifted = command([binary, corrupt, '--samples', MIN_SAMPLES], stdout=subprocess.PIPE,
+        drifted = command([binary, corrupt, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True)
         require(drifted.returncode == 3 and 'BENCH_DRIFT surface retired=3 ' in drifted.stderr,
                 'drift fixture not detected: status %d %s' % (drifted.returncode, drifted.stderr))
@@ -331,6 +395,70 @@ def self_test():
             cases += 1
         else:
             print('BENCH_CASE_SKIPPED case-variant json-out (case-sensitive volume)', file=sys.stderr)
+
+        # 7. si_guest drift control: the first executed word of the compiled SI guest (its ELF entry) is
+        #    zeroed and the pristine si fixture is accepted by the case-2 run above. int_ee0 runs the same
+        #    fixture and shares the check; the driver reports the first drifting workload and exits 3.
+        si_good = DEFAULT_SI_FIXTURE.read_bytes()
+        entry_vaddr, entry_offset = elf_entry_offset(si_good)
+        require(si_good[entry_offset:entry_offset + 4] != bytes(4), 'si control word already zero')
+        si_corrupt = work / 'si-drift.elf'
+        si_corrupt.write_bytes(si_good[:entry_offset] + bytes(4) + si_good[entry_offset + 4:])
+        drifted = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', si_corrupt],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        require(drifted.returncode == 3 and 'BENCH_DRIFT si_guest ' in drifted.stderr,
+                'si drift fixture not detected: status %d %s' % (drifted.returncode, drifted.stderr))
+        cases += 1
+
+        # 8. n/a control: a tree without the profile macro runs only the legacy set, which is not an error;
+        #    the int rows are printed n/a and the legacy row shape is unchanged (parse_run refuses an int row
+        #    from such a tree, and accepts the legacy rows of the real driver).
+        bare = work / 'bare-tree' / 'include/gamecubicle'
+        bare.mkdir(parents=True)
+        (bare / 'gamecubicle.h').write_text('#define GC_PROFILE "synthetic-integer-1"\n')
+        require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS, 'bare tree workload set')
+        (bare / 'gamecubicle.h').write_text('#define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"\n')
+        require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS + INT_WORKLOADS, 'int tree workload set')
+        live = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        expected = tree_workloads(ROOT)
+        rows = parse_run(live.stdout, MIN_SAMPLES, tuple(w for w in expected if w != 'int_isr'))
+        for name in ('surface', 'store_loop'):
+            require(set(rows[name]) == {'workload', 'clock', 'samples', 'ns', 'retired_per_sample'},
+                    'legacy row shape changed for ' + name)
+        require(rows['surface']['retired_per_sample'] == 1629 and
+                rows['store_loop']['retired_per_sample'] == 200 * 4096, 'legacy retired counts changed')
+        try:
+            parse_run(live.stdout, MIN_SAMPLES, ('surface', 'store_loop'))
+            require(False, 'an unexpected workload row was accepted')
+        except BenchFail as error:
+            require('driver output shape' in str(error), 'wrong refusal of an unexpected row: ' + str(error))
+        pooled = [{name: {'clock': 'c', 'ns': [5] * 9, 'retired': 3} for name in LEGACY_WORKLOADS}]
+        sink = io.StringIO()
+        with contextlib.redirect_stdout(sink):
+            report(['working tree'], pooled, 1, MIN_SAMPLES)
+        lines = sink.getvalue().splitlines()
+        for name in INT_WORKLOADS:
+            require(any(line.startswith('A %s' % name) and line.endswith('n/a') for line in lines),
+                    'n/a row missing for ' + name)
+        require(all(any(line.startswith('A %s' % name) and 'n/a' not in line for line in lines)
+                    for name in LEGACY_WORKLOADS), 'legacy rows missing numbers')
+        cases += 1
+
+        # 9. int_isr drift control (only for a tree that has the profile and the private seam): the seam
+        #    binary accepts the pristine storm and refuses a zeroed handler word with exit 3.
+        if tree_has_int_profile(ROOT):
+            seam = work / 'bench-selftest-seam'
+            build_tree(ROOT, seam, seam=True)
+            args = [seam, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE]
+            pristine = command(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            require(pristine.returncode == 0, 'pristine int_isr not accepted: ' + pristine.stderr)
+            drifted = command(args + ['--corrupt-handler'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            require(drifted.returncode == 3 and 'BENCH_DRIFT int_isr ' in drifted.stderr,
+                    'int_isr drift not detected: status %d %s' % (drifted.returncode, drifted.stderr))
+            cases += 1
+        else:
+            print('BENCH_CASE_SKIPPED int_isr drift control (tree has no int profile)', file=sys.stderr)
     print('BENCH_SELFTEST_PASS cases=%d' % cases)
 
 
@@ -341,8 +469,9 @@ def main(argv):
         return
     validate_arguments(args.trees, args.samples, args.rounds, args.json_out)
     check_fixture(args.fixture)
+    check_si_fixture(args.si_fixture)
     with tempfile.TemporaryDirectory(prefix='gamecubicle-bench-') as name:
-        descriptions, pooled = benchmark(args.trees, args.fixture, args.rounds, args.samples, Path(name))
+        descriptions, pooled = benchmark(args.trees, args.fixture, args.si_fixture, args.rounds, args.samples, Path(name))
     summary = report(descriptions, pooled, args.rounds, args.samples)
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
