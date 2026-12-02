@@ -34,7 +34,7 @@
 ### Independent oracle
 
 - [x] **ORACLE-01**: `tools/si_reference.py`, stdlib-only with no code shared with the C, holds literal tables for the register map, bit fields, mode-3 layout, commands and no-response markers, ID/origin, motor encodings and button map, each tagged with two or more sources; source conflicts (RDST polarity, INBUF lock, SIEXILK bit, stick range, poll Y unit, SICOMCSR channel bits) are logged, never silently resolved.
-- [ ] **ORACLE-02**: The Python guest model is authored from the guest source's comment algorithm before the emulator implementation by a separate plan; every single-source or project-defined item (first-poll offset and cadence, RDST polarity, INBUF lock, origin, ID third byte, click threshold, NOREP timeout, transfer latency) is labeled "spec-derived, hardware-unverified" in the oracle, docs and qualification, with a source-reading log and license retrieval dates (libogc, libjoybus, YAGCD terms; Dolphin read for facts only).
+- [x] **ORACLE-02**: The Python guest model is authored from the guest source's comment algorithm before the emulator implementation by a separate plan; every single-source or project-defined item (first-poll offset and cadence, RDST polarity, INBUF lock, origin, ID third byte, click threshold, NOREP timeout, transfer latency) is labeled "spec-derived, hardware-unverified" in the oracle, docs and qualification, with a source-reading log and license retrieval dates (libogc, libjoybus, YAGCD terms; Dolphin read for facts only).
 
 ### Original guest and consumer
 
@@ -44,12 +44,12 @@
 ### Packaging and qualification
 
 - [x] **PKG-01**: The same two installed/relocated consumer builds gain a `--pad` route that replays the literal input tape through the installed header/archive, reads video and rumble through the public API, and compares all bytes, including reset-keeps-pads, replay under three partitions plus a wrong-split control, a refusal matrix and a TSTART/TCINT control; legacy routes and goldens are unchanged and no third consumer build exists.
-- [ ] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest; lane totals stay at or under a freshly measured pre-change baseline plus 8 s, measured as interleaved minima of at least five runs with load recorded.
-- [ ] **PKG-03**: Public documents state exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), record a first-contact list of what libogc `PAD_Init` needs and v0.6 lacks, refresh the LibFuturo input-contract gaps, and commit that v0.7 re-runs the same guest behavior under interrupt delivery.
+- [x] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest; lane totals stay at or under a freshly measured pre-change baseline plus 8 s, measured as interleaved minima of at least five runs with load recorded.
+- [x] **PKG-03**: Public documents state exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), record a first-contact list of what libogc `PAD_Init` needs and v0.6 lacks, refresh the LibFuturo input-contract gaps, and commit that v0.7 re-runs the same guest behavior under interrupt delivery.
 
 ### Folded verification debt
 
-- [ ] **DEBT-01**: The false phrase "no interrupts, SI, audio or PAL" is reworded everywhere in one commit; `docs/libfuturo-fit.md` gains a mechanical phrase gate; the installed consumer calls `gc_read_guest_time`; and the SI probe self-test is enrolled in the canonical check while the producer self-test stays manual.
+- [x] **DEBT-01**: The false phrase "no interrupts, SI, audio or PAL" is reworded everywhere in one commit; `docs/libfuturo-fit.md` gains a mechanical phrase gate; the installed consumer calls `gc_read_guest_time`; and the SI probe self-test is enrolled in the canonical check while the producer self-test stays manual.
 
 ## v2 / Future Requirements
 
@@ -90,13 +90,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PAD-01 | Phase 17 | Complete |
 | PAD-02 | Phase 17 | Complete |
 | PAD-03 | Phase 17 | Complete |
-| ORACLE-02 | Phase 18 | Pending |
+| ORACLE-02 | Phase 18 | Complete |
 | GUEST-01 | Phase 18 | Complete |
 | GUEST-02 | Phase 18 | Complete |
 | PKG-01 | Phase 18 | Complete |
-| PKG-02 | Phase 18 | Pending |
-| PKG-03 | Phase 18 | Pending |
-| DEBT-01 | Phase 18 | Pending |
+| PKG-02 | Phase 18 | Complete |
+| PKG-03 | Phase 18 | Complete |
+| DEBT-01 | Phase 18 | Complete |
 
 **Coverage:**
 - v0.6 requirements: 21 total

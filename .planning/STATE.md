@@ -5,16 +5,16 @@ current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
 current_plan: 11
 status: executing
-stopped_at: Completed 18-10-PLAN.md
-last_updated: "2026-12-02T07:22:45.228Z"
+stopped_at: Completed 18-11-PLAN.md
+last_updated: "2026-12-02T07:35:14.876Z"
 last_activity: 2026-12-02
-last_activity_desc: "Completed 18-10 (public documents draft: deviations page under a draft name, SI qualification and limits, input contract gaps; stage 18 marker not yet landed)"
-state_head: e1f4db3ea1ce467a1925761c9f7347075fbfd8c6
+last_activity_desc: "Completed 18-11 (stage 18 landed, cost series within bound, phase 18 validated and closed)"
+state_head: e97ec7adef67b16880042f7042bb6af933e4a9b3
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 25
+  completed_plans: 26
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -31,11 +31,11 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
+Phase: 18 (Input-driven compiled guest and installed evidence) — COMPLETE (pending orchestrator verification)
 Current Plan: 11
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-10 complete)
-Last activity: 2026-12-02 — Completed 18-10 public documents draft (docs/si-deviations.draft.md, SI qualification and limits, input contract gaps; stage 18 marker not yet landed)
+Status: All 12 plans complete (18-00 to 18-11); stages 16a 16b 17 18 18g 18m landed; warm minima 18.05 s normal and 17.50 s sanitizer
+Last activity: 2026-12-02 — Completed 18-11 phase close (stage 18 landing, cost series, validation sign-off, lessons)
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -165,6 +165,7 @@ No user action is needed.
 | Phase 18 P07 | 25min | 3 tasks | 3 files |
 | Phase 18 P09 | 35min | 3 tasks | 2 files |
 | Phase 18 P10 | 15min | 2 tasks | 6 files |
+| Phase 18 P11 | 35min | 3 tasks | 5 files |
 
 ## Decisions
 
