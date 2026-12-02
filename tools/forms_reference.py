@@ -85,6 +85,7 @@ def sth(rs, d, ra): return d_form(44, rs, ra, d)
 def stb(rs, d, ra): return d_form(38, rs, ra, d)
 def stbx(rs, ra, rb): return x_form(31, rs, ra, rb, 215)
 def lwzux(rt, ra, rb): return x_form(31, rt, ra, rb, 55)
+def stwux(rs, ra, rb, rc=0): return x_form(31, rs, ra, rb, 183, rc)
 def or_(ra, rs, rb): return x_form(31, rs, ra, rb, 444)
 def subf(rt, ra, rb): return xo_form(31, rt, ra, rb, 0, 40)
 def andi_(ra, rs, ui): return d_form(28, rs, ra, ui)
@@ -150,7 +151,7 @@ def decode(word):
         return dict(common, form={38: "stb", 40: "lhz", 44: "sth"}[opcd])
     if opcd == 31:
         xo = bits(word, 21, 30)
-        names = {215: "stbx", 32: "cmpl", 444: "or", 55: "lwzux", 598: "sync", 854: "eieio", 86: "dcbf"}
+        names = {215: "stbx", 32: "cmpl", 444: "or", 55: "lwzux", 183: "stwux", 598: "sync", 854: "eieio", 86: "dcbf"}
         if xo in names:
             return dict(common, form=names[xo])
         if bits(word, 22, 30) == 40:           # XO-form: OE is bit 21, 9-bit XO in 22-30
@@ -196,6 +197,14 @@ def execute(state, word):
         value = s.load(ea, 4)
         g[rt] = value                                # RT <- MEM(EA,4)
         g[ra] = ea                                   # RA <- EA (after the access succeeded)
+    elif form == "stwux":
+        if f["rc"] or ra == 0:                       # PEM: invalid form if RA=0; POLICY: Rc must be 0
+            return ("unsupported", None)
+        ea = (g[ra] + g[rb]) & M32                   # EA <- (RA) + (RB)
+        if ea % 4 or not mapped(ea, 4):              # POLICY: word alignment
+            return ("fault", None)
+        s.store(ea, 4, g[rt])                        # MEM(EA,4) <- (RS), RS is the bits 6-10 slot
+        g[ra] = ea                                   # RA <- EA (after the store succeeded; RS read first)
     elif form == "or":
         if f["rc"]:
             return ("unsupported", None)
@@ -276,6 +285,17 @@ VECTORS = [
     Vec("lwzux_basic", "indexed", "lwzux 3,4,5", lwzux(3, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
     Vec("lwzux_ra_eq_rb", "indexed", "lwzux 3,4,4", lwzux(3, 4, 4), {4: 0x40002000}, mem=(A, P)),
     Vec("lwzux_rd_eq_rb", "indexed", "lwzux 5,4,5", lwzux(5, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("stwux_basic", "indexed", "stwux 3,4,5", stwux(3, 4, 5), {3: V, 4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("stwux_rs_eq_ra", "indexed", "stwux 4,4,5", stwux(4, 4, 5), {4: A - 0x10, 5: 0x10}, mem=(A, P)),
+    Vec("stwux_rs_eq_rb", "indexed", "stwux 5,4,5", stwux(5, 4, 5), {4: A - 8, 5: 8}, mem=(A, P)),
+    Vec("stwux_ra_eq_rb", "indexed", "stwux 3,4,4", stwux(3, 4, 4), {3: V, 4: 0x40002000}, mem=(A, P)),
+    Vec("stwux_other_regs", "indexed", "stwux 20,21,22", stwux(20, 21, 22),
+        {20: 0xCAFEF00D, 21: A + 0x100, 22: 0xFFFFFF00}, mem=(A, P)),
+    Vec("stwux_rs_r0", "indexed", "stwux 0,4,5", stwux(0, 4, 5), {0: V, 4: A - 4, 5: 4}, mem=(A, P)),
+    Vec("stwux_first_word", "indexed", "stwux 3,4,5", stwux(3, 4, 5), {3: V, 4: 0x7FFFFFF0, 5: 0x10},
+        mem=(0x80000000, P)),
+    Vec("stwux_last_word", "indexed", "stwux 3,4,5", stwux(3, 4, 5), {3: V, 4: 0x817FFFF0, 5: 0xC},
+        mem=(0x817FFFFC, P)),
     Vec("sth_last_half", "edges", "sth 3,0(4)", sth(3, 0, 4), {3: V, 4: 0x817FFFFE}, mem=(0x817FFFFC, P)),
     Vec("stb_first_byte", "edges", "stb 3,0(4)", stb(3, 0, 4), {3: V, 4: 0x80000000}, mem=(0x80000000, P)),
     Vec("stb_last_byte", "edges", "stb 3,0(4)", stb(3, 0, 4), {3: V, 4: 0x817FFFFF}, mem=(0x817FFFFC, P)),
@@ -342,6 +362,10 @@ REFUSALS = [
     Refusal("lwzux_misaligned", "lwzux 3,4,5", lwzux(3, 4, 5), {4: A, 5: 1}),
     Refusal("lwzux_wrap", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0xFFFFFFFF, 5: 1}),
     Refusal("lwzux_past_end", "lwzux 3,4,5", lwzux(3, 4, 5), {4: 0x817FFFFC, 5: 4}),
+    Refusal("stwux_misaligned", "stwux 3,4,5", stwux(3, 4, 5), {4: A, 5: 1}),
+    Refusal("stwux_wrap", "stwux 3,4,5", stwux(3, 4, 5), {4: 0xFFFFFFFF, 5: 1}),
+    Refusal("stwux_past_end", "stwux 3,4,5", stwux(3, 4, 5), {4: 0x817FFFFC, 5: 4}),
+    Refusal("stwux_below_ram", "stwux 3,4,5", stwux(3, 4, 5), {4: 0x7FFFFFFC, 5: 0}),
     Refusal("dcbf_past_end", "dcbf 4,5", dcbf(4, 5), {4: 0x81800000}),
     Refusal("dcbf_below_ram", "dcbf 4,5", dcbf(4, 5), {4: 0x7FFFFFFF}),
     Refusal("dcbf_wrap", "dcbf 4,5", dcbf(4, 5), {4: 0xFFFFFFFF, 5: 1}),
@@ -353,6 +377,7 @@ REFUSALS = [
 MASK_FORMS = [
     ("stbx", "stbx 3,4,5", stbx(3, 4, 5), [31]),
     ("lwzux", "lwzux 3,4,5", lwzux(3, 4, 5), [31]),
+    ("stwux", "stwux 3,4,5", stwux(3, 4, 5), [31]),
     ("or", "or 3,4,5", or_(3, 4, 5), [31]),
     ("subf", "subf 3,4,5", subf(3, 4, 5), [21, 31]),
     ("cmpl", "cmplw 3,4", cmplw(3, 4), [6, 7, 8, 9, 10, 31]),
@@ -406,7 +431,8 @@ NEIGHBORS = [
     ("stwx", "stwx 3,4,5", x_form(31, 3, 4, 5, 151)),
     ("lbzux", "lbzux 3,4,5", x_form(31, 3, 4, 5, 119)),
     ("lhzux", "lhzux 3,4,5", x_form(31, 3, 4, 5, 311)),
-    ("stwux", "stwux 3,4,5", x_form(31, 3, 4, 5, 183)),
+    ("stwux_rc1", "stwux. 3,4,5", stwux(3, 4, 5, 1)),
+    ("stwux_ra0", "stwux 3,0,5", stwux(3, 0, 5)),
     ("stbux", "stbux 3,4,5", x_form(31, 3, 4, 5, 247)),
     ("sthux", "sthux 3,4,5", x_form(31, 3, 4, 5, 439)),
     ("lhbrx", "lhbrx 3,4,5", x_form(31, 3, 4, 5, 790)),
@@ -474,6 +500,13 @@ def known_answers():
     status, out = run(State(gpr), andi_(3, 4, 0xFFFF))
     cases.append(("andi. 0xFFFF0000 & 0xFFFF is 0 with CR0=EQ",
                   status == "ok" and out.gpr[3] == 0 and out.cr == CR_EQ))
+    # stwux 4,4,5 with r4=0x80003FF0, r5=0x10: PEM EA = (RA)+(RB) = 0x80004000; MEM(EA,4) <- (RS) = the
+    # OLD r4 = 0x80003FF0 (the store reads RS before RA is overwritten); RA <- EA = 0x80004000.
+    gpr = [0] * 32
+    gpr[4], gpr[5] = 0x80003FF0, 0x10
+    status, out = run(State(gpr), stwux(4, 4, 5))
+    cases.append(("stwux 4,4,5 stores the old RA 0x80003FF0 at 0x80004000 and sets r4=0x80004000",
+                  status == "ok" and out.load(A, 4) == 0x80003FF0 and out.gpr[4] == A))
     for ea, size, expected in ((0x817FFFFF, 1, "ok"), (0x81800000, 1, "fault"), (0x817FFFFE, 2, "ok"),
                                (0x817FFFFF, 2, "fault"), (0x7FFFFFFF, 1, "fault"), (0x817FFFFC, 4, "ok")):
         cases.append(("window edge %08x width %d" % (ea, size), ("ok" if mapped(ea, size) and ea % size == 0
@@ -575,7 +608,7 @@ def derive_time_base(entry):
 
 def derive_neighbor(entry):
     name, _, word = entry
-    if decode(word) is not None:
+    if execute(State(), word)[0] != "unsupported":
         raise ValueError("neighbor %s is on the Implement list" % name)
     return {"neighbor_%s.word" % name: word}
 

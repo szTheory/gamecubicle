@@ -525,6 +525,16 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             r->gpr[rt]=value; r->gpr[ra]=address;
             break;
         }
+        if (family && (word & UINT32_C(0x7ff))==(183u << 1)) {
+            /* stwux rS,rA,rB: Rc is part of the mask (a set Rc falls through to the refusal below);
+             * invalid for RA=0. EA=RA+RB; a fault leaves RA and memory unchanged; RS is read before
+             * RA is replaced by EA, so RS=RA stores the old RA. */
+            if (!ra) return GC_UNSUPPORTED;
+            const uint32_t address=r->gpr[ra]+r->gpr[rb];
+            if (mem_write32(m,address,r->gpr[rt])) return GC_MEMORY_FAULT;
+            r->gpr[ra]=address;
+            break;
+        }
         if (family && (word & UINT32_C(0x7ff))==(40u << 1)) {
             /* subf rD,rA,rB is rB-rA; the mask refuses OE and Rc (no XER, no CR1). */
             r->gpr[rt]=r->gpr[rb]-r->gpr[ra];

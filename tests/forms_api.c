@@ -661,6 +661,62 @@ static const struct vector vectors[] = {
       0x80004000u /* ref:dcbf_unaligned.mem_addr */, 0xA1B2C3D4u /* ref:dcbf_unaligned.in.mem */,
       { {0, 0u} }, 0,
       0x00000000u /* ref:dcbf_unaligned.out.cr */, 0xA1B2C3D4u /* ref:dcbf_unaligned.out.mem */ },
+    /* stwux 3,4,5 */
+    { VG_INDEXED, 0x7C64296Eu /* ref:stwux_basic.word */,
+      { {3, 0x12345678u /* ref:stwux_basic.in.r3 */}, {4, 0x80003FF8u /* ref:stwux_basic.in.r4 */}, {5, 0x00000008u /* ref:stwux_basic.in.r5 */} }, 3,
+      0x00000000u /* ref:stwux_basic.in.cr */,
+      0x80004000u /* ref:stwux_basic.mem_addr */, 0xA1B2C3D4u /* ref:stwux_basic.in.mem */,
+      { {4, 0x80004000u /* ref:stwux_basic.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_basic.out.cr */, 0x12345678u /* ref:stwux_basic.out.mem */ },
+    /* stwux 4,4,5 */
+    { VG_INDEXED, 0x7C84296Eu /* ref:stwux_rs_eq_ra.word */,
+      { {4, 0x80003FF0u /* ref:stwux_rs_eq_ra.in.r4 */}, {5, 0x00000010u /* ref:stwux_rs_eq_ra.in.r5 */} }, 2,
+      0x00000000u /* ref:stwux_rs_eq_ra.in.cr */,
+      0x80004000u /* ref:stwux_rs_eq_ra.mem_addr */, 0xA1B2C3D4u /* ref:stwux_rs_eq_ra.in.mem */,
+      { {4, 0x80004000u /* ref:stwux_rs_eq_ra.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_rs_eq_ra.out.cr */, 0x80003FF0u /* ref:stwux_rs_eq_ra.out.mem */ },
+    /* stwux 5,4,5 */
+    { VG_INDEXED, 0x7CA4296Eu /* ref:stwux_rs_eq_rb.word */,
+      { {4, 0x80003FF8u /* ref:stwux_rs_eq_rb.in.r4 */}, {5, 0x00000008u /* ref:stwux_rs_eq_rb.in.r5 */} }, 2,
+      0x00000000u /* ref:stwux_rs_eq_rb.in.cr */,
+      0x80004000u /* ref:stwux_rs_eq_rb.mem_addr */, 0xA1B2C3D4u /* ref:stwux_rs_eq_rb.in.mem */,
+      { {4, 0x80004000u /* ref:stwux_rs_eq_rb.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_rs_eq_rb.out.cr */, 0x00000008u /* ref:stwux_rs_eq_rb.out.mem */ },
+    /* stwux 3,4,4 */
+    { VG_INDEXED, 0x7C64216Eu /* ref:stwux_ra_eq_rb.word */,
+      { {3, 0x12345678u /* ref:stwux_ra_eq_rb.in.r3 */}, {4, 0x40002000u /* ref:stwux_ra_eq_rb.in.r4 */} }, 2,
+      0x00000000u /* ref:stwux_ra_eq_rb.in.cr */,
+      0x80004000u /* ref:stwux_ra_eq_rb.mem_addr */, 0xA1B2C3D4u /* ref:stwux_ra_eq_rb.in.mem */,
+      { {4, 0x80004000u /* ref:stwux_ra_eq_rb.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_ra_eq_rb.out.cr */, 0x12345678u /* ref:stwux_ra_eq_rb.out.mem */ },
+    /* stwux 20,21,22 */
+    { VG_INDEXED, 0x7E95B16Eu /* ref:stwux_other_regs.word */,
+      { {20, 0xCAFEF00Du /* ref:stwux_other_regs.in.r20 */}, {21, 0x80004100u /* ref:stwux_other_regs.in.r21 */}, {22, 0xFFFFFF00u /* ref:stwux_other_regs.in.r22 */} }, 3,
+      0x00000000u /* ref:stwux_other_regs.in.cr */,
+      0x80004000u /* ref:stwux_other_regs.mem_addr */, 0xA1B2C3D4u /* ref:stwux_other_regs.in.mem */,
+      { {21, 0x80004000u /* ref:stwux_other_regs.out.r21 */} }, 1,
+      0x00000000u /* ref:stwux_other_regs.out.cr */, 0xCAFEF00Du /* ref:stwux_other_regs.out.mem */ },
+    /* stwux 0,4,5 */
+    { VG_INDEXED, 0x7C04296Eu /* ref:stwux_rs_r0.word */,
+      { {0, 0x12345678u /* ref:stwux_rs_r0.in.r0 */}, {4, 0x80003FFCu /* ref:stwux_rs_r0.in.r4 */}, {5, 0x00000004u /* ref:stwux_rs_r0.in.r5 */} }, 3,
+      0x00000000u /* ref:stwux_rs_r0.in.cr */,
+      0x80004000u /* ref:stwux_rs_r0.mem_addr */, 0xA1B2C3D4u /* ref:stwux_rs_r0.in.mem */,
+      { {4, 0x80004000u /* ref:stwux_rs_r0.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_rs_r0.out.cr */, 0x12345678u /* ref:stwux_rs_r0.out.mem */ },
+    /* stwux 3,4,5 */
+    { VG_INDEXED, 0x7C64296Eu /* ref:stwux_first_word.word */,
+      { {3, 0x12345678u /* ref:stwux_first_word.in.r3 */}, {4, 0x7FFFFFF0u /* ref:stwux_first_word.in.r4 */}, {5, 0x00000010u /* ref:stwux_first_word.in.r5 */} }, 3,
+      0x00000000u /* ref:stwux_first_word.in.cr */,
+      0x80000000u /* ref:stwux_first_word.mem_addr */, 0xA1B2C3D4u /* ref:stwux_first_word.in.mem */,
+      { {4, 0x80000000u /* ref:stwux_first_word.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_first_word.out.cr */, 0x12345678u /* ref:stwux_first_word.out.mem */ },
+    /* stwux 3,4,5 */
+    { VG_INDEXED, 0x7C64296Eu /* ref:stwux_last_word.word */,
+      { {3, 0x12345678u /* ref:stwux_last_word.in.r3 */}, {4, 0x817FFFF0u /* ref:stwux_last_word.in.r4 */}, {5, 0x0000000Cu /* ref:stwux_last_word.in.r5 */} }, 3,
+      0x00000000u /* ref:stwux_last_word.in.cr */,
+      0x817FFFFCu /* ref:stwux_last_word.mem_addr */, 0xA1B2C3D4u /* ref:stwux_last_word.in.mem */,
+      { {4, 0x817FFFFCu /* ref:stwux_last_word.out.r4 */} }, 1,
+      0x00000000u /* ref:stwux_last_word.out.cr */, 0x12345678u /* ref:stwux_last_word.out.mem */ },
 };
 
 static int run_group(unsigned group) {
@@ -728,6 +784,14 @@ static const struct refusal refusals[] = {
     { 0, 0x7C0428ACu /* ref:dcbf_wrap.word */, { {4, 0xFFFFFFFFu /* ref:dcbf_wrap.in.r4 */}, {5, 0x00000001u /* ref:dcbf_wrap.in.r5 */} }, 2, GC_MEMORY_FAULT /* ref:dcbf_wrap.stop */ },
     /* dcbf 0,5 */
     { 0, 0x7C0028ACu /* ref:dcbf_ra0_unmapped.word */, { {0, 0x80004000u /* ref:dcbf_ra0_unmapped.in.r0 */}, {5, 0x81800000u /* ref:dcbf_ra0_unmapped.in.r5 */} }, 2, GC_MEMORY_FAULT /* ref:dcbf_ra0_unmapped.stop */ },
+    /* stwux 3,4,5 */
+    { 1, 0x7C64296Eu /* ref:stwux_misaligned.word */, { {4, 0x80004000u /* ref:stwux_misaligned.in.r4 */}, {5, 0x00000001u /* ref:stwux_misaligned.in.r5 */} }, 2, GC_MEMORY_FAULT /* ref:stwux_misaligned.stop */ },
+    /* stwux 3,4,5 */
+    { 1, 0x7C64296Eu /* ref:stwux_wrap.word */, { {4, 0xFFFFFFFFu /* ref:stwux_wrap.in.r4 */}, {5, 0x00000001u /* ref:stwux_wrap.in.r5 */} }, 2, GC_MEMORY_FAULT /* ref:stwux_wrap.stop */ },
+    /* stwux 3,4,5 */
+    { 1, 0x7C64296Eu /* ref:stwux_past_end.word */, { {4, 0x817FFFFCu /* ref:stwux_past_end.in.r4 */}, {5, 0x00000004u /* ref:stwux_past_end.in.r5 */} }, 2, GC_MEMORY_FAULT /* ref:stwux_past_end.stop */ },
+    /* stwux 3,4,5 */
+    { 1, 0x7C64296Eu /* ref:stwux_below_ram.word */, { {4, 0x7FFFFFFCu /* ref:stwux_below_ram.in.r4 */}, {5, 0x00000000u /* ref:stwux_below_ram.in.r5 */} }, 2, GC_MEMORY_FAULT /* ref:stwux_below_ram.stop */ },
 };
 
 static int run_refusals(int memory) {
@@ -758,6 +822,8 @@ static const struct mask_form mask_forms[] = {
     { 0, 0x7C0006ACu /* ref:mask_eieio.word */, 0x03FFF801u /* ref:mask_eieio.mask */ },
     /* dcbf 4,5 */
     { 0, 0x7C0428ACu /* ref:mask_dcbf.word */, 0x03E00001u /* ref:mask_dcbf.mask */ },
+    /* stwux 3,4,5 */
+    { 1, 0x7C64296Eu /* ref:mask_stwux.word */, 0x00000001u /* ref:mask_stwux.mask */ },
 };
 
 static int run_masks(int memory) {
@@ -890,8 +956,10 @@ static const uint32_t neighbor_words[] = {
     0x7C6428EEu /* ref:neighbor_lbzux.word */,
     /* lhzux 3,4,5 */
     0x7C642A6Eu /* ref:neighbor_lhzux.word */,
-    /* stwux 3,4,5 */
-    0x7C64296Eu /* ref:neighbor_stwux.word */,
+    /* stwux. 3,4,5 */
+    0x7C64296Fu /* ref:neighbor_stwux_rc1.word */,
+    /* stwux 3,0,5 */
+    0x7C60296Eu /* ref:neighbor_stwux_ra0.word */,
     /* stbux 3,4,5 */
     0x7C6429EEu /* ref:neighbor_stbux.word */,
     /* sthux 3,4,5 */
