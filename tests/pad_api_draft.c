@@ -1605,6 +1605,367 @@ static int pad_output_refusals(void) {
     return 0;
 }
 
+/* ---- pad_lifecycle ---- */
+
+/* Private allocation-test hooks of the library variant (their header refuses to compile without the allocation macro,
+ * so the three prototypes are repeated here). */
+int gc_test_alloc_fail_at(unsigned index);
+size_t gc_test_alloc_attempts(void);
+size_t gc_test_alloc_outstanding(void);
+
+/* SISR and the INBUFH word of port 0 right after a reset or a create: nothing delivered, nothing latched. */
+#define LIFE_SISR UINT32_C(0x00000000) /* ref:life_reset_sisr */
+#define LIFE_INBUFH UINT32_C(0x00000000) /* ref:life_reset_inbufh */
+/* The words of the lifecycle guest: SISR and the pair of port 0 (slots 0 to 2, the state a reset leaves; the low word
+ * read releases the lock the high word read takes), the arming of the nominal row, then after the first poll INBUFH of
+ * port 0 (it locks the pair and nothing releases it), SISR and the pair of port 1 (slots 3 to 6). Slots 5 and 6 show
+ * which pad port 1 held when the poll ran. */
+#define LIFE_SLOTS 7u
+static int life_prog(struct prog *p) {
+    const struct row *arm = find_row("arm_nominal");
+    CHECK(arm != NULL);
+    memset(p, 0, sizeof(*p));
+    for (unsigned i = 0; i < 6u; ++i) p_emit(p, arm->words[i]);
+    p_read(p, OFF_SISR); p_read(p, OFF_INBUFH(0)); p_read(p, OFF_INBUFL(0));
+    for (unsigned i = 6u; i + 1u < arm->count; ++i) p_emit(p, arm->words[i]);
+    RUN(p_until(p, NOM_P1_R + 4u));
+    p_read(p, OFF_INBUFH(0)); p_read(p, OFF_SISR); p_read(p, OFF_INBUFH(1)); p_read(p, OFF_INBUFL(1));
+    CHECK(p->slots == LIFE_SLOTS);
+    p_finish(p);
+    return 0;
+}
+#define LIFE_RUN_END (NOM_P1_R + 100u)
+
+/* The host stores of the lifecycle cases: the four pads, then a replacement on port 1. */
+static int life_stores(gc_machine *m) {
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_api(m, port, &pads[port]));
+    RUN(set_api(m, 1, &pad_alt));
+    return 0;
+}
+static int life_start(const struct prog *p, struct run *r) {
+    r->m = NULL; r->retired = 0;
+    CHECK(build(p->w, p->n, &r->m));
+    return life_stores(r->m);
+}
+
+/* Everything an observer can see of the SI side: the state hash, the five counters and the four rumble records. */
+static int same_si(const gc_machine *a, const gc_machine *b) {
+    uint32_t ea[5], eb[5];
+    CHECK(gc_test_si_state_hash(a) == gc_test_si_state_hash(b));
+    CHECK(gc_test_si_events(a, ea) == 1 && gc_test_si_events(b, eb) == 1 && memcmp(ea, eb, sizeof(ea)) == 0);
+    for (uint32_t port = 0; port < PORTS; ++port) {
+        gc_pad_output x, y;
+        RUN(read_out(a, port, &x));
+        RUN(read_out(b, port, &y));
+        CHECK(out_equal(&x, &y));
+    }
+    return 0;
+}
+static int events_zero(const gc_machine *m) {
+    uint32_t ev[5];
+    CHECK(gc_test_si_events(m, ev) == 1);
+    for (unsigned i = 0; i < 5u; ++i) CHECK(ev[i] == 0u);
+    return 0;
+}
+
+/* A created machine has four NONE ports: a guest that reads every port after the first poll sees what an explicit NONE
+ * store gives, a no-response outcome on each port and no rumble record. */
+static int life_create_none(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct prog p;
+    struct run r;
+    uint32_t t[9], u[9], ev[5], ew[5];
+    const struct api_pad *none[4] = { NULL, NULL, NULL, NULL };
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_SISR);
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end = p.index;
+    p_finish(&p);
+    r.m = NULL; r.retired = 0;
+    CHECK(build(p.w, p.n, &r.m)); /* no store call at all */
+    RUN(expect_zero(r.m));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 9, t));
+    CHECK(gc_test_si_events(r.m, ev) == 1);
+    RUN(expect_zero(r.m));
+    gc_destroy(r.m);
+    RUN(guest_pairs(none, u, ew));
+    CHECK(memcmp(t, u, sizeof(t)) == 0 && memcmp(ev, ew, sizeof(ev)) == 0);
+    CHECK(ev[0] == PORTS && ev[3] == 0u); /* four no-response outcomes, nothing delivered */
+    return 0;
+}
+
+/* A reset and a successful gc_load_homebrew keep the four host pads and clear INBUF, SISR, the lock, the poll latch and
+ * the rumble records: the state hash equals that of a fresh machine given the same pads, the guest reads the cleared
+ * registers, and the same program then runs to the same words and records. */
+static int life_reset_or_load(int use_load) {
+    struct prog p;
+    struct run a, b;
+    uint32_t ta[LIFE_SLOTS], tb[LIFE_SLOTS], t0[3];
+    RUN(life_prog(&p));
+    RUN(life_start(&p, &a));
+    RUN(life_start(&p, &b));
+    const uint64_t fresh = gc_test_si_state_hash(b.m);
+    CHECK(fresh != 0 && gc_test_si_state_hash(a.m) == fresh);
+    RUN(run_to(&a, LIFE_RUN_END));
+    RUN(read_trace(a.m, LIFE_SLOTS, ta));
+    /* Before the reset the registers held data: the delivered words, a lock, a rumble record, an SISR bit. */
+    CHECK(ta[0] == LIFE_SISR && ta[1] == LIFE_INBUFH);
+    CHECK(ta[3] == pad_words[0][0] && ta[4] != LIFE_SISR && ta[5] == alt_words[0] && ta[6] == alt_words[1]);
+    RUN(expect_trip(a.m, 0, &trip_p1[0]));
+    CHECK(gc_test_si_state_hash(a.m) != fresh);
+    RUN(set_api(a.m, 2, &pad_alt2));
+    RUN(set_api(b.m, 2, &pad_alt2));
+    if (use_load) {
+        const size_t size = dol_image(p.w, p.n, image_bytes);
+        CHECK(gc_load_homebrew(a.m, GC_CONTENT_DOL, image_bytes, size) == GC_OK);
+    } else {
+        CHECK(gc_reset(a.m) == GC_OK);
+    }
+    a.retired = 0;
+    CHECK(gc_test_si_state_hash(a.m) == gc_test_si_state_hash(b.m));
+    RUN(expect_zero(a.m));
+    RUN(events_zero(a.m));
+    RUN(same_si(a.m, b.m));
+    /* The guest reads the cleared registers, not the old data. */
+    RUN(run_to(&a, 12u));
+    RUN(run_to(&b, 12u));
+    RUN(read_trace(a.m, 3, t0));
+    CHECK(t0[0] == LIFE_SISR && t0[1] == LIFE_INBUFH);
+    RUN(read_trace(b.m, 3, ta));
+    CHECK(memcmp(t0, ta, sizeof(t0)) == 0);
+    /* Same program, same pads: same words, same records, same hash. The pads survived (port 1 holds its replacement, so
+     * the delivered pair is the replacement's). */
+    RUN(run_to(&a, LIFE_RUN_END));
+    RUN(run_to(&b, LIFE_RUN_END));
+    RUN(read_trace(a.m, LIFE_SLOTS, ta));
+    RUN(read_trace(b.m, LIFE_SLOTS, tb));
+    CHECK(memcmp(ta, tb, sizeof(ta)) == 0);
+    CHECK(ta[3] == pad_words[0][0] && ta[5] == alt_words[0] && ta[6] == alt_words[1]);
+    RUN(expect_trip(a.m, 0, &trip_p1[0]));
+    RUN(same_si(a.m, b.m));
+    gc_destroy(a.m);
+    gc_destroy(b.m);
+    return 0;
+}
+
+/* A load of a different program keeps the pads too: the SI state is that of a fresh machine with the same pads. */
+static int life_load_other_program(void) {
+    static const uint32_t idle[2] = { B_SELF, B_SELF };
+    struct prog p;
+    struct run a;
+    gc_machine *fresh = NULL;
+    RUN(life_prog(&p));
+    RUN(life_start(&p, &a));
+    RUN(run_to(&a, LIFE_RUN_END));
+    CHECK(build(idle, 2, &fresh));
+    RUN(life_stores(fresh));
+    RUN(set_api(a.m, 3, &pad_alt2));
+    RUN(set_api(fresh, 3, &pad_alt2));
+    const size_t size = dol_image(idle, 2, image_bytes);
+    CHECK(gc_load_homebrew(a.m, GC_CONTENT_DOL, image_bytes, size) == GC_OK);
+    RUN(same_si(a.m, fresh));
+    RUN(expect_zero(a.m));
+    gc_destroy(a.m);
+    gc_destroy(fresh);
+    return 0;
+}
+
+/* A reset in the middle of a field drops the poll that was pending: the beam restarts at field 0, no poll happens
+ * before the re-armed field 1 instant, and from there the schedule is a fresh machine's. */
+static int life_reset_midfield(void) {
+    struct prog p;
+    struct run a, b;
+    uint64_t n;
+    RUN(life_prog(&p));
+    RUN(life_start(&p, &a));
+    RUN(life_start(&p, &b));
+    RUN(run_to(&a, NOM_P1_R + 1000u)); /* after the first poll of field 1, before the second */
+    RUN(instants(a.m, &n));
+    CHECK(n == PORTS);
+    CHECK(gc_reset(a.m) == GC_OK);
+    a.retired = 0;
+    RUN(instants(a.m, &n));
+    CHECK(n == 0u);
+    RUN(run_to(&a, NOM_FIELD1 / 3u));
+    RUN(run_to(&b, NOM_FIELD1 / 3u));
+    RUN(instants(a.m, &n));
+    CHECK(n == NOM_F0_POLLS); /* no poll in the new field 0, whatever the old schedule held */
+    RUN(same_si(a.m, b.m));
+    RUN(probe_poll(&a, NOM_P1_TICK, PORTS, 1));
+    RUN(probe_poll(&b, NOM_P1_TICK, PORTS, 1));
+    RUN(same_si(a.m, b.m));
+    RUN(probe_poll(&a, NOM_P2_TICK, PORTS, 0)); /* the guest's own reads change the lock and SISR between the polls */
+    RUN(probe_poll(&b, NOM_P2_TICK, PORTS, 0));
+    RUN(same_si(a.m, b.m));
+    gc_destroy(a.m);
+    gc_destroy(b.m);
+    return 0;
+}
+
+/* Failed loads and gc_load on this profile change nothing: the SI state, the guest time, registers and RAM stay, and the
+ * program keeps running exactly like an untouched twin. */
+static int life_failed_ops(void) {
+    struct prog p;
+    struct run a, b;
+    struct snap s0, s1;
+    uint8_t good[256 + 4 * MAX_IMAGE_WORDS], junk[8] = { 0 };
+    RUN(life_prog(&p));
+    RUN(life_start(&p, &a));
+    RUN(life_start(&p, &b));
+    RUN(run_to(&a, NOM_P1_R + 50u));
+    RUN(run_to(&b, NOM_P1_R + 50u));
+    const size_t size = dol_image(p.w, p.n, good);
+    RUN(take(a.m, &s0));
+    CHECK(gc_load_homebrew(a.m, GC_CONTENT_DOL, NULL, size) == GC_INVALID_ARGUMENT);
+    CHECK(gc_load_homebrew(NULL, GC_CONTENT_DOL, good, size) == GC_INVALID_ARGUMENT);
+    CHECK(gc_load_homebrew(a.m, GC_CONTENT_DOL, junk, sizeof(junk)) == GC_MALFORMED_CONTENT);
+    CHECK(gc_load_homebrew(a.m, GC_CONTENT_DOL, good, 0) == GC_MALFORMED_CONTENT);
+    CHECK(gc_load_homebrew(a.m, GC_CONTENT_DOL, good, (size_t)GC_MAX_CONTENT_SIZE + 1u) == GC_MALFORMED_CONTENT); /* oversize */
+    CHECK(gc_load_homebrew(a.m, GC_CONTENT_ELF, good, size) == GC_MALFORMED_CONTENT); /* wrong format */
+    CHECK(gc_load_homebrew(a.m, (gc_content_format)7, good, size) == GC_UNSUPPORTED_CONTENT);
+    CHECK(gc_load(a.m, (const uint8_t *)p.w, 8u) == GC_UNSUPPORTED_CONTENT); /* gc_load is synthetic-only */
+    CHECK(gc_load(a.m, NULL, 8u) == GC_INVALID_ARGUMENT);
+    RUN(take(a.m, &s1));
+    CHECK(same_snap(&s0, &s1));
+    RUN(same_si(a.m, b.m));
+    RUN(run_to(&a, LIFE_RUN_END + 400u));
+    RUN(run_to(&b, LIFE_RUN_END + 400u));
+    RUN(take(a.m, &s0));
+    RUN(take(b.m, &s1));
+    CHECK(same_snap(&s0, &s1));
+    RUN(same_si(a.m, b.m));
+    gc_destroy(a.m);
+    gc_destroy(b.m);
+    return 0;
+}
+
+/* Two machines share nothing: stores, runs and a reset of one leave the other's state, words and records where they
+ * were. */
+static int life_two_machines(void) {
+    static const unsigned rot[4] = { 2, 3, 0, 1 };
+    const struct row *arm = find_row("arm_nominal");
+    struct run x, y;
+    struct prog p;
+    uint32_t t[9], u[9];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_SISR);
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &x));
+    y.m = NULL; y.retired = 0;
+    CHECK(build(p.w, p.n, &y.m));
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_api(y.m, port, &pads[rot[port]]));
+    CHECK(gc_test_si_state_hash(x.m) != gc_test_si_state_hash(y.m));
+    RUN(run_to(&x, NOM_P1_R + 2u));
+    const uint64_t hy = gc_test_si_state_hash(y.m);
+    gc_pad_output oy[4], oz[4];
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(read_out(y.m, port, &oy[port]));
+    CHECK(gc_reset(x.m) == GC_OK); x.retired = 0;
+    RUN(set_none(x.m, 0));
+    RUN(set_api(x.m, 1, &pad_alt));
+    CHECK(gc_test_si_state_hash(y.m) == hy);
+    for (uint32_t port = 0; port < PORTS; ++port) { RUN(read_out(y.m, port, &oz[port])); CHECK(out_equal(&oy[port], &oz[port])); }
+    RUN(run_to(&y, end));
+    RUN(read_trace(y.m, 9, u));
+    CHECK(u[0] == SISR_RDST_ALL);
+    for (unsigned port = 0; port < PORTS; ++port) {
+        CHECK(u[1 + 2 * port] == pad_words[rot[port]][0] && u[2 + 2 * port] == pad_words[rot[port]][1]);
+    }
+    RUN(run_to(&x, end));
+    RUN(read_trace(x.m, 9, t));
+    CHECK((t[1] & UINT32_C(0xC0000000)) == UINT32_C(0xC0000000) && t[2] == 0u); /* port 0 was stored NONE: no responder */
+    CHECK(t[3] == alt_words[0] && t[4] == alt_words[1]);
+    gc_destroy(x.m);
+    gc_destroy(y.m);
+    return 0;
+}
+
+static int pad_lifecycle(void) {
+    RUN(life_create_none());
+    RUN(life_reset_or_load(0));
+    RUN(life_reset_or_load(1));
+    RUN(life_load_other_program());
+    RUN(life_reset_midfield());
+    RUN(life_failed_ops());
+    RUN(life_two_machines());
+    return 0;
+}
+
+/* ---- pad_alloc_counts ---- */
+
+/* The pad API and the poll schedule allocate nothing after create: create makes the same four attempts as Phase 16 and
+ * leaves the same outstanding count as the video profile, and every set, read, advance across a poll, reset and refusal
+ * leaves both counts where they were. A failure at each of the four attempts leaves no machine and nothing outstanding. */
+static int pad_alloc_counts(void) {
+    const struct row *arm = find_row("arm_nominal");
+    gc_machine *m = NULL, *vi = NULL;
+    uint32_t ev[5];
+    CHECK(arm != NULL);
+    const size_t base = gc_test_alloc_outstanding();
+    CHECK(gc_test_alloc_fail_at(0) == 1);
+    CHECK(build_profile(arm->words, arm->count, GC_PROFILE_HOMEBREW_VI, &vi));
+    CHECK(gc_test_alloc_attempts() == 4u);
+    const size_t outstanding_vi = gc_test_alloc_outstanding();
+    gc_destroy(vi);
+    CHECK(gc_test_alloc_outstanding() == base);
+    CHECK(gc_test_alloc_fail_at(0) == 1);
+    CHECK(build(arm->words, arm->count, &m));
+    CHECK(gc_test_alloc_attempts() == 4u); /* the same four attempts as homebrew-vi-1 */
+    const size_t outstanding = gc_test_alloc_outstanding();
+    CHECK(outstanding == outstanding_vi);
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_api(m, port, &pads[port]));
+    RUN(set_none(m, 2));
+    RUN(set_api(m, 2, &pad_alt));
+    gc_pad_output o;
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(read_out(m, port, &o));
+    CHECK(gc_test_alloc_attempts() == 4u && gc_test_alloc_outstanding() == outstanding);
+    struct run r = { m, 0 };
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1)); /* the advance crosses a poll */
+    RUN(set_api(m, 0, &pad_alt2));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 1));
+    CHECK(gc_test_si_events(m, ev) == 1 && ev[3] == 2u * PORTS);
+    CHECK(gc_test_alloc_attempts() == 4u && gc_test_alloc_outstanding() == outstanding);
+    /* Every refusal: set and read with a bad struct, port, field and a NULL argument. */
+    gc_pad_port bad = port_of(&pad_alt);
+    bad.struct_size = 23u;
+    CHECK(gc_set_pad_port(m, 0, &bad) == GC_INVALID_ARGUMENT);
+    bad = port_of(&pad_alt); bad.device = 2u;
+    CHECK(gc_set_pad_port(m, 0, &bad) == GC_INVALID_ARGUMENT);
+    bad = port_of(&pad_alt);
+    CHECK(gc_set_pad_port(m, 4, &bad) == GC_INVALID_ARGUMENT);
+    CHECK(gc_set_pad_port(m, 0, NULL) == GC_INVALID_ARGUMENT);
+    CHECK(gc_set_pad_port(NULL, 0, &bad) == GC_INVALID_ARGUMENT);
+    memset(&o, 0, sizeof(o));
+    CHECK(gc_read_pad_output(m, 0, &o) == GC_INVALID_ARGUMENT); /* struct_size 0 */
+    o.struct_size = (uint32_t)sizeof(o);
+    CHECK(gc_read_pad_output(m, 4, &o) == GC_INVALID_ARGUMENT);
+    CHECK(gc_read_pad_output(m, 0, NULL) == GC_INVALID_ARGUMENT);
+    CHECK(gc_read_pad_output(NULL, 0, &o) == GC_INVALID_ARGUMENT);
+    CHECK(gc_test_alloc_attempts() == 4u && gc_test_alloc_outstanding() == outstanding);
+    CHECK(gc_reset(m) == GC_OK);
+    CHECK(gc_test_alloc_attempts() == 4u && gc_test_alloc_outstanding() == outstanding);
+    r.retired = 0;
+    RUN(run_to(&r, NOM_FIELD1 / 3u + 10u));
+    CHECK(gc_test_alloc_attempts() == 4u && gc_test_alloc_outstanding() == outstanding);
+    gc_destroy(m);
+    CHECK(gc_test_alloc_outstanding() == base);
+    /* A failure at each of the four attempts leaves no output and nothing outstanding. */
+    for (unsigned at = 1; at <= 4u; ++at) {
+        m = NULL;
+        CHECK(gc_test_alloc_fail_at(at) == 1);
+        CHECK(!build(arm->words, arm->count, &m) && m == NULL);
+        CHECK(gc_test_alloc_outstanding() == base);
+    }
+    CHECK(gc_test_alloc_fail_at(0) == 1);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"pad_set_contract", pad_set_contract},
@@ -1612,6 +1973,8 @@ int main(int argc, char **argv) {
         {"pad_port_isolation", pad_port_isolation},
         {"pad_output_motor", pad_output_motor},
         {"pad_output_refusals", pad_output_refusals},
+        {"pad_lifecycle", pad_lifecycle},
+        {"pad_alloc_counts", pad_alloc_counts},
         {"poll_schedule_nominal", poll_schedule_nominal},
         {"poll_schedule_reprogrammed", poll_schedule_reprogrammed},
         {"poll_short_field_clamp", poll_short_field_clamp},
