@@ -1,19 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.7
-current_phase: 19
-current_phase_name: Gate repair, probe and CPU exception substrate
-status: verifying
-stopped_at: Completed 19-13-PLAN.md
-last_updated: "2026-12-02T21:44:35.646Z"
+current_phase: 20
+current_phase_name: Decrementer, PI, VI and SI interrupt lines
+status: planning
+stopped_at: Phase 19 complete, ready to plan Phase 20
+last_updated: "2026-12-02T21:51:12.455Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 19 execution started
-state_head: 365b1795756c3ca4e3b33ced307a608d90afee3f
+last_activity_desc: Phase 19 complete, transitioned to Phase 20
+state_head: 58491b2facb320c287db5ad06a85b6e3821392c3
 progress:
   total_phases: 3
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 14
   completed_plans: 14
+  percent: 33
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -29,12 +30,12 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 14 of 14
-Status: Phase complete — ready for verification
-Last activity: 2026-12-02 — Phase 19 execution started
+Phase: 20 — Decrementer, PI, VI and SI interrupt lines
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-02 — Phase 19 complete, transitioned to Phase 20
 
-Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
+Progress: [███░░░░░░░] 33% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -132,7 +133,7 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 ## Session Continuity
 
 **Last session:** 2026-12-02T21:44:35.625Z
-**Stopped at:** Completed 19-13-PLAN.md
+**Stopped at:** Phase 19 complete, ready to plan Phase 20
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).

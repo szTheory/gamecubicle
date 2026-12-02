@@ -33,7 +33,7 @@ provisioning and physical testing retain their separate authority gates.
 
 ## Phases
 
-- [ ] **Phase 19: Gate repair, probe and CPU exception substrate** - Red canonical gate repaired first, one batched check admission, real-guest probe and fallback gate, independent interrupt oracle committed before implementation, additive `homebrew-int-1` profile with MSR/SRR/rfi, pre-fetch 0x500 delivery and reset/load lifecycle (the decrementer moved to Phase 20 by the 19-10 bench fallback)
+- [x] **Phase 19: Gate repair, probe and CPU exception substrate** - Red canonical gate repaired first, one batched check admission, real-guest probe and fallback gate, independent interrupt oracle committed before implementation, additive `homebrew-int-1` profile with MSR/SRR/rfi, pre-fetch 0x500 delivery and reset/load lifecycle (the decrementer moved to Phase 20 by the 19-10 bench fallback) (completed 2026-12-02)
 - [ ] **Phase 20: Decrementer, PI, VI and SI interrupt lines** - decrementer exception (0x900, closed-form anchor, latch, SPR 22 forms, rebase seam), PI cause/mask registers, VI display-interrupt and SI level lines computed from device state, the VI 0x6C stored register and the read-only interrupt inspector, split-invariant under device-raised delivery
 - [ ] **Phase 21: ISR guest, controls and installed evidence** - Original compiled ISR guest reproducing the v0.6 pixels and rumble, hand-assembled controls and planted mutants carrying delivery semantics, the `--irq` route in the two existing installed consumers, canonical inventories and public limits
 
@@ -70,7 +70,7 @@ Full phase detail: [v0.6 roadmap archive](milestones/v0.6-ROADMAP.md).
   5. A hand-assembled guest sees MSR/SRR0/SRR1 move through mtmsr, mfmsr, mtspr, mfspr and rfi per the sourced masks (entry SRR1 0x87C0FFFF, MSR clear 0x4EF36, rfi 0xFF73); a write setting PR, POW, SE, BE, IP, ILE or LE is refused with no mutation; with EE set, a test-seam external line enters 0x500 before the next fetch, SRR0 at the next instruction, zero ticks and zero retired instructions for entry, while every other fault stays a sticky host stop with unchanged state.
   6. The time base advances at the 1-per-12-ticks model clock; delivery is identical across partitions that cut at the boundary-reaching instruction, the EE-enable instruction, rfi and a one-instruction partition; an unacknowledged-source storm ends at the retire budget; and reset, successful load and failed operations match the private state hash (load equals reset, pads kept, allocation counts unchanged) with five-profile allocation-failure coverage passing under normal and actual ASan/UBSan.
 
-**Plans**: 14/14 plans executed
+**Plans**: 14/14 plans complete
 
 Plans:
 - [x] 19-01-PLAN.md — Repair the red canonical gate (repoint the archived gate-decision path, `--preflight` with a missing-path control, repair admission, both lanes green, LESSONS rule, post-repair baseline)
@@ -139,7 +139,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 19. Gate repair, probe and CPU exception substrate | 14/14 | In Progress | - |
+| 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 0/TBD | Not started | - |
 | 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
 
