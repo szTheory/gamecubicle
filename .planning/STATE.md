@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 10
+current_plan: 11
 status: executing
-stopped_at: Completed 18-09-PLAN.md
-last_updated: "2026-12-02T07:16:15.055Z"
+stopped_at: Completed 18-10-PLAN.md
+last_updated: "2026-12-02T07:22:45.228Z"
 last_activity: 2026-12-02
-last_activity_desc: Completed 18-09 (stage 18m landed: planted-mutant campaign with control, eight mutants detected, digest cache; one cold plus five warm rounds per lane, warm minima 17.23 s and 16.25 s within bounds)
-state_head: f1548a135d26564bf8b86588dae996601b9016f4
+last_activity_desc: "Completed 18-10 (public documents draft: deviations page under a draft name, SI qualification and limits, input contract gaps; stage 18 marker not yet landed)"
+state_head: e1f4db3ea1ce467a1925761c9f7347075fbfd8c6
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 24
+  completed_plans: 25
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +32,10 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 10
+Current Plan: 11
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-09 complete)
-Last activity: 2026-12-02 — Completed 18-09 stage 18m landing (SI mutant campaign, digest cache, cold 57 s / warm minima 17.23 s normal and 16.25 s sanitizer)
+Status: Executing (18-00 to 18-10 complete)
+Last activity: 2026-12-02 — Completed 18-10 public documents draft (docs/si-deviations.draft.md, SI qualification and limits, input contract gaps; stage 18 marker not yet landed)
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T07:16:14.916Z
-**Stopped at:** Completed 18-09-PLAN.md
+**Last session:** 2026-12-02T07:22:45.070Z
+**Stopped at:** Completed 18-10-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -164,6 +164,7 @@ No user action is needed.
 | Phase 18 P04 | 30min | 3 tasks | 3 files |
 | Phase 18 P07 | 25min | 3 tasks | 3 files |
 | Phase 18 P09 | 35min | 3 tasks | 2 files |
+| Phase 18 P10 | 15min | 2 tasks | 6 files |
 
 ## Decisions
 
