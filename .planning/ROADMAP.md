@@ -90,11 +90,11 @@ Plans:
   4. `gc_read_pad_output` reports each port's motor level (stop, run, stop-hard), generation counter and change tick; it changes only when a poll or transfer carrying command 0x40 on an attached port delivers the motor field, is cleared by NONE and reset, keeps the last level after a fault, and is preserved when an operation is refused.
   5. Create starts with all ports NONE; reset and successful load keep attached pads and clear all SI state and rumble; failed operations change nothing as proven by the private SI state-hash seam in every refusal test; allocation counts after create are unchanged.
 
-**Plans:** 0/6 plans complete
+**Plans:** 1/6 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 17-01-PLAN.md — Independent poll model core in `tools/si_reference.py` (PollBeam, sampling rule, rumble records, `pad_api.c` tag vocabulary, partition seed and digest, wrong-split pair); oracle-only edits (wave 1)
+- [x] 17-01-PLAN.md — Independent poll model core in `tools/si_reference.py` (PollBeam, sampling rule, rumble records, `pad_api.c` tag vocabulary, partition seed and digest, wrong-split pair); oracle-only edits (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 17-02-PLAN.md — Model self-test controls, five conflict rows with their doc rows in one commit, poll specification source checks, stage pin, pre-phase symbol list and `model_commit`; no src/include/tests/CMake edits (wave 2)
@@ -137,7 +137,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
-| 17. VI-clocked polling, host pad API and lifecycle | 0/6 | Planned | - |
+| 17. VI-clocked polling, host pad API and lifecycle | 1/6 | In Progress | - |
 | 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons

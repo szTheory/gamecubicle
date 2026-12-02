@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 17
 current_phase_name: VI-clocked polling, host pad API and lifecycle
-current_plan: Not started
+current_plan: 2
 status: executing
-stopped_at: Phase 16 complete, ready to plan Phase 17
-last_updated: "2026-12-02T02:10:16.948Z"
+stopped_at: Completed 17-01-PLAN.md
+last_updated: "2026-12-02T02:21:11.827Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 16 complete, transitioned to Phase 17
-state_head: 70fd0d4b0fc98bf61a0f62062e51efba2e139dda
+state_head: 258fc1b01157377b0b8183b594df65e3651cbdd8
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 14
-  completed_plans: 8
+  completed_plans: 9
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -31,11 +31,11 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 17 (VI-clocked polling, host pad API and lifecycle) — READY TO EXECUTE
-Current Plan: Not started
+Phase: 17 (VI-clocked polling, host pad API and lifecycle) — EXECUTING
+Current Plan: 2
 Total Plans in Phase: 6
-Status: Ready to execute
-Last activity: 2026-12-01 — Phase 16 complete, transitioned to Phase 17
+Status: 17-01 complete (oracle model core), 17-02 next
+Last activity: 2026-12-02 — 17-01 complete
 
 Progress: [███░░░░░░░] 33% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-01T23:35:21.437Z
-**Stopped at:** Phase 16 complete, ready to plan Phase 17
+**Last session:** 2026-12-02T02:21:11.748Z
+**Stopped at:** Completed 17-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -152,6 +152,7 @@ No user action is needed.
 | Phase 16 P06 | 10min | 3 tasks | 7 files |
 | Phase 16 P07 | one session | 3 tasks | 6 files |
 | Phase 16 P08 | one session | 3 tasks | 6 files |
+| Phase 17 P01 | 40min | 3 tasks | 1 files |
 
 ## Decisions
 
@@ -211,6 +212,7 @@ No user action is needed.
 - [Phase 16]: SI state embedded in gc_machine (no new allocation); minimal poll delivery and gc_test_si_poll pulled forward into 16-06 because oracle si_api vectors need a poll host operation
 - [Phase 16]: 16-07: one si_command core shared by manual transfers and polls; poll path accepts only 0x40 mode 3; motor level is hashed guest state; diagnostic event counters read through the private seam gc_test_si_events
 - [Phase 16]: 16-08: close evidence is local only (hosted CI unavailable; -j bound measured locally only); serial sanitizer fallback 31.87 s carried to Phase 18
+- [Phase 17]: 17-01: T9 rule table drives PollBeam; five 17-02 conflict ids absent from the oracle; split cut points are set instruction indices
 
 ## Operator Next Steps
 
