@@ -269,6 +269,13 @@ ROWS = {
     "int_dec_main": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "li r3,0", "mtdec r3", "nop", "nop", "nop",
                      "nop", "nop", "nop"],
     "int_dec_handler": ["addi r6,r6,1", "rfi"],
+    # stage 19c (plan 20-03): a request latched with EE clear (DEC zero written at index 2, crossing at fetch 4), a
+    # large positive write at index 8, then EE set at index 11; the handler of int_dec_handler runs at index 12 and 13.
+    "int_dec_latch_main": ["lis r3,0", "ori r3,r3,0", "mtdec r3", "nop", "nop", "nop", "lis r3,0x7fff",
+                           "ori r3,r3,0xffff", "mtdec r3", "lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "nop", "nop",
+                           "nop", "nop"],
+    # the sign bit set: the write at index 2 is refused
+    "int_dec_sign_main": ["lis r3,0x8000", "ori r3,r3,0", "mtdec r3", "nop", "nop", "nop"],
     "int_rfi_only": ["rfi"],
     "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
     # stage 19d programs: the first three words set EE (see the delivery-rule scenarios)
@@ -456,6 +463,17 @@ SCENARIOS = {
     # because r3 must be loaded first), handler addi at 8 and its rfi at 9, then the main program resumes.
     "dec_tracer": {"budget": 11, "events": [("mtmsr", 2, 0x8000), ("mtdec", 4, 0), ("rfi", 9)]},
     "dec_cut": {"budget": 5, "events": [("mtmsr", 0, 0x8000), ("mtdec", 2, 0)]},
+    # Plan 20-03, guest level. dec_latch: DEC zero written at 2 latches at fetch 4 with EE clear, a large positive write
+    # at 8 does not cancel it, EE is set at 11, the one request enters before fetch 12, the handler's addi is index 12 and
+    # its rfi index 13, the rfi restores EE and nothing re-enters.
+    "dec_latch": {"budget": 16, "events": [("mtdec", 2, 0), ("mtdec", 8, 0x7FFFFFFF), ("mtmsr", 11, 0x8000), ("rfi", 13)]},
+    # dec_prio_guest: the dec_tracer program (EE at 2, DEC zero at 4, deadline fetch 8) with the external line raised at
+    # fetch 8 (external first, DEC stays latched), dropped at 9, the rfi at 9 restores EE; the line is raised again at 10
+    # (external goes first again), dropped at 11, the rfi at 11 restores EE and the held request enters before fetch 12.
+    "dec_prio_guest": {"budget": 16, "events": [("mtmsr", 2, 0x8000), ("mtdec", 4, 0), ("line", 8, 1), ("line", 9, 0),
+                                                ("rfi", 9), ("line", 10, 1), ("line", 11, 0), ("rfi", 11), ("rfi", 13)]},
+    # dec_sign_refused: the write of 0x80000000 at index 2 stops the run unchanged at that instruction.
+    "dec_sign_refused": {"budget": 6, "events": [("mtdec", 2, 0x80000000)]},
     "refuse_mtmsr": {"budget": 4, "events": [("mtmsr", 0, 0x4000)]},
     "refuse_rfi": {"budget": 4, "events": [("mtsrr1", 0, 0x4000), ("rfi", 1)]},
 }
@@ -684,7 +702,9 @@ REQUIRED = {
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
     "int_lifecycle_api.c": ("msr_reset_value", "dec_reset_value"),
     "int_dec_api.c": ("dec_reset_value", "dec_sign_bit", "dec_deadline_w0_i0", "dec_deadline_w1_i0",
-                      "dec_deadline_w10_i0", "dec_deadline_w0_i2"),
+                      "dec_deadline_w10_i0", "dec_deadline_w0_i2", "ticks_per_tb", "w_mtspr_dec_r3", "w_mfspr_r4_dec",
+                      "sc_dec_tracer_d0_before", "sc_dec_tracer_pc", "sc_dec_latch_d0_before", "sc_dec_latch_pc",
+                      "sc_dec_prio_guest_d2_before", "sc_dec_prio_guest_pc", "sc_dec_sign_refused_refused_at"),
     "int_lines_api.c": ("vec_ext",),
     "int_state_api.c": ("msr_reset_value",),
     "irq_unit_api.c": ("vec_ext", "vec_dec"),
@@ -1020,6 +1040,41 @@ def known_answers(p):
     known("dec_tracer_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X dec=%d ext=%d pending=%d" % (
         t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]),
           (t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]) == (11, 0x80003124, 33, 0x8000, 1, 0, 0))
+    # dec_latch (hand-derived): zero written at index 2 (tb 0) crosses at tb 1, latched at fetch 4 (EE clear, so no
+    # entry); the write of 0x7FFFFFFF at index 8 leaves the latch; EE is stored at index 11; the entry is before fetch
+    # 12 with SRR0 0x80003100 + 12 x 4 = 0x80003130, SRR1 0x8000, MSR after 0; the handler's addi is index 12 and
+    # its rfi index 13, which restores EE and returns to 0x80003130; main word 12 and word 13 are indexes 14 and 15, so
+    # 16 retired, pc 0x80003138, 48 ticks, one decrementer entry, no external entry, nothing pending.
+    t = evaluate(p, SCENARIOS["dec_latch"])
+    d0 = t["deliveries"][0]
+    known("dec_latch_entry", "vec=0x%08X before=%d srr0=0x%08X srr1=0x%08X msr_after=0x%08X" % (
+        d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"]),
+          (d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"]) == (0x80000900, 12, 0x80003130, 0x8000, 0)
+          and len(t["deliveries"]) == 1)
+    known("dec_latch_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X dec=%d ext=%d pending=%d" % (
+        t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]),
+          (t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]) == (16, 0x80003138, 48, 0x8000, 1, 0, 0))
+    # dec_prio_guest (hand-derived): the deadline is fetch 8 (the dec_tracer arithmetic); the line is raised at 8, so
+    # external goes first: SRR0 0x80003120 (main word 8), SRR1 0x8000, MSR after 0; the DEC request stays latched;
+    # the handler's addi is index 8, the line drops at 9 and the rfi at 9 restores EE and returns to 0x80003120; the
+    # line is raised again at 10, so external goes first again (before 10, same SRR0); the line drops at 11, the rfi at
+    # 11 restores EE and the held request enters before 12 at 0x80000900; its addi is index 12 and its rfi index 13;
+    # main words 8 and 9 are indexes 14 and 15, so 16 retired, pc 0x80003128, 48 ticks, two external entries, one
+    # decrementer entry, nothing pending.
+    t = evaluate(p, SCENARIOS["dec_prio_guest"])
+    known("dec_prio_guest_entries", "; ".join("vec=0x%08X before=%d srr0=0x%08X" % (d["vec"], d["before"], d["srr0"])
+                                              for d in t["deliveries"]),
+          [(d["vec"], d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]]
+          == [(0x80000500, 8, 0x80003120, 0x8000, 0), (0x80000500, 10, 0x80003120, 0x8000, 0),
+              (0x80000900, 12, 0x80003120, 0x8000, 0)])
+    known("dec_prio_guest_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X dec=%d ext=%d pending=%d" % (
+        t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]),
+          (t["retired"], t["pc"], t["ticks"], t["msr"], t["dec"], t["ext"], t["pending"]) == (16, 0x80003128, 48, 0x8000, 1, 2, 0))
+    # dec_sign_refused (hand-derived): index 2 is the mtspr (lis and ori are indexes 0 and 1), refused unchanged, so 2
+    # retired, pc 0x80003108 (the address of the refused instruction), 6 ticks, MSR zero, nothing pending.
+    t = evaluate(p, SCENARIOS["dec_sign_refused"])
+    known("dec_sign_refused_at", "refused_at=%d retired=%d pc=0x%08X ticks=%d" % (t["refused"][0], t["retired"], t["pc"], t["ticks"]),
+          t["refused"] == (2, "mtdec") and (t["retired"], t["pc"], t["ticks"], t["msr"], t["pending"]) == (2, 0x80003108, 6, 0, 0))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
