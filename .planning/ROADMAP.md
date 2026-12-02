@@ -32,7 +32,7 @@ remote provisioning and physical testing retain their separate authority gates.
 
 - [x] **Phase 16: Probe, device seam and SI register file** - Real-guest producer probe and fallback gate, region-table MMIO seam, bounded parallel canonical check, additive `homebrew-si-1` profile, SI register file with standard-pad commands, and the independent register-table oracle (completed 2026-12-01)
 - [x] **Phase 17: VI-clocked polling, host pad API and lifecycle** - Polls evaluated at VI half-line boundaries with one sampling rule, the public pad and rumble API, and create/reset/load/refusal lifecycle, split-invariant at nominal and reprogrammed timing (completed 2026-12-01)
-- [ ] **Phase 18: Input-driven compiled guest and installed evidence** - Original compiled guest turning a replayable input tape into scanned-out pixels and rumble, the `--pad` route in the two existing installed consumers, canonical SI inventories and mutants, public limits and folded debt
+- [x] **Phase 18: Input-driven compiled guest and installed evidence** - Original compiled guest turning a replayable input tape into scanned-out pixels and rumble, the `--pad` route in the two existing installed consumers, canonical SI inventories and mutants, public limits and folded debt (completed 2026-12-02)
 
 ## Phase Details
 
@@ -127,7 +127,7 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest, with lane totals at or under the freshly measured pre-change baseline plus 8 s (interleaved minima of at least five runs, load recorded).
   5. Public documents state the exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), label every single-source or project-defined SI item "spec-derived, hardware-unverified" with a source-reading log and license retrieval dates, record the first-contact list for libogc `PAD_Init`, refresh the LibFuturo input-contract gaps and commit v0.7 to re-run the same guest behavior under interrupt delivery; the false "no interrupts, SI, audio or PAL" phrase is reworded everywhere in one commit with a mechanical phrase gate on `docs/libfuturo-fit.md`, the installed consumer calls `gc_read_guest_time`, and the SI probe self-test is in the canonical check.
 
-**Plans:** 12/12 plans executed
+**Plans:** 12/12 plans complete
 
 Plans:
 **Wave 1**
@@ -177,7 +177,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
 | 17. VI-clocked polling, host pad API and lifecycle | 6/6 | Complete    | 2026-12-01 |
-| 18. Input-driven compiled guest and installed evidence | 12/12 | In Progress | - |
+| 18. Input-driven compiled guest and installed evidence | 12/12 | Complete    | 2026-12-02 |
 
 ## Rolling Horizons
 
