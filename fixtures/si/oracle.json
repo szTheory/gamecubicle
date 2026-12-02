@@ -149,6 +149,6 @@
     {"name": "nominal", "budget": 4096, "cut_at_sets": true},
     {"name": "fine", "budget": 17, "cut_at_sets": true},
     {"name": "mixed", "seed": 795549075, "max_budget": 4096, "cut_at_sets": true},
-    {"name": "wrong", "budget": 4096, "cut_at_sets": "all_but_late_set", "late_set_port": 2, "late_set_tick": 113235405, "landing_tick": 113246208, "changed_port": 2, "first_changed_serial_bytes": 17, "first_changed_serial_rumble": 15}
+    {"name": "wrong", "budget": 4096, "cut_at_sets": "all_but_late_set", "late_set_port": 2, "late_set_tick": 113235405, "landing_tick": 113241156, "changed_port": 2, "first_changed_serial_bytes": 17, "first_changed_serial_rumble": 15}
   ]
 }

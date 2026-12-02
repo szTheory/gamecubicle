@@ -7,7 +7,7 @@
     "link.ld": "dea1beeaf57351cfc20a1196efcf613068e039043e31c051857448cb6305a013"
   },
   "recipe_sha256": "f6019fde42dc1dd67babc616eb4029533f1d4566ad7206d7e299325356e6640e",
-  "oracle_sha256": "5056442dbcf84144c5bfb6aa7bad24a1a8f620aa9617408151bad795cac4ce61",
+  "oracle_sha256": "de45459af562abb835c4fcdd5b37202f95edd41f13bfb7fecea9662118f0e840",
   "toolchain": {
     "release": "0.17.1",
     "frontend": "clang version 22.1.8",

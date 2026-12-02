@@ -1857,7 +1857,15 @@ def guest_wrong_summary(tables, oracle, run, budget=GUEST_WRONG_BUDGET):
     uncut and so lands at the end of the call of `budget` instructions that contains its tick, after that poll.
     Returns that set, and where the run changes (ports, first latched serial of the pixels and of the rumble)."""
     K = run["geometry"]["K"]
-    ends = [K * budget * (-(-(e["tick"] // K) // budget)) for e in oracle["tape"]]
+    # The call grid restarts after every cut (as split_calls and the native drive loop do): the uncut set lands at the end
+    # of the first call, counted from the previous cut, that ends at or after its instruction index.
+    def call_end(cuts, index):
+        retired = 0
+        while True:
+            retired += min(budget, min([c for c in cuts if c > retired] or [retired + budget]) - retired)
+            if retired >= index:
+                return retired
+    ends = [K * call_end([o["tick"] // K for o in oracle["tape"] if o is not e], -(-e["tick"] // K)) for e in oracle["tape"]]
     polls = [tick for tick, _ in run["poll_log"]]
     crossing = [any(e["tick"] < tick <= end for tick in polls) for e, end in zip(oracle["tape"], ends)]
     late = [{"port": e["port"], "tick": e["tick"], "landing_tick": end}

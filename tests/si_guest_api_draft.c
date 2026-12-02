@@ -92,7 +92,7 @@ static const char *active = "si_guest_api";
 #define PART_WRONG_CALLS ((uint64_t)12540 /* ref:guest_partition_wrong_calls */)
 #define WRONG_SET_PORT ((uint32_t)2 /* ref:guest_wrong_set_port */)
 #define WRONG_SET_TICK ((uint64_t)113235405 /* ref:guest_wrong_set_tick */)
-#define WRONG_LANDING_TICK ((uint64_t)113246208 /* ref:guest_wrong_landing_tick */)
+#define WRONG_LANDING_TICK ((uint64_t)113241156 /* ref:guest_wrong_landing_tick */)
 #define WRONG_CHANGED_PORT ((uint32_t)2 /* ref:guest_wrong_changed_port */)
 #define WRONG_FIRST_SERIAL_BYTES ((unsigned)17 /* ref:guest_wrong_first_serial_bytes */)
 #define WRONG_FIRST_SERIAL_RUMBLE ((unsigned)15 /* ref:guest_wrong_first_serial_rumble */)
@@ -995,12 +995,11 @@ static int si_guest_split_invariance(void) {
     CHECK(total == FNV_TOTAL && FIELDS * FIELD_BYTES == TOTAL_BYTES && WAITS == FRAMES + 1u);
     /* The wrong split moves one set across a poll: only that port's rumble and blocks change, from the tagged serials. */
     /* The uncut set lands at the end of the call that contains its tick, after the poll that follows it by one instruction
-     * and within one call of its tick. The oracle's tagged landing tick (the end of a 4096-instruction call grid counted
-     * from tick 0) lies in the same window; this run restarts its calls at every cut, as the tagged call counts do, so its
-     * landing tick is earlier than the tagged one and is not asserted equal to it. */
+     * and within one call of its tick. The tagged landing tick is derived on the same call grid as this run and the tagged
+     * call counts (the sequence of calls restarts after every cut), so the observed landing equals it. */
     CHECK(wrong.landing % TICKS_PER_INSTRUCTION == 0 && wrong.landing > WRONG_SET_TICK + TICKS_PER_INSTRUCTION);
     CHECK(wrong.landing - WRONG_SET_TICK <= PART_WRONG_BUDGET * TICKS_PER_INSTRUCTION);
-    CHECK(WRONG_LANDING_TICK > WRONG_SET_TICK + TICKS_PER_INSTRUCTION && WRONG_LANDING_TICK - WRONG_SET_TICK <= PART_WRONG_BUDGET * TICKS_PER_INSTRUCTION);
+    CHECK(wrong.landing == WRONG_LANDING_TICK);
     CHECK(WRONG_SET_TICK + TICKS_PER_INSTRUCTION - (WRONG_SET_TICK / FIELD_TICKS) * FIELD_TICKS == (15u + 2u * ((POLL_WORD >> 16) & 0xFFu)) * HALFLINE_TICKS);
     {
         unsigned first_bytes = 0, first_rumble = 0;
