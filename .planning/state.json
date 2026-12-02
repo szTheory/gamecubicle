@@ -6,23 +6,23 @@
     {
       "number": "16",
       "name": "Probe, device seam and SI register file",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "17",
       "name": "VI-clocked polling, host pad API and lifecycle",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "18",
       "name": "Input-driven compiled guest and installed evidence",
-      "status": "pending"
+      "status": "in_progress"
     }
   ],
   "next": {
-    "command": "/gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "/gsd-verify-work",
+    "label": "Re-verify work",
+    "reason": "Recent verification failed — re-verify or debug"
   },
-  "updated_at": "2026-12-01T22:50:48.594Z"
+  "updated_at": "2026-12-02T05:22:19.180Z"
 }

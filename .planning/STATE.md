@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 06
+current_plan: 07
 status: executing
-stopped_at: Completed 18-05-PLAN.md
-last_updated: "2026-12-02T06:36:54.782Z"
+stopped_at: Completed 18-06-PLAN.md
+last_updated: "2026-12-02T06:43:18.686Z"
 last_activity: 2026-12-02
-last_activity_desc: Completed 18-05 (tests/si_guest_api_draft.c, ten cases, split invariance, four exit-42 modes, CMake target and sanitizer entries, TIMEOUT 10 measured)
-state_head: 863ef081ef32c46b8d054bd0e9ac9e728bf72de3
+last_activity_desc: "Completed 18-06 (consumer --pad route: literal tape and expectations, four partitions, reset-keeps-pads, installed-only digests equal the oracle)"
+state_head: ae6ef0d4cf85196999e68162d674cd8e61543277
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 20
+  completed_plans: 21
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +32,10 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 06
+Current Plan: 07
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-05 complete)
-Last activity: 2026-12-02 — Completed 18-05 si_guest_api draft test (ten cases, four exit-42 modes, unenrolled)
+Status: Executing (18-00 to 18-06 complete)
+Last activity: 2026-12-02 — Completed 18-06 consumer --pad route part A (nominal, fine, mixed, wrong, reset-keeps-pads, guest-time before every set)
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T06:36:54.358Z
-**Stopped at:** Completed 18-05-PLAN.md
+**Last session:** 2026-12-02T06:43:18.379Z
+**Stopped at:** Completed 18-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
