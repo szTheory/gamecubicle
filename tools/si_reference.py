@@ -25,6 +25,7 @@ appear. A vector row is `{ "name", { word, ... } }`: the straight-line guest wor
     python3 -I tools/si_reference.py --check-doc docs/homebrew-si-profile.md
     python3 -I tools/si_reference.py --tags --file si_transfer_api.c
     python3 -I tools/si_reference.py --rows --file si_api.c
+    python3 -I tools/si_reference.py --tags --file pad_api.c
 """
 import argparse
 import ast
@@ -40,7 +41,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import forms_reference as isa  # noqa: E402  (tracked repo file, imported read-only)
 
-GROUPS = ("si_api.c", "si_transfer_api.c")
+GROUPS = ("si_api.c", "si_transfer_api.c", "pad_api.c")
 ALLOWED_IMPORTS = frozenset({"argparse", "ast", "hashlib", "json", "pathlib", "re", "sys", "tempfile",
                              "struct", "fractions", "forms_reference"})
 M32 = 0xFFFFFFFF
@@ -216,7 +217,37 @@ T8 = [  # button wire map in the 16-bit word byte0 << 8 | byte1
     R("stick_neutral", "ABD", "two-source", value=0x80, note="sticks are unsigned wire bytes centered at 0x80"),
 ]
 
-TABLES = {"T1": T1, "T2": T2, "T3": T3, "T4": T4, "T5": T5, "T6": T6, "T7": T7, "T8": T8}
+T9 = [  # poll schedule, sampling and output rules, VI reset values and the host pad API layout (all project-defined)
+    R("vi_reset", "", "project-defined", sample_ticks=36, k=3, hlw_min=342, hlw_max=511, hlw_nominal=429,
+      field_nominal=525, field_max=2047,
+      regs={"vtr": [0x00, 0x0F06], "htr0_lo": [0x06, 0x01AD], "vto_hi": [0x0C, 3], "vto_lo": [0x0E, 24],
+            "vte_hi": [0x10, 2], "vte_lo": [0x12, 25]},
+      note="VI timing registers at reset; the half-line width and field length are latched at each field start"),
+    R("poll_start_offset", "D", "single-source", halflines=15,
+      note="first poll 15 half-lines of the latched width after field start; one code source, the layout source gives only a minimum"),
+    R("poll_x_cadence", "AD", "project-defined", halflines_per_x=2,
+      note="the cadence is two half-lines per X unit; the layout source says lines, the code source says half-lines"),
+    R("poll_x_floor", "A", "single-source", value=7, note="X below 7 clamps to 7; X = 0 never means a zero interval"),
+    R("poll_field_start_latch", "", "project-defined",
+      note="SIPOLL is latched at field start from stores by instructions starting before the start tick; reset value 0, so field 0 never polls"),
+    R("poll_en_ports", "", "project-defined",
+      note="a port is polled only when its latched EN bit is set; channel 0 is the top bit of the nibble; all enabled ports poll at one instant in port order"),
+    R("poll_short_field", "", "project-defined",
+      note="a poll happens only while its half-line offset is at most the field length minus 1; a field of 15 or fewer half-lines polls nothing"),
+    R("poll_lock_retry", "A", "project-defined", note="a poll during the INBUF lock is skipped and the next instant retries"),
+    R("sample_rule", "", "project-defined",
+      note="a host set made after a call that ended at tick T is seen by polls at ticks strictly after T; an instruction starting at tick T observes polls and sets at ticks up to T"),
+    R("motor_record", "", "project-defined",
+      note="level 0 stop, 1 run, 2 stop-hard, every other byte stop; generation +1 and change tick only on a level change by a poll or a TSTART of command 0x40; a NONE set at a running motor sets stop"),
+    R("pad_api_layout", "", "project-defined", ports=4, port_size=24, output_size=24, stick_bias=128,
+      port_offsets={"struct_size": 0, "flags": 4, "device": 8, "buttons": 12, "stick_x": 16, "stick_y": 17,
+                    "c_x": 18, "c_y": 19, "trigger_l": 20, "trigger_r": 21, "reserved": 22},
+      output_offsets={"struct_size": 0, "motor": 4, "generation": 8, "reserved": 12, "change_tick": 16},
+      devices={"none": 0, "standard": 1}, motors={"stop": 0, "run": 1, "brake": 2},
+      note="public layout of the host pad structs; wire stick byte = value + 128"),
+]
+
+TABLES = {"T1": T1, "T2": T2, "T3": T3, "T4": T4, "T5": T5, "T6": T6, "T7": T7, "T8": T8, "T9": T9}
 
 
 def check_rows(tables):
@@ -377,6 +408,9 @@ class Model:
         self.siexilk = 0
         self.sibuf = bytearray(128)
         self.motor = [0] * 4
+        self.generation = [0] * 4
+        self.change_tick = [0] * 4
+        self.now = 0                                           # guest tick of the operation in progress
         self.events = {"norep": 0, "unrun": 0, "locks": 0, "rdst": 0, "tstart": 0}
 
     # host side
@@ -473,6 +507,14 @@ class Model:
     def decode_motor(self, value):
         return self.P["motor"].get(value, 0)
 
+    def deliver_motor(self, ch, byte):
+        """Motor record: generation and change tick move only when the level changes."""
+        level = self.decode_motor(byte)
+        if self.motor[ch] != level:
+            self.motor[ch] = level
+            self.generation[ch] += 1
+            self.change_tick[ch] = self.now
+
     def transfer(self):
         """A manual transfer, run synchronously at the SICOMCSR store."""
         self.events["tstart"] += 1
@@ -504,7 +546,7 @@ class Model:
             response = self.P["origin"]
         else:
             response = self.mode3(self.pad[ch])
-            self.motor[ch] = self.decode_motor(motor)
+            self.deliver_motor(ch, motor)
         for i in range(in_len):
             self.sibuf[i] = response[i] if i < len(response) else 0
         self.errstat[ch] = 0
@@ -534,7 +576,7 @@ class Model:
         self.inl[ch] = (r[4] << 24) | (r[5] << 16) | (r[6] << 8) | r[7]
         self.sisr[ch]["rdst"] = 1
         self.errstat[ch] = 0
-        self.motor[ch] = self.decode_motor(motor)
+        self.deliver_motor(ch, motor)
         self.events["rdst"] += 1
         return "ok"
 
@@ -885,6 +927,262 @@ def run_fuzz(tables, seed=FUZZ_SEED):
             "locks": ev["locks"], "rdst": ev["rdst"], "tstart": ev["tstart"]}
 
 
+# --- pad_api.c: the polled beam, the timed model and guest programs ---------------------------------
+# Written from the rules in T9 and the guest comment algorithm (fixtures/si-probe/si_guest.c, steps 2 and 3),
+# never from any file under src/. Event-driven and closed form per field: no per-instruction stepping.
+
+VI_BASE = 0xCC002000
+
+
+def sth(rs, d, ra): return isa.d_form(44, rs, ra, d)
+def mtctr(rs): return 0x7C0903A6 | (rs << 21)               # mtspr 9, rs
+BDNZ_SELF = 0x42000000                                       # bc 16,0,. : decrement CTR, loop while nonzero
+
+
+def poll_rules(tables):
+    t9 = tables["T9"]
+    vi = find(t9, "vi_reset")
+    rules = {key: vi[key] for key in ("sample_ticks", "k", "hlw_min", "hlw_max", "hlw_nominal", "field_nominal", "field_max")}
+    rules["regs"] = {name: tuple(pair) for name, pair in vi["regs"].items()}
+    rules["first"] = find(t9, "poll_start_offset")["halflines"]
+    rules["x_cadence"] = find(t9, "poll_x_cadence")["halflines_per_x"]
+    rules["x_floor"] = find(t9, "poll_x_floor")["value"]
+    return rules
+
+
+class PollBeam:
+    """The VI beam as far as polling needs it. stores: (retired index, "sipoll" or "vi", offset, value) of the guest
+    stores; an instruction with index i starts at tick k * i and a store is seen by the latch of every field
+    that starts after that tick. Field n starts at F_n; poll k of the field is at F_n + (first + step k) x ticks
+    per half-line while that half-line offset is at most the field length - 1 and EN is nonzero."""
+
+    def __init__(self, tables, stores=()):
+        self.r = poll_rules(tables)
+        self.sipoll_mask = find(tables["T1"], "sipoll")["mask"]
+        self.stores = sorted(stores, key=lambda s: s[0])
+        self.cache = []
+
+    def latch(self, start, parity):
+        r = self.r
+        reg = {off: value for off, value in r["regs"].values()}
+        sipoll = 0
+        for index, kind, off, value in self.stores:
+            if r["k"] * index >= start:
+                break
+            if kind == "sipoll":
+                sipoll = value & self.sipoll_mask
+            else:
+                reg[off] = value & 0xFFFF
+        hlw = reg[r["regs"]["htr0_lo"][0]] & 0x1FF
+        hlw = hlw if r["hlw_min"] <= hlw <= r["hlw_max"] else r["hlw_nominal"]
+        vtr = reg[r["regs"]["vtr"][0]]
+        names = ("vto_hi", "vto_lo") if parity == 0 else ("vte_hi", "vte_lo")
+        post, pre = (reg[r["regs"][n][0]] & 0x3FF for n in names)
+        total = 3 * (vtr & 0xF) + pre + 2 * ((vtr >> 4) & 0x3FF) + post
+        length = total if 1 <= total <= r["field_max"] else r["field_nominal"]
+        x, en = (sipoll >> 16) & 0x3FF, (sipoll >> 4) & 0xF
+        step = r["x_cadence"] * max(x, r["x_floor"])
+        tph = r["sample_ticks"] * hlw
+        polls, offset = [], r["first"]
+        while en and offset <= length - 1:
+            polls.append(start + offset * tph)
+            offset += step
+        return {"start": start, "parity": parity, "hlw": hlw, "tph": tph, "length": length, "x": x, "step": step,
+                "en": en, "sipoll": sipoll, "polls": polls, "end": start + length * tph}
+
+    def field(self, n):
+        while len(self.cache) <= n:
+            if self.cache:
+                last = self.cache[-1]
+                self.cache.append(self.latch(last["end"], last["parity"] ^ 1))
+            else:
+                self.cache.append(self.latch(0, 0))
+        return self.cache[n]
+
+    def poll_events(self, end):
+        """(tick, EN nibble, field) of every poll instant at or before end, in time order."""
+        out, n = [], 0
+        while self.field(n)["start"] <= end:
+            f = self.field(n)
+            out += [(t, f["en"], n) for t in f["polls"] if t <= end]
+            n += 1
+        return out
+
+
+def build_timed(tables, name, steps):
+    """A straight-line guest for the pad_api.c group. Steps: ("w", off, value[, label]) a 32-bit store to the SI
+    block, ("h", off, value) a 16-bit store to the VI block, ("r", off, label) a load kept in the trace,
+    ("d", n) a counted delay (lis, ori, mtctr, bdnz: 3 + n retired), ("until", i) a delay that makes the next
+    instruction retire with index i. Returns the words, every access with its retired index (the access instruction
+    starts at tick 3 x index) and the retired count before the closing branch."""
+    base = params(tables)["base"]
+    words = prologue(base) + [lis(7, VI_BASE >> 16), ori(7, 7, VI_BASE & 0xFFFF)]
+    index, accesses, labels, trace = len(words), [], {}, 0
+    for step in steps:
+        kind = step[0]
+        if kind == "w":
+            _, off, value = step[:3]
+            label = step[3] if len(step) > 3 else None
+            words += [lis(4, value >> 16), ori(4, 4, value & 0xFFFF), stw(4, off, 3)]
+            accesses.append((index + 2, "w32", off, value, label))
+            if label:
+                labels[label] = index + 2
+            index += 3
+        elif kind == "h":
+            _, off, value = step
+            words += [lis(4, 0), ori(4, 4, value & 0xFFFF), sth(4, off, 7)]
+            accesses.append((index + 2, "h", off, value & 0xFFFF, None))
+            index += 3
+        elif kind == "r":
+            _, off, label = step
+            words += [lwz(5, off, 3), stw(5, 4 * trace, 6)]
+            accesses.append((index, "r32", off, 0, label))
+            labels[label] = index
+            trace += 1
+            index += 2
+        else:
+            n = step[1] if kind == "d" else step[1] - index - 3
+            require(1 <= n <= M32, "%s: delay count %d out of range" % (name, n))
+            words += [lis(8, n >> 16), ori(8, 8, n & 0xFFFF), mtctr(8), BDNZ_SELF]
+            index += 3 + n
+    words.append(B_SELF)
+    return {"name": name, "words": words, "seg_words": [len(words)], "accesses": accesses, "labels": labels,
+            "retired": index, "pre": [[]]}
+
+
+def beam_of(tables, accesses):
+    """The beam a guest's own stores program."""
+    sipoll = params(tables)["sipoll"][0]
+    stores = [(i, "sipoll", off, value) for i, op, off, value, _ in accesses if op == "w32" and off == sipoll]
+    stores += [(i, "vi", off, value) for i, op, off, value, _ in accesses if op == "h"]
+    return PollBeam(tables, stores)
+
+
+def inbuf_words(model, ch):
+    """INBUFH and INBUFL as a guest would read them, without the read side effects."""
+    return ((model.errstat[ch] << 31) | (model.errlatch[ch] << 30) | model.inh[ch], model.inl[ch])
+
+
+def snapshot(model):
+    return {"words": [inbuf_words(model, ch) for ch in range(4)], "level": list(model.motor),
+            "generation": list(model.generation), "change_tick": list(model.change_tick),
+            "sisr": model.read("sisr", 0), "events": dict(model.events), "rdst": [s["rdst"] for s in model.sisr]}
+
+
+def host_set(model, port, store):
+    """A host set at model.now. NONE takes the canonical empty state and stops a running motor."""
+    if store is None:
+        model.pad[port] = None
+        if model.motor[port]:
+            model.deliver_motor(port, 0)
+    else:
+        model.host(("pad", port, store))
+
+
+ORDER_POLL, ORDER_AFTER_POLL, ORDER_SET, ORDER_ACCESS, ORDER_AFTER = 0, 1, 2, 3, 5
+ORDER_AFTER_SET = 2.5
+
+
+def simulate(tables, beam, accesses=(), sets=(), probes=(), end=0):
+    """Run the timed model to tick end. At one tick the order is: polls, probes after polls, host sets, probes after
+    sets, guest accesses, probes after accesses (a set at tick T is seen by polls strictly after T; an instruction
+    starting at tick T observes everything at or before T). sets: (tick, port, store or None). probes: (tick,
+    order, label). Returns the model, the trace of labelled loads, the probe snapshots and the poll outcomes."""
+    model = Model(tables)
+    events = []
+    for tick, en, _ in beam.poll_events(end):
+        events.append((tick, ORDER_POLL, len(events), "poll", en))
+    for item in sets:
+        events.append((item[0], ORDER_SET, len(events), "set", item))
+    for item in accesses:
+        events.append((3 * item[0], ORDER_ACCESS, len(events), "access", item))
+    for tick, order, label in probes:
+        events.append((tick, order, len(events), "probe", label))
+    events.sort(key=lambda e: e[:3])
+    trace, snaps, outcomes = [], {}, []
+    for tick, _, _, kind, arg in events:
+        if tick > end:
+            break
+        model.now = tick
+        if kind == "poll":
+            for port in range(4):
+                if arg >> (3 - port) & 1:
+                    outcomes.append((tick, port, model.poll(port)))
+        elif kind == "set":
+            host_set(model, arg[1], arg[2])
+        elif kind == "access":
+            _, op, off, value, label = arg
+            if op == "h":
+                continue
+            ok, got = model.access(op, off, value)
+            require(ok, "timed access faulted at 0x%X" % off)
+            if op == "r32":
+                trace.append((label, got))
+        else:
+            snaps[arg] = snapshot(model)
+    return model, trace, snaps, outcomes
+
+
+def api_to_wire(value):
+    require(-128 <= value <= 127, "stick value outside the signed byte range")
+    return (value + 128) & 0xFF
+
+
+def wire_store(api):
+    """API-level pad values (signed stick offsets from neutral, analog triggers 0..255) as the host store."""
+    return {"buttons": api["buttons"], "sx": api_to_wire(api["sx"]), "sy": api_to_wire(api["sy"]),
+            "cx": api_to_wire(api["cx"]), "cy": api_to_wire(api["cy"]), "tl": api["tl"], "tr": api["tr"]}
+
+
+API_PADS = [
+    {"buttons": 0x0101, "sx": -112, "sy": -96, "cx": -80, "cy": -64, "tl": 0x50, "tr": 0x60},
+    {"buttons": 0x1F7F, "sx": 127, "sy": -128, "cx": -1, "cy": 1, "tl": 0xFF, "tr": 0x00},
+    {"buttons": 0x0040, "sx": 0, "sy": 0, "cx": 0, "cy": 0, "tl": 0x01, "tr": 0xFE},
+    {"buttons": 0x0A28, "sx": -127, "sy": 126, "cx": -126, "cy": 125, "tl": 0x03, "tr": 0xFC},
+]
+API_ALT = {"buttons": 0x1000, "sx": 42, "sy": -43, "cx": 44, "cy": -45, "tl": 46, "tr": 47}
+API_ALT2 = {"buttons": 0x0200, "sx": -7, "sy": 7, "cx": -9, "cy": 9, "tl": 200, "tr": 100}
+OUT_WORDS = [0x00400301, 0x00400302, 0x00400303, 0x00400300]     # command 0x40, mode 3, motor bytes 1, 2, 3, 0
+
+
+def base_sets():
+    return [(0, p, wire_store(API_PADS[p])) for p in range(4)]
+
+
+def pad_row_steps(tables):
+    """The guest programs of pad_api.c: the steps of every vector row."""
+    P = params(tables)
+    sipoll = P["sipoll"][0]
+    out_off = lambda ch: P["outbuf"][0] + P["outbuf"][1] * ch
+    arm = [("w", out_off(c), OUT_WORDS[c]) for c in range(4)]
+    armed = lambda value, pre=(): arm + list(pre) + [("w", sipoll, value, "arm")]
+    rows = {"arm_nominal": armed(0x00F602F0)}
+    return rows
+
+
+def derive_pad(d, tables):
+    g = "pad_api.c"
+    P = params(tables)
+    rules = poll_rules(tables)
+    steps = pad_row_steps(tables)
+    guests = {name: build_timed(tables, name, s) for name, s in steps.items()}
+    for name, guest in guests.items():
+        d.vectors[g][name] = guest
+        d.add(g, name + "_words", len(guest["words"]), "dec")
+        d.add(g, name + "_arm_retired", guest["labels"]["arm"], "dec")
+    nom = beam_of(tables, guests["arm_nominal"]["accesses"])
+    first, step = rules["first"], rules["x_cadence"] * 246
+    d.add(g, "poll_first_halflines", first, "dec")
+    d.add(g, "poll_x_min", rules["x_floor"], "dec")
+    d.add(g, "poll_tph_nominal", nom.field(1)["tph"], "dec")
+    d.add(g, "poll_first_ticks_nominal", first * nom.field(1)["tph"], "dec")
+    d.add(g, "nom_field_ticks", nom.field(1)["end"] - nom.field(1)["start"], "dec")
+    f1 = nom.field(1)
+    require(len(nom.field(0)["polls"]) == 0 and len(f1["polls"]) == 2 and f1["step"] == step, "nominal schedule shape")
+    d.add(g, "nom_p1_tick", f1["polls"][0], "dec")
+    d.add(g, "nom_p2_tick", f1["polls"][1], "dec")
+
+
 class Derived:
     def __init__(self):
         self.tags = {group: {} for group in GROUPS}
@@ -927,6 +1225,7 @@ def derive(tables):
     d.add(g, "si_fuzz_digest", fuzz["digest"], "w64")
     for key in ("faults", "norep", "unrun", "locks", "rdst", "tstart"):
         d.add(g, "si_fuzz_" + key, fuzz[key], "dec")
+    derive_pad(d, tables)
     return d
 
 
@@ -1083,6 +1382,18 @@ def known_answers(d=None):
                     d.tags[t]["motor_decode_v3"][0] == 0 and d.tags[t]["motor_decode_v2"][0] == 2))
     answers.append(("capabilities add 16 to the video profile: 7719 + 16 = 7735",
                     d.tags[a]["caps_vi"][0] + 16 == d.tags[a]["caps_si"][0] == 7735))
+    pd = d.tags["pad_api.c"]
+    answers.append(("15 half-lines of 36 x 429 ticks is 15 x 15444 = 231660 ticks",
+                    15 * 36 * 429 == 15 * 15444 == 231660 and pd["poll_first_ticks_nominal"][0] == 231660))
+    answers.append(("a nominal field is 525 x 15444 = 8108100 ticks",
+                    525 * 15444 == 8108100 and pd["nom_field_ticks"][0] == 8108100))
+    answers.append(("the first poll of field 1 is 8108100 + 231660 = 8339760 ticks",
+                    8108100 + 231660 == 8339760 and pd["nom_p1_tick"][0] == 8339760))
+    answers.append(("the second poll of field 1 is 8108100 + 507 x 15444 = 15938208 ticks",
+                    8108100 + 507 * 15444 == 15938208 and pd["nom_p2_tick"][0] == 15938208))
+    answers.append(("0x00F602F0 decodes to X 246, Y 2, EN 0xF and VBCPY 0, a step of 492 half-lines",
+                    (0x00F602F0 >> 16) & 0x3FF == 246 and (0x00F602F0 >> 8) & 0xFF == 2 and (0x00F602F0 >> 4) & 0xF == 0xF
+                    and 0x00F602F0 & 0xF == 0 and 2 * 246 == 492 and 15 + 492 == 507))
     return answers
 
 
