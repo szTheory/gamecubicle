@@ -16,8 +16,8 @@ int gc_test_si_set_pad(gc_machine *machine, unsigned port, unsigned device, uint
 /* FNV-1a-64 over every guest and host SI field, field by field in a fixed order. 0 for a NULL machine
  * or a machine without the input capability, so a refusal test on another profile is never vacuous. */
 uint64_t gc_test_si_state_hash(const gc_machine *machine);
-/* Process one poll instant of a port: delivery, refusal marker, no-response marker or skip during the
- * INBUF lock. Returns 1 when the instant was processed and 0, with nothing changed, for a NULL machine,
+/* Process one poll instant of a port at the current model tick: delivery, refusal marker, no-response marker or
+ * skip during the INBUF lock. Returns 1 when the instant was processed and 0, with nothing changed, for a NULL machine,
  * a machine without the input capability or a port of 4 or more. */
 int gc_test_si_poll(gc_machine *machine, unsigned port);
 /* The five diagnostic counters since machine creation (a reset clears them with the guest state), in this

@@ -1,0 +1,442 @@
+/* Phase 17 poll cases (draft, not yet a canonical test): VI-clocked polling of the standard pads on the
+ * homebrew-si-1 profile. SIPOLL is read once at each field start, the first poll of a field is at half-line 15, the
+ * interval is two half-lines per unit of X (X below 7 counts as 7), EN selects the ports, and every poll happens at a
+ * VI half-line boundary tick, exactly once per instant, in port order.
+ *
+ * Programs are hand-assembled words wrapped in an in-test DOL image and created through gc_create_homebrew_ex. The
+ * guest rows come from the oracle; programs that extend a row (more reads, a store in the middle of a field) are
+ * built here and start from the row words. The encoder macros follow the PowerPC field layouts and share nothing with
+ * src/. The private seams (a host pad store, a state hash, a poll instant and the event counters) come from
+ * src/test_si.h and exist only in the allocation-test variant of the library, which this test links.
+ *
+ * Independence rule: a literal that carries a spec fact is followed by a tag comment made of the word ref, a colon and
+ * an id, with one tag per id. tools/si_reference.py derives every tagged value and every guest row with its own timed
+ * model of the VI beam and the SI poll rules, never from emulator output; it shares no code with src/ and never runs the
+ * emulator. When a derived value and a literal disagree, find which one is wrong from the rules; do not edit either
+ * side to match the other. The command lines
+ *
+ *     python3 -I tools/si_reference.py --check tests/pad_api_draft.c --as pad_api.c
+ *     python3 -I tools/si_reference.py --self-test
+ *
+ * Until the whole group is enrolled the draft carries a subset, so the check reports only missing ids. Every rule here
+ * is spec-derived, hardware-unverified; this proves rule-following, not hardware accuracy.
+ *
+ * Time: an instruction that starts at model tick T observes every device event at or before T; a poll at tick T uses the
+ * host store as set before the call that ended at T. K = 3 model ticks per retired instruction, so tick T is reached
+ * when T / 3 instructions have retired.
+ */
+#include "gamecubicle/gamecubicle.h"
+#include "test_si.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr, "%s:%d %s: %s\n", __FILE__, __LINE__, active, #x); return 1; } } while (0)
+#define RUN(call) do { if (call) return 1; } while (0)
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+#define ENTRY UINT32_C(0x80003100)
+#define TRACE_BASE UINT32_C(0x80002000)
+
+static unsigned checks;
+static const char *active = "pad_api";
+
+/* Oracle facts of the poll schedule (nominal profile: 429 samples per half-line, 525 half-lines per field). */
+#define PORTS ((uint32_t)4 /* ref:pad_ports */)
+#define FIRST_HL ((uint64_t)15 /* ref:poll_first_halflines */)
+#define TPH_NOM ((uint64_t)15444 /* ref:poll_tph_nominal */)
+#define FIRST_TICKS_NOM ((uint64_t)231660 /* ref:poll_first_ticks_nominal */)
+#define NOM_F0_POLLS ((uint64_t)0 /* ref:nom_f0_polls */)
+#define NOM_FIELD1 ((uint64_t)8108100 /* ref:nom_field1_tick */)
+#define NOM_FIELD2 ((uint64_t)16216200 /* ref:nom_field2_tick */)
+#define NOM_P1_TICK ((uint64_t)8339760 /* ref:nom_p1_tick */)
+#define NOM_P2_TICK ((uint64_t)15938208 /* ref:nom_p2_tick */)
+#define NOM_F2P1_TICK ((uint64_t)16447860 /* ref:nom_f2_p1_tick */)
+#define NOM_F2P2_TICK ((uint64_t)24046308 /* ref:nom_f2_p2_tick */)
+#define NOM_P1_R ((uint64_t)2779920 /* ref:nom_p1_retired */)
+#define NOM_P2_R ((uint64_t)5312736 /* ref:nom_p2_retired */)
+#define NOM_F2P1_R ((uint64_t)5482620 /* ref:nom_f2_p1_retired */)
+#define NOM_F2P2_R ((uint64_t)8015436 /* ref:nom_f2_p2_retired */)
+#define X8_STEP_HL ((uint64_t)16 /* ref:x8_step_halflines */)
+
+/* Register offsets and the retired counts of the oracle's own rows. */
+#define OFF_INBUFH(ch) (12u * (ch) + 4u)
+#define OFF_INBUFL(ch) (12u * (ch) + 8u)
+#define OFF_SIPOLL 0x30u
+#define OFF_SISR 0x38u
+
+/* Instruction encoders: primary opcode in bits 0-5, the standard D layout and the XFX move to CTR. */
+#define OP_D(op, rt, ra, imm) (((uint32_t)(op) << 26) | ((uint32_t)(rt) << 21) | \
+                               ((uint32_t)(ra) << 16) | ((uint32_t)(imm) & UINT32_C(0xffff)))
+#define LIS(rt, imm) OP_D(15, rt, 0, imm)
+#define ORI(ra, rs, imm) OP_D(24, rs, ra, imm)
+#define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
+#define STW(rs, ra, d) OP_D(36, rs, ra, d)
+#define MTCTR(rs) (UINT32_C(0x7C0903A6) | ((uint32_t)(rs) << 21))
+#define BDNZ_SELF UINT32_C(0x42000000)
+#define B_SELF UINT32_C(0x48000000)
+
+static void put(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+static uint32_t get(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+/* DOL image of literal words at ENTRY: header (256 bytes, one text section and the entry point) followed by the
+ * words. The caller supplies a buffer of 256 + 4 * count bytes. */
+static size_t dol_image(const uint32_t *words, size_t count, uint8_t *bytes) {
+    memset(bytes, 0, 256 + 4 * count);
+    for (size_t i = 0; i < count; ++i) put(bytes + 256 + 4 * i, words[i]);
+    put(bytes, 256); put(bytes + 0x48, ENTRY); put(bytes + 0x90, (uint32_t)count * 4);
+    put(bytes + 0xe0, ENTRY);
+    return 256 + count * 4;
+}
+
+#define MAX_IMAGE_WORDS 256u
+static uint8_t image_bytes[256 + 4 * MAX_IMAGE_WORDS];
+
+static int build(const uint32_t *words, size_t count, gc_machine **out) {
+    if (!count || count > MAX_IMAGE_WORDS) return 0;
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_SI, GC_CONTENT_DOL};
+    return gc_create_homebrew_ex(&options, image_bytes, dol_image(words, count, image_bytes), out) == GC_OK;
+}
+
+/* The host pads as API-level values: sticks as the signed offset from neutral (two's complement byte), triggers as
+ * 0..255, buttons as the 16-bit word. The wire byte of a stick is that value plus the bias. These are test inputs
+ * (the expected words come from the oracle), written in the oracle's own terms. */
+#define STICK_BIAS ((uint32_t)128 /* ref:pad_stick_bias */)
+struct api_pad { uint32_t buttons, stick_x, stick_y, c_x, c_y, trigger_l, trigger_r; };
+static const struct api_pad pads[4] = {
+    { UINT32_C(0x00000101) /* ref:pad0_buttons */, UINT32_C(0x00000090) /* ref:pad0_stick_x */, UINT32_C(0x000000A0) /* ref:pad0_stick_y */, UINT32_C(0x000000B0) /* ref:pad0_c_x */, UINT32_C(0x000000C0) /* ref:pad0_c_y */, UINT32_C(0x00000050) /* ref:pad0_trigger_l */, UINT32_C(0x00000060) /* ref:pad0_trigger_r */ },
+    { UINT32_C(0x00001F7F) /* ref:pad1_buttons */, UINT32_C(0x0000007F) /* ref:pad1_stick_x */, UINT32_C(0x00000080) /* ref:pad1_stick_y */, UINT32_C(0x000000FF) /* ref:pad1_c_x */, UINT32_C(0x00000001) /* ref:pad1_c_y */, UINT32_C(0x000000FF) /* ref:pad1_trigger_l */, UINT32_C(0x00000000) /* ref:pad1_trigger_r */ },
+    { UINT32_C(0x00000040) /* ref:pad2_buttons */, UINT32_C(0x00000000) /* ref:pad2_stick_x */, UINT32_C(0x00000000) /* ref:pad2_stick_y */, UINT32_C(0x00000000) /* ref:pad2_c_x */, UINT32_C(0x00000000) /* ref:pad2_c_y */, UINT32_C(0x00000001) /* ref:pad2_trigger_l */, UINT32_C(0x000000FE) /* ref:pad2_trigger_r */ },
+    { UINT32_C(0x00000A28) /* ref:pad3_buttons */, UINT32_C(0x00000081) /* ref:pad3_stick_x */, UINT32_C(0x0000007E) /* ref:pad3_stick_y */, UINT32_C(0x00000082) /* ref:pad3_c_x */, UINT32_C(0x0000007D) /* ref:pad3_c_y */, UINT32_C(0x00000003) /* ref:pad3_trigger_l */, UINT32_C(0x000000FC) /* ref:pad3_trigger_r */ },
+};
+
+static int set_api(gc_machine *m, unsigned port, const struct api_pad *pad) {
+    const uint8_t axes[6] = {(uint8_t)(pad->stick_x + STICK_BIAS), (uint8_t)(pad->stick_y + STICK_BIAS),
+                             (uint8_t)(pad->c_x + STICK_BIAS), (uint8_t)(pad->c_y + STICK_BIAS),
+                             (uint8_t)pad->trigger_l, (uint8_t)pad->trigger_r};
+    CHECK(gc_test_si_set_pad(m, port, 1, pad->buttons, axes) == 1);
+    return 0;
+}
+
+/* The words a poll of the four pads puts in INBUFH and INBUFL, and SISR once every port has delivered. */
+static const uint32_t pad_words[4][2] = {
+    { UINT32_C(0x01811020) /* ref:pad0_inbufh */, UINT32_C(0x30405060) /* ref:pad0_inbufl */ },
+    { UINT32_C(0x1FFFFF00) /* ref:pad1_inbufh */, UINT32_C(0x7F81FF00) /* ref:pad1_inbufl */ },
+    { UINT32_C(0x00C08080) /* ref:pad2_inbufh */, UINT32_C(0x808001FE) /* ref:pad2_inbufl */ },
+    { UINT32_C(0x0AA801FE) /* ref:pad3_inbufh */, UINT32_C(0x02FD03FC) /* ref:pad3_inbufl */ },
+};
+#define SISR_RDST_ALL UINT32_C(0x20202020) /* ref:sisr_rdst_all_after_p1 */
+
+/* Guest rows of the oracle: the name, the words, the word count and the retired index of the SIPOLL store. */
+struct row { const char *name; uint32_t words[40]; unsigned count, arm; };
+static const struct row rows[] = {
+    { "arm_nominal", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_nominal_words */, 20 /* ref:arm_nominal_arm_retired */ },
+    { "arm_reprog", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800000, 0x60840156, 0xB0870006, 0x3C8000F6, 0x608402F0, 0x90830030, 0x48000000 },
+      25 /* ref:arm_reprog_words */, 23 /* ref:arm_reprog_arm_retired */ },
+    { "arm_hlw341", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800000, 0x60840155, 0xB0870006, 0x3C8000F6, 0x608402F0, 0x90830030, 0x48000000 },
+      25 /* ref:arm_hlw341_words */, 23 /* ref:arm_hlw341_arm_retired */ },
+    { "arm_short15", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800000, 0x60840000, 0xB0870000, 0x3C800000, 0x60840007, 0xB087000C, 0x3C800000, 0x60840008, 0xB087000E, 0x3C8000F6, 0x608402F0, 0x90830030, 0x48000000 },
+      31 /* ref:arm_short15_words */, 29 /* ref:arm_short15_arm_retired */ },
+    { "arm_short16", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800000, 0x60840000, 0xB0870000, 0x3C800000, 0x60840007, 0xB087000C, 0x3C800000, 0x60840009, 0xB087000E, 0x3C8000F6, 0x608402F0, 0x90830030, 0x48000000 },
+      31 /* ref:arm_short16_words */, 29 /* ref:arm_short16_arm_retired */ },
+    { "arm_x0", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800000, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_x0_words */, 20 /* ref:arm_x0_arm_retired */ },
+    { "arm_x1", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800001, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_x1_words */, 20 /* ref:arm_x1_arm_retired */ },
+    { "arm_x6", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800006, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_x6_words */, 20 /* ref:arm_x6_arm_retired */ },
+    { "arm_x7", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800007, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_x7_words */, 20 /* ref:arm_x7_arm_retired */ },
+    { "arm_x8", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C800008, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_x8_words */, 20 /* ref:arm_x8_arm_retired */ },
+    { "arm_x1023", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8003FF, 0x608402F0, 0x90830030, 0x48000000 },
+      22 /* ref:arm_x1023_words */, 20 /* ref:arm_x1023_arm_retired */ },
+    { "arm_en_none", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x60840200, 0x90830030, 0x48000000 },
+      22 /* ref:arm_en_none_words */, 20 /* ref:arm_en_none_arm_retired */ },
+    { "arm_en_p2", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x60840220, 0x90830030, 0x48000000 },
+      22 /* ref:arm_en_p2_words */, 20 /* ref:arm_en_p2_arm_retired */ },
+    { "arm_en_p03", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x60840290, 0x90830030, 0x48000000 },
+      22 /* ref:arm_en_p03_words */, 20 /* ref:arm_en_p03_arm_retired */ },
+    { "read_pair_p1", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x608402F0, 0x90830030, 0x3D00002A, 0x61086AF7, 0x7D0903A6, 0x42000000, 0x80A30008, 0x90A60000, 0x80A30004, 0x90A60004, 0x80A30008, 0x90A60008, 0x48000000 },
+      32 /* ref:read_pair_p1_words */, 20 /* ref:read_pair_p1_arm_retired */ },
+    { "lock_probe", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x608402F0, 0x90830030, 0x3D00002A, 0x61086AF8, 0x7D0903A6, 0x42000000, 0x80A30004, 0x90A60000, 0x3D000026, 0x6108A5D0, 0x7D0903A6, 0x42000000, 0x80A30008, 0x90A60004, 0x48000000 },
+      34 /* ref:lock_probe_words */, 20 /* ref:lock_probe_arm_retired */ },
+    { "tstart_motor", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60000, 0x80A30084, 0x90A60004, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60008, 0x80A30084, 0x90A6000C, 0x3C804003, 0x608403A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60010, 0x80A30084, 0x90A60014, 0x48000000 },
+      37 /* ref:tstart_motor_words */, 0 },
+};
+static const struct row *find_row(const char *name) {
+    for (size_t i = 0; i < COUNT(rows); ++i)
+        if (strcmp(rows[i].name, name) == 0) return &rows[i];
+    return NULL;
+}
+
+/* A straight-line guest built from a row: the row words without the closing branch, then more steps. index is the
+ * number of instructions retired before the next appended one, slots the trace words already used. */
+struct prog { uint32_t w[160]; unsigned n; uint64_t index; unsigned slots; };
+
+static void p_emit(struct prog *p, uint32_t word) {
+    if (p->n >= COUNT(p->w)) abort();
+    p->w[p->n++] = word;
+    ++p->index;
+}
+static void p_from_row(struct prog *p, const struct row *r, uint64_t index, unsigned slots) {
+    memset(p, 0, sizeof(*p));
+    memcpy(p->w, r->words, 4u * (r->count - 1u));
+    p->n = r->count - 1u;
+    p->index = index;
+    p->slots = slots;
+}
+static void p_store(struct prog *p, uint32_t offset, uint32_t value) {
+    p_emit(p, LIS(4, value >> 16)); p_emit(p, ORI(4, 4, value & 0xffffu)); p_emit(p, STW(4, 3, offset));
+}
+static void p_read(struct prog *p, uint32_t offset) {
+    p_emit(p, LWZ(5, 3, offset)); p_emit(p, STW(5, 6, 4u * p->slots)); ++p->slots;
+}
+/* A counted delay (lis, ori, mtctr, bdnz: 3 + n retired) that makes the next appended instruction retire with the
+ * index target. */
+static int p_until(struct prog *p, uint64_t target) {
+    CHECK(target >= p->index + 4u && target - p->index - 3u <= UINT32_MAX);
+    const uint32_t n = (uint32_t)(target - p->index - 3u);
+    p_emit(p, LIS(8, n >> 16)); p_emit(p, ORI(8, 8, n & 0xffffu)); p_emit(p, MTCTR(8));
+    p_emit(p, BDNZ_SELF);
+    p->index = target;
+    return 0;
+}
+static void p_finish(struct prog *p) { p_emit(p, B_SELF); }
+
+struct run { gc_machine *m; uint64_t retired; };
+
+/* A machine over words with the four host pads stored at tick 0. */
+static int start_words(const uint32_t *words, size_t count, struct run *r) {
+    r->m = NULL; r->retired = 0;
+    CHECK(build(words, count, &r->m));
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_api(r->m, port, &pads[port]));
+    return 0;
+}
+static int start_row(const char *name, struct run *r) {
+    const struct row *row = find_row(name);
+    CHECK(row != NULL);
+    return start_words(row->words, row->count, r);
+}
+static int start_prog(struct prog *p, struct run *r) {
+    p_finish(p);
+    return start_words(p->w, p->n, r);
+}
+
+/* Retire up to target instructions in calls of at most GC_MAX_BUDGET; every call must retire what it was given. */
+static int run_to(struct run *r, uint64_t target) {
+    CHECK(target >= r->retired);
+    while (r->retired < target) {
+        const uint64_t left = target - r->retired;
+        const uint32_t n = left > GC_MAX_BUDGET ? GC_MAX_BUDGET : (uint32_t)left;
+        gc_progress p;
+        CHECK(gc_advance(r->m, n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+        r->retired += n;
+    }
+    return 0;
+}
+
+static int read_trace(gc_machine *m, unsigned slots, uint32_t *out) {
+    uint8_t raw[4 * 64];
+    CHECK(slots <= 64u && gc_read_memory(m, TRACE_BASE, raw, 4u * slots) == GC_OK);
+    for (unsigned i = 0; i < slots; ++i) out[i] = get(raw + 4u * i);
+    return 0;
+}
+
+/* Poll instants processed so far: one outcome per enabled port, whatever the outcome (delivered, no-response,
+ * refused or skipped by the lock). */
+static int instants(gc_machine *m, uint64_t *out) {
+    uint32_t ev[5];
+    CHECK(gc_test_si_events(m, ev) == 1);
+    *out = (uint64_t)ev[0] + ev[1] + ev[2] + ev[3];
+    return 0;
+}
+
+/* The exact-instant probe: from the current position, one instruction before the tick nothing has happened (no poll
+ * instant and, inside one field, an unchanged state hash), and one instruction later exactly ports poll outcomes have
+ * been added and the state changed. */
+static int probe_poll(struct run *r, uint64_t tick, uint64_t ports, int same_field) {
+    CHECK(tick % 3u == 0 && tick / 3u >= r->retired + 1u);
+    const uint64_t at = tick / 3u;
+    uint64_t n0, n1, n2;
+    RUN(instants(r->m, &n0));
+    const uint64_t h0 = gc_test_si_state_hash(r->m);
+    RUN(run_to(r, at - 1u));
+    RUN(instants(r->m, &n1));
+    const uint64_t h1 = gc_test_si_state_hash(r->m);
+    CHECK(n1 == n0);
+    if (same_field) CHECK(h1 == h0);
+    RUN(run_to(r, at));
+    RUN(instants(r->m, &n2));
+    CHECK(n2 == n1 + ports);
+    CHECK(gc_test_si_state_hash(r->m) != h1);
+    return 0;
+}
+
+/* ---- poll_schedule_nominal ---- */
+
+/* The nominal arming guest stores SIPOLL and the four OUTBUF words in field 0. No poll in field 0, then the first and
+ * second poll of fields 1 and 2 at the oracle ticks, each exactly at its instruction. */
+static int nominal_instants(void) {
+    const struct row *row = find_row("arm_nominal");
+    struct run r;
+    uint64_t n0, n1;
+    CHECK(row != NULL);
+    RUN(start_row("arm_nominal", &r));
+    RUN(run_to(&r, row->arm + 1u));
+    RUN(instants(r.m, &n0));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(instants(r.m, &n1));
+    CHECK(n1 - n0 == NOM_F0_POLLS);
+    CHECK(NOM_P1_TICK == NOM_FIELD1 + FIRST_TICKS_NOM && FIRST_TICKS_NOM == FIRST_HL * TPH_NOM);
+    CHECK(NOM_P1_TICK == 3u * NOM_P1_R && NOM_P2_TICK == 3u * NOM_P2_R);
+    CHECK(NOM_F2P1_TICK == 3u * NOM_F2P1_R && NOM_F2P2_TICK == 3u * NOM_F2P2_R);
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 1));
+    RUN(probe_poll(&r, NOM_F2P1_TICK, PORTS, 0));
+    RUN(probe_poll(&r, NOM_F2P2_TICK, PORTS, 1));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* What a guest sees: the loads that read INBUF around the first poll, then the four ports after it. */
+static int nominal_guest_words(void) {
+    const struct row *arm = find_row("arm_nominal"), *pair = find_row("read_pair_p1");
+    struct run r;
+    uint32_t t[9];
+    CHECK(arm != NULL && pair != NULL);
+    /* The oracle row: an INBUFL read one instruction before the poll sees the empty buffer, an INBUFH read at the poll
+     * instruction's end and the INBUFL after it see the delivered words. */
+    RUN(start_row("read_pair_p1", &r));
+    RUN(run_to(&r, (uint64_t)2779923 /* ref:read_pair_p1_l_at_retired */ + 2u));
+    RUN(read_trace(r.m, 3, t));
+    CHECK(t[0] == UINT32_C(0x00000000) /* ref:read_pair_p1_l_before */);
+    CHECK(t[1] == UINT32_C(0x01811020) /* ref:read_pair_p1_h_at */);
+    CHECK(t[2] == UINT32_C(0x30405060) /* ref:read_pair_p1_l_at */);
+    gc_destroy(r.m);
+    CHECK((uint64_t)2779919 /* ref:read_pair_p1_l_before_retired */ + 1u == NOM_P1_R);
+    CHECK((uint64_t)2779921 /* ref:read_pair_p1_h_at_retired */ == NOM_P1_R + 1u);
+    /* The same row rebuilt here, so the appended programs below start from verified encoders. */
+    struct prog p;
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R - 1u));
+    p_read(&p, OFF_INBUFL(0)); p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    p_finish(&p);
+    CHECK(p.n == pair->count && memcmp(p.w, pair->words, 4u * p.n) == 0);
+    /* All four ports after the first poll: SISR first (a read of it clears nothing), then the high and low words. */
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_read(&p, OFF_SISR);
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end = p.index;
+    const unsigned slots = p.slots;
+    CHECK(slots == 9u);
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, slots, t));
+    CHECK(t[0] == SISR_RDST_ALL);
+    for (unsigned port = 0; port < PORTS; ++port) {
+        CHECK(t[1 + 2 * port] == pad_words[port][0]);
+        CHECK(t[2 + 2 * port] == pad_words[port][1]);
+    }
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* SIPOLL is latched at field start. A guest store inside field 1 reads back at once (X = 8 here) and leaves field 1's
+ * second poll where it was; the new cadence starts with field 2: its first poll is unchanged and the next ones follow
+ * 16 half-lines apart. */
+#define X8_VALUE UINT32_C(0x000802F0)
+static int nominal_midfield(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[1];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 1000u));
+    p_store(&p, OFF_SIPOLL, X8_VALUE);
+    p_read(&p, OFF_SIPOLL);
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 1, t));
+    CHECK(t[0] == X8_VALUE);
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 1));
+    RUN(probe_poll(&r, NOM_F2P1_TICK, PORTS, 0));
+    for (uint64_t k = 1; k <= 2; ++k) RUN(probe_poll(&r, NOM_FIELD2 + (FIRST_HL + k * X8_STEP_HL) * TPH_NOM, PORTS, 1));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* Per-port EN: only the enabled ports are polled; the others keep INBUF, ERRSTAT bits and SISR untouched. */
+struct en_case { const char *row; uint32_t events, sisr, p0h, p0l, p2h, p2l; };
+static const struct en_case en_cases[] = {
+    { "arm_en_p2", 1 /* ref:en_p2_rdst_events */, UINT32_C(0x00002000) /* ref:en_p2_sisr_after_p1 */, UINT32_C(0x00000000) /* ref:en_p2_port0_inbufh */, UINT32_C(0x00000000) /* ref:en_p2_port0_inbufl */,
+      UINT32_C(0x00C08080) /* ref:en_p2_port2_inbufh */, UINT32_C(0x808001FE) /* ref:en_p2_port2_inbufl */ },
+    { "arm_en_p03", 2 /* ref:en_p03_rdst_events */, UINT32_C(0x20000020) /* ref:en_p03_sisr_after_p1 */, UINT32_C(0x01811020) /* ref:en_p03_port0_inbufh */, UINT32_C(0x30405060) /* ref:en_p03_port0_inbufl */,
+      UINT32_C(0x00000000) /* ref:en_p03_port2_inbufh */, UINT32_C(0x00000000) /* ref:en_p03_port2_inbufl */ },
+};
+static int nominal_en(void) {
+    for (size_t i = 0; i < COUNT(en_cases); ++i) {
+        const struct en_case *c = &en_cases[i];
+        const struct row *row = find_row(c->row);
+        struct run r;
+        struct prog p;
+        uint32_t t[5];
+        CHECK(row != NULL);
+        p_from_row(&p, row, row->count - 1u, 0);
+        RUN(p_until(&p, NOM_P1_R + 4u));
+        p_read(&p, OFF_SISR);
+        p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+        p_read(&p, OFF_INBUFH(2)); p_read(&p, OFF_INBUFL(2));
+        const uint64_t end = p.index;
+        RUN(start_prog(&p, &r));
+        RUN(run_to(&r, NOM_FIELD1 / 3u));
+        RUN(probe_poll(&r, NOM_P1_TICK, c->events, 1));
+        RUN(run_to(&r, end));
+        RUN(read_trace(r.m, 5, t));
+        CHECK(t[0] == c->sisr);
+        CHECK(t[1] == c->p0h && t[2] == c->p0l);
+        CHECK(t[3] == c->p2h && t[4] == c->p2l);
+        gc_destroy(r.m);
+    }
+    return 0;
+}
+
+static int poll_schedule_nominal(void) {
+    RUN(nominal_instants());
+    RUN(nominal_guest_words());
+    RUN(nominal_midfield());
+    RUN(nominal_en());
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    struct test { const char *name; int (*run)(void); } tests[] = {
+        {"poll_schedule_nominal", poll_schedule_nominal},
+    };
+    (void)argv;
+    if (argc != 1) return 2;
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("{\"ndebug\":%s,\"cases\":[", ndebug);
+    int failed = 0;
+    for (size_t i = 0; i < COUNT(tests); ++i) {
+        active = tests[i].name; checks = 0;
+        int rc = tests[i].run();
+        if (rc || !checks) failed = 1;
+        printf("%s{\"name\":\"%s\",\"checks\":%u,\"status\":\"%s\"}", i ? "," : "", active, checks, rc ? "failed" : "passed");
+    }
+    puts("]}");
+    return failed;
+}

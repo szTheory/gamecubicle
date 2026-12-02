@@ -164,7 +164,7 @@ static int si_region_r32(gc_machine *m, uint32_t off, uint32_t *out) {
     return si_read32(&m->si, &m->si_host, off, out);
 }
 static int si_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
-    return si_write32(&m->si, &m->si_host, off, value);
+    return si_write32(&m->si, &m->si_host, off, value, m->ticks); /* the storing instruction's own tick */
 }
 static const gc_region regions[] = {
     {GC_VI_BASE, GC_VI_SPAN, 0, vi_region_r32, vi_region_w32},
@@ -348,7 +348,7 @@ uint64_t gc_test_si_state_hash(const gc_machine *m) {
 }
 int gc_test_si_poll(gc_machine *m, unsigned port) {
     if (!m || !m->input || port >= GC_SI_PORTS) return 0;
-    si_poll_port(&m->si, &m->si_host, port);
+    si_poll_port(&m->si, &m->si_host, port, m->ticks);
     return 1;
 }
 int gc_test_si_events(const gc_machine *m, uint32_t out[5]) {
@@ -720,7 +720,11 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
              * guest's next instruction, and only when a field ended. */
             const uint64_t at = m->vi.next_tick;
             const unsigned parity = m->vi.parity;
-            if (vi_boundary(&m->vi) && m->video) video_latch(m, parity, at);
+            const int field_ended = vi_boundary(&m->vi);
+            /* The poll schedule rides the same boundary (no second deadline): after the VI step, with the boundary's
+             * own tick, before the guest's next instruction. */
+            if (m->input) si_boundary(&m->si, &m->si_host, m->vi.half_line, field_ended, at);
+            if (field_ended && m->video) video_latch(m, parity, at);
         }
     }
     progress.pc = m->registers.pc;

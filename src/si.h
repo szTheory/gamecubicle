@@ -72,6 +72,14 @@ typedef struct gc_si {
     uint8_t outlngth, inlngth, channel; /* stored fields: 7, 7 and 2 bits */
     uint32_t sipoll, siexilk;
     uint8_t sibuf[GC_SI_SIBUF_BYTES];
+    /* Poll schedule and rumble change record (hashed, so a refusal or lifecycle proof sees them). All zero means
+     * nothing armed and no record, so the whole-struct reset needs no edit. poll_en, poll_step and poll_next are
+     * the SIPOLL latch of the field in progress (written at each field start only); generation counts the motor
+     * level changes of a port and change_tick is the model tick of the latest one. */
+    uint8_t poll_en;
+    uint32_t poll_step, poll_next;
+    uint32_t generation[GC_SI_PORTS];
+    uint64_t change_tick[GC_SI_PORTS];
     uint32_t events[GC_SI_EVENTS];    /* private diagnostic counters of the test seam: not guest visible, not hashed */
 } gc_si;
 
@@ -96,7 +104,7 @@ static const gc_si_row gc_si_table[16] = {
     [0x24 >> 2] = {GC_SI_OUTBUF_MASK, GC_SI_OUTBUF, 3}, /* OUTBUF3 */
     [0x28 >> 2] = {0, GC_SI_INBUFH, 3},                 /* INBUFH3 */
     [0x2C >> 2] = {0, GC_SI_INBUFL, 3},                 /* INBUFL3 */
-    [0x30 >> 2] = {GC_SI_SIPOLL_MASK, GC_SI_SIPOLL, 0}, /* SIPOLL: stored, no scheduling in this phase */
+    [0x30 >> 2] = {GC_SI_SIPOLL_MASK, GC_SI_SIPOLL, 0}, /* SIPOLL: stored; the poll schedule latches it at each field start */
     [0x34 >> 2] = {UINT32_C(0x487F7F06), GC_SI_SICOMCSR, 0}, /* SICOMCSR: writable fields; TCINT w1c; see si_write32 */
     [0x38 >> 2] = {0, GC_SI_SISR, 0},                   /* SISR: per-channel fields, error bits w1c */
     [0x3C >> 2] = {GC_SI_SIEXILK_MASK, GC_SI_SIEXILK, 0}, /* SIEXILK: lock bit 31, stored, no behavior */
@@ -148,6 +156,16 @@ typedef struct gc_si_reply { uint8_t bytes[10]; uint8_t len, motor_set, motor; }
 /* Motor byte of a 0x40 command: 1 runs, 2 stops hard, every other value (the reserved 3 included) stops. */
 static inline uint8_t si_motor_level(uint8_t byte) { return byte == 1u ? 1u : byte == 2u ? 2u : 0u; }
 
+/* The one place the motor level of a port is written. A level change sets it, adds 1 to the generation and
+ * records the model tick now; the same level changes nothing. Only a delivered response reaches this (a
+ * refusal, a no-response, a skipped poll and a port whose EN bit is clear never do). */
+static inline void si_motor_deliver(gc_si *s, unsigned ch, uint8_t level, uint64_t now) {
+    if (s->motor[ch] == level) return;
+    s->motor[ch] = level;
+    ++s->generation[ch];
+    s->change_tick[ch] = now;
+}
+
 /* The command core, shared by the manual transfer and the poll. Pure over its inputs: the host store of the
  * channel, the three command bytes (command, mode, motor), the output length and the path. A port with no
  * pad never responds (no-response). Every command byte and every mode byte has a defined outcome:
@@ -193,8 +211,9 @@ static inline int si_command(const gc_si_host *host, unsigned ch, const uint8_t 
 /* One manual transfer, run inside the SICOMCSR store that set TSTART: the channel, lengths and command
  * come from the stored fields and SIBUF byte 0..2, the response goes to SIBUF (bytes past the response
  * up to the input length are zero, bytes beyond the input length are untouched) and never to INBUF.
- * COMERR is cleared at the start; TCINT is set at the end in every outcome. */
-static inline void si_transfer(gc_si *s, const gc_si_host *host) {
+ * COMERR is cleared at the start; TCINT is set at the end in every outcome. now is the model tick the
+ * storing instruction observes; a motor change of the transfer is recorded at it. */
+static inline void si_transfer(gc_si *s, const gc_si_host *host, uint64_t now) {
     const unsigned ch = s->channel & 3u, out_len = si_length(s->outlngth), in_len = si_length(s->inlngth);
     const uint8_t tx[3] = {s->sibuf[0], s->sibuf[1], s->sibuf[2]};
     gc_si_reply reply;
@@ -214,7 +233,7 @@ static inline void si_transfer(gc_si *s, const gc_si_host *host) {
     } else {
         for (unsigned i = 0; i < in_len; ++i) s->sibuf[i] = i < reply.len ? reply.bytes[i] : 0;
         s->errstat[ch] = 0;
-        if (reply.motor_set) s->motor[ch] = reply.motor;
+        if (reply.motor_set) si_motor_deliver(s, ch, reply.motor, now);
     }
     s->tcint = 1;
 }
@@ -258,8 +277,8 @@ static inline int si_read32(gc_si *s, const gc_si_host *host, uint32_t offset, u
  * offset past the block with no effect. The offset row is validated before anything is stored.
  * SICOMCSR store order (frozen): 1. TCINT write-1-clear against the old value, 2. the writable fields
  * (TCINTMSK, RDSTINTMSK, OUTLNGTH, INLNGTH, CHANNEL), 3. a transfer when TSTART is set (TSTART itself is
- * never stored). */
-static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, uint32_t value) {
+ * never stored). now is the model tick the storing instruction observes (its own start tick). */
+static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, uint32_t value, uint64_t now) {
     uint32_t word = 0;
     const gc_si_row *row = si_lookup(offset, &word);
     if (!row) return 1;
@@ -281,7 +300,7 @@ static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, 
         s->outlngth = (uint8_t)((value >> GC_COMCSR_OUTLNGTH) & 0x7Fu);
         s->inlngth = (uint8_t)((value >> GC_COMCSR_INLNGTH) & 0x7Fu);
         s->channel = (uint8_t)((value >> GC_COMCSR_CHANNEL) & 3u);
-        if ((value >> GC_COMCSR_TSTART) & 1u) si_transfer(s, host);
+        if ((value >> GC_COMCSR_TSTART) & 1u) si_transfer(s, host, now);
         break;
     case GC_SI_SIBUF: {
         uint8_t *p = s->sibuf + 4u * word;
@@ -293,13 +312,13 @@ static inline int si_write32(gc_si *s, const gc_si_host *host, uint32_t offset, 
     return 0;
 }
 
-/* Poll delivery of one port, the host side of the standard-pad poll (Phase 17 calls this from VI boundary
- * processing). The result is written at the call, never lazily at read time. A poll during the INBUF lock
+/* Poll delivery of one port, the host side of the standard-pad poll (si_boundary calls this at each poll instant). The result is written at the call, never lazily at read time. A poll during the INBUF lock
  * is skipped (nothing written, no queue). The command word comes from OUTBUF of the channel and goes through
  * the same command core as a manual transfer: a port without a pad sets NOREP, ERRSTAT and ERRLATCH, any
  * word that is not command 0x40 with mode 3 sets UNRUN and nothing else, otherwise the response bytes 0..7
- * fill INBUFH and INBUFL, RDST sets and ERRSTAT clears. The poll never touches SIBUF. Returns the outcome. */
-static inline int si_poll_port(gc_si *s, const gc_si_host *host, unsigned port) {
+ * fill INBUFH and INBUFL, RDST sets and ERRSTAT clears. The poll never touches SIBUF. now is the model tick of the
+ * poll instant; a motor change is recorded at it. Returns the outcome. */
+static inline int si_poll_port(gc_si *s, const gc_si_host *host, unsigned port, uint64_t now) {
     if (port >= GC_SI_PORTS) return GC_SI_REFUSED;
     if (s->lock[port]) { ++s->events[GC_SI_EV_LOCKS]; return GC_SI_SKIPPED; }
     const uint32_t word = s->outbuf[port];
@@ -320,10 +339,37 @@ static inline int si_poll_port(gc_si *s, const gc_si_host *host, unsigned port) 
         s->inbuf[port][1] = ((uint32_t)r[4] << 24) | ((uint32_t)r[5] << 16) | ((uint32_t)r[6] << 8) | r[7];
         s->sisr[port] |= GC_SISR_RDST;
         s->errstat[port] = 0;
-        s->motor[port] = reply.motor;
+        if (reply.motor_set) si_motor_deliver(s, port, reply.motor, now);
         ++s->events[GC_SI_EV_RDST];
     }
     return outcome;
+}
+
+/* Poll schedule (project-defined, spec-derived, hardware-unverified): polls ride the VI beam. SIPOLL is read once at each
+ * field start (the field-end path of the VI boundary), so a store inside a field changes the schedule only from the
+ * next field. The first poll of a field is at half-line 15 and the interval is two half-lines per unit of X (bits
+ * 25:16), with X below 7 treated as 7 (the step is never zero). EN is bits 7:4, port p being bit 3 - p. poll_next
+ * is at most 2046 + 2047, so it never wraps. */
+#define GC_SI_POLL_FIRST 15u
+#define GC_SI_POLL_X_MIN 7u
+static inline void si_poll_latch(gc_si *s) {
+    const uint32_t x = (s->sipoll >> 16) & 0x3FFu;
+    s->poll_en = (uint8_t)((s->sipoll >> 4) & 0xFu);
+    s->poll_step = 2u * (x > GC_SI_POLL_X_MIN ? x : GC_SI_POLL_X_MIN);
+    s->poll_next = GC_SI_POLL_FIRST;
+}
+
+/* Process one VI half-line boundary for the poll schedule. half_line is the half-line count within the field after
+ * the boundary, field_ended is the VI boundary's return, at is the boundary's own tick. A field end only latches. A
+ * plain half-line polls every enabled port in port order exactly when it equals poll_next, then moves poll_next by
+ * poll_step. A zero poll_en (the zeroed latch of a fresh or reset machine, or EN = 0) never fires. A poll skipped by the
+ * INBUF lock still moves poll_next; the next instant retries. */
+static inline void si_boundary(gc_si *s, const gc_si_host *host, uint32_t half_line, int field_ended, uint64_t at) {
+    if (field_ended) { si_poll_latch(s); return; }
+    if (!s->poll_en || half_line != s->poll_next) return;
+    for (unsigned port = 0; port < GC_SI_PORTS; ++port)
+        if ((s->poll_en >> (3u - port)) & 1u) si_poll_port(s, host, port, at);
+    s->poll_next += s->poll_step;
 }
 
 /* FNV-1a-64 over every guest and host field, field by field in a fixed order and at explicit width
@@ -359,6 +405,12 @@ static inline uint64_t si_hash(const gc_si *s, const gc_si_host *host) {
         h = si_hash_value(h, host->buttons[ch], 2);
         for (unsigned i = 0; i < 6u; ++i) h = si_hash_value(h, host->axes[ch][i], 1);
     }
+    /* The poll latch and the rumble record come last, in this order: generation, change tick, EN, step, next. */
+    for (unsigned ch = 0; ch < GC_SI_PORTS; ++ch) h = si_hash_value(h, s->generation[ch], 4);
+    for (unsigned ch = 0; ch < GC_SI_PORTS; ++ch) h = si_hash_value(h, s->change_tick[ch], 8);
+    h = si_hash_value(h, s->poll_en, 1);
+    h = si_hash_value(h, s->poll_step, 4);
+    h = si_hash_value(h, s->poll_next, 4);
     return h;
 }
 
