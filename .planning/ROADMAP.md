@@ -109,11 +109,11 @@ Plans:
   5. Device-raised delivery matches `tools/irq_reference.py` and is identical across partitions 1/17/4096/random at nominal and reprogrammed (HLW 342, short field) timing, with the one-boundary-per-call static assertion intact, a wrong-split control failing, and every single-source or conflicting item (cause write semantics, bit 16, DI target width) labeled project-defined or hardware-unverified.
   6. The decrementer obligations moved from Phase 19 hold: DEC reads and writes through mtspr/mfspr (SPR 22), a DEC expiry enters 0x900 before the next fetch with external first, one latched request that a DEC write does not cancel, no second slicing deadline, delivery identical across partitions that cut at the DEC-deadline instruction, `int_dec_api` stage row 19c passing, and the DEC half of the `tools/irq_reference.py` scenarios matched.
 
-**Plans**: 1/8 plans executed
+**Plans**: 2/8 plans executed
 
 Plans:
 - [x] 20-01-PLAN.md — Hot-loop overhead: committed verdict tool for the frozen rule, exact int_isr drift check, reproduction of the 1.377, diagnosis and capability-split fix (at most two attempts), `overhead_decision` line
-- [ ] 20-02-PLAN.md — Decrementer: guest-level oracle rows (model amendment), closed-form anchor, latch, SPR 22 forms, 0x900 entry with external first, sign-bit refusal, seam rebase, settled hash and snapshot, `int_dec_tracer`
+- [x] 20-02-PLAN.md — Decrementer: guest-level oracle rows (model amendment), closed-form anchor, latch, SPR 22 forms, 0x900 entry with external first, sign-bit refusal, seam rebase, settled hash and snapshot, `int_dec_tracer`
 - [ ] 20-03-PLAN.md — Post-DEC hot-loop re-measure and decision, `tests/int_dec_api.c` with the ten floors and DEC-deadline partitions, stage 19c (completes CPU-02 to CPU-05)
 - [ ] 20-04-PLAN.md — PI cause and mask rows on the new profile only, VI and SI lines derived from device state, stored mask in hash and snapshot, header comment rewrites, three tracer cases
 - [ ] 20-05-PLAN.md — VI 0x6C stored 16-bit register on the new profile only, `gc_read_interrupt_state` with the frozen 56-byte layout, two tracer cases
@@ -151,7 +151,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
-| 20. PI, VI and SI interrupt lines | 1/8 | In Progress | - |
+| 20. PI, VI and SI interrupt lines | 2/8 | In Progress | - |
 | 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons
