@@ -1755,6 +1755,72 @@ def known_answers(d=None):
     return answers
 
 
+def table_edit(rid, field, value):
+    def edit(tables):
+        find(tables["T9"], rid)[field] = value
+    return edit
+
+
+def beam_sipoll_at_poll():
+    """A beam that reads SIPOLL when the first poll would fire instead of at the field start."""
+    base = PollBeam
+
+    class Beam(base):
+        def latch(self, start, parity):
+            f = super().latch(start, parity)
+            at = start + self.r["first"] * f["tph"]
+            sipoll = 0
+            for index, kind, _, value in self.stores:
+                if self.r["k"] * index >= at:
+                    break
+                if kind == "sipoll":
+                    sipoll = value & self.sipoll_mask
+            x, en = (sipoll >> 16) & 0x3FF, (sipoll >> 4) & 0xF
+            step = self.r["x_cadence"] * max(x, self.r["x_floor"])
+            polls, offset = [], self.r["first"]
+            while en and offset <= f["length"] - 1:
+                polls.append(start + offset * f["tph"])
+                offset += step
+            f.update(sipoll=sipoll, x=x, en=en, step=step, polls=polls)
+            return f
+    return Beam
+
+
+def model_variants():
+    """The five named wrong rules of the poll model: (name, table edit, module globals to patch)."""
+    variant_first_poll_14 = table_edit("poll_start_offset", "halflines", 14)      # first poll at 14 half-lines
+    variant_step_x = table_edit("poll_x_cadence", "halflines_per_x", 1)           # step X instead of 2X
+    variant_clamp_6 = table_edit("poll_x_floor", "value", 6)                      # clamp to 6
+    variant_sipoll_at_poll = {"PollBeam": beam_sipoll_at_poll()}                  # SIPOLL read at poll time
+    variant_set_seen_at_tick = {"ORDER_SET": -1}                                  # a set at the poll tick seen by that poll
+    return [("variant_first_poll_14", variant_first_poll_14, {}),
+            ("variant_step_x", variant_step_x, {}),
+            ("variant_clamp_6", variant_clamp_6, {}),
+            ("variant_sipoll_at_poll", None, variant_sipoll_at_poll),
+            ("variant_set_seen_at_tick", None, variant_set_seen_at_tick)]
+
+
+def run_variant(edit, patches):
+    """Derive the model under one wrong rule. Returns why it was caught, or None when it passes unnoticed."""
+    tables = json.loads(json.dumps(TABLES))
+    if edit:
+        edit(tables)
+    saved = {key: globals()[key] for key in patches}
+    globals().update(patches)
+    try:
+        try:
+            changed = derive(tables)
+        except (ValueError, IndexError, KeyError):
+            return "the model refuses to derive"
+        if not all(passed for _, passed in known_answers(changed)):
+            return "a known answer fails"
+        if changed.tags["pad_api.c"] != derived().tags["pad_api.c"]:
+            return "a tag changes"
+        return None
+    finally:
+        globals().update(saved)
+
+
 def mutate_word(text, pattern_text):
     """Change the first word of the first row (used by the row controls)."""
     row = ROW.search(text)
@@ -1866,6 +1932,37 @@ def self_test():
             print("SI_REF_FAIL: planted import not rejected: " + label, file=sys.stderr)
             return 1
         cases += 1
+    # pad_api.c group controls: a changed literal and a dropped row are each caught under their own SI_REF line
+    group = "pad_api.c"
+    text = synthetic_text(group)
+    first = TAG.search(text)
+    name = first.group("id")
+    with tempfile.TemporaryDirectory(prefix="si-reference-selftest-pad-") as directory:
+        for expect, mutated in (("SI_REF_MISMATCH " + name, text[:first.start("lit")] + "UINT32_C(0x00000001)" + text[first.end("lit"):]),
+                                ("SI_REF_MISSING row:arm_nominal", re.sub(r'^\{ "arm_nominal", \{[^}]*\} \},\n', "", text, count=1, flags=re.M))):
+            require(mutated != text, "control: pad_api.c mutation did not change the text")
+            found, _, _ = check_text(mutated, group)
+            if not any(line.startswith(expect) for line in found):
+                print("SI_REF_FAIL: mutation not caught: " + expect, file=sys.stderr)
+                return 1
+            cases += 1
+    # five wrong rules, each run on a patched copy of the model: each must fail a known answer, refuse to derive or
+    # change a tag. The shipped model is never touched (the base tags are compared before and after).
+    shipped = {tag: v for tag, v in d.tags[group].items()}
+    for name, edit, patches in model_variants():
+        reason = run_variant(edit, patches)
+        if reason is None:
+            print("SI_REF_FAIL: model variant not caught: " + name, file=sys.stderr)
+            return 1
+        cases += 1
+    if shipped != derived().tags[group] or not all(passed for _, passed in known_answers()):
+        print("SI_REF_FAIL: a model variant changed the shipped model", file=sys.stderr)
+        return 1
+    pt = d.tags[group]
+    if pt["wrong_split_expected_inbufh"][0] == pt["wrong_split_shifted_inbufh"][0] or pt["wrong_split_expected_set_tick"][0] == pt["wrong_split_shifted_set_tick"][0]:
+        print("SI_REF_FAIL: the wrong-split pair does not differ", file=sys.stderr)
+        return 1
+    cases += 1
     print("SI_REF_SELFTEST_PASS cases=%d known_answers=%d" % (cases, len(answers)))
     return 0
 
