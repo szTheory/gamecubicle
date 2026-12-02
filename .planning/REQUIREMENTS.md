@@ -13,7 +13,7 @@
 
 ### Probe and fallback
 
-- [ ] **PROBE-01**: The real final ISR guest is compiled by the pinned producer and probed first with a counting rule frozen at the v0.6 close revision: at most 5 semantic and 6 total new forms, at most 4 declared asm semantic forms; all privileged instructions live in the admitted assembly start file with vector sections, and the C source stays asm-free.
+- [x] **PROBE-01**: The real final ISR guest is compiled by the pinned producer and probed first with a counting rule frozen at the v0.6 close revision: at most 5 semantic and 6 total new forms, at most 4 declared asm semantic forms; all privileged instructions live in the admitted assembly start file with vector sections, and the C source stays asm-free.
 - [ ] **PROBE-02**: If the probe exceeds the cut after constraining the source, a hand-assembled double ships as the evidence and the compiled guest and its consumer route move to v0.8 with the roadmap updated; a hot-loop bench (legacy profiles, `homebrew-int-1` with EE=0, ISR guest; interleaved warm minima) runs before DEC lands, and DEC moves to phase 20 if it fails.
 
 ### CPU exception substrate
@@ -74,7 +74,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 |-------------|-------|--------|
 | GATE-01 | Phase 19 | Complete |
 | GATE-02 | Phase 19 | Complete |
-| PROBE-01 | Phase 19 | Pending |
+| PROBE-01 | Phase 19 | Complete |
 | PROBE-02 | Phase 19 | Pending |
 | ORACLE-01 | Phase 19 | Pending |
 | CPU-01 | Phase 19 | Pending |
