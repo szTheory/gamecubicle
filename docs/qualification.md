@@ -206,6 +206,62 @@ profile's, each on one line here:
 Every latch, geometry and blank rule is project-defined and hardware-unverified, and the
 route is not a display, GX, color or timing result. See [the profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).
 
+## Installed pad qualification
+
+The same two installed and relocated consumer builds run `--pad <partition> <file>` on the exact
+admitted [SI guest ELF](../fixtures/si/fixture.elf), 2,556 bytes, through the installed header and
+archive only. The partition is one of `nominal`, `fine`, `mixed` or `wrong`. There is no third build,
+matrix, cache or dependency. The consumer reads the file with an exact-size reader, creates a
+`homebrew-si-1` machine, then replays a literal tape of 28 pad stores. Before every store it reads
+`gc_read_guest_time` and requires the exact tape tick, so each store is applied after exactly the
+retired instructions its tick names and at no other point. The tape is original application content,
+not derived from what the core returns. It covers the neutral state, the stick and trigger corners,
+a digital trigger click, every button, four ports driven together and a disconnect with its
+reattach. The run covers 19 field serials, 5,836,800 pixel bytes, and 76 rumble records (four ports
+per serial); the consumer compares every latched byte with its own literals and folds the pixels and
+the rumble records into two FNV-1a-64 digests.
+
+The partitions cut the instruction calls differently. `nominal` uses calls of 4096 instructions,
+`fine` calls of 17 and `mixed` a seeded draw of at most 4096; each is also cut exactly at every
+store, so all three must print the same line. The `wrong` partition leaves one store (port 2) uncut,
+so it lands after the poll that follows it; the consumer must then fail with one line that names the
+first changed rumble serial and the one changed port. A copy of the guest with one palette byte changed
+must fail with a raw-byte line. After the replay the consumer resets the machine with no further
+store and replays again: the kept pads must still drive the same blocks and rumble records (reset
+keeps pads), checked against a separate literal expectation. Every invocation also runs an 11-entry
+refusal matrix on the pad API (a NULL pad, a struct size one too large, port 4, set flags or reserved
+bytes, an unknown device value, buttons above the mask, the capability refusal on a VI-only machine,
+and three refusals of the output read), and a control that starts a transfer through the
+SI communication register and reads the completion flag back through guest instructions.
+
+The pass line is `CONSUMER_PASS route=PAD profile=homebrew-si-1 partition=<name> fields=19
+bytes=5836800 fnv1a64=<16 hex digits> rumble_fnv1a64=<16 hex digits> sets=28 guest_time_reads=29
+reset=1 refusals=11 tstart=1`. The package verifier compares both digests with the ones the
+independent reference derives from the literal oracle and records a `pad_output` entry in the package
+receipt. This full replay set (nominal, fine, mixed, wrong split and the palette-byte copy) runs in
+both the initial and the relocated installed build and the two builds must print identical lines.
+Only the named input controls (argument shapes, a missing file, a non-ELF copy), the reader-bound
+controls (0, size - 1 and size + 1 refused, the exact size accepted) and the fixture-identity
+refusal (a changed last byte of the copied guest is refused by the identity check) run in the
+initial build alone. The package proof lists 64 evidence names: the 49 base names and 15 names for
+this route (the initial and relocated runs, partition replay, wrong split and wrong result refusals,
+reset keeps pads, the refusal matrix, the transfer-start control, output identity, input refusals, reader
+bounds, fixture identity, its refusal, the native inventory and offline generation). The route writes
+no file. Controller mappings and calibration are host policy.
+
+The qualified statement is narrow: the admitted guest, driven by the literal tape through the
+installed interface, latches the same pixels and rumble records that an independent model derives,
+and the result does not depend on how the instruction calls are cut as long as each store lands at
+its tick. The limits are the profile's, each on one line here:
+
+- spec-derived, hardware-unverified
+- rule-following, not hardware accuracy
+- no SI interrupt delivery
+- no libogc or retail compatibility claim
+
+The route is a rule check of this project's own pad semantics, not a controller, timing, rumble
+motor or compatibility result. See [the profile document](homebrew-si-profile.md).
+
 ## Evidence inventory
 
 | Boundary | Observed automated evidence |
