@@ -223,6 +223,8 @@ static const struct row rows[] = {
       34 /* ref:lock_probe_words */, 20 /* ref:lock_probe_arm_retired */ },
     { "tstart_motor", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60000, 0x80A30084, 0x90A60004, 0x3C804003, 0x608401A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60008, 0x80A30084, 0x90A6000C, 0x3C804003, 0x608403A5, 0x90830080, 0x3C808003, 0x60840801, 0x90830034, 0x80A30080, 0x90A60010, 0x80A30084, 0x90A60014, 0x48000000 },
       37 /* ref:tstart_motor_words */, 0 },
+    { "motor_poll", { 0x3C60CC00, 0x60636400, 0x3CC08000, 0x60C62000, 0x3CE0CC00, 0x60E72000, 0x3C800040, 0x60840301, 0x90830000, 0x3C800040, 0x60840302, 0x9083000C, 0x3C800040, 0x60840303, 0x90830018, 0x3C800040, 0x60840300, 0x90830024, 0x3C8000F6, 0x608402F0, 0x90830030, 0x3D000051, 0x6108112A, 0x7D0903A6, 0x42000000, 0x3C800040, 0x60840303, 0x90830000, 0x3D000002, 0x61089796, 0x7D0903A6, 0x42000000, 0x3C800040, 0x60840302, 0x90830000, 0x48000000 },
+      36 /* ref:motor_poll_words */, 20 /* ref:motor_poll_arm_retired */ },
 };
 static const struct row *find_row(const char *name) {
     for (size_t i = 0; i < COUNT(rows); ++i)
@@ -1279,11 +1281,337 @@ static int pad_port_isolation(void) {
     return 0;
 }
 
+/* ---- pad_output_motor ---- */
+
+#define M3_R ((uint64_t)5312836 /* ref:motor_poll_m3_retired */)
+#define M2_R ((uint64_t)5482720 /* ref:motor_poll_m2_retired */)
+#define OFF_OUTBUF(ch) (12u * (ch))
+
+/* Port 0 after the first poll of field 2 (byte 3 stored after the second poll: stop) and after the second one (stop-hard). */
+static const struct trip trip_f2p1_port0 = { 0 /* ref:rumble_poll_f2p1_port0_level */, 2 /* ref:rumble_poll_f2p1_port0_generation */,
+                                             (uint64_t)16447860 /* ref:rumble_poll_f2p1_port0_change_tick */ };
+static const struct trip trip_f2p2_port0 = { 2 /* ref:rumble_poll_f2p2_port0_level */, 3 /* ref:rumble_poll_f2p2_port0_generation */,
+                                             (uint64_t)24046308 /* ref:rumble_poll_f2p2_port0_change_tick */ };
+/* TSTART: the change tick is the storing instruction's start tick; the same level again changes nothing; byte 3 stops. */
+static const struct trip trip_ts[3] = {
+    { 1 /* ref:rumble_tstart_a_level */, 1 /* ref:rumble_tstart_a_generation */, (uint64_t)33 /* ref:rumble_tstart_a_change_tick */ },
+    { 1 /* ref:rumble_tstart_b_level */, 1 /* ref:rumble_tstart_b_generation */, (uint64_t)33 /* ref:rumble_tstart_b_change_tick */ },
+    { 0 /* ref:rumble_tstart_c_level */, 2 /* ref:rumble_tstart_c_generation */, (uint64_t)93 /* ref:rumble_tstart_c_change_tick */ },
+};
+/* A NONE set stops a running level at the set tick; a second NONE set at stop changes nothing. */
+static const struct trip trip_none[3] = {
+    { 1 /* ref:rumble_none_before_level */, 1 /* ref:rumble_none_before_generation */, (uint64_t)8339760 /* ref:rumble_none_before_change_tick */ },
+    { 0 /* ref:rumble_none_none1_level */, 2 /* ref:rumble_none_none1_generation */, (uint64_t)8340060 /* ref:rumble_none_none1_change_tick */ },
+    { 0 /* ref:rumble_none_none2_level */, 2 /* ref:rumble_none_none2_generation */, (uint64_t)8340060 /* ref:rumble_none_none2_change_tick */ },
+};
+/* Other command words keep the level run of the first poll: command 0x41, then a refused mode. unrun counts refusals. */
+static const struct trip trip_other[3] = {
+    { 1 /* ref:rumble_other_p1_level */, 1 /* ref:rumble_other_p1_generation */, (uint64_t)8339760 /* ref:rumble_other_p1_change_tick */ },
+    { 1 /* ref:rumble_other_p2_level */, 1 /* ref:rumble_other_p2_generation */, (uint64_t)8339760 /* ref:rumble_other_p2_change_tick */ },
+    { 1 /* ref:rumble_other_f2p1_level */, 1 /* ref:rumble_other_f2p1_generation */, (uint64_t)8339760 /* ref:rumble_other_f2p1_change_tick */ },
+};
+static const uint32_t other_unrun[3] = { 0 /* ref:rumble_other_p1_unrun */, 1 /* ref:rumble_other_p2_unrun */, 2 /* ref:rumble_other_f2p1_unrun */ };
+/* Reset and an EN-clear run: level 0, generation 0, change tick 0. */
+static const struct trip trip_reset = { 0 /* ref:life_reset_level */, 0 /* ref:life_reset_generation */, (uint64_t)0 /* ref:life_reset_change_tick */ };
+static const struct trip trip_en0 = { 0 /* ref:en0_motor_level */, 0 /* ref:en0_motor_generation */, (uint64_t)0 /* ref:en0_motor_change_tick */ };
+
+static int expect_zero(const gc_machine *m) {
+    for (uint32_t port = 0; port < PORTS; ++port) {
+        gc_pad_output o;
+        RUN(read_out(m, port, &o));
+        CHECK(o.motor == 0u && o.generation == 0u && o.change_tick == 0u);
+    }
+    return 0;
+}
+
+/* Through polls: a run, the same level again (no change), a store of byte 3 that changes nothing until the next poll,
+ * then stop (generation 2), then stop-hard (generation 3). */
+static int motor_via_poll(void) {
+    const struct row *row = find_row("motor_poll");
+    struct run r;
+    gc_pad_output a, b;
+    CHECK(row != NULL);
+    RUN(start_row("motor_poll", &r));
+    RUN(expect_zero(r.m));
+    RUN(run_to(&r, row->arm + 1u));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(expect_zero(r.m));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(expect_trip(r.m, port, &trip_p1[port]));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 1));
+    RUN(expect_trip(r.m, 0, &trip_p2_port0));
+    for (uint32_t port = 1; port < PORTS; ++port) RUN(expect_trip(r.m, port, &trip_p1[port]));
+    RUN(run_to(&r, M3_R + 1u)); /* byte 3 is stored: the record waits for the next poll */
+    RUN(expect_trip(r.m, 0, &trip_p2_port0));
+    RUN(probe_poll(&r, NOM_F2P1_TICK, PORTS, 0));
+    RUN(expect_trip(r.m, 0, &trip_f2p1_port0));
+    for (uint32_t port = 1; port < PORTS; ++port) RUN(expect_trip(r.m, port, &trip_p1[port]));
+    RUN(run_to(&r, M2_R + 1u));
+    RUN(expect_trip(r.m, 0, &trip_f2p1_port0));
+    RUN(probe_poll(&r, NOM_F2P2_TICK, PORTS, 1));
+    RUN(expect_trip(r.m, 0, &trip_f2p2_port0));
+    RUN(read_out(r.m, 0, &a));
+    RUN(read_out(r.m, 0, &b));
+    CHECK(out_equal(&a, &b));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* Through TSTART: the change tick is the storing instruction's own tick, and nothing changes before it. */
+static int motor_via_tstart(void) {
+    static const uint64_t at[3] = { TSTART_A_R, TSTART_B_R, TSTART_C_R };
+    struct run r;
+    RUN(start_row("tstart_motor", &r));
+    RUN(expect_zero(r.m));
+    for (unsigned i = 0; i < 3; ++i) {
+        RUN(run_to(&r, at[i]));
+        if (i == 0) RUN(expect_zero(r.m));
+        else RUN(expect_trip(r.m, 0, &trip_ts[i - 1]));
+        RUN(run_to(&r, at[i] + 1u));
+        RUN(expect_trip(r.m, 0, &trip_ts[i]));
+    }
+    for (uint32_t port = 1; port < PORTS; ++port) {
+        gc_pad_output o;
+        RUN(read_out(r.m, port, &o));
+        CHECK(o.motor == 0u && o.generation == 0u && o.change_tick == 0u);
+    }
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* Other command words leave the record: command 0x41, a refused mode, and command 0x00 with mode 3 and motor 1. The
+ * refusals are counted, so the polls did read the words. */
+static int motor_other_words(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t ev[5], unrun_before;
+    gc_pad_output f2p1, f2p2;
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 98u));
+    p_store(&p, OFF_OUTBUF(0), UINT32_C(0x00410301));
+    RUN(p_until(&p, NOM_P2_R + 98u));
+    p_store(&p, OFF_OUTBUF(0), UINT32_C(0x00400201));
+    RUN(p_until(&p, NOM_F2P1_R + 98u));
+    p_store(&p, OFF_OUTBUF(0), UINT32_C(0x00000301));
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[1] == other_unrun[0]);
+    RUN(expect_trip(r.m, 0, &trip_other[0]));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 0));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[1] == other_unrun[1]);
+    RUN(expect_trip(r.m, 0, &trip_other[1]));
+    RUN(probe_poll(&r, NOM_F2P1_TICK, PORTS, 0));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[1] == other_unrun[2]);
+    RUN(expect_trip(r.m, 0, &trip_other[2]));
+    RUN(read_out(r.m, 0, &f2p1));
+    unrun_before = ev[1];
+    RUN(probe_poll(&r, NOM_F2P2_TICK, PORTS, 0));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[1] == unrun_before + 1u);
+    RUN(read_out(r.m, 0, &f2p2));
+    CHECK(out_equal(&f2p1, &f2p2));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A NONE set stops a running level at the set tick (generation + 1); a second NONE set at stop changes nothing; the
+ * other ports stay; the NONE port is not polled for a response, so the record stays through the next poll. */
+static int motor_none_set(void) {
+    struct run r;
+    gc_pad_output o[4], later[4];
+    RUN(start_row("arm_nominal", &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(expect_trip(r.m, 0, &trip_none[0]));
+    RUN(run_to(&r, NOM_P1_R + 100u));
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(read_out(r.m, port, &o[port]));
+    RUN(set_none(r.m, 0));
+    RUN(expect_trip(r.m, 0, &trip_none[1]));
+    for (uint32_t port = 1; port < PORTS; ++port) {
+        RUN(read_out(r.m, port, &later[port]));
+        CHECK(out_equal(&o[port], &later[port]));
+    }
+    RUN(run_to(&r, NOM_P1_R + 200u));
+    RUN(set_none(r.m, 0));
+    RUN(expect_trip(r.m, 0, &trip_none[2]));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 0)); /* port 0 finds no responder; its record stays */
+    RUN(expect_trip(r.m, 0, &trip_none[2]));
+    gc_destroy(r.m);
+    /* A machine whose ports are all NONE from the start: the polls change no record. */
+    RUN(start_row("arm_nominal", &r));
+    for (unsigned port = 0; port < PORTS; ++port) RUN(set_none(r.m, port));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(expect_zero(r.m));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A cleared EN bit leaves the record of a port whose command would change it; EN = 0 leaves all of them through two
+ * fields. */
+static int motor_en_clear(void) {
+    struct run r;
+    gc_pad_output o[PORTS];
+    RUN(start_row("arm_en_p03", &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(read_out(r.m, port, &o[port]));
+    RUN(probe_poll(&r, NOM_P1_TICK, 2u, 1));
+    RUN(expect_trip(r.m, 0, &trip_p1[0]));  /* enabled, run */
+    for (uint32_t port = 1; port < PORTS; ++port) {
+        gc_pad_output now;
+        RUN(read_out(r.m, port, &now));
+        CHECK(out_equal(&o[port], &now));   /* port 1 is stop-hard by its command but not enabled */
+    }
+    gc_destroy(r.m);
+    RUN(start_row("arm_en_none", &r));
+    RUN(run_to(&r, NOM_F2P2_R + 10u));
+    RUN(expect_trip(r.m, 0, &trip_en0));
+    RUN(expect_zero(r.m));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A locked port keeps its record: the guest reads INBUFH (lock) after the first poll and stores byte 3, the second poll
+ * skips the port, and after the low-word read the next poll delivers the stop. */
+static int motor_lock(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t ev[5];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R));
+    p_read(&p, OFF_INBUFH(0));
+    RUN(p_until(&p, NOM_P1_R + 100u));
+    p_store(&p, OFF_OUTBUF(0), UINT32_C(0x00400303));
+    RUN(p_until(&p, NOM_P2_R + 5u));
+    p_read(&p, OFF_INBUFL(0));
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(expect_trip(r.m, 0, &trip_p1[0]));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 0));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[2] == LOCK_SKIPS);
+    RUN(expect_trip(r.m, 0, &trip_p1[0]));
+    RUN(probe_poll(&r, NOM_F2P1_TICK, PORTS, 0));
+    RUN(expect_trip(r.m, 0, &trip_f2p1_port0));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A sticky fault keeps the last level, and a later advance neither changes it nor polls. Reset gives level 0,
+ * generation 0 and change tick 0 on every port. */
+static int motor_fault_reset(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    gc_progress pr;
+    gc_pad_output a, b;
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    p_emit(&p, 0); /* an instruction word that is not defined: the stop is sticky */
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_P1_R + 4u));
+    CHECK(gc_advance(r.m, 10, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED);
+    for (uint32_t port = 0; port < PORTS; ++port) RUN(expect_trip(r.m, port, &trip_p1[port]));
+    RUN(read_out(r.m, 0, &a));
+    CHECK(gc_advance(r.m, 10, &pr) == GC_OK && pr.stop == GC_UNSUPPORTED && pr.retired == 0u);
+    RUN(read_out(r.m, 0, &b));
+    CHECK(out_equal(&a, &b));
+    RUN(set_api(r.m, 0, &pad_alt)); /* sets and reads stay legal */
+    RUN(expect_trip(r.m, 0, &trip_p1[0]));
+    CHECK(gc_reset(r.m) == GC_OK);
+    RUN(expect_trip(r.m, 0, &trip_reset));
+    RUN(expect_zero(r.m));
+    gc_destroy(r.m);
+    return 0;
+}
+
+static int pad_output_motor(void) {
+    RUN(motor_via_poll());
+    RUN(motor_via_tstart());
+    RUN(motor_other_words());
+    RUN(motor_none_set());
+    RUN(motor_en_clear());
+    RUN(motor_lock());
+    RUN(motor_fault_reset());
+    return 0;
+}
+
+/* ---- pad_output_refusals ---- */
+
+static unsigned read_rows;
+static int refuse_read(const gc_machine *m, uint32_t port, gc_pad_output *out, gc_status want) {
+    struct snap a, b;
+    uint8_t saved[sizeof(gc_pad_output)];
+    RUN(take(m, &a));
+    if (out) memcpy(saved, out, sizeof(saved));
+    CHECK(gc_read_pad_output(m, port, out) == want);
+    RUN(take(m, &b));
+    CHECK(same_snap(&a, &b));
+    if (out) CHECK(memcmp(saved, out, sizeof(saved)) == 0);
+    ++read_rows;
+    return 0;
+}
+
+/* The read matrix: a poisoned out is never touched by a refusal. Profiles without the input capability answer with the
+ * capability status whatever struct_size holds. */
+static int pad_output_refusals(void) {
+    gc_machine *m;
+    gc_pad_output o;
+    read_rows = 0;
+    for (int kind = PROF_SYN; kind < PROF_SI; ++kind) {
+        RUN(make_profile(kind, &m));
+        memset(&o, 0xA5, sizeof(o));
+        RUN(refuse_read(m, 0, &o, GC_UNSUPPORTED_CAPABILITY));   /* garbage struct_size */
+        RUN(refuse_read(m, 99, &o, GC_UNSUPPORTED_CAPABILITY));
+        o.struct_size = (uint32_t)sizeof(o);
+        RUN(refuse_read(m, 0, &o, GC_UNSUPPORTED_CAPABILITY));
+        RUN(refuse_read(m, UINT32_MAX, &o, GC_UNSUPPORTED_CAPABILITY));
+        RUN(refuse_read(m, 0, NULL, GC_INVALID_ARGUMENT));
+        gc_destroy(m);
+    }
+    RUN(make_profile(PROF_SI, &m));
+    memset(&o, 0xA5, sizeof(o));
+    o.struct_size = (uint32_t)sizeof(o);
+    CHECK(gc_read_pad_output(NULL, 0, &o) == GC_INVALID_ARGUMENT);
+    CHECK(gc_read_pad_output(NULL, 0, NULL) == GC_INVALID_ARGUMENT);
+    read_rows += 2u;
+    RUN(refuse_read(m, 0, NULL, GC_INVALID_ARGUMENT));
+    static const uint32_t bad_sizes[] = { 0, 23, 25, 48, UINT32_MAX };
+    for (size_t i = 0; i < COUNT(bad_sizes); ++i) {
+        memset(&o, 0xA5, sizeof(o));
+        o.struct_size = bad_sizes[i];
+        RUN(refuse_read(m, (uint32_t)(i % 4u), &o, GC_INVALID_ARGUMENT));
+    }
+    static const uint32_t bad_ports[] = { 4, 5, UINT32_MAX };
+    for (size_t i = 0; i < COUNT(bad_ports); ++i) {
+        memset(&o, 0xA5, sizeof(o));
+        o.struct_size = (uint32_t)sizeof(o);
+        RUN(refuse_read(m, bad_ports[i], &o, GC_INVALID_ARGUMENT));
+    }
+    CHECK(read_rows == 26u); /* 15 capability rows, 3 NULL rows, 5 size rows, 3 port rows */
+    /* Reads are legal before any poll (all zero), idempotent, and leave the machine alone. */
+    struct snap s0, s1;
+    RUN(take(m, &s0));
+    RUN(expect_zero(m));
+    RUN(expect_zero(m));
+    RUN(take(m, &s1));
+    CHECK(same_snap(&s0, &s1));
+    gc_destroy(m);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"pad_set_contract", pad_set_contract},
         {"pad_set_refusals", pad_set_refusals},
         {"pad_port_isolation", pad_port_isolation},
+        {"pad_output_motor", pad_output_motor},
+        {"pad_output_refusals", pad_output_refusals},
         {"poll_schedule_nominal", poll_schedule_nominal},
         {"poll_schedule_reprogrammed", poll_schedule_reprogrammed},
         {"poll_short_field_clamp", poll_short_field_clamp},
