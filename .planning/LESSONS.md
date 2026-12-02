@@ -426,3 +426,42 @@ was seen, not a general rule about other hosts.
   - IN-02: add `gc_test_si_events` to the enrolled `private_symbols` of the 16b stage.
   - WR-01 remainder: add `fixtures/si-probe/probe.elf` to `SI_BASE_SOURCES`; until then the `probe_si.py` pin
     comparison is the only coverage of the ELF.
+
+## Phase 17 VI-clocked polling, host pad API and lifecycle lessons
+
+- Model-first order. The oracle's poll model (17-01) and its controls and conflict log (17-02) were committed and frozen as
+  `model_commit` 6b2574c before the first src commit (784ce70); the order check (the model commit is an ancestor of the
+  first src commit and not the reverse) passed at every later plan and at the close. No model amendment was needed
+  or made: the set ticks of the split scenarios are not tagged, but are built in the test from tagged poll ticks and
+  field geometry and pinned by the oracle's tagged cut counts, call counts, end states and checkpoint digests.
+- Poll-hook findings. The poll rides the existing half-line boundary (a poll instant is one comparison inside the VI
+  boundary processing), so no second deadline exists and `src/vi.h` stayed unchanged. The single most likely bug is a
+  zeroed poll comparison at half-line 0; the poll is gated on a nonzero latched EN. A lock skip must still advance the
+  schedule: a mutant that stalled the schedule on a skip first passed because the skipped poll was the last of its field,
+  so a dedicated X = 7 retry case was added. No case exposed a defect in the implementation during 17-04 to 17-06.
+- Split-invariance cost and observation strategy. The one-instruction partition of two scenarios costs about 14 million
+  calls and 43.6 million checks and runs in about 0.7 s normally and 2 to 3.5 s under the sanitizers, so no reduction of
+  the observation was needed. Reading INBUF or SISR in the guest would change RDST and the lock, so poll checkpoints are
+  read on a twin machine that runs the same set schedule with a reading guest; the main run needs no guest reads.
+- Scratch mutant results (non-canonical, outside ctest, not a substitute for the canonical stage 18m campaign). Seven poll-hook
+  mutants were each caught by a named case after an unmutated control: first poll at 14, step X, clamp 6, EN ignored,
+  SIPOLL latched at the poll, a generation bump on the same level, and a reset that keeps the poll latch. A build error or a
+  timeout never counted; there was none. One harness lesson from 17-04: a restore within the same second looked up to date to
+  the build, so the harness waits between write and build and asserts a rebuild.
+- Stage-pin comparison and the residual risk. All eight close receipts list `si_stages_landed` equal to the 17-02 pin
+  `["16a", "16b", "17"]` with `pad_api` 13 cases. The residual risk stays: the gate itself does not compare the landed
+  set with a pinned set, so a deleted tail marker `tests/pad_api.c` would still give green lanes with a shorter list that
+  only the receipt comparison shows. The CMake target now builds from the marker, so deleting it fails the build, which
+  protects 17 as it protects 16a and 16b.
+- Landing and cost. The marker, the draft deletion and the CTest registration were one commit (aba1528), and the lanes
+  were green before it. TIMEOUT 14 s came from three sanitizer runs of up to 3.466 s at load 13. Three-round minima at the
+  close were 13.87 s (normal) and 14.76 s (sanitizer) against baselines of 18.48 s and 21.70 s, at load 13 to 24; the
+  serial sanitizer run took 44.18 s (Phase 16: 31.87 s) and the serial normal run 26.49 s, both above the baseline plus 8 s and carried
+  to the Phase 18 bound check, where more than the one new case may be the cause.
+- Plan verify commands. All three plan verify commands of 17-06 ran as written under bash with no correction. The Task 3 gate
+  clause on the model order passes vacuously when no oracle commit follows the model commit, which is the case here.
+- Deferred to the Phase 18 admission (unchanged from Phase 16): WR-02 (compare the landed stage set with a pinned set inside
+  the gate), IN-01 (an explicit pass pattern for `validate_si_hook`), IN-02 (`gc_test_si_events` in the enrolled private
+  symbols of 16b) and WR-01 remainder (`fixtures/si-probe/probe.elf` in `SI_BASE_SOURCES`). New gap noticed: stage 17
+  enrolls no private symbols for the seams `pad_api` relies on, so the check that the seams stay out of the normal archive
+  rests on this plan's symbol diff alone; add the pad seams to the enrolled list at the same admission.
