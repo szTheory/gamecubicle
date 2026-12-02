@@ -127,7 +127,7 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest, with lane totals at or under the freshly measured pre-change baseline plus 8 s (interleaved minima of at least five runs, load recorded).
   5. Public documents state the exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), label every single-source or project-defined SI item "spec-derived, hardware-unverified" with a source-reading log and license retrieval dates, record the first-contact list for libogc `PAD_Init`, refresh the LibFuturo input-contract gaps and commit v0.7 to re-run the same guest behavior under interrupt delivery; the false "no interrupts, SI, audio or PAL" phrase is reworded everywhere in one commit with a mechanical phrase gate on `docs/libfuturo-fit.md`, the installed consumer calls `gc_read_guest_time`, and the SI probe self-test is in the canonical check.
 
-**Plans:** 4/12 plans executed
+**Plans:** 5/12 plans executed
 
 Plans:
 **Wave 1**
@@ -143,7 +143,7 @@ Plans:
 - [x] 18-03-PLAN.md — `tools/build_si.py` (copied build_vi mechanisms), one pinned admission under a draft name, self-test, byte-identical rebuild, hook dry run (wave 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 18-04-PLAN.md — Second and last reviewed `tools/check.py` edit (stage pin, hook patterns, IN-02 symbol, probe.elf, fixture.elf, memoized tape digest), rehearsed, one admission, three rounds per lane plus serial; a post-admission defect halts with a blocker (wave 5)
+- [x] 18-04-PLAN.md — Second and last reviewed `tools/check.py` edit (stage pin, hook patterns, IN-02 symbol, probe.elf, fixture.elf, memoized tape digest), rehearsed, one admission, three rounds per lane plus serial; a post-admission defect halts with a blocker (wave 5)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 18-05-PLAN.md — `si_guest_api` draft: shared guest run, ten cases, split invariance, four exit-42 controls, TIMEOUT measurement (wave 6)
@@ -177,7 +177,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
 | 17. VI-clocked polling, host pad API and lifecycle | 6/6 | Complete    | 2026-12-01 |
-| 18. Input-driven compiled guest and installed evidence | 4/12 | In Progress | - |
+| 18. Input-driven compiled guest and installed evidence | 5/12 | In Progress | - |
 
 ## Rolling Horizons
 

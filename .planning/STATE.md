@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 04
+current_plan: 05
 status: executing
-stopped_at: Completed 18-03-PLAN.md
-last_updated: "2026-12-02T06:15:29.918Z"
+stopped_at: Completed 18-04-PLAN.md
+last_updated: "2026-12-02T06:22:47.832Z"
 last_activity: 2026-12-02
 last_activity_desc: Completed 18-03 (build_si.py, pinned admission of the compiled SI guest under the draft name, 57-case self-test, byte-identical rebuild)
-state_head: a7cb6806c4f78583f5bc1a5d37c9221600ea455e
+state_head: bc68a3875b412d828f124855b5a50c4c74dc5a3e
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 18
+  completed_plans: 19
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,9 +32,9 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 04
+Current Plan: 05
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-03 complete)
+Status: Executing (18-00 to 18-04 complete)
 Last activity: 2026-12-02 — Completed 18-03 build_si.py and draft admission
 
 Progress: [███████░░░] 67% (0 of 3 phases)
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T06:15:29.493Z
-**Stopped at:** Completed 18-03-PLAN.md
+**Last session:** 2026-12-02T06:22:47.502Z
+**Stopped at:** Completed 18-04-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -161,6 +161,7 @@ No user action is needed.
 | Phase 18 P00 | 25min | 3 tasks | 5 files |
 | Phase 18 P01 | about 1h | 3 tasks | 5 files |
 | Phase 18 P02 | about 20min | 3 tasks | 3 files |
+| Phase 18 P04 | 30min | 3 tasks | 3 files |
 
 ## Decisions
 
@@ -230,6 +231,7 @@ No user action is needed.
 - [Phase 18]: 18-00: compile-2 bytes reused unregenerated; six-word refused set accepted; one compile left
 - [Phase 18]: 18-01: one tape set sits one instruction before its poll; the wrong split leaves only that set uncut (Decision 5 reading)
 - [Phase 18]: 18-02: bclr BO 12, rlwimi and stwux decoded from fields (no compiled-word matching); forms_reference check 275 vectors, 20 known answers; stwux neighbour moved in the implementing commit
+- [Phase 18]: 18-04: second admission of tools/check.py (stage pin fixtures/si-stages.txt, pattern-required hooks, gc_test_si_events, probe.elf/pin/fixture.elf bound, tape digest memo); check.py and original-sum.json frozen for the rest of v0.6
 
 ## Operator Next Steps
 
