@@ -120,3 +120,5 @@ The run is valid (rule 6).
 ### Verdict
 
 Rule 1 (surface) fails: B over A is 1.377 against a bound of 1.15, outside the noise (A/A 1.013; every one of the six candidate rounds is at least 1.124, above the largest A/A round of 1.110). Rules 2 to 5 pass. The pre-registered redesign allowance applies only if rule 4 or rule 5 fails and says "Rules 1 to 3 and 6 have no redesign path", so no redesign step is taken. The pre-registered fallback applies: CPU-04 and DEC move to Phase 20. The surface window is about 3 microseconds, so this is a small absolute cost (about 1.2 microseconds for one advance), recorded as measured and judged by the original rule. Scope of the claim is the one above: warm minima, one host, recorded load, local regression evidence and not hardware cycles.
+
+dec_decision: move 2026-12-02
