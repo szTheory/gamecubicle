@@ -190,6 +190,17 @@ if(BUILD_TESTING)
   target_compile_options(int_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_api COMMAND int_api)
   set_tests_properties(int_api PROPERTIES TIMEOUT 10)
+  # int_forms_api (stage 19f): the MSR and SRR forms, the class matrix and the neighbour and legacy refusals, same wiring as
+  # int_api. The marker file tests/int_forms_api.c turns on stage 19f of the canonical gate.
+  # About 0.25 s normally and 5.2 to 5.3 s under ASan/UBSan, three runs each (one macOS arm64 machine, 2026-12-02); the
+  # timeout is max(10 s, ceil(4 x the largest measured sanitizer runtime of 5.31 s)) = 22 s.
+  add_executable(int_forms_api tests/int_forms_api.c)
+  target_include_directories(int_forms_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(int_forms_api PRIVATE gamecubicle_alloc_test)
+  set_target_properties(int_forms_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(int_forms_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME int_forms_api COMMAND int_forms_api)
+  set_tests_properties(int_forms_api PROPERTIES TIMEOUT 22)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   # si_guest_api (stage 18g): the admitted compiled SI guest against the literal tape.
   # The product and its header are generated offline from fixtures/si by build_si.py; the test links the public library only.
@@ -218,7 +229,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -234,5 +245,6 @@ if(BUILD_TESTING)
     target_link_options(pad_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(si_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(int_forms_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
   endif()
 endif()
