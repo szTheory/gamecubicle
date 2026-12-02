@@ -52,6 +52,9 @@ Inherited from the v0.6 synthesis and adversarial review ([synthesis](../../rese
 - The host pad store (`gc_si_host`) is separate from `gc_si` so `si_reset` (whole-struct zero) never touches it. Layouts: `gc_pad_port` and `gc_pad_output` are 24 bytes each with static asserts; `device` is a `uint32_t` field. No new required private symbol: extend `si_hash` with generation, change tick and the poll latch fields.
 - New oracle conflict ids must land with their doc rows in the same commit (`--check-doc` runs in every lane). Plan order: model plan (no src/include/tests/CMake edits) first, verifiable by a git-order check; then poll hook; then API; then lifecycle/split invariance; then docs plus the final marker-landing task.
 
+- Amendment (plan-check, 2026-12-01): "mutant campaign" in the deferred list means the CANONICAL campaign (enrolled stage 18m). Bounded, non-canonical scratch-copy mutation checks of the Phase 17 poll hook and API (as Phase 16 did, outside ctest, unmutated control first, a timeout or build error never a detection) are allowed in Phase 17 as evidence for the new cases; they are not enrolled and are not a substitute for 18m.
+- Amendment: the frozen `gc_pad_output.motor` header comment states the field is the normalized level (0 stop, 1 run, 2 stop-hard) and that guest byte 3 and any other value read as stop (CONTEXT PAD-02 governs over the adopter draft's "raw command" wording).
+
 ### Claude's Discretion
 Plan splitting between model, schedule, API and lifecycle work is at Claude's discretion within the ordering constraints above (model plan first, marker last). Exact vector counts are at Claude's discretion.
 

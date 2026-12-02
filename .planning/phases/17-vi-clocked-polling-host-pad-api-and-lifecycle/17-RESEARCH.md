@@ -499,7 +499,9 @@ Recalled or single-source facts are non-load-bearing for gate evidence: the orac
 | A8 | No SI-profile test in Phase 16 runs across a field end | Pitfall 7 | A Phase 16 case could see a first poll; verify by running the full suite at 17-02 |
 | A9 | Phase 17 needs no new private symbol (counters, hash and existing seams suffice) | Q3 | If one is added it stays outside the enrolled list and the normal archive; allowed by the subset check |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+Q1-Q3 are resolved in 17-CONTEXT.md "Planning-time resolutions" (no generation bump on unchanged level; change_tick 0 after reset; plan structure).
 
 1. **Does a NONE set on a port whose motor is already STOP bump the generation?**
    - Known: CONTEXT says +1 on every level change.
