@@ -174,6 +174,7 @@ def package_proof(build):
     vi_digests = {}
     pad_digests = {}
     pad_counts = {}
+    pad_proven = {}  # stage -> evidence names whose own assertion actually ran and passed in that stage
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
         work = Path(temporary).resolve()
@@ -515,6 +516,8 @@ def package_proof(build):
                     require(int(reset) == 1 and int(refusals) == PAD_REFUSALS and int(tstart) == 1,
                             "pad reset, refusal or TSTART count changed: " + probe.stdout)
                     require(int(reads) >= int(sets) >= 1, "pad guest-time reads missing: " + probe.stdout)
+                    pad_proven.setdefault(stage, set()).update(
+                        ("pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time"))
                     return {"fields": int(fields), "bytes": int(size), "fnv1a64": fnv, "rumble_fnv1a64": rumble}
 
                 def pt_load_palette_offset(data):
@@ -530,18 +533,21 @@ def package_proof(build):
                     if run_name == "wrong":
                         fixture_identities(); installed_identity()
                         pad_failure(["--pad", pad_input, "wrong"], 1, PAD_WRONG_FAILURE)
+                        pad_proven.setdefault(stage, set()).add("pad_wrong_split_refused")
                     elif run_name == "palette":
                         fixture_identities(); installed_identity()
                         flipped = bytearray(pad_bytes)
                         flipped[pt_load_palette_offset(pad_bytes)+3] ^= 1
                         palette_path = work/(stage+"-pad-palette.elf"); palette_path.write_bytes(flipped)
                         pad_failure(["--pad", palette_path, "nominal"], 1, PAD_RAW_FAILURE)
+                        pad_proven.setdefault(stage, set()).add("pad_wrong_result_refused")
                     else:
                         stage_runs[run_name] = pad_pass(pad_input, run_name)
                     pad_counts.setdefault(stage, []).append(run_name)
                 require(pad_counts[stage] == list(PAD_STAGE_RUNS), "pad stage run inventory changed")
                 require(len({tuple(sorted(v.items())) for v in stage_runs.values()}) == 1,
                         "pad partitions disagree in the " + stage + " build")
+                pad_proven.setdefault(stage, set()).add("pad_partition_replay")
                 pad_digests[stage] = stage_runs["nominal"]
                 note("initial_pad" if stage == "initial" else "relocated_pad")
 
@@ -601,10 +607,15 @@ def package_proof(build):
                     pad_digests["initial"] == check.si_pad_output_expected(),
                     "initial/relocated pad output differs from the independent derivation")
             note("pad_output_identity")
-            # Every pass line of both stages carried reset=1, refusals=PAD_REFUSALS and tstart=1 (pad_pass), the
-            # wrong split and the palette change failed with their exact lines (pad_failure), all in both stages.
+            # Each name below is noted only when its own assertion ran in BOTH stages (pad_proven): the pass-line
+            # fields reset=1, refusals=PAD_REFUSALS, tstart=1 and guest_time_reads>=sets>=1 are parsed from the real
+            # runs and compared to literals (pad_pass); the wrong split and the palette change failed with their exact
+            # lines (pad_failure); the partitions agreed. The counters are the consumer's own report: they prove the
+            # installed consumer printed them, not that an outside observer saw each refusal (docs/qualification.md).
             for name in ("pad_partition_replay", "pad_wrong_split_refused", "pad_wrong_result_refused",
                          "pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time"):
+                require(all(name in pad_proven.get(st, ()) for st in ("initial", "relocated")),
+                        "pad evidence %s was not established in both stages" % name)
                 note(name)
         require(evidence == REQUIRED, "package evidence inventory incomplete")
         require(consumer_builds==2,"consumer build inventory changed")
