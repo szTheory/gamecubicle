@@ -3,18 +3,17 @@ gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 20
 current_phase_name: Decrementer, PI, VI and SI interrupt lines
-status: planning
-stopped_at: Phase 19 complete, ready to plan Phase 20
-last_updated: "2026-12-02T21:51:12.455Z"
+status: executing
+stopped_at: Completed 20-01-PLAN.md
+last_updated: "2026-12-02T23:30:43.140Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 19 complete, transitioned to Phase 20
-state_head: 58491b2facb320c287db5ad06a85b6e3821392c3
+last_activity_desc: Phase 20 execution started
+state_head: c37a6eb88aeb6347f88ed800e0412d8d91afaeeb
 progress:
   total_phases: 3
   completed_phases: 1
-  total_plans: 14
-  completed_plans: 14
-  percent: 33
+  total_plans: 22
+  completed_plans: 15
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -26,14 +25,14 @@ See [PROJECT.md](PROJECT.md) (updated 2026-12-02), [milestone history](MILESTONE
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 19 — Gate repair, probe and CPU exception substrate
+**Current focus:** Phase 20 — Decrementer, PI, VI and SI interrupt lines
 
 ## Current Position
 
-Phase: 20 — Decrementer, PI, VI and SI interrupt lines
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-02 — Phase 19 complete, transitioned to Phase 20
+Phase: 20 (Decrementer, PI, VI and SI interrupt lines) — EXECUTING
+Plan: 2 of 8
+Status: Ready to execute
+Last activity: 2026-12-02 — Phase 20 execution started
 
 Progress: [███░░░░░░░] 33% (0 of 3 phases)
 
@@ -132,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T21:44:35.625Z
-**Stopped at:** Phase 19 complete, ready to plan Phase 20
+**Last session:** 2026-12-02T23:30:43.057Z
+**Stopped at:** Completed 20-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -198,6 +197,7 @@ No user action is needed.
 | Phase 19 P11 | 10min | 1 tasks | 0 files |
 | Phase 19 P12 | 55min | 2 tasks | 4 files |
 | Phase 19 P13 | 75min | 2 tasks | 5 files |
+| Phase 20 P01 | 55min | 3 tasks | 6 files |
 
 ## Decisions
 
@@ -284,6 +284,7 @@ No user action is needed.
 - [Phase 19]: 19-10: surface B/A 1.377 > 1.15, no redesign path for rule 1, dec_decision move; CPU-04 and DEC halves moved to Phase 20
 - [Phase 19]: 19-12: DEC-moved branch; only non-DEC partitions and the storm bound in stage 19s, DEC-deadline cut stays with 19c/Phase 20; CPU-05 left Pending
 - [Phase 19]: 19-13: lifecycle, fuzz and allocation coverage over existing state only (DEC moved); no src change needed; reserved decrementer slots asserted zero
+- [Phase 20]: 20-01: delivery test per instruction carried the hot-loop overhead; capability split (always-inline run_slice/step, two instantiations) passes the frozen rule; overhead_decision proceed
 
 ## Operator Next Steps
 
