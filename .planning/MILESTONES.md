@@ -1,5 +1,52 @@
 # GameCubicle milestones
 
+## v0.6 SI standard-pad input and rumble (Shipped: 2026-12-02)
+
+**Phases completed:** 3 phases, 26 plans, 17 tasks
+
+**Key accomplishments:**
+- The real draft SI guest compiles with the pinned Zig 0.17.1 producer to 3 new instruction forms (conditional bclr, rlwimi, stwux) against a cut of 5 semantic and 6 total, with no helper calls and 32-bit-only SI traffic, so the compiled guest stays in v0.6 (outcome within-cut).
+- A stdlib-only SI oracle with 107 source-tagged table rows, a 10-entry conflict log and a register-level model now fixes every expected SI value, guest word and project-defined rule before any SI C code exists, and a public profile document with the final Phase-16 headings ties to it mechanically.
+- Pre-change cost minima measured on this host (normal 18.48 s, sanitizer 21.70 s canonical gate) and `ctest -j4` shown stable in both lanes, with no gate file or CMake edit.
+- One edit of tools/check.py now bounds canonical ctest at `-j min(4, cpu_count)` (`GC_CTEST_SERIAL=1` for serial) and enrolls every Phase 16-18 SI inventory as marker-gated data; both lanes are green three times each plus a serial control, with whole-gate time 5 to 10 s below the 16-03 minima.
+- 32-bit hardware-window accesses now dispatch through a static region table (VI the only row), and `homebrew-si-1` exists with capability 7735 and an `input` flag but no SI logic; all v0.1-v0.5 evidence is unchanged in both lanes.
+- The SI register file now sits behind the input-gated region row of homebrew-si-1 and follows the oracle's literal table: aligned 32-bit accesses read and write the registers, and every other width, misalignment and hole faults with the SI state hash and every guest-visible field unchanged. Stage 16a is enrolled and both canonical lanes enforce `si_api`.
+- Standard-pad transfers now run synchronously at the SICOMCSR TSTART store through one command core that the poll delivery shares, the INBUF lock and RDST follow the oracle, and stage 16b is enrolled: `si_transfer_api` agrees with the independent oracle's vectors and its seeded 64-program fuzz digest in both canonical lanes.
+- Thirteen planted SI mutants were each detected by a named failing case after green controls, public wording was bounded to the evidence, and Phase 16 closed with three green rounds per lane plus one serial run per lane, landed stages equal to the pinned set, frozen files equal to the phase base and no new exported symbol.
+- Independent timed model of VI-clocked polling, the sampling rule, rumble records and the pad API vocabulary in `tools/si_reference.py`, committed before any poll code exists.
+- The poll model is shown to reject five wrong rules, its five source conflicts are logged in oracle and document in one commit, and the model is frozen at `6b2574c623e408d4f5a7e29e8a391e337b2acaa8`.
+- Polls now ride the VI half-line boundary (latched SIPOLL, first poll at half-line 15, step 2 x max(X, 7), per-port EN) with no second deadline, and four draft cases prove the exact poll instants and the sampling rule against the frozen oracle in both builds.
+- `gc_set_pad_port` and `gc_read_pad_output` are public with frozen 24-byte layouts, a copied gate order and one setter shared with the private seam; five draft cases prove the contract, 66 refusal rows, four-port isolation and the rumble record against the oracle, with two new exported symbols and nothing else.
+- The pad_api draft is complete: thirteen cases pass, both exit-42 controls fire with the enrolled markers, split invariance holds across four call partitions at nominal and reprogrammed timing, and seven planted poll-hook mutants are each caught by a named case.
+- Stage 17 is enforced by both canonical lanes (si_stages_landed `["16a","16b","17"]`, pad_api 13 cases, both exit-42 controls, oracle check), documented in the profile document with the new enrolled headings, and Phase 17 is closed with three green rounds per lane plus a serial run each.
+
+- The SEAM-02 within-cut gate was amended in Phase 18 (OUTBUF armed before the first poll in the deciding guest draft, pinned re-probe, still 3 new forms) after plan 18-01 found the earlier draft ignored every pad.
+- An original compiled input-driven guest polls four ports through raw SI registers, moves and recolors pixels in the double-buffered XFB and drives rumble; native tests match 19 fields of 307,200 bytes and the rumble output to a literal tape, with exit-42 wrong-result controls firing exact markers.
+- The same two installed/relocated consumer builds gained a `--pad <file> <partition>` route (replay, three partitions plus a wrong split, reset-keeps-pads, refusal matrix, TSTART/TCINT control) and call `gc_read_guest_time`; no third consumer build exists.
+- A canonical planted-mutant campaign with an unmutated control and digest cache (stages 18g, 18m, 18), public deviations and qualification text, a LibFuturo input-contract gap refresh and a mechanical phrase gate close the milestone with both lanes green.
+
+**Scope:** 3 phases (16-18), 26 plans, 21 of 21 requirements satisfied. The archival CLI counted 17 tasks and only
+Phase 16-17 one-liners; plan and requirement counts are reconciled from the roadmap and audit.
+**Closeout:** override_closeout. The audit status is `tech_debt` (no blockers). All three VERIFICATION.md files read
+`passed` (Phase 18 under the owner-accepted warm-cache reading of the +8 s cost bound, 2026-12-02), but the
+init.manager projection reports `stale` for all three phases because later phases changed files covered by earlier
+fingerprints, so the closeout is recorded as an override rather than a verified closeout.
+**Known verification overrides:** 0 newly acknowledged, 0 carried forward (pre-close `audit-open` reported all clear;
+Acknowledge-all was not needed). Owner-accepted tech debt from the [audit](milestones/v0.6-MILESTONE-AUDIT.md): check.py
+gate gaps deferred to a v0.7 reviewed admission (marker deleted with its pin line, SI proof hook accepts any JSON,
+mutant primary case not enforced per mutant, new forms bclr BO12/rlwimi/stwux not mutated, consumer pad counters are
+self-reported and lack per-counter negative controls), serial-lane and cold-cache cost above baseline+8 s, hosted CI
+unavailable, SI behavior beyond cited sources project-defined and hardware-unverified.
+**Evidence:** [audit](milestones/v0.6-MILESTONE-AUDIT.md), [roadmap](milestones/v0.6-ROADMAP.md),
+[requirements](milestones/v0.6-REQUIREMENTS.md), [public qualification](../docs/qualification.md).
+**Local checkpoint:** tag `v0.6` (local only; no remote push, release or publication).
+**Limits:** SI timing, INBUF/RDST details and the poll schedule are spec-derived and hardware-unverified; no interrupts,
+audio, GX/EFB, PAL, libogc `PAD_Init` or retail compatibility; no physical controller calibration.
+**Next:** v0.7 interrupt/exception substrate with VI and SI delivery re-running the same guest behavior, plus a third
+reviewed check.py admission for the deferred gate gaps.
+
+---
+
 ## v0.5 Guest time, MMIO and VI scanout (Shipped: 2026-11-25)
 
 **Phases completed:** 3 phases, 17 plans, 47 tasks

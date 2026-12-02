@@ -1,43 +1,37 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.6
-current_phase: 18
-current_plan: Not started
-status: completed
-stopped_at: Phase 18 complete — all phases complete
-last_updated: "2026-12-02T16:40:30.094Z"
+status: Awaiting next milestone
+stopped_at: context exhaustion at 76% (2026-12-02)
+last_updated: "2026-12-02T16:48:06.682Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 18 complete
-state_head: b636cafa5eb8889c367a2e34deb561f24450553c
+last_activity_desc: Milestone v0.6 completed and archived
+state_head: f40670806a918eef68fd657e710a4db64394faea
 progress:
   total_phases: 3
   completed_phases: 3
   total_plans: 26
   completed_plans: 26
-  percent: 100
 milestone_name: SI standard-pad input and rumble
+current_phase: 18
 ---
 
 # Project State
 
 ## Project Reference
 
-See [PROJECT.md](PROJECT.md), [milestone history](MILESTONES.md) and
+See [PROJECT.md](PROJECT.md) (updated 2026-12-02), [milestone history](MILESTONES.md) and
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Milestone v0.6 SI standard-pad input and rumble, Phase 16 (probe, device seam and SI register file)
+**Current focus:** Planning next milestone (v0.7 interrupt/exception substrate with VI and SI delivery proposed); v0.6 shipped locally 2026-12-02
 
 ## Current Position
 
-Milestone: v0.6 (phases 16-18; 21 requirements mapped)
-Phase: 18
-Current Plan: Not started
-Total Plans in Phase: 12
-Status: All phases complete
-Last activity: 2026-12-02 — Phase 18 complete
-
-Progress: [██████████] 100% (0 of 3 phases)
+Phase: Milestone v0.6 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-02 — Milestone v0.6 completed and archived
 
 
 ## Accumulated Context
@@ -105,17 +99,25 @@ unqualified. License, visibility, publication, release and physical testing rema
 
 ## Deferred Items
 
-No selected v0.5 requirement is deferred. Accepted v0.5 tech debt ([audit](milestones/v0.5-MILESTONE-AUDIT.md)),
-folded into v0.6 as DEBT-01 and SEAM-04 where selected: `docs/libfuturo-fit.md` is not phrase-gated; Phase 13 tool
-self-tests are manual evidence; the sanitizer-lane cost margin is thin (v0.6 re-measures a baseline and uses bounded
-`ctest -j`); the installed consumer does not call `gc_read_guest_time`; some historical "Phase N" wording remains in
-older public files. [ROADMAP.md](ROADMAP.md) preserves rolling candidates (interrupts v0.7, AI audio v0.8, GX v0.9,
-libogc boot target v0.10) toward useful play.
+No selected v0.6 requirement is deferred (21 of 21 satisfied). Pre-close `audit-open` reported all clear, so nothing was
+acknowledged. Owner-accepted v0.6 tech debt ([audit](milestones/v0.6-MILESTONE-AUDIT.md), closeout type override_closeout
+because the verification projection reads stale after later phases changed covered files):
+
+| Item | Status | Owner |
+|------|--------|-------|
+| check.py gate gaps: marker deleted with its pin line, SI proof hook accepts any JSON, mutant primary case not enforced, forms bclr BO12/rlwimi/stwux not mutated, consumer pad counters self-reported without per-counter negative controls | Deferred to a v0.7 reviewed admission | next milestone |
+| Serial-lane and cold-cache mutant-campaign cost above baseline+8 s | Warm-cache reading accepted by owner 2026-12-02 | none |
+| Hosted CI unavailable; local headless evidence only | Open | owner gate |
+| SI behavior beyond cited sources project-defined, hardware-unverified | Labeled in public docs | none |
+| Admitted guest header comment says "draft"; 16-VERIFICATION.md cites superseded probe digests | Cosmetic, historical | none |
+
+Earlier debt (v0.5) was folded into v0.6 as DEBT-01 and SEAM-04 and verified. [ROADMAP.md](ROADMAP.md) preserves rolling
+candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T07:22:45.070Z
-**Stopped at:** Phase 18 complete — all phases complete
+**Last session:** 2026-12-02T16:47:35.724Z
+**Stopped at:** context exhaustion at 76% (2026-12-02)
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -242,4 +244,5 @@ No user action is needed.
 
 ## Operator Next Steps
 
-- Plan Phase 16 with /gsd-plan-phase 16 (or continue with /gsd-autonomous)
+
+- Start the next milestone with /gsd-new-milestone

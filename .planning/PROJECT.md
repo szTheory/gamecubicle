@@ -10,50 +10,37 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-Five milestones are complete locally through v0.5. The portable C17 machine runs its
-synthetic integer route, original DOL/static ELF assembly, the admitted compiled
-caller/callee, an original compiler-built software surface through `homebrew-flat-mem1-1`,
-and now an additive `homebrew-vi-1` profile: a versioned model clock (3 ticks per retired
-instruction, time base at one twelfth), cached/uncached/hardware address windows, a
-34-half VI register file with polled DPV/DI timing that follows closed-form NTSC arithmetic,
-and a field-end XFB latch exposed as a raw YUYV frame through `gc_query_video` and
-`gc_read_video` (capability sum 7719; flat 1543 and synthetic 7 are unchanged). An original
-pinned-compiler guest programs VI, double-buffers four frames over eight latched fields
-driven by DI/DPV polling, and the same two installed/relocated consumer builds read every
-field through the public header and archive and match an independent literal oracle byte
-for byte (2,457,600 bytes). Normal and actual ASan/UBSan checks, third-profile allocation
-failure, a VI write-stream fuzz seam with planted mutants, split invariance and security
-verification (33 of 33 threats closed) pass with no open finding or human UAT.
+Six milestones are complete locally through v0.6. The portable C17 machine runs its synthetic
+integer route, original DOL/static ELF assembly, the admitted compiled caller/callee, an
+original compiler-built software surface through `homebrew-flat-mem1-1`, the additive
+`homebrew-vi-1` profile (model clock of 3 ticks per retired instruction, cached/uncached/hardware
+windows, a 34-half VI register file with closed-form NTSC polling, and a field-end XFB latch
+exposed as raw YUYV through `gc_query_video` and `gc_read_video`, capability sum 7719), and now
+the additive `homebrew-si-1` profile (capability sum 7735; flat 1543, synthetic 7 and 7719
+unchanged). `homebrew-si-1` adds a static region-table MMIO seam, a 32-bit-only SI register
+file with standard-pad commands 0x00, 0x40 (analog mode 3) and 0x41, polls evaluated on the VI
+half-line clock under one sampling rule, and a public pad API: `gc_set_pad_port` (four ports,
+analog sticks and triggers, digital clicks) and `gc_read_pad_output` (per-port rumble level,
+generation and change tick). Reset and load keep attached pads and clear SI state and rumble.
+An original pinned-compiler guest (3 new instruction forms) polls four ports through raw SI
+registers, moves and recolors pixels in the double-buffered XFB and drives rumble; native tests
+and the same two installed/relocated consumer builds (`--pad <file> <partition>` route, no third
+build) match 19 fields of 307,200 bytes and the rumble output to a literal input tape. Normal and
+actual ASan/UBSan checks, four-profile allocation-failure coverage, a seeded SI write-stream
+fuzz, a planted-mutant campaign and split-invariance properties pass with 51 of 51 phase
+threats closed and no open finding or human UAT.
 
-This establishes a guest-visible time/MMIO/VI path and raw frame readback, not hardware
-timing: ticks are a deterministic model of retired work, and the latch point, geometry
-rules and reset values are project-defined and hardware-unverified. No interrupts, SI,
-audio, GX/EFB, PAL, calibrated color, general ABI/libogc, retail boot, cycle accuracy,
-other hosts or hosted CI are established. LibFuturo (read read-only 2026-11-25) has no YUYV
-video format, analog axes, four-port identity or rumble output, so adoption stays
-unqualified. No license, visibility, release or publication is selected. GSD milestone
-labels are local planning checkpoints.
+This establishes a replayable host-input and rumble path, not hardware behavior: the poll
+schedule, INBUF/RDST details and every SI item beyond cited sources are project-defined and
+labeled hardware-unverified. No interrupts, audio, GX/EFB, PAL, libogc `PAD_Init`, calibrated
+color, retail boot, cycle accuracy, other hosts or hosted CI are established. LibFuturo (read
+read-only 2026-11-25, refreshed in v0.6) has no analog axes, four-port identity, rumble output or
+YUYV format, so adoption stays unqualified. The v0.6 cost bound (+8 s over the pre-change
+baseline) is met on warm-cache minima, which the owner accepted on 2026-12-02; serial and cold
+runs exceed it. No license, visibility, release or publication is selected. GSD milestone labels
+are local planning checkpoints.
 
-## Current Milestone: v0.6 SI standard-pad input and rumble
-
-**Goal:** Give the deterministic machine its first host-input and host-output device path:
-four-port SI standard pads (analog sticks and triggers, digital clicks, rumble output) polled
-on the existing VI half-line clock, consumed by an original compiled guest that moves
-VI-scanned pixels from replayable input, proven through the two existing installed builds.
-
-**Target features:**
-- An additive `homebrew-si-1` profile with a region-table MMIO seam and an SI register file
-  (aligned 32-bit access, commands 0x00/0x40 mode 3/0x41); `homebrew-vi-1`, flat and synthetic
-  behavior and goldens stay byte-identical.
-- Polls evaluated at VI half-line boundaries with SIPOLL latched at field start, one sampling
-  rule, synchronous manual transfers, and a spec-derived independent Python oracle.
-- Additive public pad API (`gc_set_pad_port`, `gc_read_pad_output`), per-port rumble level and
-  generation, a reset/load pad-retention policy, and an original compiled input-driven guest
-  with a replayable literal input tape (`--pad` route, no third consumer build).
-
-Scope cuts, fallback gate and verification list: [v0.6 synthesis](research/v0.6-SYNTHESIS.md)
-and [adversarial review](research/v0.6-ADVERSARIAL.md). Interrupt/exception delivery (v0.7),
-AI audio (v0.8) and GX (v0.9) stay on the rolling roadmap; v0.6 does not authorize them.
+Next: v0.7 interrupt/exception substrate with VI and SI delivery (proposed, not yet selected).
 
 ## Core Value
 
@@ -63,6 +50,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 ## Requirements
 
 ### Validated
+
+- Verified region-table MMIO seam with unchanged legacy evidence, additive `homebrew-si-1` (7735), SI register file and standard-pad transfers against an independent source-tagged oracle, VI-clocked polls with one sampling rule, public `gc_set_pad_port`/`gc_read_pad_output` with reset/load pad retention, an original compiled input-driven guest matched to a literal tape, installed/relocated `--pad` consumer proof, canonical SI inventories and planted mutants, bounded parallel canonical ctest, and public limits/deviations with the v0.5 debt folded in — v0.6 Phases 16-18 (21 of 21 requirements).
 
 - Verified guest-time model, address windows, MMIO seam, literal VI register table, polled DI/DPV timing, field-end XFB latch, raw YUYV frame API, original compiled double-buffering guest with independent byte-exact oracle, installed/relocated consumer proof, allocation/fuzz/split-invariance evidence and qualification of limits — v0.5 Phases 13-15.
 
@@ -95,11 +84,11 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-Selected for v0.6 (IDs assigned in REQUIREMENTS.md): device-dispatch seam and SI profile,
-SI register file and standard-pad protocol, VI-clocked poll scheduling and sampling rule,
-host pad and rumble API with lifecycle policy, independent spec-derived oracle, original
-compiled input-driven guest, installed-consumer proof and qualification. Publication, license
-and physical qualification retain their separate gates.
+Proposed for v0.7 (not yet selected): interrupt/exception substrate (PI cause/mask, external
+interrupt, decrementer, MSR/rfi, mtspr/mfspr) with VI and SI delivery re-running the same pad
+guest behavior, and a third reviewed `tools/check.py` admission for the deferred gate gaps
+(marker deleted with its pin line, SI proof hook pattern, mutant primary case, forms mutants,
+consumer counters). Publication, license and physical qualification retain their separate gates.
 
 ### Out of Scope
 
@@ -175,8 +164,14 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | v0.5 additive `homebrew-vi-1` profile with a model clock, MMIO seam and VI beam; flat profile unchanged | VI needs time and a device window; ticks stay a labeled model, never hardware cycles | Good — closed-form NTSC polling, split invariance, legacy evidence byte-identical |
 | Field-end XFB snapshot as a raw YUYV frame API (size-prefixed, pull-based, no color conversion, one `GC_BUFFER_TOO_SMALL` info write) | Smallest honest scanout; conversion and weaving are host policy | Good — independent literal oracle, installed consumer, project-defined latch labeled hardware-unverified |
 | Top-left page-offset flag governs both XFB parities | Hardware-run library behavior over the community document; recorded conflict | Good — divergent cases pinned by hand vectors; project-defined |
-| v0.6 additive `homebrew-si-1` superset profile; poll evaluated inside the VI boundary, no second deadline | Every poll on the half-line grid lands on a VI boundary; keeps the one-boundary-per-call static assertion and legacy profiles byte-identical | Pending |
-| Host pad store updated immediately, sampled only at poll instants and TSTART; reset/load keep pads, clear SI and rumble | One chunking-independent rule; pads are host device state | Pending |
+| v0.6 SEAM-02 within-cut gate: real final guest probed first, fallback to v0.7 if over cut; amended in Phase 18 to arm OUTBUF before polling and re-probe | A compiled guest that ignored every pad was found only at 18-01 execution; the amendment re-probed (compile 2 of 3) and stayed at 3 new forms | Good — within cut; lesson: exercise the guest's first behavior before pinning the gate |
+| v0.6 static region-table MMIO seam (32-bit paths only), VI the only legacy row | Adding SI without changing VI behavior needs a dispatch seam, not hardwired accessors | Good — v0.1-v0.5 evidence byte-identical, capability sums 7719/1543/7 unchanged |
+| v0.6 additive `homebrew-si-1` superset profile (7735); poll evaluated inside the VI boundary, no second deadline | Every poll on the half-line grid lands on a VI boundary; keeps the one-boundary-per-call static assertion and legacy profiles byte-identical | Good — split-invariant at nominal and reprogrammed timing; schedule and INBUF/RDST details labeled hardware-unverified |
+| Host pad store updated immediately, sampled only at poll instants and TSTART (one sampling rule); reset/load keep pads, clear SI and rumble | One chunking-independent rule; pads are host device state | Good — wrong-split control and partitions 1/17/4096/random agree |
+| Public pad API `gc_set_pad_port` and `gc_read_pad_output` with frozen 24-byte layouts and a copied refusal order | Smallest honest host input/output surface; calibration and mappings are host policy | Good — contract, refusal and isolation cases; no new `gc_status` |
+| Compiled input-driven guest plus `--pad <file> <partition>` route in the two existing installed consumers | Installed-consumer proof without a third build | Good — 19 fields byte-matched to a literal tape in both builds |
+| Stage-gated enrollment of SI inventories with a pinned stage list and exactly two reviewed `tools/check.py` admissions | One batched admission bounds gate churn; the pin catches a shortened stage list | Good — residual gaps (marker deleted with its pin line and others) deferred to a third reviewed admission in v0.7 |
+| Cost bound read on warm-cache minima (accepted by the owner 2026-12-02) | Cold-cache mutant campaign and serial lanes exceed +8 s; digest cache makes warm cost negligible | Accepted — serial and cold overruns documented, not gated |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -189,4 +184,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-12-01 after starting milestone v0.6.*
+*Last updated: 2026-12-02 after v0.6 milestone.*
