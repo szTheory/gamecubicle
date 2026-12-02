@@ -743,6 +743,109 @@ static int pad_tables_ok(void) {
     return 1;
 }
 
+/* API refusal matrix, run on the replay machine before any replay. Each of the eleven refusals asserts the documented
+ * status in the documented order (NULL, capability before the struct size is read, struct size, port, flags,
+ * reserved, device, button mask) and that nothing changed: the output record and the pad stay as created. A failed
+ * assertion is a result failure (reason=matrix, field = the entry), never a smaller count. */
+#define PAD_REFUSAL_ENTRIES 11u
+
+static int pad_output_is(const gc_machine *machine, uint32_t port, uint32_t fill) {
+    gc_pad_output out;
+    memset(&out, 0, sizeof(out));
+    out.struct_size = (uint32_t)sizeof(out);
+    out.motor = out.generation = out.reserved = fill;
+    out.change_tick = fill;
+    if (gc_read_pad_output(machine, port, &out) != GC_OK) return 0;
+    return out.motor == 0 && out.generation == 0 && out.reserved == 0 && out.change_tick == 0;
+}
+
+static int pad_refusal_matrix(gc_machine *machine, unsigned *refusals) {
+    gc_pad_port pad;
+    unsigned entry = 0;
+#define PAD_SET_PAD(code) do { memset(&pad, 0, sizeof(pad)); pad.struct_size = (uint32_t)sizeof(pad); \
+                               pad.device = GC_PAD_STANDARD; code } while (0)
+#define PAD_REFUSED(status, expected) do { ++entry; \
+        if ((status) != (expected)) return pad_fail("matrix", 0, 0, entry, (unsigned long long)(status), (unsigned long long)(expected)); \
+        ++*refusals; } while (0)
+    PAD_SET_PAD(;);
+    PAD_REFUSED(gc_set_pad_port(machine, 0, NULL), GC_INVALID_ARGUMENT);                       /* 1 NULL pad */
+    PAD_SET_PAD(pad.struct_size = (uint32_t)sizeof(pad) + 1u;);
+    PAD_REFUSED(gc_set_pad_port(machine, 0, &pad), GC_INVALID_ARGUMENT);                       /* 2 struct size */
+    PAD_SET_PAD(;);
+    PAD_REFUSED(gc_set_pad_port(machine, GC_PAD_PORTS, &pad), GC_INVALID_ARGUMENT);            /* 3 port 4 */
+    PAD_SET_PAD(pad.flags = 1u;);
+    PAD_REFUSED(gc_set_pad_port(machine, 0, &pad), GC_INVALID_ARGUMENT);                       /* 4 flags */
+    PAD_SET_PAD(pad.reserved = 1u;);
+    PAD_REFUSED(gc_set_pad_port(machine, 0, &pad), GC_INVALID_ARGUMENT);                       /* 5 reserved */
+    PAD_SET_PAD(pad.device = GC_PAD_STANDARD + 1u;);
+    PAD_REFUSED(gc_set_pad_port(machine, 0, &pad), GC_INVALID_ARGUMENT);                       /* 6 device 2 */
+    PAD_SET_PAD(pad.buttons = GC_PAD_BUTTON_MASK + 1u;);
+    PAD_REFUSED(gc_set_pad_port(machine, 0, &pad), GC_INVALID_ARGUMENT);                       /* 7 buttons */
+    /* 8: the input capability is absent on homebrew-vi-1, refused before the struct size (zero here) is read. */
+    {
+        static const uint32_t spin = UINT32_C(0x48000000);
+        uint8_t dol[260] = {0};
+        gc_machine *vi = NULL;
+        pad_put32(dol, 256u); pad_put32(dol + 0x48, UINT32_C(0x80003100)); pad_put32(dol + 0x90, 4u);
+        pad_put32(dol + 0xe0, UINT32_C(0x80003100)); pad_put32(dol + 256, spin);
+        const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_VI, GC_CONTENT_DOL};
+        if (gc_create_homebrew_ex(&options, dol, sizeof(dol), &vi) != GC_OK) return pad_fail("matrix", 0, 0, 8, 0, 1);
+        memset(&pad, 0, sizeof(pad));
+        const gc_status status = gc_set_pad_port(vi, 0, &pad);
+        gc_destroy(vi);
+        PAD_REFUSED(status, GC_UNSUPPORTED_CAPABILITY);
+    }
+    gc_pad_output out;
+    memset(&out, 0xA5, sizeof(out));
+    PAD_REFUSED(gc_read_pad_output(machine, 0, NULL), GC_INVALID_ARGUMENT);                   /* 9 NULL output */
+    out.struct_size = (uint32_t)sizeof(out) - 1u;
+    PAD_REFUSED(gc_read_pad_output(machine, 0, &out), GC_INVALID_ARGUMENT);                   /* 10 struct size */
+    out.struct_size = (uint32_t)sizeof(out);
+    PAD_REFUSED(gc_read_pad_output(machine, GC_PAD_PORTS, &out), GC_INVALID_ARGUMENT);        /* 11 port 4 */
+#undef PAD_SET_PAD
+#undef PAD_REFUSED
+    if (out.struct_size != sizeof(out) || out.motor != 0xA5A5A5A5u || out.generation != 0xA5A5A5A5u ||
+        out.reserved != 0xA5A5A5A5u || out.change_tick != UINT64_C(0xA5A5A5A5A5A5A5A5))
+        return pad_fail("matrix", 0, 0, 12, out.motor, 0xA5A5A5A5u);
+    if (entry != PAD_REFUSAL_ENTRIES) return pad_fail("matrix", 0, 0, 13, entry, PAD_REFUSAL_ENTRIES);
+    for (uint32_t port = 0; port < PAD_PORTS; ++port)
+        if (!pad_output_is(machine, port, 0xA5A5A5A5u)) return pad_fail("matrix", 0, port, 14, 1, 0);
+    return 0;
+}
+
+/* TSTART/TCINT control on an in-memory hand-assembled DOL (header layout: text offset 256 at 0x00, address at 0x48,
+ * size at 0x90, entry at 0xE0) on homebrew-si-1. The guest stores SICOMCSR with TSTART set (only bit 0, channel 0)
+ * and reads it back into r5: TCINT (bit 31) reads set and TSTART (bit 0) reads 0, because the transfer completes
+ * inside the store. Words, literal:
+ *   3CE0CC00 lis r7,0xCC00      60E76400 ori r7,r7,0x6400   (SI base)
+ *   3C800000 lis r4,0           60840001 ori r4,r4,1        (TSTART)
+ *   90870034 stw r4,0x34(r7)    80A70034 lwz r5,0x34(r7)    48000000 b . */
+static int pad_tstart_control(unsigned *tstart) {
+    static const uint32_t words[7] = {UINT32_C(0x3CE0CC00), UINT32_C(0x60E76400), UINT32_C(0x3C800000),
+                                      UINT32_C(0x60840001), UINT32_C(0x90870034), UINT32_C(0x80A70034),
+                                      UINT32_C(0x48000000)};
+    uint8_t dol[256 + 4u * 7u] = {0};
+    for (unsigned i = 0; i < 7u; ++i) pad_put32(dol + 256 + 4u * i, words[i]);
+    pad_put32(dol, 256u); pad_put32(dol + 0x48, UINT32_C(0x80003100)); pad_put32(dol + 0x90, 4u * 7u);
+    pad_put32(dol + 0xe0, UINT32_C(0x80003100));
+    gc_machine *machine = NULL;
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_SI, GC_CONTENT_DOL};
+    if (gc_create_homebrew_ex(&options, dol, sizeof(dol), &machine) != GC_OK) return pad_fail("tstart", 0, 0, 0, 0, 1);
+    gc_progress progress;
+    gc_registers registers;
+    memset(&progress, 0, sizeof(progress));
+    int result = 0;
+    if (gc_advance(machine, 6u, &progress) != GC_OK || progress.retired != 6u || gc_read_registers(machine, &registers) != GC_OK) {
+        result = pad_fail("tstart", 0, 0, 1, progress.retired, 6);
+    } else if (!(registers.gpr[5] >> 31) || (registers.gpr[5] & 1u)) {
+        result = pad_fail("tstart", 0, 0, 2, registers.gpr[5], UINT32_C(0x80000000));
+    } else {
+        ++*tstart;
+    }
+    gc_destroy(machine);
+    return result;
+}
+
 static int pad_route(const char *path, const char *partition) {
     static const char *const names[4] = {"nominal", "fine", "mixed", "wrong"};
     unsigned policy = 4;
@@ -769,7 +872,7 @@ static int pad_route(const char *path, const char *partition) {
     gc_profile_info profile;
     uint32_t capabilities;
     struct pad_run run;
-    unsigned reset_count = 0, sets = 0;
+    unsigned reset_count = 0, sets = 0, refusals = 0, tstart = 0;
     uint64_t pixel_digest = 0, rumble_digest = 0;
     gc_video_info info;
     gc_guest_time now;
@@ -783,6 +886,11 @@ static int pad_route(const char *path, const char *partition) {
         fputs("CONSUMER_PAD_RESULT_FAIL reason=tables\n", stderr);
         goto cleanup;
     }
+    /* The partition-independent checks come first: the refusal matrix on the replay machine, then TSTART/TCINT. */
+    rc = pad_refusal_matrix(machine, &refusals);
+    if (rc) { result = rc; goto cleanup; }
+    rc = pad_tstart_control(&tstart);
+    if (rc) { result = rc; goto cleanup; }
     memset(&run, 0, sizeof(run));
     run.machine = machine; run.policy = policy; run.tape_on = 1; run.rng = PAD_MIXED_SEED;
     run.digest = VI_FNV_BASIS; run.rumble_digest = VI_FNV_BASIS;
@@ -808,9 +916,9 @@ static int pad_route(const char *path, const char *partition) {
     ++reset_count;
 
     printf("CONSUMER_PASS route=PAD profile=homebrew-si-1 partition=%s fields=%u bytes=%llu fnv1a64=%016llx "
-           "rumble_fnv1a64=%016llx sets=%u guest_time_reads=%u reset=%u refusals=0 tstart=0\n",
+           "rumble_fnv1a64=%016llx sets=%u guest_time_reads=%u reset=%u refusals=%u tstart=%u\n",
            partition, PAD_FIELDS, (unsigned long long)PAD_FIELDS * PAD_FIELD_BYTES, (unsigned long long)pixel_digest,
-           (unsigned long long)rumble_digest, sets, run.reads, reset_count);
+           (unsigned long long)rumble_digest, sets, run.reads, reset_count, refusals, tstart);
     result = 0;
 cleanup:
     gc_destroy(machine);
