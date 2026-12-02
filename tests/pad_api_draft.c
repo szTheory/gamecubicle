@@ -57,12 +57,32 @@ static const char *active = "pad_api";
 #define NOM_F2P1_R ((uint64_t)5482620 /* ref:nom_f2_p1_retired */)
 #define NOM_F2P2_R ((uint64_t)8015436 /* ref:nom_f2_p2_retired */)
 #define X8_STEP_HL ((uint64_t)16 /* ref:x8_step_halflines */)
+#define TPH_342 ((uint64_t)12312 /* ref:poll_tph_hlw342 */)
+#define FIRST_TICKS_342 ((uint64_t)184680 /* ref:poll_first_ticks_hlw342 */)
+#define REP_FIELD1 ((uint64_t)8108100 /* ref:rep_field1_tick */)
+#define REP_FIELD2 ((uint64_t)14571900 /* ref:rep_field2_tick */)
+#define REP_FIELD_TICKS ((uint64_t)6463800 /* ref:rep_field_ticks */)
+#define REP_P1_TICK ((uint64_t)8292780 /* ref:rep_p1_tick */)
+#define REP_P2_TICK ((uint64_t)14350284 /* ref:rep_p2_tick */)
+#define REP_F2P1_TICK ((uint64_t)14756580 /* ref:rep_f2_p1_tick */)
+#define REP_P1_R ((uint64_t)2764260 /* ref:rep_p1_retired */)
+#define REP_P2_R ((uint64_t)4783428 /* ref:rep_p2_retired */)
+#define HLW341_P1_TICK ((uint64_t)8339760 /* ref:hlw341_p1_tick */)
+#define EN0_POLLS_F1 ((uint64_t)0 /* ref:en0_polls_f1 */)
+#define LOCK_H_R ((uint64_t)2779920 /* ref:lock_probe_h_lock_retired */)
+#define LOCK_SKIPS ((uint32_t)1 /* ref:lock_p2_locks */)
+#define LOCK_L_R ((uint64_t)5312741 /* ref:lock_probe_l_lock_retired */)
+#define TSTART_A_R ((uint64_t)11 /* ref:tstart_motor_tstart_a_retired */)
+#define TSTART_B_R ((uint64_t)21 /* ref:tstart_motor_tstart_b_retired */)
+#define TSTART_C_R ((uint64_t)31 /* ref:tstart_motor_tstart_c_retired */)
 
 /* Register offsets and the retired counts of the oracle's own rows. */
 #define OFF_INBUFH(ch) (12u * (ch) + 4u)
 #define OFF_INBUFL(ch) (12u * (ch) + 8u)
 #define OFF_SIPOLL 0x30u
 #define OFF_SISR 0x38u
+#define OFF_VI_HTR 0x06u /* the half-line width register of the VI block */
+#define HLW_REPROG 342u /* a width in range: a shorter half-line (input) */
 
 /* Instruction encoders: primary opcode in bits 0-5, the standard D layout and the XFX move to CTR. */
 #define OP_D(op, rt, ra, imm) (((uint32_t)(op) << 26) | ((uint32_t)(rt) << 21) | \
@@ -71,6 +91,7 @@ static const char *active = "pad_api";
 #define ORI(ra, rs, imm) OP_D(24, rs, ra, imm)
 #define LWZ(rt, ra, d) OP_D(32, rt, ra, d)
 #define STW(rs, ra, d) OP_D(36, rs, ra, d)
+#define STH(rs, ra, d) OP_D(44, rs, ra, d)
 #define MTCTR(rs) (UINT32_C(0x7C0903A6) | ((uint32_t)(rs) << 21))
 #define BDNZ_SELF UINT32_C(0x42000000)
 #define B_SELF UINT32_C(0x48000000)
@@ -112,6 +133,10 @@ static const struct api_pad pads[4] = {
     { UINT32_C(0x00000040) /* ref:pad2_buttons */, UINT32_C(0x00000000) /* ref:pad2_stick_x */, UINT32_C(0x00000000) /* ref:pad2_stick_y */, UINT32_C(0x00000000) /* ref:pad2_c_x */, UINT32_C(0x00000000) /* ref:pad2_c_y */, UINT32_C(0x00000001) /* ref:pad2_trigger_l */, UINT32_C(0x000000FE) /* ref:pad2_trigger_r */ },
     { UINT32_C(0x00000A28) /* ref:pad3_buttons */, UINT32_C(0x00000081) /* ref:pad3_stick_x */, UINT32_C(0x0000007E) /* ref:pad3_stick_y */, UINT32_C(0x00000082) /* ref:pad3_c_x */, UINT32_C(0x0000007D) /* ref:pad3_c_y */, UINT32_C(0x00000003) /* ref:pad3_trigger_l */, UINT32_C(0x000000FC) /* ref:pad3_trigger_r */ },
 };
+
+/* Replacement stores: the one a sampling-rule case sets, and the one it sets too late to be seen. */
+static const struct api_pad pad_alt = { UINT32_C(0x00001000) /* ref:alt_buttons */, UINT32_C(0x0000002A) /* ref:alt_stick_x */, UINT32_C(0x000000D5) /* ref:alt_stick_y */, UINT32_C(0x0000002C) /* ref:alt_c_x */, UINT32_C(0x000000D3) /* ref:alt_c_y */, UINT32_C(0x0000002E) /* ref:alt_trigger_l */, UINT32_C(0x0000002F) /* ref:alt_trigger_r */ };
+static const struct api_pad pad_alt2 = { UINT32_C(0x00000200) /* ref:alt2_buttons */, UINT32_C(0x000000F9) /* ref:alt2_stick_x */, UINT32_C(0x00000007) /* ref:alt2_stick_y */, UINT32_C(0x000000F7) /* ref:alt2_c_x */, UINT32_C(0x00000009) /* ref:alt2_c_y */, UINT32_C(0x000000C8) /* ref:alt2_trigger_l */, UINT32_C(0x00000064) /* ref:alt2_trigger_r */ };
 
 static int set_api(gc_machine *m, unsigned port, const struct api_pad *pad) {
     const uint8_t axes[6] = {(uint8_t)(pad->stick_x + STICK_BIAS), (uint8_t)(pad->stick_y + STICK_BIAS),
@@ -192,6 +217,9 @@ static void p_from_row(struct prog *p, const struct row *r, uint64_t index, unsi
 }
 static void p_store(struct prog *p, uint32_t offset, uint32_t value) {
     p_emit(p, LIS(4, value >> 16)); p_emit(p, ORI(4, 4, value & 0xffffu)); p_emit(p, STW(4, 3, offset));
+}
+static void p_hstore(struct prog *p, uint32_t offset, uint32_t value) {
+    p_emit(p, LIS(4, 0)); p_emit(p, ORI(4, 4, value & 0xffffu)); p_emit(p, STH(4, 7, offset));
 }
 static void p_read(struct prog *p, uint32_t offset) {
     p_emit(p, LWZ(5, 3, offset)); p_emit(p, STW(5, 6, 4u * p->slots)); ++p->slots;
@@ -418,9 +446,316 @@ static int poll_schedule_nominal(void) {
     return 0;
 }
 
+/* ---- poll_schedule_reprogrammed ---- */
+
+/* A half-line width of 342 written in field 0 (the oracle's row) latches at field 1: polls at the first half-line-15
+ * instants of the shorter lines, in field 1 and field 2. An out-of-range width (341) latches the nominal width, so the
+ * first poll is where the nominal schedule has it. */
+static int reprogrammed_row(void) {
+    const struct row *row = find_row("arm_reprog");
+    struct run r;
+    CHECK(row != NULL);
+    CHECK(REP_FIELD1 == NOM_FIELD1 && REP_P1_TICK == REP_FIELD1 + FIRST_TICKS_342 && FIRST_TICKS_342 == FIRST_HL * TPH_342);
+    CHECK(REP_P1_TICK == 3u * REP_P1_R && REP_P2_TICK == 3u * REP_P2_R);
+    CHECK(REP_FIELD2 == REP_FIELD1 + REP_FIELD_TICKS && REP_F2P1_TICK == REP_FIELD2 + FIRST_TICKS_342);
+    RUN(start_row("arm_reprog", &r));
+    RUN(run_to(&r, row->arm + 1u));
+    RUN(run_to(&r, REP_FIELD1 / 3u));
+    RUN(probe_poll(&r, REP_P1_TICK, PORTS, 1));
+    RUN(probe_poll(&r, REP_P2_TICK, PORTS, 1));
+    RUN(probe_poll(&r, REP_F2P1_TICK, PORTS, 0));
+    gc_destroy(r.m);
+    row = find_row("arm_hlw341");
+    CHECK(row != NULL && HLW341_P1_TICK == NOM_P1_TICK);
+    RUN(start_row("arm_hlw341", &r));
+    RUN(run_to(&r, row->arm + 1u));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, HLW341_P1_TICK, PORTS, 1));
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A width stored inside field 1 takes effect at the next field start: field 1 keeps its nominal polls, field 2 starts at
+ * the nominal tick and runs on the shorter lines, so its first poll is early and its second follows the stored width. */
+static int reprogrammed_midfield(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 1000u));
+    p_hstore(&p, OFF_VI_HTR, HLW_REPROG);
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(run_to(&r, end));
+    RUN(probe_poll(&r, NOM_P2_TICK, PORTS, 1));
+    RUN(probe_poll(&r, NOM_FIELD2 + FIRST_TICKS_342, PORTS, 0));
+    RUN(probe_poll(&r, NOM_FIELD2 + (REP_P2_TICK - REP_FIELD1), PORTS, 1));
+    gc_destroy(r.m);
+    return 0;
+}
+
+static int poll_schedule_reprogrammed(void) {
+    RUN(reprogrammed_row());
+    RUN(reprogrammed_midfield());
+    return 0;
+}
+
+/* ---- poll_short_field_clamp ---- */
+
+/* A field shorter than 16 half-lines never reaches the first poll: 15 half-lines poll nothing, 16 poll once at
+ * half-line 15. The row shortens field 2 through the timing registers; field 1 (27 half-lines) polls once. */
+struct short_case { const char *row; uint64_t f1_halflines, f1_polls, halflines, polls, field2, poll_tick; };
+static const struct short_case short_cases[] = {
+    { "arm_short15", 27 /* ref:short15_f1_halflines */, 1 /* ref:short15_f1_polls */, 15 /* ref:short15_halflines */, 0 /* ref:short15_polls */,
+      8525088 /* ref:short15_field2_tick */, 0 /* ref:short15_poll_tick */ },
+    { "arm_short16", 27 /* ref:short16_f1_halflines */, 1 /* ref:short16_f1_polls */, 16 /* ref:short16_halflines */, 1 /* ref:short16_polls */,
+      8525088 /* ref:short16_field2_tick */, 8756748 /* ref:short16_poll_tick */ },
+};
+static int clamp_short_fields(void) {
+    for (size_t i = 0; i < COUNT(short_cases); ++i) {
+        const struct short_case *c = &short_cases[i];
+        const struct row *row = find_row(c->row);
+        struct run r;
+        uint64_t n0, n1, n2;
+        CHECK(row != NULL);
+        CHECK(c->field2 == NOM_FIELD1 + c->f1_halflines * TPH_NOM);
+        RUN(start_row(c->row, &r));
+        RUN(run_to(&r, row->arm + 1u));
+        RUN(run_to(&r, NOM_FIELD1 / 3u));
+        RUN(instants(r.m, &n0));
+        RUN(run_to(&r, c->field2 / 3u));
+        RUN(instants(r.m, &n1));
+        CHECK(n1 - n0 == c->f1_polls * PORTS);
+        if (c->polls) {
+            CHECK(c->poll_tick == c->field2 + FIRST_HL * TPH_NOM);
+            RUN(probe_poll(&r, c->poll_tick, c->polls * PORTS, 1));
+        } else {
+            CHECK(c->poll_tick == 0);
+        }
+        RUN(run_to(&r, (c->field2 + c->halflines * TPH_NOM) / 3u));
+        RUN(instants(r.m, &n2));
+        CHECK(n2 - n1 == c->polls * PORTS);
+        gc_destroy(r.m);
+    }
+    return 0;
+}
+
+/* The interval is two half-lines per unit of X with X below 7 counted as 7: X = 0, 1, 6 and 7 give the same schedule, X =
+ * 8 a different one, and X = 1023 leaves a single poll in the field. Every poll instant of field 1 is probed. */
+struct x_case { const char *row; uint64_t step_hl, polls, second_retired, second_ticks; int same_as_x7; };
+static const struct x_case x_cases[] = {
+    { "arm_x0", 14 /* ref:x0_step_halflines */, 37 /* ref:x0_polls_f1 */, 149292 /* ref:x0_second_retired */, 447876 /* ref:x0_second_ticks */, 1 /* ref:x0_same_as_x7 */ },
+    { "arm_x1", 14 /* ref:x1_step_halflines */, 37 /* ref:x1_polls_f1 */, 149292 /* ref:x1_second_retired */, 447876 /* ref:x1_second_ticks */, 1 /* ref:x1_same_as_x7 */ },
+    { "arm_x6", 14 /* ref:x6_step_halflines */, 37 /* ref:x6_polls_f1 */, 149292 /* ref:x6_second_retired */, 447876 /* ref:x6_second_ticks */, 1 /* ref:x6_same_as_x7 */ },
+    { "arm_x7", 14 /* ref:x7_step_halflines */, 37 /* ref:x7_polls_f1 */, 149292 /* ref:x7_second_retired */, 447876 /* ref:x7_second_ticks */, -1 },
+    { "arm_x8", X8_STEP_HL, 32 /* ref:x8_polls_f1 */, 159588 /* ref:x8_second_retired */, 478764 /* ref:x8_second_ticks */, -1 },
+    { "arm_x1023", 2046 /* ref:x1023_step_halflines */, 1 /* ref:x1023_polls_f1 */, 0 /* ref:x1023_second_retired */, 0 /* ref:x1023_second_ticks */, -1 },
+};
+static int clamp_x(void) {
+    const struct x_case *seven = &x_cases[3];
+    for (size_t i = 0; i < COUNT(x_cases); ++i) {
+        const struct x_case *c = &x_cases[i];
+        const struct row *row = find_row(c->row);
+        struct run r;
+        uint64_t n0, n1;
+        CHECK(row != NULL && c->polls >= 1u);
+        if (c->same_as_x7 >= 0)
+            CHECK((c->step_hl == seven->step_hl && c->polls == seven->polls &&
+                   c->second_retired == seven->second_retired) == (c->same_as_x7 == 1));
+        if (c->polls > 1u) {
+            CHECK(c->second_ticks == (FIRST_HL + c->step_hl) * TPH_NOM);
+            CHECK(c->second_retired == c->second_ticks / 3u);
+        } else {
+            CHECK(c->second_retired == 0 && c->second_ticks == 0);
+        }
+        RUN(start_row(c->row, &r));
+        RUN(run_to(&r, row->arm + 1u));
+        RUN(run_to(&r, NOM_FIELD1 / 3u));
+        RUN(instants(r.m, &n0));
+        for (uint64_t k = 0; k < c->polls; ++k) {
+            const uint64_t tick = NOM_FIELD1 + (FIRST_HL + k * c->step_hl) * TPH_NOM;
+            if (k == 1u) CHECK(tick - NOM_FIELD1 == c->second_ticks);
+            RUN(probe_poll(&r, tick, PORTS, 1));
+        }
+        RUN(run_to(&r, NOM_FIELD2 / 3u));
+        RUN(instants(r.m, &n1));
+        CHECK(n1 - n0 == c->polls * PORTS);
+        gc_destroy(r.m);
+    }
+    CHECK(x_cases[4].step_hl != seven->step_hl && x_cases[4].polls != seven->polls);
+    return 0;
+}
+
+/* EN = 0 polls nothing: no outcome in two fields and the whole SI state, the rumble record included, stays as it was
+ * after the field start. */
+static int clamp_en_none(void) {
+    const struct row *row = find_row("arm_en_none");
+    struct run r;
+    uint64_t n0, n1;
+    CHECK(row != NULL);
+    RUN(start_row("arm_en_none", &r));
+    RUN(run_to(&r, row->arm + 1u));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(instants(r.m, &n0));
+    const uint64_t h0 = gc_test_si_state_hash(r.m);
+    RUN(run_to(&r, NOM_F2P2_R + 10u));
+    RUN(instants(r.m, &n1));
+    CHECK(n1 - n0 == EN0_POLLS_F1);
+    CHECK(gc_test_si_state_hash(r.m) == h0);
+    gc_destroy(r.m);
+    return 0;
+}
+
+static int poll_short_field_clamp(void) {
+    RUN(clamp_short_fields());
+    RUN(clamp_x());
+    RUN(clamp_en_none());
+    return 0;
+}
+
+/* ---- poll_sampling_rule ---- */
+
+/* One rule: a poll at tick T samples the host store as set before the call that ended at T. A set one instruction
+ * before T is seen by that poll; a set after the call that ended at T is seen by the next poll; INBUF holds the poll-time
+ * words until the next poll whatever the host stores in between. The guest reads the words after each poll. */
+struct smp_case { int offset; uint32_t p1[2], p2[2], idle[2]; };
+static const struct smp_case smp_cases[] = {
+    { -1, { UINT32_C(0x1080AA55) /* ref:smp_m3_p1_inbufh */, UINT32_C(0xAC532E2F) /* ref:smp_m3_p1_inbufl */ }, { UINT32_C(0x1080AA55) /* ref:smp_m3_p2_inbufh */, UINT32_C(0xAC532E2F) /* ref:smp_m3_p2_inbufl */ },
+          { UINT32_C(0x1080AA55) /* ref:smp_m3_idle_inbufh */, UINT32_C(0xAC532E2F) /* ref:smp_m3_idle_inbufl */ } },
+    { 0, { UINT32_C(0x01811020) /* ref:smp_0_p1_inbufh */, UINT32_C(0x30405060) /* ref:smp_0_p1_inbufl */ }, { UINT32_C(0x1080AA55) /* ref:smp_0_p2_inbufh */, UINT32_C(0xAC532E2F) /* ref:smp_0_p2_inbufl */ },
+         { UINT32_C(0x01811020) /* ref:smp_0_idle_inbufh */, UINT32_C(0x30405060) /* ref:smp_0_idle_inbufl */ } },
+    { 1, { UINT32_C(0x01811020) /* ref:smp_p3_p1_inbufh */, UINT32_C(0x30405060) /* ref:smp_p3_p1_inbufl */ }, { UINT32_C(0x1080AA55) /* ref:smp_p3_p2_inbufh */, UINT32_C(0xAC532E2F) /* ref:smp_p3_p2_inbufl */ },
+         { UINT32_C(0x01811020) /* ref:smp_p3_idle_inbufh */, UINT32_C(0x30405060) /* ref:smp_p3_idle_inbufl */ } },
+};
+static int sampling_sets(void) {
+    const struct row *arm = find_row("arm_nominal");
+    CHECK(arm != NULL);
+    for (size_t i = 0; i < COUNT(smp_cases); ++i) {
+        const struct smp_case *c = &smp_cases[i];
+        struct run r;
+        struct prog p;
+        uint32_t t[4];
+        p_from_row(&p, arm, arm->count - 1u, 0);
+        RUN(p_until(&p, NOM_P1_R + 4u));
+        p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+        RUN(p_until(&p, NOM_P2_R + 4u));
+        p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+        const uint64_t end = p.index;
+        RUN(start_prog(&p, &r));
+        RUN(run_to(&r, (uint64_t)((int64_t)NOM_P1_R + c->offset)));
+        RUN(set_api(r.m, 0, &pad_alt));
+        RUN(run_to(&r, end));
+        RUN(read_trace(r.m, 4, t));
+        CHECK(t[0] == c->p1[0] && t[1] == c->p1[1]);
+        CHECK(t[0] == c->idle[0] && t[1] == c->idle[1]);
+        CHECK(t[2] == c->p2[0] && t[3] == c->p2[1]);
+        gc_destroy(r.m);
+    }
+    return 0;
+}
+
+/* A TSTART transfer samples the store at the storing instruction: a set made at the start tick of the second store is
+ * seen by it, a set made one instruction after the third store is not. */
+static int sampling_tstart(void) {
+    const struct row *row = find_row("tstart_motor");
+    struct run r;
+    uint32_t t[6];
+    CHECK(row != NULL);
+    RUN(start_row("tstart_motor", &r));
+    RUN(run_to(&r, TSTART_B_R));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, TSTART_C_R + 1u));
+    RUN(set_api(r.m, 0, &pad_alt2));
+    RUN(run_to(&r, row->count - 1u));
+    RUN(read_trace(r.m, 6, t));
+    CHECK(t[0] == UINT32_C(0x01811020) /* ref:tstart_motor_buf0_a */ && t[1] == UINT32_C(0x30405060) /* ref:tstart_motor_buf1_a */);
+    CHECK(t[2] == UINT32_C(0x1080AA55) /* ref:tstart_motor_buf0_b */ && t[3] == UINT32_C(0xAC532E2F) /* ref:tstart_motor_buf1_b */);
+    CHECK(t[4] == UINT32_C(0x1080AA55) /* ref:tstart_motor_buf0_c */ && t[5] == UINT32_C(0xAC532E2F) /* ref:tstart_motor_buf1_c */);
+    CHECK(TSTART_A_R < TSTART_B_R && TSTART_B_R < TSTART_C_R);
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A poll during the INBUFH lock is skipped (the lock counter rises), the buffer keeps the old words, and the next poll
+ * instant delivers the then-current store: the guest reads the high word at the first poll, the host stores a new pad
+ * after it, the second poll finds the lock, the low word read releases it, and the next field's first poll delivers the
+ * new words with RDST set again. */
+static int sampling_lock(void) {
+    const struct row *row = find_row("lock_probe");
+    struct run r;
+    struct prog p;
+    uint32_t t[5], ev[5];
+    CHECK(row != NULL);
+    CHECK(LOCK_H_R == NOM_P1_R && LOCK_L_R == NOM_P2_R + 5u);
+    p_from_row(&p, row, LOCK_L_R + 2u, 2);
+    RUN(p_until(&p, NOM_F2P1_R + 4u));
+    p_read(&p, OFF_SISR); p_read(&p, OFF_INBUFH(0)); p_read(&p, OFF_INBUFL(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_P1_R + 100u));
+    RUN(set_api(r.m, 0, &pad_alt));
+    RUN(run_to(&r, NOM_P2_R));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[2] == LOCK_SKIPS);
+    RUN(probe_poll(&r, NOM_F2P1_TICK, PORTS, 0));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[2] == (uint32_t)1 /* ref:lock_f2p1_locks */);
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 5, t));
+    CHECK(t[0] == UINT32_C(0x01811020) /* ref:lock_probe_h_lock */ && t[1] == UINT32_C(0x30405060) /* ref:lock_probe_l_lock */);
+    CHECK(((t[2] >> 29) & 1u) == (uint32_t)1 /* ref:lock_f2p1_rdst0 */);
+    CHECK(t[3] == UINT32_C(0x1080AA55) /* ref:lock_f2p1_inbufh */ && t[4] == UINT32_C(0xAC532E2F) /* ref:lock_f2p1_inbufl */);
+    gc_destroy(r.m);
+    return 0;
+}
+
+/* A poll skipped by the lock still moves the schedule on. With X = 7 the first poll delivers, the guest reads the high
+ * word (lock), the second poll is skipped, the guest reads the low word (release) and the third poll delivers again,
+ * so the skipped instant did not stall the poll interval. */
+static int sampling_lock_retry(void) {
+    const struct row *row = find_row("arm_x7");
+    struct run r;
+    struct prog p;
+    uint32_t t[2], ev[5];
+    CHECK(row != NULL);
+    const uint64_t step = x_cases[3].step_hl;
+    const uint64_t k1_tick = NOM_FIELD1 + (FIRST_HL + step) * TPH_NOM;
+    const uint64_t k2_tick = NOM_FIELD1 + (FIRST_HL + 2u * step) * TPH_NOM;
+    p_from_row(&p, row, row->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R));
+    p_read(&p, OFF_INBUFH(0));
+    RUN(p_until(&p, k1_tick / 3u + 5u));
+    p_read(&p, OFF_INBUFL(0));
+    const uint64_t end = p.index;
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(run_to(&r, k1_tick / 3u));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[2] == LOCK_SKIPS);
+    RUN(run_to(&r, end));
+    RUN(read_trace(r.m, 2, t));
+    CHECK(t[0] == pad_words[0][0] && t[1] == pad_words[0][1]);
+    RUN(probe_poll(&r, k2_tick, PORTS, 1));
+    CHECK(gc_test_si_events(r.m, ev) == 1 && ev[2] == LOCK_SKIPS);
+    gc_destroy(r.m);
+    return 0;
+}
+
+static int poll_sampling_rule(void) {
+    RUN(sampling_sets());
+    RUN(sampling_tstart());
+    RUN(sampling_lock());
+    RUN(sampling_lock_retry());
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"poll_schedule_nominal", poll_schedule_nominal},
+        {"poll_schedule_reprogrammed", poll_schedule_reprogrammed},
+        {"poll_short_field_clamp", poll_short_field_clamp},
+        {"poll_sampling_rule", poll_sampling_rule},
     };
     (void)argv;
     if (argc != 1) return 2;
