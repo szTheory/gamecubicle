@@ -127,7 +127,33 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named SI inventories, third-to-fourth-profile allocation-failure coverage, one seeded SI write-stream fuzz plus controls, a planted-mutant campaign (latch point, `>=` versus `>`, port stride, stick X/Y swap, trigger versus click, rumble polarity, write-1-to-clear, region fall-through) with an unmutated control, and split-invariance properties without rebuilding the guest, with lane totals at or under the freshly measured pre-change baseline plus 8 s (interleaved minima of at least five runs, load recorded).
   5. Public documents state the exact limits and a deviations page (no interrupts, audio, GX/EFB, PAL, hardware timing, transfer latency, TSTART never busy, libogc `PAD_Init`), label every single-source or project-defined SI item "spec-derived, hardware-unverified" with a source-reading log and license retrieval dates, record the first-contact list for libogc `PAD_Init`, refresh the LibFuturo input-contract gaps and commit v0.7 to re-run the same guest behavior under interrupt delivery; the false "no interrupts, SI, audio or PAL" phrase is reworded everywhere in one commit with a mechanical phrase gate on `docs/libfuturo-fit.md`, the installed consumer calls `gc_read_guest_time`, and the SI probe self-test is in the canonical check.
 
-**Plans**: TBD (about 6 expected)
+**Plans:** 10 plans
+
+Plans:
+**Wave 1**
+- [ ] 18-01-PLAN.md — Independent guest model and literal tape oracle (`model amendment` commits: `--tape-digest`, `si_guest_api.c` group with a vector row), byte-identical guest sources (wave 1)
+- [ ] 18-02-PLAN.md — Three interpreter forms (conditional `bclr` BO 12, `rlwimi`, `stwux`) with independent vectors and refusal neighbours, stwux neighbour moved in the same commit (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 18-03-PLAN.md — `tools/build_si.py` (copied build_vi mechanisms), one pinned admission under a draft name, self-test, byte-identical rebuild, hook dry run (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 18-04-PLAN.md — Second and last reviewed `tools/check.py` edit (stage pin, hook patterns, IN-02 symbol, probe.elf, fixture.elf, memoized tape digest), rehearsed, one admission, three rounds per lane plus serial (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 18-05-PLAN.md — `si_guest_api` draft: shared guest run, ten cases, split invariance, four exit-42 controls, TIMEOUT measurement (wave 4)
+- [ ] 18-06-PLAN.md — Consumer `--pad` route with gc_read_guest_time, partitions, reset-keeps-pads, refusal matrix, TSTART control; guarded package verification (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 18-07-PLAN.md — Installed pad qualification section, rehearsed landing of stage 18g in one commit, three rounds per lane (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 18-08-PLAN.md — Canonical planted-mutant campaign with unmutated control and digest cache, landing of stage 18m (wave 6)
+- [ ] 18-09-PLAN.md — Public deviations page draft, SI qualification and limits, LibFuturo input-contract gaps, forms and profile documents (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 18-10-PLAN.md — Claim review, landing of stage 18, interleaved milestone cost series, declared-edit, frozen-file, symbol and order checks, sign-off and lessons (wave 7)
+
 **Planning notes**:
   - Cuts kept: no PPM contact sheet, exactly one seeded SI fuzz stream, no bench workload, no `gc_read_pad_port`; the producer self-test stays manual; mutant campaigns stay out of ctest or use serial resource locks, and a timeout is never a detection.
   - The v0.5 lesson applies: re-probe if the guest source changes after the Phase 16 gate decision.
@@ -138,7 +164,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 16. Probe, device seam and SI register file | 8/8 | Complete    | 2026-12-01 |
 | 17. VI-clocked polling, host pad API and lifecycle | 6/6 | Complete    | 2026-12-01 |
-| 18. Input-driven compiled guest and installed evidence | 0/TBD | Not started | - |
+| 18. Input-driven compiled guest and installed evidence | 0/10 | Planned | - |
 
 ## Rolling Horizons
 
