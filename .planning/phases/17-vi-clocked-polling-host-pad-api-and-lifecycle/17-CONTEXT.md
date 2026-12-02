@@ -46,6 +46,12 @@ Inherited from the v0.6 synthesis and adversarial review ([synthesis](../../rese
 - [Test] Q: "Draft file naming before the marker lands" → Selected: "tests/pad_api_draft.c then git mv in the final task" — Phase 16 precedent.
 - [Docs] Q: "Where poll schedule and API are documented" → Selected: "the three enrolled headings in docs/homebrew-si-profile.md" — doc layout is cheap to change; enrolled headings are fixed.
 
+### Planning-time resolutions (2026-12-01, from 17-RESEARCH.md)
+- Poll hook sits in `gc_advance` right after `vi_boundary` returns (`if (m->input) si_boundary(...)`): field end latches SIPOLL into new `gc_si` fields (`poll_en`, `poll_step = 2*max(X,7)`, `poll_next = 15`); otherwise a poll runs when `vi.half_line == poll_next` for each EN port, then `poll_next += poll_step`. An all-zero `gc_si` means nothing armed (gate on `poll_en != 0`). No second deadline; the one-boundary-per-call assertion still holds. X below 7 clamps to 7; per-port EN is honored (project-defined; Dolphin polls regardless of EN, logged as conflict `poll_en_gate`; motor application via SISR WR in Dolphin logged as `motor_delivery_event`).
+- `si_poll_port`, `si_transfer`, `si_write32` gain a `now` tick argument (poll uses the boundary tick, TSTART the pre-retire `m->ticks`); one helper delivers the motor field and bumps generation and `change_tick` only on a level change. A NONE set while the level is already STOP bumps no generation; `change_tick` is 0 after reset.
+- The host pad store (`gc_si_host`) is separate from `gc_si` so `si_reset` (whole-struct zero) never touches it. Layouts: `gc_pad_port` and `gc_pad_output` are 24 bytes each with static asserts; `device` is a `uint32_t` field. No new required private symbol: extend `si_hash` with generation, change tick and the poll latch fields.
+- New oracle conflict ids must land with their doc rows in the same commit (`--check-doc` runs in every lane). Plan order: model plan (no src/include/tests/CMake edits) first, verifiable by a git-order check; then poll hook; then API; then lifecycle/split invariance; then docs plus the final marker-landing task.
+
 ### Claude's Discretion
 Plan splitting between model, schedule, API and lifecycle work is at Claude's discretion within the ordering constraints above (model plan first, marker last). Exact vector counts are at Claude's discretion.
 
