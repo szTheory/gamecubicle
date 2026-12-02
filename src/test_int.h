@@ -8,13 +8,19 @@
 #include "gamecubicle/gamecubicle.h"
 
 /* FNV-1a-64 over every interrupt-state field, field by field in a fixed order (MSR, SRR0, SRR1, test line,
- * the two taken counters, then the reserved decrementer slots). 0 for a NULL machine or a machine without
- * the interrupt capability, so a refusal test on another profile is never vacuous. */
+ * the two taken counters, then the decrementer value, anchor, request and armed slots), taken over a settled
+ * copy of the state at the current time base, so two runs that differ only in when the decrementer was settled
+ * hash equal. 0 for a NULL machine or a machine without the interrupt capability, so a refusal test on another
+ * profile is never vacuous. */
 uint64_t gc_test_int_state_hash(const gc_machine *machine);
-/* Fill out[16]: MSR, SRR0, SRR1, test line, external-taken low and high words, decrementer-taken low and high
- * words, then the reserved decrementer slots (value, anchor low and high, pending, armed), zero until the
- * decrementer lands, then three zero words. Returns 1 after filling, and 0 with nothing written for a NULL
- * machine or out, or a machine without the interrupt capability. */
+/* Fill out[16], from a settled copy of the state (the machine is not modified). Slot map:
+ *   0 MSR, 1 SRR0, 2 SRR1, 3 test line, 4 5 external-taken low and high, 6 7 decrementer-taken low and high,
+ *   8 decrementer value at the anchor, 9 10 anchor (time base) low and high, 11 latched request (0 or 1),
+ *   12 reserved armed field (zero), 13 14 15 reserved and zero (later plans assign the PI mask and the VI 0x6C
+ *   register).
+ * Reset values of slots 8 to 12 are 0xFFFFFFFF, 0, 0, 0, 0. Slot 8 is the stored value at the anchor, not the
+ * register as a guest reads it now. Returns 1 after filling, and 0 with nothing written for a NULL machine or
+ * out, or a machine without the interrupt capability. */
 int gc_test_int_snapshot(const gc_machine *machine, uint32_t out[16]);
 /* Set the level of the test line to 0 or 1; it is the only source of the external exception and is cleared
  * by a reset. Returns 1, or 0 with nothing changed for a NULL machine, a machine without the interrupt

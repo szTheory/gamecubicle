@@ -351,9 +351,23 @@ gc_status gc_reset(gc_machine *m) {
  * the allocation hooks above precede, and adds no public name. */
 int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
     if (!m || !m->timed || ticks > UINT64_MAX - m->vi.ticks_per_half_line) return 0;
+    /* Decrementer rebase: read the register and the latched request as of the old time (settled), let the VI rebase
+     * run, and only after it succeeded re-anchor at the new time base with the same reading and request, so the
+     * seam neither fabricates nor loses a request. Nothing is written before this point (the refusal above). */
+    gc_intr old = {0};
+    uint32_t reading = 0;
+    if (m->has_intr) {
+        old = intr_dec_settled(&m->intr, m->ticks / GC_TICKS_PER_TIMEBASE);
+        reading = intr_dec_read(&old, m->ticks / GC_TICKS_PER_TIMEBASE);
+    }
     m->ticks = ticks;
     m->vi.line_tick = ticks;
     m->vi.next_tick = ticks + m->vi.ticks_per_half_line;
+    if (m->has_intr) {
+        m->intr.dec_value = reading;
+        m->intr.dec_anchor = ticks / GC_TICKS_PER_TIMEBASE;
+        m->intr.dec_pending = old.dec_pending;
+    }
     return 1;
 }
 /* SI seams (src/test_si.h). All refuse a machine without the input flag, which is exactly homebrew-si-1. */
@@ -378,11 +392,14 @@ int gc_test_si_events(const gc_machine *m, uint32_t out[5]) {
 }
 /* Interrupt seams (src/test_int.h). All refuse a machine without the interrupt flag, which is exactly homebrew-int-1. */
 uint64_t gc_test_int_state_hash(const gc_machine *m) {
-    return (m && m->has_intr) ? intr_hash(&m->intr) : 0;
+    if (!m || !m->has_intr) return 0;
+    const gc_intr settled = intr_dec_settled(&m->intr, m->ticks / GC_TICKS_PER_TIMEBASE); /* equal states hash equal */
+    return intr_hash(&settled);
 }
 int gc_test_int_snapshot(const gc_machine *m, uint32_t out[16]) {
     if (!m || !out || !m->has_intr) return 0;
-    const gc_intr *s = &m->intr;
+    const gc_intr settled = intr_dec_settled(&m->intr, m->ticks / GC_TICKS_PER_TIMEBASE);
+    const gc_intr *s = &settled;
     const uint32_t v[16] = {s->msr, s->srr0, s->srr1, s->line,
         (uint32_t)s->taken_ext, (uint32_t)(s->taken_ext >> 32), (uint32_t)s->taken_dec, (uint32_t)(s->taken_dec >> 32),
         s->dec_value, (uint32_t)s->dec_anchor, (uint32_t)(s->dec_anchor >> 32), s->dec_pending, s->dec_armed, 0, 0, 0};
@@ -398,6 +415,14 @@ int gc_test_vi_consistent(const gc_machine *m) {
     if (!m || !m->timed) return 0;
     const gc_vi *v = &m->vi;
     uint32_t dpv = 0, dph = 0;
+    if (m->has_intr) {
+        /* Interrupt invariants: the settled anchor is not after the current time base, the request is a bit, the
+         * armed slot is reserved zero, and the settled crossing lies strictly in the future (a crossing that has
+         * been reached is always latched by settle, never left behind as a lost request). */
+        const uint64_t tb = m->ticks / GC_TICKS_PER_TIMEBASE;
+        const gc_intr s = intr_dec_settled(&m->intr, tb);
+        if (s.dec_anchor > tb || s.dec_pending > 1u || s.dec_armed || intr_dec_crossing(&s) <= tb) return 0;
+    }
     return v->next_tick > m->ticks && v->line_tick <= m->ticks &&
            v->hlw >= GC_VI_HLW_MIN && v->hlw <= GC_VI_HLW_MAX &&
            v->ticks_per_half_line == GC_VI_SAMPLE_TICKS * v->hlw &&

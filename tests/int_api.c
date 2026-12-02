@@ -34,6 +34,8 @@
 /* Private allocation-test hooks of the library variant (their header refuses to compile without the
  * allocation macro, so the prototypes are repeated here). */
 int gc_test_alloc_fail_at(unsigned index);
+int gc_test_time_set_ticks(gc_machine *machine, uint64_t ticks);
+int gc_test_vi_consistent(const gc_machine *machine);
 size_t gc_test_alloc_attempts(void);
 size_t gc_test_alloc_outstanding(void);
 
@@ -287,6 +289,96 @@ static int int_dec_tracer(void) {
     return 0;
 }
 
+/* External first, DEC held. Both requests are present before fetch 8 (the line is raised before the call): the
+ * external vector is entered first with SRR0 of main word 8 and the decrementer request stays latched (slot 11).
+ * With the line dropped, the handler's rfi restores EE and the held request is taken next, at the decrementer vector,
+ * where this program has no handler (a refused word, nothing retired): taken counters one and one, request cleared.
+ * Control: with the line still raised after the rfi the external vector is entered again and the request stays held. */
+static int int_dec_priority(void) {
+    gc_machine *m = NULL; gc_progress pr; uint32_t snap[16];
+    CHECK(build(dec_main_row.words, 11, handler_row.words, 2, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, DEC_BEFORE, &pr) == GC_OK && pr.retired == DEC_BEFORE && pr.pc == DEC_SRR0);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[11] == 1 && snap[4] == 0 && snap[6] == 0); /* latched, nothing taken */
+    CHECK(gc_test_int_set_line(m, 1) == 1);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == VEC_EXT + 4u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 1 && snap[6] == 0 && snap[11] == 1 && snap[1] == DEC_SRR0);
+    /* rfi with the line still raised: external again first, the request is not taken, not cancelled. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_SRR0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == VEC_EXT + 4u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 2 && snap[6] == 0 && snap[11] == 1);
+    /* Line dropped: the rfi returns and the held request is taken on the next call. */
+    CHECK(gc_test_int_set_line(m, 0) == 1);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_SRR0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 0 && pr.stop == GC_UNSUPPORTED && pr.pc == DEC_VEC);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 2 && snap[6] == 1 && snap[11] == 0 && snap[1] == DEC_SRR0);
+    CHECK(snap[2] == DEC_SRR1 && snap[0] == DEC_ENTRY_MSR);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The test clock seam rebases the decrementer: it neither fabricates nor loses a request, and a refused call
+ * changes nothing. Without the rebase a jump of the time base to 1000 would make the written zero cross at once; with
+ * it the crossing is one time-base tick after the new time (the oracle's zero-value deadline, four fetches). */
+#define SEAM_DEADLINE 4u /* ref:dec_deadline_w0_i0 */
+static int int_dec_seam(void) {
+    gc_machine *m = NULL; gc_progress pr; uint32_t snap[16]; uint64_t hash;
+    CHECK(build_at(dec_main_row.words, 11, dec_handler_row.words, 2, DEC_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, 5, &pr) == GC_OK && pr.retired == 5); /* the write (index 4) has retired; time base 1 */
+    hash = gc_test_int_state_hash(m);
+    CHECK(gc_test_time_set_ticks(m, UINT64_MAX) == 0 && gc_test_int_state_hash(m) == hash); /* refusal: no write */
+    CHECK(gc_test_time_set_ticks(m, 12u * 1000u) == 1 && gc_test_vi_consistent(m) == 1);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[11] == 0 && snap[8] == 0 && snap[9] == 1000u && snap[10] == 0);
+    CHECK(gc_advance(m, SEAM_DEADLINE - 1u, &pr) == GC_OK && pr.retired == SEAM_DEADLINE - 1u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[6] == 0 && snap[11] == 0 && gc_test_vi_consistent(m) == 1);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[6] == 0 && snap[11] == 1); /* latched, entry on the next fetch */
+    /* A latched request survives a rebase unchanged: it is not lost, and not duplicated. */
+    CHECK(gc_test_time_set_ticks(m, 12u * 5000u) == 1 && gc_test_vi_consistent(m) == 1);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[11] == 1);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == DEC_VEC + 4u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[6] == 1 && snap[7] == 0 && snap[11] == 0);
+    gc_destroy(m);
+    return 0;
+}
+
+/* The settle arithmetic on the state itself (hand-derived from the closed form, not from output): a stall across
+ * many 2^32 epochs yields one request and a settled anchor on the last crossing, settling early or late gives the
+ * same settled copy and hash, a write never clears the latch, and the sign bit refuses the write unchanged. */
+static int int_dec_settle(void) {
+    gc_intr s, a, b;
+    const uint64_t epoch = UINT64_C(1) << 32;
+    intr_reset(&s);
+    CHECK(s.dec_value == UINT32_C(0xFFFFFFFF) && s.dec_anchor == 0 && s.dec_pending == 0 && intr_dec_crossing(&s) == epoch);
+    CHECK(intr_dec_read(&s, 5) == UINT32_C(0xFFFFFFFA));
+    /* Just before and exactly at the first crossing (time base 2^32 reads all ones again). */
+    a = s; intr_dec_settle(&a, epoch - 1u); CHECK(a.dec_pending == 0 && a.dec_anchor == 0);
+    a = s; intr_dec_settle(&a, epoch); CHECK(a.dec_pending == 1 && a.dec_anchor == epoch && intr_dec_read(&a, epoch) == UINT32_C(0xFFFFFFFF));
+    /* A stall across three epochs and a few ticks: one request, anchor on the last crossing. */
+    a = s; intr_dec_settle(&a, 3u * epoch + 5u);
+    CHECK(a.dec_pending == 1 && a.dec_anchor == 3u * epoch && a.dec_value == UINT32_C(0xFFFFFFFF));
+    CHECK(intr_dec_read(&a, 3u * epoch + 5u) == UINT32_C(0xFFFFFFFA) && intr_dec_crossing(&a) == 4u * epoch);
+    /* Settled early or late: equal copies, equal hashes, the original untouched. */
+    a = s; intr_dec_settle(&a, epoch + 7u);
+    b = intr_dec_settled(&a, 3u * epoch + 5u);
+    a = intr_dec_settled(&s, 3u * epoch + 5u);
+    CHECK(intr_hash(&a) == intr_hash(&b) && s.dec_pending == 0 && s.dec_anchor == 0);
+    /* Taking the request clears the one bit; a write settles first and never clears it; sign bit refused unchanged. */
+    a = intr_dec_settled(&s, epoch + 1u);
+    CHECK(a.dec_pending == 1);
+    CHECK(intr_dec_write(&a, epoch + 1u, 10u) == 1 && a.dec_pending == 1 && a.dec_anchor == epoch + 1u && a.dec_value == 10u);
+    b = a;
+    CHECK(intr_dec_write(&a, epoch + 2u, UINT32_C(0x80000000)) == 0 && intr_hash(&a) == intr_hash(&b));
+    CHECK(intr_dec_write(&a, epoch + 2u, UINT32_C(0xFFFFFFFF)) == 0 && intr_hash(&a) == intr_hash(&b));
+    CHECK(intr_dec_write(&a, epoch + 2u, UINT32_C(0x7FFFFFFF)) == 1 && a.dec_pending == 1 && a.dec_value == UINT32_C(0x7FFFFFFF));
+    a.msr = GC_MSR_EE;
+    CHECK(intr_pending(&a, epoch + 2u) == GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC);
+    CHECK(intr_enter(&a, 0x80003120u, GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC) == GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC);
+    CHECK(a.dec_pending == 0 && a.taken_dec == 1 && a.taken_ext == 0 && a.msr == 0 && a.srr0 == 0x80003120u && a.srr1 == GC_MSR_EE);
+    a.line = 1; a.msr = GC_MSR_EE; a.dec_pending = 1;
+    CHECK(intr_pending(&a, epoch + 2u) == GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT); /* external first */
+    return 0;
+}
+
 /* mtmsr and rfi are refused on every legacy profile: GC_UNSUPPORTED, nothing retired, pc, registers, time and
  * the SI hash unchanged, and no interrupt state exists to hash. */
 static int int_wrong_profile_refusal(void) {
@@ -344,6 +436,9 @@ int main(int argc, char **argv) {
         {"int_legacy_sums", int_legacy_sums},
         {"int_tracer_roundtrip", int_tracer_roundtrip},
         {"int_dec_tracer", int_dec_tracer},
+        {"int_dec_priority", int_dec_priority},
+        {"int_dec_seam", int_dec_seam},
+        {"int_dec_settle", int_dec_settle},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
