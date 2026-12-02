@@ -12,8 +12,11 @@
  *      of the frame-wrap status, stride 0x2850, four base-register halves per buffer, enable), with
  *      two buffers at fixed addresses 0x80100000 and 0x81000000 and two frames per loop pass: while
  *      one buffer is displayed the other is drawn, then the guest waits for the frame wrap and flips.
- *   2. Polling: store one 32-bit word to the poll register: 246 lines between polls, 2 polls, all
- *      four ports enabled, no vertical-blank copy (value 0x00F602F0).
+ *   2. Arming and polling: first write the output word 0x00400300 (the input table's command word:
+ *      mode-3 poll, zero motor byte) to each port's output register, each followed by the write
+ *      request to the status register, so the first polls succeed; then store one 32-bit word to the
+ *      poll register: 246 lines between polls, 2 polls, all four ports enabled, no vertical-blank
+ *      copy (value 0x00F602F0).
  *   3. Each frame: read the 32-bit status register once. For port n (0..3) shift that word right by
  *      24, 16, 8 and 0 bits; bit 5 of the shifted word is the port's new-data flag. When it is set,
  *      read the port's high input word, then its low input word (that order), keep both in the port's
@@ -204,6 +207,10 @@ void si_main(void) {
     vi[VI_STRIDE] = 0x2850u;
     flip(0x0010u, 0x0000u, 0x0010u, 0x0500u);
     vi[VI_DCR] = 0x0001u;
+    port_stop(PORT0);
+    port_stop(PORT1);
+    port_stop(PORT2);
+    port_stop(PORT3);
     si[SI_POLL_WORD] = 0x00F602F0u;
     for (uint32_t pair = 0u; pair < PAIRS; ++pair) {
         frame_body(XFB_B);
