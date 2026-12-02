@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 20
 current_phase_name: Decrementer, PI, VI and SI interrupt lines
 status: executing
-stopped_at: Completed 20-02-PLAN.md
-last_updated: "2026-12-02T23:44:47.874Z"
+stopped_at: Completed 20-03-PLAN.md
+last_updated: "2026-12-02T23:58:13.707Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20 execution started
-state_head: 0d56518989dfa14cd847f15fd0e7d78c298f66de
+state_head: ecaf3106ec444f5b6cc165d622e9ccdef8d3a102
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 22
-  completed_plans: 16
+  completed_plans: 17
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 20 (Decrementer, PI, VI and SI interrupt lines) — EXECUTING
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 20 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T23:44:47.784Z
-**Stopped at:** Completed 20-02-PLAN.md
+**Last session:** 2026-12-02T23:58:13.610Z
+**Stopped at:** Completed 20-03-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -199,6 +199,7 @@ No user action is needed.
 | Phase 19 P13 | 75min | 2 tasks | 5 files |
 | Phase 20 P01 | 55min | 3 tasks | 6 files |
 | Phase 20 P02 | 40min | 2 tasks | 8 files |
+| Phase 20 P03 | 70min | 2 tasks | 7 files |
 
 ## Decisions
 
@@ -288,6 +289,8 @@ No user action is needed.
 - [Phase 20]: 20-01: delivery test per instruction carried the hot-loop overhead; capability split (always-inline run_slice/step, two instantiations) passes the frozen rule; overhead_decision proceed
 - [Phase 20]: 20-02: intr_pending takes the time base; DEC settles after the EE and external tests so legacy and EE-clear loops add nothing
 - [Phase 20]: 20-02: seam re-anchors DEC at the new time base with the old reading and latched request after the VI rebase succeeds
+- [Phase 20]: Stage 19c programs for parameterized DEC writes are built from tagged word bases; only fixed-shape guest programs became oracle rows
+- [Phase 20]: Stall across 2^32 epochs is proved on the pure settle functions because no seam moves the clock without rebasing
 
 ## Operator Next Steps
 

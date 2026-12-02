@@ -19,10 +19,10 @@
 ### CPU exception substrate
 
 - [x] **CPU-01**: A new additive profile `homebrew-int-1` (id 4) adds `GC_CAP_INTERRUPT` (8192) for capability sum 15927 while `homebrew-si-1`, `homebrew-vi-1`, flat and synthetic behavior, sums 7735/7719/1543/7 and all v0.1-v0.6 evidence stay byte-identical.
-- [ ] **CPU-02**: MSR, SRR0, SRR1 with mtmsr, mfmsr, rfi, mtspr and mfspr (SRR0/SRR1/DEC; DEC forms move to Phase 20 with CPU-04, the SRR0/SRR1 half is complete in Phase 19) follow the sourced masks (entry SRR1 0x87C0FFFF, MSR clear 0x4EF36, rfi 0xFF73); MSR bits PR, POW, SE, BE, IP, ILE and LE are refused before mutation; IR, DR and FP are stored inert; SPRG is out of scope.
-- [ ] **CPU-03**: External (0x500) and decrementer (0x900) exceptions are the only guest-vectored interrupts (the 0x900 entry and external-before-decrementer priority move to Phase 20; the 0x500 half is complete in Phase 19); delivery happens before each instruction fetch as a pure function of state with EE set, external before decrementer, SRR0 pointing at the next instruction, and entry costing zero ticks and zero retired instructions; all other faults remain sticky host stops with unchanged state.
-- [ ] **CPU-04**: DEC and time base share the 1-per-12-ticks model clock; DEC is a closed-form anchor with one latched request that a DEC write does not cancel, no second slicing deadline, a test time rebase that also rebases the anchor, and a labeled deviation for the refused sign-bit write.
-- [ ] **CPU-05**: Delivery is split-invariant: partitions that cut at the boundary-reaching instruction, the EE-enable instruction, rfi and the DEC-deadline instruction (the DEC-deadline cut moves to Phase 20) plus a one-instruction partition agree, the one-boundary-per-call static assertion still holds, and an unacknowledged-source storm is bounded by the retire budget.
+- [x] **CPU-02**: MSR, SRR0, SRR1 with mtmsr, mfmsr, rfi, mtspr and mfspr (SRR0/SRR1/DEC; DEC forms move to Phase 20 with CPU-04, the SRR0/SRR1 half is complete in Phase 19) follow the sourced masks (entry SRR1 0x87C0FFFF, MSR clear 0x4EF36, rfi 0xFF73); MSR bits PR, POW, SE, BE, IP, ILE and LE are refused before mutation; IR, DR and FP are stored inert; SPRG is out of scope.
+- [x] **CPU-03**: External (0x500) and decrementer (0x900) exceptions are the only guest-vectored interrupts (the 0x900 entry and external-before-decrementer priority move to Phase 20; the 0x500 half is complete in Phase 19); delivery happens before each instruction fetch as a pure function of state with EE set, external before decrementer, SRR0 pointing at the next instruction, and entry costing zero ticks and zero retired instructions; all other faults remain sticky host stops with unchanged state.
+- [x] **CPU-04**: DEC and time base share the 1-per-12-ticks model clock; DEC is a closed-form anchor with one latched request that a DEC write does not cancel, no second slicing deadline, a test time rebase that also rebases the anchor, and a labeled deviation for the refused sign-bit write.
+- [x] **CPU-05**: Delivery is split-invariant: partitions that cut at the boundary-reaching instruction, the EE-enable instruction, rfi and the DEC-deadline instruction (the DEC-deadline cut moves to Phase 20) plus a one-instruction partition agree, the one-boundary-per-call static assertion still holds, and an unacknowledged-source storm is bounded by the retire budget.
 
 ### Devices and lines
 
@@ -78,10 +78,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PROBE-02 | Phase 19 | Complete |
 | ORACLE-01 | Phase 19 | Complete |
 | CPU-01 | Phase 19 | Complete |
-| CPU-02 | Phase 19 | Partial (DEC forms Phase 20) |
-| CPU-03 | Phase 19 | Partial (0x900 half Phase 20) |
-| CPU-04 | Phase 20 | Pending |
-| CPU-05 | Phase 19 | Pending (DEC-deadline cut Phase 20) |
+| CPU-02 | Phase 19 | Complete |
+| CPU-03 | Phase 19 | Complete |
+| CPU-04 | Phase 20 | Complete |
+| CPU-05 | Phase 19 | Complete |
 | API-02 | Phase 19 | Complete |
 | PI-01 | Phase 20 | Pending |
 | PI-02 | Phase 20 | Pending |
