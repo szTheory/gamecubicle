@@ -388,4 +388,9 @@ Registry from receipt key to an independent derivation and a failure label:
 
 ## Admission record
 
-Pending: appended by plan 19-02 after the admission.
+Admitted by plan 19-02 (single batched admission of `tools/check.py`; the repair admission of 19-01 is the only other one in Phase 19).
+
+- `tools/check.py` sha256 after admission: `4449005cdccc2748329c64f1957f0b1898f8b4e2e377283549cfc6e05dd89f40` (equal to `source_sha256` in `fixtures/original-sum.json`).
+- Stage table: six v0.6 rows (closed prefix `SI_CLOSED_PREFIX`) plus the 14 rows of this contract, in the contract's table order, all inert (landed set unchanged: 16a, 16b, 17, 18, 18g, 18m; `fixtures/si-stages.txt` unchanged).
+- Table and contract agree one-to-one (checked by the Task 2 agreement command). Transcription notes: the 19p row keeps `requires` none per this contract (the closed prefix is enforced by `validate_si_closed_prefix` in `si_landed_checked`); the 21d phrase list is transcribed as six separate phrases split at the semicolons; the verdict set of 19p is `within-cut` and `over-cut`.
+- Any later need to edit `tools/check.py` in v0.7 is a defect to report, not a third admission to take.

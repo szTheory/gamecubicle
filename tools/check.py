@@ -104,7 +104,8 @@ VI_TOOL = ROOT / "tools/build_vi.py"
 VI_SELF_TEST = re.compile(r"VI_SELFTEST_PASS cases=([1-9][0-9]*)")
 VI_SELF_TEST_CASES = 25
 VIDEO_PHRASES = ("field-end snapshot, not tear-accurate", "no color conversion", "XFB scanout, not GX/EFB",
-                 "no calibrated color", "no hardware timing", "no interrupts, audio or PAL")
+                 "no calibrated color", "no hardware timing",
+                 ("no interrupts, audio or PAL", "no interrupts on homebrew-vi-1 or earlier profiles, no audio or PAL"))
 ADMISSION = ROOT / "fixtures/original-sum.json"
 ORACLE = "Independent arithmetic: 5+4+3+2+1=15; 4 setup + 5*4 loop + 3 memory + 1 branch=28. Decoy/completion do not retire. See docs/synthetic-profile.md."
 RIGHTS = {"instruction_source": "Original project-authored literal instruction sequence",
@@ -137,7 +138,8 @@ SI_PAD_PACKAGE = ("initial_pad", "relocated_pad", "pad_native_inventory", "pad_o
                   "pad_wrong_result_refused", "pad_fixture_identity_refused", "pad_reset_keeps_pads",
                   "pad_partition_replay", "pad_wrong_split_refused", "pad_refusal_matrix", "pad_tstart_control")
 SI_PHRASES = ("spec-derived, hardware-unverified", "rule-following, not hardware accuracy",
-              "no SI interrupt delivery", "no libogc or retail compatibility claim")
+              ("no SI interrupt delivery", "no SI interrupt delivery on homebrew-si-1 or earlier profiles"),
+              "no libogc or retail compatibility claim")
 SI_PROFILE_DOC = "docs/homebrew-si-profile.md"
 SI_PROFILE_HEADINGS = ("Scope and non-claims", "Register file", "Standard-pad commands",
                        "Transfers, status and the read lock", "Oracle and independence",
@@ -162,19 +164,88 @@ SI_BASE_SOURCES = ("tools/probe_si.py", "tools/si_reference.py", "fixtures/si-pr
                    "docs/homebrew-si-profile.md")
 
 
+# Phase 19 batched admission constants (GATE-02). The closed prefix is the six v0.6 stage ids in table order: the
+# tracked pin may only append later stages, so a prefix marker deleted together with its pin line fails the gate.
+SI_CLOSED_PREFIX = ("16a", "16b", "17", "18", "18g", "18m")
+SI_CLOSED_PREFIX_MESSAGE = "SI closed stage prefix missing or reordered"
+SI_PROOF_PAYLOAD = {"status": "passed", "guest_producer_invocations": 0}
+SI_REFERENCE_SCRIPT = "tools/si_reference.py"
+IRQ_REFERENCE_SCRIPT = "tools/irq_reference.py"
+IRQ_REFERENCE_CHECK = re.compile(r"IRQ_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)")
+IRQ_REFERENCE_SELF_TEST = re.compile(r"IRQ_REF_SELFTEST_PASS cases=([1-9][0-9]*) known_answers=([1-9][0-9]*)")
+PROBE_IRQ_CHECK = re.compile(r"PROBE_IRQ_CHECK_PASS (\{.*\})")
+PROBE_IRQ_SELF_TEST = re.compile(r"PROBE_IRQ_SELFTEST_PASS cases=([1-9][0-9]*)")
+IRQ_PROOF_LINE = re.compile(r"IRQ_PROOF_PASS (\{.*\})")
+IRQ_BUILD_SELF_TEST = re.compile(r"IRQ_BUILD_SELFTEST_PASS cases=([1-9][0-9]*)")
+# Per reference script: the pass and self-test patterns and the markers of the changed-literal and dropped-tag
+# controls. Only the SI script owns a profile document check; a script is exercised only when a landed stage names it.
+REFERENCE_KINDS = {
+    SI_REFERENCE_SCRIPT: {"check": SI_REFERENCE_CHECK, "self_test": SI_REFERENCE_SELF_TEST,
+                          "mismatch": "SI_REF_MISMATCH", "missing": "SI_REF_MISSING", "label": "SI"},
+    IRQ_REFERENCE_SCRIPT: {"check": IRQ_REFERENCE_CHECK, "self_test": IRQ_REFERENCE_SELF_TEST,
+                           "mismatch": "IRQ_REF_MISMATCH", "missing": "IRQ_REF_MISSING", "label": "IRQ"}}
+# Receipt keys with an independent derivation and the label of their failure message (derivations: RECEIPT_DERIVATIONS).
+RECEIPT_KEY_LABELS = {"pad_output": "pad", "irq_output": "irq"}
+PACKAGE_RECEIPT_BASE_KEYS = {"status", "evidence", "archive_sha256", "header_sha256", "fixture_sha256",
+                             "producer_builds", "consumer_builds", "surface_output", "vi_output"}
+SI_LANDING_ORDERS = {
+    "dec-proceeds": ("19p", "19o", "19i", "19f", "19d", "19c", "19s", "19l", "20l", "20n", "21u", "21g", "21m", "21d"),
+    "dec-moved": ("19p", "19o", "19i", "19f", "19d", "19s", "19l", "19c", "20l", "20n", "21u", "21g", "21m", "21d")}
+
+
+class Floor(frozenset):
+    """A required case-name set that a report may exceed (a superset passes, a missing name never does)."""
+
+
+def phrase_alternatives(entry):
+    # A phrase gate is a string or a tuple of alternatives; a document satisfies it when it holds any alternative.
+    return (entry,) if isinstance(entry, str) else tuple(entry)
+
+
+def phrase_present(text, entry):
+    return any(alternative in text for alternative in phrase_alternatives(entry))
+
+
 def si_stage(id, marker, requires=None, ctest=(), inventories=None, exit42=(), reference=(),
              private_symbols=(), sources=(), artifacts=(), docs=None, phrases=None, package=(),
-             receipt_keys=(), fixture_products=(), hooks=(), mutants=None):
+             receipt_keys=(), fixture_products=(), hooks=(), mutants=None, globs=(), reference_script=None,
+             campaign_key=None):
     return {"id": id, "marker": marker, "requires": requires, "ctest": tuple(ctest),
             "inventories": dict(inventories or {}), "exit42": tuple(exit42), "reference": tuple(reference),
             "private_symbols": tuple(private_symbols), "sources": tuple(sources), "artifacts": tuple(artifacts),
             "docs": dict(docs or {}), "phrases": dict(phrases or {}), "package": tuple(package),
             "receipt_keys": tuple(receipt_keys), "fixture_products": tuple(fixture_products),
-            "hooks": tuple(hooks), "mutants": mutants}
+            "hooks": tuple(hooks), "mutants": mutants, "globs": tuple(globs),
+            "reference_script": reference_script or SI_REFERENCE_SCRIPT, "campaign_key": campaign_key}
 
 
 def si_regex_controls(*flags_and_tags):
     return tuple({"exe": exe, "flag": flag, "mode": "regex", "text": tag} for exe, flag, tag in flags_and_tags)
+
+
+# Phase 19 to 21 rows (GATE-02): inert marker-gated data transcribed one-to-one from 19-ADMISSION-CONTRACT.md. A row
+# lands only when its marker file exists, so nothing below changes a v0.6 receipt or evidence value.
+def irq_test_stage(id, name, requires, floor, flags, sources=(), **extra):
+    return si_stage(id, "tests/%s.c" % name, requires=requires, ctest=(name,), inventories={name: Floor(floor)},
+                    exit42=si_regex_controls(*((name, flag, tag) for flag, tag in flags)),
+                    reference=("tests/%s.c" % name,), reference_script=IRQ_REFERENCE_SCRIPT,
+                    sources=("tests/%s.c" % name,) + tuple(sources), artifacts=(name,), **extra)
+
+
+IRQ_PROBE_VERDICTS = frozenset({"within-cut", "over-cut"})
+IRQ_PACKAGE = ("initial_irq", "relocated_irq", "irq_native_inventory", "irq_offline_generation",
+               "irq_fixture_identity", "irq_output_identity", "irq_cross_guest_equal", "irq_wrong_split_refused",
+               "irq_wrong_profile_refused", "irq_starved_isr_guarded", "irq_partition_replay", "irq_counter_control")
+IRQ_MUTANT_REQUIRED = {"unmutated_control", "ee_gate", "vector_offset", "srr0_off4", "srr1_restore", "rfi_no_msr",
+                       "mask_polarity", "edge_vs_level_ext", "level_vs_edge_dec", "dec_reload", "prio_swap",
+                       "entry_keeps_ee", "ack_not_cleared", "delivery_late", "refused_state_leak"}
+IRQ_PROFILE_DOC = "docs/homebrew-int-profile.md"
+IRQ_PROFILE_HEADINGS = ("Scope and non-claims", "Exception model", "Registers and forms", "Lines and PI",
+                        "Oracle and independence", "Project-defined choices and conflicts", "Verification inventory",
+                        "libogc first contact", "Sources")
+IRQ_PROFILE_PHRASES = ("spec-derived", "hardware-unverified", "rule-following, not hardware accuracy",
+                       "delivery latency zero is a project rule", "no libogc or retail compatibility claim",
+                       "only external and decrementer exceptions vector")
 
 
 SI_STAGES = (
@@ -218,17 +289,116 @@ SI_STAGES = (
              package=SI_PAD_PACKAGE, receipt_keys=("pad_output",),
              fixture_products=(("si.elf", "fixtures/si/admission.json", "product.sha256"),),
              hooks=({"script": "tools/build_si.py", "when": "prepare", "args": ("--build-dir", "{B}", "--prepare"),
-                     "pattern": SI_PROOF_LINE},
+                     "pattern": SI_PROOF_LINE,
+                     "payload": SI_PROOF_PAYLOAD},
                     {"script": "tools/build_si.py", "when": "generate",
-                     "args": ("--build-dir", "{B}", "--generate-outputs"), "pattern": SI_PROOF_LINE},
+                     "args": ("--build-dir", "{B}", "--generate-outputs"), "pattern": SI_PROOF_LINE,
+                     "payload": SI_PROOF_PAYLOAD},
                     {"script": "tools/build_si.py", "when": "check", "args": ("--build-dir", "{B}", "--check"),
-                     "pattern": SI_PROOF_LINE},
+                     "pattern": SI_PROOF_LINE,
+                     "payload": SI_PROOF_PAYLOAD},
                     {"script": "tools/build_si.py", "when": "self_test", "args": ("--self-test",),
                      "pattern": SI_BUILD_SELF_TEST})),
     si_stage("18m", "tools/si_mutants.py", requires="17", sources=("tools/si_mutants.py",),
-             mutants=SI_MUTANT_REQUIRED,
+             mutants=SI_MUTANT_REQUIRED, campaign_key="si_mutants",
              hooks=({"script": "tools/si_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
                      "args": ("--build-dir", "{B}", "--campaign")},)),
+    # Phase 19 rows.
+    si_stage("19p", "fixtures/irq-probe/gate-decision.json",
+             sources=("tools/probe_irq.py", "fixtures/irq-probe/guest.c", "fixtures/irq-probe/start.s",
+                      "fixtures/irq-probe/link.ld", "fixtures/irq-probe/probe-report.json",
+                      "fixtures/irq-probe/probe.elf", "fixtures/irq-probe/gate-decision.json"),
+             hooks=({"script": "tools/probe_irq.py", "when": "self_test", "isolated": True, "args": ("--self-test",),
+                     "pattern": PROBE_IRQ_SELF_TEST, "sample": "PROBE_IRQ_SELFTEST_PASS cases=7"},
+                    {"script": "tools/probe_irq.py", "when": "check", "isolated": True, "args": ("--check",),
+                     "pattern": PROBE_IRQ_CHECK,
+                     "payload": {"cut_verdict": IRQ_PROBE_VERDICTS, "guest_producer_invocations": 0},
+                     "sample": 'PROBE_IRQ_CHECK_PASS {"cut_verdict": "within-cut", "guest_producer_invocations": 0}'})),
+    si_stage("19o", "tools/irq_reference.py", requires="19p", sources=("tools/irq_reference.py",),
+             hooks=({"script": "tools/irq_reference.py", "when": "self_test", "isolated": True,
+                     "args": ("--self-test",), "pattern": IRQ_REFERENCE_SELF_TEST,
+                     "sample": "IRQ_REF_SELFTEST_PASS cases=30 known_answers=12"},)),
+    irq_test_stage("19i", "int_api", "19o",
+                   ("int_profile_caps", "int_legacy_sums", "int_tracer_roundtrip", "int_wrong_profile_refusal"),
+                   (("--wrong-result", "INT_WRONG_RESULT"),),
+                   sources=("src/interrupt.h", "src/test_int.h"),
+                   private_symbols=("gc_test_int_state_hash", "gc_test_int_snapshot", "gc_test_int_set_line"),
+                   globs=("src/interrupt*.h",)),
+    irq_test_stage("19f", "int_forms_api", "19i",
+                   ("int_forms_encodings", "int_msr_classes", "int_msr_reserved_masked", "int_mtmsr_refused_unchanged",
+                    "int_rfi_masks", "int_spr_srr_roundtrip", "int_neighbour_refusals", "int_legacy_form_refusals"),
+                   (("--wrong-result", "INT_FORMS_WRONG_RESULT"),)),
+    irq_test_stage("19d", "int_delivery_api", "19f",
+                   ("int_delivery_ee_gate", "int_delivery_srr0_cases", "int_delivery_entry_masks",
+                    "int_delivery_zero_cost", "int_delivery_level_reentry", "int_delivery_storm_bound",
+                    "int_delivery_terminal_state", "int_delivery_other_faults_sticky",
+                    "int_delivery_vector_content_fault", "int_delivery_ee_enable_timing"),
+                   (("--wrong-result", "INT_DELIVERY_WRONG_RESULT"),)),
+    irq_test_stage("19s", "int_split_api", "19d",
+                   ("int_split_cut_boundary", "int_split_cut_ee_enable", "int_split_cut_rfi",
+                    "int_split_one_instruction", "int_split_random", "int_split_wrong_split",
+                    "int_split_storm_ticks", "int_split_static_assertions"),
+                   (("--wrong-result", "INT_SPLIT_WRONG_RESULT"), ("--wrong-split", "INT_SPLIT_WRONG_SPLIT"))),
+    irq_test_stage("19l", "int_lifecycle_api", "19s",
+                   ("int_life_reset", "int_life_load_equals_reset", "int_life_failed_ops_hash", "int_life_pads_kept",
+                    "int_life_alloc_counts", "int_life_alloc_failure_five_profiles", "int_life_state_fuzz",
+                    "int_life_seam_absence"),
+                   (("--wrong-result", "INT_LIFE_WRONG_RESULT"),)),
+    # 19c (decrementer) requires 19d, not 19l: it lands before 19s and 19l when the DEC gate proceeds and after them
+    # when it moves to Phase 20; the DEC-deadline partition cases live here so 19s never depends on DEC.
+    irq_test_stage("19c", "int_dec_api", "19d",
+                   ("int_dec_reset_value", "int_dec_closed_form", "int_dec_deadline_edges", "int_dec_latch_no_cancel",
+                    "int_dec_sign_bit_refusal", "int_dec_rebase_seam", "int_dec_priority_external_first",
+                    "int_dec_stall_one_request", "int_dec_forms_refusals", "int_dec_split_cut_deadline"),
+                   (("--wrong-result", "INT_DEC_WRONG_RESULT"),)),
+    # Phase 20 rows.
+    irq_test_stage("20l", "int_lines_api", "19l",
+                   ("int_pi_registers", "int_pi_width_matrix", "int_pi_legacy_faults", "int_vi_line", "int_si_line",
+                    "int_level_reentry", "int_vi_6c", "int_lines_split_invariance", "int_lines_wrong_split",
+                    "int_lines_labels"),
+                   (("--wrong-result", "INT_LINES_WRONG_RESULT"), ("--wrong-split", "INT_LINES_WRONG_SPLIT"))),
+    irq_test_stage("20n", "int_state_api", "20l",
+                   ("int_state_layout", "int_state_refusals", "int_state_values", "int_state_counters",
+                    "int_state_consumers"),
+                   (("--wrong-result", "INT_STATE_WRONG_RESULT"),)),
+    # Phase 21 rows. 21g never lands under the PROBE-02 fallback and no other row may depend on it.
+    irq_test_stage("21u", "irq_unit_api", "20n",
+                   ("irq_unit_ee0_no_delivery", "irq_unit_ee_set_with_pending", "irq_unit_vector_ext",
+                    "irq_unit_vector_dec", "irq_unit_srr0_next_instr", "irq_unit_srr1_msr_roundtrip",
+                    "irq_unit_rfi_target_alignment", "irq_unit_level_ack_missing", "irq_unit_level_ack_one_of_two",
+                    "irq_unit_dec_edge", "irq_unit_mask_off", "irq_unit_ext_over_dec", "irq_unit_reset_state",
+                    "irq_unit_split_invariance", "irq_unit_late_enable_hang_guard", "irq_unit_starved_isr_guard",
+                    "irq_unit_wrong_profile_refusal"),
+                   (("--wrong-result", "IRQ_UNIT_WRONG_RESULT"),)),
+    si_stage("21g", "fixtures/irq/admission.json", requires="21u", ctest=("irq_guest_api",),
+             inventories={"irq_guest_api": Floor(("irq_guest_layout", "irq_guest_pixels", "irq_guest_rumble",
+                                                  "irq_guest_cross_guest_equal", "irq_guest_split_invariance",
+                                                  "irq_guest_controls"))},
+             exit42=si_regex_controls(("irq_guest_api", "--wrong-byte", "IRQ_GUEST_WRONG_BYTE"),
+                                      ("irq_guest_api", "--wrong-split", "IRQ_GUEST_WRONG_SPLIT")),
+             reference=("tests/irq_guest_api.c",), reference_script=IRQ_REFERENCE_SCRIPT,
+             sources=("fixtures/irq/admission.json", "tools/build_irq.py", "tests/irq_guest_api.c"),
+             artifacts=("irq_guest_api", "generated/irq.elf", "generated/irq_fixture.h", "irq-proof.json"),
+             package=IRQ_PACKAGE, receipt_keys=("irq_output",),
+             fixture_products=(("irq.elf", "fixtures/irq/admission.json", "product.sha256"),),
+             hooks=({"script": "tools/build_irq.py", "when": "prepare", "args": ("--build-dir", "{B}", "--prepare"),
+                     "pattern": IRQ_PROOF_LINE, "payload": SI_PROOF_PAYLOAD,
+                     "sample": 'IRQ_PROOF_PASS {"guest_producer_invocations": 0, "status": "passed"}'},
+                    {"script": "tools/build_irq.py", "when": "generate",
+                     "args": ("--build-dir", "{B}", "--generate-outputs"), "pattern": IRQ_PROOF_LINE,
+                     "payload": SI_PROOF_PAYLOAD,
+                     "sample": 'IRQ_PROOF_PASS {"guest_producer_invocations": 0, "status": "passed"}'},
+                    {"script": "tools/build_irq.py", "when": "check", "args": ("--build-dir", "{B}", "--check"),
+                     "pattern": IRQ_PROOF_LINE, "payload": SI_PROOF_PAYLOAD,
+                     "sample": 'IRQ_PROOF_PASS {"guest_producer_invocations": 0, "status": "passed"}'},
+                    {"script": "tools/build_irq.py", "when": "self_test", "args": ("--self-test",),
+                     "pattern": IRQ_BUILD_SELF_TEST, "sample": "IRQ_BUILD_SELFTEST_PASS cases=3"})),
+    si_stage("21m", "tools/irq_mutants.py", requires="21u", sources=("tools/irq_mutants.py",),
+             mutants=IRQ_MUTANT_REQUIRED, campaign_key="irq_mutants",
+             hooks=({"script": "tools/irq_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
+                     "args": ("--build-dir", "{B}", "--campaign")},)),
+    si_stage("21d", IRQ_PROFILE_DOC, requires="21u", sources=(IRQ_PROFILE_DOC,),
+             docs={IRQ_PROFILE_DOC: IRQ_PROFILE_HEADINGS}, phrases={IRQ_PROFILE_DOC: IRQ_PROFILE_PHRASES}),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 
@@ -236,6 +406,8 @@ SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 def si_stage_table_problems(stages=SI_STAGES):
     problems = []
     seen = []
+    campaign_keys = []
+    reserved_keys = PACKAGE_RECEIPT_BASE_KEYS | {key for stage in stages for key in stage["receipt_keys"]}
     for stage in stages:
         label = str(stage.get("id"))
         if stage.get("id") in seen:
@@ -252,6 +424,26 @@ def si_stage_table_problems(stages=SI_STAGES):
             problems.append("stage %s hook without a known phase" % label)
         if any(hook["when"] != "campaign" and hook.get("pattern") is None for hook in stage["hooks"]):
             problems.append("stage %s hook without a pass pattern" % label)
+        if any(hook.get("payload") is not None and (hook.get("pattern") is None or hook["pattern"].groups < 1)
+               for hook in stage["hooks"]):
+            problems.append("stage %s hook payload without a pattern group" % label)
+        campaigns = [hook for hook in stage["hooks"] if hook["when"] == "campaign"]
+        if stage["mutants"] is not None and (len(campaigns) != 1 or not stage["campaign_key"]):
+            problems.append("stage %s mutant set without exactly one campaign hook and a campaign key" % label)
+        if stage["mutants"] is None and (campaigns or stage["campaign_key"]):
+            problems.append("stage %s campaign hook or key without a mutant set" % label)
+        if stage["campaign_key"]:
+            if stage["campaign_key"] in campaign_keys:
+                problems.append("stage %s duplicate campaign key" % label)
+            if stage["campaign_key"] in reserved_keys:
+                problems.append("stage %s campaign key equals a package receipt key" % label)
+            campaign_keys.append(stage["campaign_key"])
+        if any(key not in RECEIPT_KEY_LABELS for key in stage["receipt_keys"]):
+            problems.append("stage %s receipt key without a registered derivation" % label)
+        if stage["reference"] and stage["reference_script"] not in REFERENCE_KINDS:
+            problems.append("stage %s reference script unknown" % label)
+        if any(not isinstance(name, str) or not name for name in stage["globs"]):
+            problems.append("stage %s malformed glob" % label)
         seen.append(stage.get("id"))
     return problems
 
@@ -270,6 +462,12 @@ def si_stages_landed(root=ROOT, stages=SI_STAGES):
             raise ValueError("SI stage incomplete: " + stage["id"])
         landed.append(stage["id"])
     return landed
+
+
+def validate_si_closed_prefix(landed):
+    # The six v0.6 stage ids stay landed, in table order, whatever the tracked pin says (WR-02).
+    if tuple(landed[:len(SI_CLOSED_PREFIX)]) != SI_CLOSED_PREFIX:
+        raise ValueError(SI_CLOSED_PREFIX_MESSAGE)
 
 
 def si_pinned_stages(root=ROOT, stages=SI_STAGES):
@@ -292,18 +490,28 @@ def validate_si_stage_pin(landed, root=ROOT):
         raise ValueError("SI stage set differs from the pin: landed %s pinned %s" % (sorted(landed), sorted(pinned)))
 
 
+def si_landed_checked(root=ROOT):
+    # The landed set as canonical() consumes it: markers in table order, the closed prefix, then the tracked pin.
+    landed = si_stages_landed(root)
+    validate_si_closed_prefix(landed)  # the six v0.6 stages stay landed whatever the pin says
+    validate_si_stage_pin(landed, root)  # a deleted or added marker fails here, before any generation or build
+    return landed
+
+
 def si_requirements(root=ROOT, landed=None, stages=SI_STAGES):
     landed = si_stages_landed(root, stages) if landed is None else list(landed)
     merged = {"ids": landed, "ctest": set(), "inventories": {}, "exit42": [], "reference": [],
               "private_symbols": set(), "sources": [], "artifacts": [], "docs": {}, "phrases": {},
-              "package": set(), "receipt_keys": set(), "fixture_products": [], "hooks": [], "mutants": None}
+              "package": set(), "receipt_keys": set(), "fixture_products": [], "hooks": [], "mutants": None,
+              "globs": [], "campaigns": []}
     for stage in stages:
         if stage["id"] not in landed:
             continue
         merged["ctest"].update(stage["ctest"])
         merged["inventories"].update(stage["inventories"])
         merged["exit42"].extend(stage["exit42"])
-        merged["reference"].extend(stage["reference"])
+        merged["reference"].extend((stage["reference_script"], name) for name in stage["reference"])
+        merged["globs"].extend(stage["globs"])
         merged["private_symbols"].update(stage["private_symbols"])
         merged["sources"].extend(stage["sources"])
         merged["artifacts"].extend(stage["artifacts"])
@@ -317,7 +525,14 @@ def si_requirements(root=ROOT, landed=None, stages=SI_STAGES):
             have = merged["phrases"].setdefault(name, ())
             merged["phrases"][name] = have + tuple(p for p in phrases if p not in have)
         if stage["mutants"] is not None:
-            merged["mutants"] = set(stage["mutants"])
+            # One entry per landed campaign stage, each with its own required set, hook and receipt key. There is no
+            # merged union of floors; "mutants" is the first landed campaign's set (18m, the v0.6 value) and nothing
+            # validates against it.
+            hook = next(item for item in stage["hooks"] if item["when"] == "campaign")
+            merged["campaigns"].append({"id": stage["id"], "required": stage["mutants"], "hook": hook,
+                                        "key": stage["campaign_key"]})
+            if merged["mutants"] is None:
+                merged["mutants"] = set(stage["mutants"])
     return merged
 
 
@@ -377,14 +592,14 @@ def run_si_reference(arguments, script=None):
                        timeout=30, separate_stderr=True)
 
 
-def validate_si_reference(result, pattern):
+def validate_si_reference(result, pattern, label="SI"):
     # Exit 0, an empty stderr and exactly one line that is the nonzero pass inventory; anything else
     # (a mismatch, a missing script, a pass over zero vectors) is not evidence.
     lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
     match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
     if result.returncode != 0 or (result.stderr or "").strip() or match is None:
         reason = (lines[0] if lines else (result.stderr or "").strip() or "no output")[:200]
-        raise ValueError("independent SI derivation did not pass: " + reason)
+        raise ValueError("independent %s derivation did not pass: %s" % (label, reason))
     return tuple(int(value) for value in match.groups())
 
 
@@ -419,19 +634,31 @@ def validate_si_exit42(result, entry):
         raise ValueError("SI failing control failed for unexpected reason: %s %s" % (entry["exe"], entry["flag"]))
 
 
-def si_reference_controls(reference_files):
+def si_reference_validator_controls(kind):
     # Validator-only controls first: none of these may be accepted as a passing derivation.
-    passing = subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=1 tags=1\n", "")
-    validate_si_reference(passing, SI_REFERENCE_CHECK)
-    for bad in (subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=0 tags=0\n", ""),
+    stem = kind["mismatch"][:-len("_MISMATCH")]
+    check, label = kind["check"], kind["label"]
+    passing = subprocess.CompletedProcess([], 0, stem + "_PASS vectors=1 tags=1\n", "")
+    validate_si_reference(passing, check, label)
+    for bad in (subprocess.CompletedProcess([], 0, stem + "_PASS vectors=0 tags=0\n", ""),
                 subprocess.CompletedProcess([], 0, "", ""),
-                subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=1 tags=1\n", "warning"),
-                subprocess.CompletedProcess([], 1, "SI_REF_PASS vectors=1 tags=1\n", ""),
-                subprocess.CompletedProcess([], 0, "SI_REF_PASS vectors=1 tags=1\nextra\n", ""),
-                subprocess.CompletedProcess([], 0, "SI_REF_SELFTEST_PASS cases=1 known_answers=1\n", "")):
-        try: validate_si_reference(bad, SI_REFERENCE_CHECK)
+                subprocess.CompletedProcess([], 0, stem + "_PASS vectors=1 tags=1\n", "warning"),
+                subprocess.CompletedProcess([], 1, stem + "_PASS vectors=1 tags=1\n", ""),
+                subprocess.CompletedProcess([], 0, stem + "_PASS vectors=1 tags=1\nextra\n", ""),
+                subprocess.CompletedProcess([], 0, stem + "_SELFTEST_PASS cases=1 known_answers=1\n", "")):
+        try: validate_si_reference(bad, check, label)
         except ValueError: continue
-        raise ValueError("SI derivation validator accepted a non-pass result")
+        raise ValueError("%s derivation validator accepted a non-pass result" % label)
+
+
+def si_reference_controls(pairs):
+    # pairs: (reference script, C test file) for every landed stage reference. The SI validator and document controls
+    # always run; another script (the IRQ oracle) is exercised only when a landed stage names it.
+    scripts = list(dict.fromkeys(script for script, _name in pairs))
+    if SI_REFERENCE_SCRIPT not in scripts:
+        scripts.insert(0, SI_REFERENCE_SCRIPT)
+    for script in scripts:
+        si_reference_validator_controls(REFERENCE_KINDS[script])
     with tempfile.TemporaryDirectory(prefix="gamecubicle-si-reference-controls-") as directory:
         temporary = Path(directory)
         # A profile document missing a conflict id fails for its own reason.
@@ -447,37 +674,44 @@ def si_reference_controls(reference_files):
         except ValueError: pass
         else: raise ValueError("a profile document missing a conflict id was accepted")
         # Real runs against a changed literal and a dropped tag of each landed C file fail for their own reasons.
-        for name in reference_files:
+        for script, name in pairs:
+            kind = REFERENCE_KINDS[script]
+            label = kind["label"]
             text = (ROOT / name).read_text()
             flipped, count = re.subn(r"(0[xX][0-9A-Fa-f]*)([0-9A-Fa-f])(\)?[uU]?\s*/\*\s*ref:)",
                                      lambda m: m[1] + "%x" % (int(m[2], 16) ^ 1) + m[3], text, count=1)
             dropped = text.replace("/* ref:", "/* xref:", 1)
             if count != 1 or dropped == text:
-                raise ValueError("SI derivation control could not build a mutation of " + name)
+                raise ValueError("%s derivation control could not build a mutation of %s" % (label, name))
             mutated = temporary / Path(name).name
-            for marker, changed in (("SI_REF_MISMATCH", flipped), ("SI_REF_MISSING", dropped)):
+            for marker, changed in ((kind["mismatch"], flipped), (kind["missing"], dropped)):
                 mutated.write_text(changed)
-                result = run_si_reference(["--check", mutated])
+                result = run_si_reference(["--check", mutated], ROOT / script)
                 if result.returncode != 1 or not result.stdout.startswith(marker):
-                    raise ValueError("SI derivation control failed for unexpected reason: %s %s" % (name, marker))
-                try: validate_si_reference(result, SI_REFERENCE_CHECK)
+                    raise ValueError("%s derivation control failed for unexpected reason: %s %s" % (label, name, marker))
+                try: validate_si_reference(result, kind["check"], label)
                 except ValueError: continue
-                raise ValueError("changed SI literal accepted: %s %s" % (name, marker))
-        absent = run_si_reference(["--self-test"], temporary / "absent.py")
-        try: validate_si_reference(absent, SI_REFERENCE_SELF_TEST)
-        except ValueError: return
-        raise ValueError("missing SI derivation script accepted")
+                raise ValueError("changed %s literal accepted: %s %s" % (label, name, marker))
+        for script in scripts:
+            kind = REFERENCE_KINDS[script]
+            absent = run_si_reference(["--self-test"], temporary / "absent.py")
+            try: validate_si_reference(absent, kind["self_test"], kind["label"])
+            except ValueError: continue
+            raise ValueError("missing %s derivation script accepted" % kind["label"])
 
 
 def si_reference_stage(merged=None):
     # Python-only and independent of the build: the SI oracle's own self-test, the profile document tie and a
-    # re-derivation of every tagged literal and word row of each landed C test file, then the stage refusals.
+    # re-derivation of every tagged literal and word row of each landed C test file, then the stage refusals. An
+    # oracle that has not landed is never run here (its own self-test is a stage hook).
     merged = si_requirements() if merged is None else merged
     cases, known_answers = validate_si_reference(run_si_reference(["--self-test"]), SI_REFERENCE_SELF_TEST)
     (conflicts,) = validate_si_reference(run_si_reference(["--check-doc", ROOT / SI_PROFILE_DOC]), SI_REFERENCE_DOC)
     checks = {}
-    for name in merged["reference"]:
-        vectors, tags = validate_si_reference(run_si_reference(["--check", ROOT / name]), SI_REFERENCE_CHECK)
+    for script, name in merged["reference"]:
+        kind = REFERENCE_KINDS[script]
+        vectors, tags = validate_si_reference(run_si_reference(["--check", ROOT / name], ROOT / script),
+                                              kind["check"], kind["label"])
         checks[name] = {"vectors": vectors, "tags": tags}
     si_reference_controls(merged["reference"])
     return {"self_test_cases": cases, "known_answers": known_answers, "doc_conflicts": conflicts, "checks": checks}
@@ -572,11 +806,32 @@ def run_si_hook(hook, build):
     return run_process(command, timeout=hook.get("timeout", 120), separate_stderr=True)
 
 
+def si_payload_equal(actual, expected):
+    # The same type and value (bool is never an int); a frozenset lists the allowed values.
+    if isinstance(expected, frozenset):
+        return any(si_payload_equal(actual, item) for item in expected)
+    return type(actual) is type(expected) and actual == expected
+
+
+def si_hook_payload_ok(match, payload):
+    # The first capture group is a strict JSON object (duplicate keys refused) that carries every payload key.
+    if not match.groups():
+        return False
+    try:
+        value = strict_json(match.group(1))
+    except ValueError:
+        return False
+    return (isinstance(value, dict) and bool(value)
+            and all(key in value and si_payload_equal(value[key], expected) for key, expected in payload.items()))
+
+
 def validate_si_hook(result, hook):
     lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
     pattern = hook.get("pattern")
-    ok = (pattern is not None and result.returncode == 0 and not (result.stderr or "").strip()
-          and bool(lines) and pattern.fullmatch(lines[-1]) is not None)
+    match = pattern.fullmatch(lines[-1]) if pattern is not None and lines else None
+    ok = (match is not None and result.returncode == 0 and not (result.stderr or "").strip())
+    if ok and hook.get("payload") is not None:
+        ok = si_hook_payload_ok(match, hook["payload"])
     if not ok:
         raise ValueError("SI tool hook did not pass: %s %s" % (hook["script"], hook["when"]))
 
@@ -596,7 +851,8 @@ def validate_si_mutants(result, required, case_names):
         raise ValueError("SI mutant campaign did not pass")
     report = strict_json(match[1])
     outcomes = report.get("outcomes") if isinstance(report, dict) else None
-    if type(outcomes) is not dict or set(outcomes) != set(required) or outcomes.get("unmutated_control") != "passed":
+    if (type(outcomes) is not dict or outcomes.get("unmutated_control") != "passed"
+            or (not set(required) <= set(outcomes) if isinstance(required, Floor) else set(outcomes) != set(required))):
         raise ValueError("SI mutant campaign inventory or unmutated control wrong")
     for name, outcome in outcomes.items():
         if name != "unmutated_control" and not (
@@ -622,6 +878,96 @@ def si_pad_output_expected():
     return copy.deepcopy(_SI_PAD_OUTPUT[0])
 
 
+def irq_output_expected(script=None):
+    # The interrupt-service guest reproduces the v0.6 pad output, so the independent derivation is the pad-digest
+    # derivation. Once the oracle is landed and answers --tape-digest (a Phase 21 model amendment, not delivered by
+    # the oracle of Phase 19) the digest it prints must equal that derivation too; an oracle that does not answer the
+    # flag (nonzero exit) is not consulted, one that answers differently is refused.
+    expected = si_pad_output_expected()
+    path = ROOT / IRQ_REFERENCE_SCRIPT if script is None else Path(script)
+    if path.is_file():
+        result = run_process([sys.executable, "-I", path, "--tape-digest"], timeout=30, separate_stderr=True)
+        if result.returncode == 0:
+            lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+            if (result.stderr or "").strip() or len(lines) != 1:
+                raise ValueError("independent IRQ tape digest malformed")
+            if not same_value(strict_json(lines[0]), expected):
+                raise ValueError("independent IRQ tape digest differs from the pad derivation")
+    return expected
+
+
+RECEIPT_DERIVATIONS = {"pad_output": (si_pad_output_expected, "pad"), "irq_output": (irq_output_expected, "irq")}
+
+
+def validate_receipt_derivations(package, keys):
+    # Every landed receipt key is compared with the independent derivation registered for it.
+    for key, (derive, label) in RECEIPT_DERIVATIONS.items():
+        if key in keys and not same_value(package.get(key), derive()):
+            raise ValueError(label + " output receipt malformed or not equal to the independent derivation")
+
+
+def validate_si_campaign_results(merged, results):
+    expected = [campaign["key"] for campaign in merged["campaigns"]]
+    if list(results) != expected:
+        raise ValueError("SI mutant campaign missing or out of order: " + ", ".join(expected))
+
+
+def run_si_campaigns(build, merged, case_names, runner=None):
+    # One serial, isolated run per landed campaign stage, each validated against its own required set and written
+    # under its own receipt key (18m: si_mutants, 21m: irq_mutants). A timeout is never a detection.
+    runner = run_si_hook if runner is None else runner
+    results = {}
+    for campaign in merged["campaigns"]:
+        results[campaign["key"]] = validate_si_mutants(runner(campaign["hook"], build), campaign["required"],
+                                                       case_names)
+    validate_si_campaign_results(merged, results)
+    return results
+
+
+class ControlCounter:
+    """Counts passed controls; a control that accepts a bad input or rejects for another reason raises."""
+
+    def __init__(self, family):
+        self.family = family
+        self.checks = 0
+
+    def expect(self, label, condition):
+        if not condition:
+            raise ValueError("%s control failed: %s" % (self.family, label))
+        self.checks += 1
+
+    def expect_error(self, label, action, message):
+        try: action()
+        except ValueError as error:
+            if str(error) != message:
+                raise ValueError("%s control rejected for wrong reason: %s: %s" % (self.family, label, error))
+            self.checks += 1
+        else:
+            raise ValueError("%s control accepted: %s" % (self.family, label))
+
+
+def si_completed(code, err, out=""):
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+def si_merged_superset(smaller, larger):
+    # Landing one more stage only adds requirements: every merged key of the smaller set is contained in the larger
+    # (the legacy "mutants" key is skipped; "campaigns" is a list that only grows).
+    for key, value in smaller.items():
+        if key == "mutants":
+            continue
+        other = larger[key]
+        if isinstance(value, dict):
+            if not all(name in other and set(item) <= set(other[name]) for name, item in value.items()):
+                return False
+        elif isinstance(value, list):
+            if other[:len(value)] != value:
+                return False
+        elif not value <= other:
+            return False
+    return True
+
+
 def si_stage_controls():
     checks = 0
     def expect(label, condition):
@@ -645,7 +991,10 @@ def si_stage_controls():
                     (root / name).parent.mkdir(parents=True, exist_ok=True)
                     (root / name).write_text("stub\n")
     ids = [stage["id"] for stage in SI_STAGES]
-    expect("stage ids", ids == ["16a", "16b", "17", "18", "18g", "18m"])
+    v06 = ids[:len(SI_CLOSED_PREFIX)]
+    expect("stage ids", v06 == ["16a", "16b", "17", "18", "18g", "18m"] and tuple(v06) == SI_CLOSED_PREFIX)
+    expect("v0.7 stage ids", ids[len(v06):] == ["19p", "19o", "19i", "19f", "19d", "19s", "19l", "19c", "20l", "20n",
+                                                "21u", "21g", "21m", "21d"])
     expect("table is well formed", si_stage_table_problems() == [])
     for label, mutate in (("marker not a source", lambda s: s.update(sources=())),
                           ("unknown requirement", lambda s: s.update(requires="zz")),
@@ -673,8 +1022,8 @@ def si_stage_controls():
         expect_error("16b without 16a", lambda: si_stages_landed(root), "SI stage order: 16b requires 16a")
     with tempfile.TemporaryDirectory(prefix="gamecubicle-si-stages-") as directory:
         root = Path(directory)
-        populate(root, set(ids))
-        expect("all stages landed", si_stages_landed(root) == ids)
+        populate(root, set(v06))
+        expect("all v0.6 stages landed", si_stages_landed(root) == v06)
         merged = si_requirements(root)
         expect("merged CTest set", merged["ctest"] == {"si_api", "si_transfer_api", "pad_api", "si_guest_api"})
         expect("merged package set", merged["package"] == {"consumer_guest_time"} | set(SI_PAD_PACKAGE))
@@ -768,7 +1117,387 @@ def si_stage_controls():
                                 ("stderr", selftest, completed(0, "warning", "SI_BUILD_SELFTEST_PASS cases=3\n"))):
         expect_error("hook " + label, lambda: validate_si_hook(result, hook),
                      "SI tool hook did not pass: tools/build_si.py " + hook["when"])
+    checks += si_admission_controls()
     return checks
+
+
+def si_admission_controls():
+    # Phase 19 batched admission machinery (GATE-02): pure Python, no build, no repository file beyond the tables.
+    c = ControlCounter("SI stage")
+    ids = [stage["id"] for stage in SI_STAGES]
+    v06 = list(SI_CLOSED_PREFIX)
+    # Closed prefix (WR-02): the pin may only append, so a marker deleted together with its pin line fails.
+    c.expect("closed prefix is the v0.6 table", ids[:len(v06)] == v06)
+    c.expect("closed prefix message is fixed", SI_CLOSED_PREFIX_MESSAGE == "SI closed stage prefix missing or reordered")
+    c.expect("closed prefix accepted", validate_si_closed_prefix(list(v06)) is None)
+    c.expect("closed prefix accepts appended stages", validate_si_closed_prefix(v06 + ["19p"]) is None)
+    c.expect_error("closed prefix reordered", lambda: validate_si_closed_prefix(["16a", "16b", "17", "18g", "18", "18m"]),
+                   SI_CLOSED_PREFIX_MESSAGE)
+    c.expect_error("closed prefix empty", lambda: validate_si_closed_prefix([]), SI_CLOSED_PREFIX_MESSAGE)
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-prefix-") as directory:
+        root = Path(directory)
+        for stage in SI_STAGES[:len(v06)]:
+            for name in stage["sources"]:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("stub\n")
+        (root / SI_STAGE_PIN).write_text("\n".join(v06) + "\n")
+        c.expect("a full tree passes the checked landing", si_landed_checked(root) == v06)
+        (root / "docs/si-deviations.md").unlink()
+        (root / SI_STAGE_PIN).write_text("\n".join(name for name in v06 if name != "18") + "\n")
+        landed = si_stages_landed(root)
+        c.expect("the shortened pin alone is consistent", validate_si_stage_pin(landed, root) is None)
+        c.expect_error("prefix marker deleted with its pin line", lambda: si_landed_checked(root),
+                       SI_CLOSED_PREFIX_MESSAGE)
+    # Hook payload (IN-03).
+    proof = {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": SI_PROOF_LINE,
+             "payload": SI_PROOF_PAYLOAD}
+    ok = 'SI_PROOF_PASS {"guest_producer_invocations": 0, "status": "passed"}\n'
+    c.expect("payload accepted", validate_si_hook(si_completed(0, "", ok), proof) is None)
+    hook_message = "SI tool hook did not pass: tools/build_si.py check"
+    for label, line in (("empty object", "SI_PROOF_PASS {}\n"),
+                        ("wrong status", 'SI_PROOF_PASS {"guest_producer_invocations": 0, "status": "failed"}\n'),
+                        ("count one", 'SI_PROOF_PASS {"guest_producer_invocations": 1, "status": "passed"}\n'),
+                        ("count true", 'SI_PROOF_PASS {"guest_producer_invocations": true, "status": "passed"}\n'),
+                        ("count float", 'SI_PROOF_PASS {"guest_producer_invocations": 0.0, "status": "passed"}\n'),
+                        ("status number", 'SI_PROOF_PASS {"guest_producer_invocations": 0, "status": 1}\n'),
+                        ("duplicate key", 'SI_PROOF_PASS {"status": "failed", "status": "passed", '
+                                          '"guest_producer_invocations": 0}\n'),
+                        ("status missing", 'SI_PROOF_PASS {"guest_producer_invocations": 0}\n'),
+                        ("count missing", 'SI_PROOF_PASS {"status": "passed"}\n'),
+                        ("nonfinite value", 'SI_PROOF_PASS {"guest_producer_invocations": NaN, "status": "passed"}\n'),
+                        ("malformed json", "SI_PROOF_PASS {not json}\n")):
+        c.expect_error("payload " + label, lambda: validate_si_hook(si_completed(0, "", line), proof), hook_message)
+    anything = {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": re.compile(r"X_PASS (.*)"),
+                "payload": {"a": 1}}
+    c.expect_error("payload non-object", lambda: validate_si_hook(si_completed(0, "", "X_PASS [1]\n"), anything),
+                   hook_message)
+    nogroup = {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": re.compile(r"X_PASS ok"),
+               "payload": {"a": 1}}
+    c.expect_error("payload without a capture group", lambda: validate_si_hook(si_completed(0, "", "X_PASS ok\n"), nogroup),
+                   hook_message)
+    verdict = {"script": "tools/probe_irq.py", "when": "check", "args": (), "pattern": PROBE_IRQ_CHECK,
+               "payload": {"cut_verdict": frozenset({"within-cut", "over-cut"}), "guest_producer_invocations": 0}}
+    for name in ("within-cut", "over-cut"):
+        line = 'PROBE_IRQ_CHECK_PASS {"cut_verdict": "%s", "guest_producer_invocations": 0}\n' % name
+        c.expect("verdict set accepts " + name, validate_si_hook(si_completed(0, "", line), verdict) is None)
+    c.expect_error("verdict set refuses another", lambda: validate_si_hook(si_completed(
+        0, "", 'PROBE_IRQ_CHECK_PASS {"cut_verdict": "other", "guest_producer_invocations": 0}\n'), verdict),
+        "SI tool hook did not pass: tools/probe_irq.py check")
+    c.expect("v0.6 proof hooks carry the payload", all(
+        hook.get("payload") == SI_PROOF_PAYLOAD for stage in SI_STAGES for hook in stage["hooks"]
+        if hook.get("pattern") is SI_PROOF_LINE))
+    # Floor inventories accept supersets and refuse a missing required name; plain sets stay exact.
+    def report(names):
+        return {"ndebug": True, "cases": [{"name": name, "checks": 1, "status": "passed"} for name in names]}
+    floor, wrong = Floor({"a", "b"}), "missing/duplicate/unexpected evidence case"
+    c.expect("floor exact accepted", validate_report(report(["a", "b"]), floor) is None)
+    c.expect("floor superset accepted", validate_report(report(["a", "b", "c"]), floor) is None)
+    c.expect_error("floor missing name", lambda: validate_report(report(["a", "c"]), floor), wrong)
+    c.expect_error("floor duplicate name", lambda: validate_report(report(["a", "b", "b"]), floor), wrong)
+    c.expect_error("exact set refuses a superset", lambda: validate_report(report(["a", "b", "c"]), {"a", "b"}), wrong)
+    c.expect("floor report controls on an exact report", report_controls(report(["a", "b"]), floor) is None)
+    c.expect("floor report controls on a superset report", report_controls(report(["a", "b", "c"]), floor) is None)
+    campaign = "SI_MUTANTS_PASS " + json.dumps({"outcomes": {"unmutated_control": "passed", "m1": "detected:a",
+                                                             "m2": "detected:a"}}) + "\n"
+    c.expect("floor mutant set accepts a superset", validate_si_mutants(
+        si_completed(0, "", campaign), Floor({"unmutated_control", "m1"}), {"a"}) is not None)
+    c.expect_error("floor mutant set refuses a missing name", lambda: validate_si_mutants(
+        si_completed(0, "", campaign), Floor({"unmutated_control", "m3"}), {"a"}),
+        "SI mutant campaign inventory or unmutated control wrong")
+    c.expect_error("exact mutant set refuses a superset", lambda: validate_si_mutants(
+        si_completed(0, "", campaign), {"unmutated_control", "m1"}, {"a"}),
+        "SI mutant campaign inventory or unmutated control wrong")
+    # Any-of phrase gates: any alternative satisfies, none refuses, plain strings stay exact.
+    c.expect("string entry is one alternative", phrase_alternatives("x") == ("x",))
+    c.expect("tuple entry keeps its alternatives", phrase_alternatives(("x", "y")) == ("x", "y"))
+    for entry in (SI_PHRASES[2], VIDEO_PHRASES[5]):
+        c.expect("both listed alternatives satisfy", all(phrase_present("a " + alt + " b", entry) for alt in entry))
+        c.expect("neither alternative refuses", not phrase_present("nothing of the kind", entry))
+    c.expect("plain phrase exact", phrase_present("a spec-derived, hardware-unverified b", SI_PHRASES[0])
+             and not phrase_present("spec-derived", SI_PHRASES[0]))
+    c.expect("gated phrases are exactly the two interrupt phrases",
+             [entry for entry in SI_PHRASES + VIDEO_PHRASES if not isinstance(entry, str)] == [SI_PHRASES[2], VIDEO_PHRASES[5]])
+    # Per-stage reference script: a pair loop with its own patterns for the oracle.
+    c.expect("reference kinds cover every stage script", all(
+        stage["reference_script"] in REFERENCE_KINDS for stage in SI_STAGES))
+    for kind in REFERENCE_KINDS.values():
+        c.expect("reference validator controls " + kind["label"], si_reference_validator_controls(kind) is None)
+    c.expect("IRQ reference patterns", IRQ_REFERENCE_CHECK.fullmatch("IRQ_REF_PASS vectors=3 tags=2") is not None
+             and IRQ_REFERENCE_SELF_TEST.fullmatch("IRQ_REF_SELFTEST_PASS cases=30 known_answers=12") is not None
+             and IRQ_REFERENCE_CHECK.fullmatch("IRQ_REF_PASS vectors=0 tags=2") is None)
+    pairs = si_requirements(ROOT, ["16a", "19i"])["reference"]
+    c.expect("reference pairs carry their script", pairs == [(SI_REFERENCE_SCRIPT, "tests/si_api.c"),
+                                                              (IRQ_REFERENCE_SCRIPT, "tests/int_api.c")])
+    # Evidence globs: a glob that matches nothing fails, matches are sorted and deduplicated against explicit sources.
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-glob-") as directory:
+        root = Path(directory)
+        c.expect_error("glob matched nothing", lambda: si_glob_sources(["src/interrupt*.h"], root),
+                       "SI stage glob matched nothing")
+        (root / "src").mkdir()
+        for name in ("interrupt_b.h", "interrupt.h", "other.h"):
+            (root / "src" / name).write_text("x")
+        c.expect("glob union sorted", si_glob_sources(["src/interrupt*.h"], root) == ["src/interrupt.h", "src/interrupt_b.h"])
+        c.expect("glob deduplicated against explicit sources",
+                 si_glob_sources(["src/interrupt*.h"], root, ("src/interrupt.h",)) == ["src/interrupt_b.h"])
+    # Table problems of the new fields.
+    def broken(index, **changes):
+        stages = [dict(stage) for stage in SI_STAGES]
+        stages[index].update(changes)
+        return si_stage_table_problems(stages)
+    last = ids.index("18m")
+    hook = SI_STAGES[last]["hooks"][0]
+    c.expect("table problem: campaign hook without a mutant set", broken(last, mutants=None) != [])
+    c.expect("table problem: mutant set without a campaign key", broken(last, campaign_key=None) != [])
+    c.expect("table problem: mutant set without a campaign hook", broken(last, hooks=()) != [])
+    c.expect("table problem: two campaign hooks", broken(last, hooks=(hook, hook)) != [])
+    c.expect("table problem: campaign key equals a package receipt key", broken(last, campaign_key="archive_sha256") != [])
+    c.expect("table problem: receipt key without a derivation", broken(ids.index("18g"), receipt_keys=("zz_output",)) != [])
+    c.expect("table problem: unknown reference script", broken(0, reference_script="tools/other.py") != [])
+    c.expect("table problem: payload without a pattern group", broken(ids.index("18g"), hooks=(
+        {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": re.compile(r"X"), "payload": {"a": 1}},)) != [])
+    duplicate = [dict(stage) for stage in SI_STAGES]
+    duplicate.append(dict(SI_STAGES[last], id="zz"))
+    c.expect("table problem: duplicate campaign key", si_stage_table_problems(duplicate) != [])
+    # Monotone: landing any prefix of the pre-declared table only adds requirements (no files needed).
+    previous = None
+    for count in range(1, len(ids) + 1):
+        merged = si_requirements(ROOT, ids[:count])
+        if previous is not None:
+            c.expect("monotone requirements at stage " + ids[count - 1], si_merged_superset(previous, merged))
+        previous = merged
+    c.expect("monotone control refuses a shrunk set", not si_merged_superset(
+        si_requirements(ROOT, ids[:7]), si_requirements(ROOT, ids[:6])))
+    return c.checks
+
+
+def si_alter_sample(hook):
+    # A copy of the hook's sample line with its payload altered (a payload key set to a list, never an allowed value).
+    line = hook["sample"]
+    match = hook["pattern"].fullmatch(line)
+    if hook.get("payload") is None or match is None or not match.groups():
+        return line + " extra"
+    value = strict_json(match.group(1))
+    value[sorted(hook["payload"])[0]] = []
+    return line[:match.start(1)] + json.dumps(value, sort_keys=True) + line[match.end(1):]
+
+
+def si_campaign_line(required, case):
+    outcomes = {name: "detected:" + case for name in required if name != "unmutated_control"}
+    outcomes["unmutated_control"] = "passed"
+    return "SI_MUTANTS_PASS " + json.dumps({"outcomes": outcomes}, sort_keys=True) + "\n"
+
+
+def si_stage_row_controls():
+    # Every enrolled row validates against synthetic input derived from its own data and the table admits both real
+    # landing orders, so the claim "no later edit of this file is needed" is checkable in seconds, with no build.
+    c = ControlCounter("SI stage row")
+    by_id = {stage["id"]: stage for stage in SI_STAGES}
+    ids = [stage["id"] for stage in SI_STAGES]
+    v06 = list(SI_CLOSED_PREFIX)
+    rows = [stage for stage in SI_STAGES if stage["id"] not in SI_CLOSED_PREFIX]
+    def land(root, stage_id):
+        for name in by_id[stage_id]["sources"]:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("stub\n")
+    c.expect("the table carries the v0.6 prefix then the rows", ids == v06 + [row["id"] for row in rows] and bool(rows))
+    # (a) both real landing orders, step by step.
+    for order_name, order in SI_LANDING_ORDERS.items():
+        c.expect(order_name + " order covers every row once", sorted(order) == sorted(row["id"] for row in rows))
+        with tempfile.TemporaryDirectory(prefix="gamecubicle-si-rows-") as directory:
+            root = Path(directory)
+            for stage_id in v06:
+                land(root, stage_id)
+            pinned = list(v06)
+            def write_pin():
+                (root / SI_STAGE_PIN).parent.mkdir(parents=True, exist_ok=True)
+                (root / SI_STAGE_PIN).write_text("\n".join(pinned) + "\n")
+            write_pin()
+            for stage_id in order:
+                land(root, stage_id)
+                pinned.append(stage_id)
+                write_pin()
+                landed = si_landed_checked(root)  # order, closed prefix and the pin written in landing order
+                c.expect("%s: %s lands in table order" % (order_name, stage_id),
+                         stage_id in landed and landed == [name for name in ids if name in landed])
+                c.expect("%s: requirements build after %s" % (order_name, stage_id),
+                         si_requirements(root, landed)["ids"] == landed)
+            c.expect(order_name + ": the whole table landed", si_landed_checked(root) == ids)
+    # A row landed before the row it requires fails with the order error; a row landed without the prefix fails the prefix.
+    for row in rows:
+        if row["requires"] is None:
+            continue
+        with tempfile.TemporaryDirectory(prefix="gamecubicle-si-order-") as directory:
+            root = Path(directory)
+            for stage_id in v06:
+                land(root, stage_id)
+            land(root, row["id"])
+            c.expect_error("row %s before %s" % (row["id"], row["requires"]), lambda: si_stages_landed(root),
+                           "SI stage order: %s requires %s" % (row["id"], row["requires"]))
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-order-") as directory:
+        root = Path(directory)
+        land(root, rows[0]["id"])
+        c.expect_error("first row without the closed prefix",
+                       lambda: si_landed_checked(root), SI_CLOSED_PREFIX_MESSAGE)
+    # (b) synthetic input derived from each row's own data.
+    case = lambda name: {"name": name, "checks": 1, "status": "passed"}
+    all_merged = si_requirements(ROOT, ids)
+    case_names = si_case_names(all_merged)
+    for row in rows:
+        label = row["id"]
+        for name, required in row["inventories"].items():
+            c.expect("%s inventory %s is a floor" % (label, name), isinstance(required, Floor) and bool(required))
+            names = sorted(required)
+            report = {"ndebug": True, "cases": [case(item) for item in names]}
+            c.expect("%s inventory %s accepted" % (label, name), validate_report(report, required) is None
+                     and report_controls(report, required) is None)
+            c.expect("%s inventory %s accepts a superset" % (label, name), validate_report(
+                {"ndebug": True, "cases": report["cases"] + [case("zz_extra_case")]}, required) is None)
+            for missing in names:
+                short = {"ndebug": True, "cases": [case(item) for item in names if item != missing]}
+                c.expect_error("%s inventory %s without %s" % (label, name, missing),
+                               lambda: validate_report(short, required), "missing/duplicate/unexpected evidence case")
+        for entry in row["exit42"]:
+            where = "%s %s %s" % (label, entry["exe"], entry["flag"])
+            refused = "SI failing control failed for unexpected reason: %s %s" % (entry["exe"], entry["flag"])
+            if entry["mode"] == "regex":
+                stderr = "EXPECTED_%s serial=1 offset=2\n" % entry["text"]
+                changed = "EXPECTED_%s_CHANGED serial=1 offset=2\n" % entry["text"]
+            else:
+                stderr = entry["text"] + "\n"
+                changed = entry["text"] + "0\n"
+            c.expect("exit-42 accepted " + where, validate_si_exit42(si_completed(42, stderr), entry) is None)
+            c.expect_error("exit-42 changed tag " + where, lambda: validate_si_exit42(si_completed(42, changed), entry),
+                           refused)
+            c.expect_error("exit-42 wrong code " + where, lambda: validate_si_exit42(si_completed(1, stderr), entry),
+                           refused)
+            c.expect_error("exit-42 stdout " + where, lambda: validate_si_exit42(si_completed(42, stderr, "x"), entry),
+                           refused)
+        for hook in row["hooks"]:
+            where = "%s %s %s" % (label, hook["script"], hook["when"])
+            refused = "SI tool hook did not pass: %s %s" % (hook["script"], hook["when"])
+            if hook["when"] == "campaign":
+                continue
+            c.expect("hook sample present " + where, isinstance(hook.get("sample"), str))
+            c.expect("hook sample accepted " + where,
+                     validate_si_hook(si_completed(0, "", hook["sample"] + "\n"), hook) is None)
+            c.expect_error("hook payload altered " + where,
+                           lambda: validate_si_hook(si_completed(0, "", si_alter_sample(hook) + "\n"), hook), refused)
+            c.expect_error("hook trailing text " + where, lambda: validate_si_hook(
+                si_completed(0, "", hook["sample"] + "\nextra\n"), hook), refused)
+            c.expect_error("hook stderr " + where, lambda: validate_si_hook(
+                si_completed(0, "warning", hook["sample"] + "\n"), hook), refused)
+    # A campaign line synthesized from a row's own mutant set passes for that row and fails for every other campaign.
+    case_name = sorted(case_names)[0]
+    campaigns = all_merged["campaigns"]
+    c.expect("both campaigns enrolled", [item["key"] for item in campaigns] == ["si_mutants", "irq_mutants"])
+    for item in campaigns:
+        line = si_campaign_line(item["required"], case_name)
+        c.expect("campaign line accepted for " + item["id"],
+                 validate_si_mutants(si_completed(0, "", line), item["required"], case_names) is not None)
+        for other in campaigns:
+            if other is not item:
+                c.expect_error("campaign %s line against the %s set" % (item["id"], other["id"]),
+                               lambda: validate_si_mutants(si_completed(0, "", line), other["required"], case_names),
+                               "SI mutant campaign inventory or unmutated control wrong")
+    # (c) the whole table landed in table order: the merged requirements grow at every step.
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-table-") as directory:
+        root = Path(directory)
+        previous = None
+        for stage_id in ids:
+            land(root, stage_id)
+            merged = si_requirements(root)
+            if previous is not None:
+                c.expect("full-table monotone at " + stage_id, si_merged_superset(previous, merged))
+            previous = merged
+        c.expect("full table lands", previous["ids"] == ids)
+    return c.checks
+
+
+def si_receipt_key_controls():
+    # Every registered derivation accepts its own value and every landed key survives the extra-field, field-dropped
+    # and field-zeroed mutations by being rejected. The v0.6 pad message stays byte-identical.
+    c = ControlCounter("SI receipt key")
+    landed_keys = {key for stage in SI_STAGES for key in stage["receipt_keys"]}
+    c.expect("registry covers every enrolled key", landed_keys <= set(RECEIPT_DERIVATIONS))
+    c.expect("registry and labels agree", {key: label for key, (_f, label) in RECEIPT_DERIVATIONS.items()}
+             == RECEIPT_KEY_LABELS)
+    for key, (derive, label) in RECEIPT_DERIVATIONS.items():
+        value = derive()
+        message = label + " output receipt malformed or not equal to the independent derivation"
+        c.expect("derivation accepts its own value: " + key, validate_receipt_derivations({key: value}, {key}) is None)
+        c.expect("an unlanded key is not consulted: " + key, validate_receipt_derivations({}, set()) is None)
+        mutations = [("extra field", {**value, "extra": 1})]
+        mutations += [("dropped " + field, {k: v for k, v in value.items() if k != field}) for field in value]
+        mutations += [("zeroed " + field, {**value, field: 0}) for field in value]
+        mutations.append(("missing key", None))
+        for name, changed in mutations:
+            package = {} if changed is None else {key: changed}
+            c.expect_error("%s %s" % (key, name), lambda: validate_receipt_derivations(package, {key}), message)
+    c.expect_error("pad message is the v0.6 string", lambda: validate_receipt_derivations({"pad_output": {}}, {"pad_output"}),
+                   "pad output receipt malformed or not equal to the independent derivation")
+    c.expect_error("irq message uses the irq label", lambda: validate_receipt_derivations({"irq_output": {}}, {"irq_output"}),
+                   "irq output receipt malformed or not equal to the independent derivation")
+    # The oracle digest, once landed and answering --tape-digest, must equal the pad derivation too.
+    expected = si_pad_output_expected()
+    text = json.dumps(expected, sort_keys=True)
+    wrong = json.dumps({**expected, "bytes": expected["bytes"] + 1}, sort_keys=True)
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-irq-digest-") as directory:
+        root = Path(directory)
+        scripts = {"good": "import sys\nsys.stdout.write(%r + '\\n')\n" % text,
+                   "wrong": "import sys\nsys.stdout.write(%r + '\\n')\n" % wrong,
+                   "silent": "import sys\nsys.exit(2)\n",
+                   "noisy": "import sys\nsys.stdout.write(%r + '\\n')\nsys.stderr.write('warning\\n')\n" % text}
+        for name, source in scripts.items():
+            (root / (name + ".py")).write_text(source)
+        c.expect("an absent oracle is not consulted", irq_output_expected(root / "absent.py") == expected)
+        c.expect("an oracle that does not answer is not consulted", irq_output_expected(root / "silent.py") == expected)
+        c.expect("an oracle with the same digest is accepted", irq_output_expected(root / "good.py") == expected)
+        c.expect_error("an oracle with another digest", lambda: irq_output_expected(root / "wrong.py"),
+                       "independent IRQ tape digest differs from the pad derivation")
+        c.expect_error("an oracle with stderr", lambda: irq_output_expected(root / "noisy.py"),
+                       "independent IRQ tape digest malformed")
+    return c.checks
+
+
+def si_campaign_controls():
+    # Each campaign is validated against its own required set and written under its own receipt key; with only 18m
+    # landed the receipt carries exactly si_mutants (the v0.6 shape). Nothing builds and no hook runs.
+    c = ControlCounter("SI campaign")
+    ids = [stage["id"] for stage in SI_STAGES]
+    only_18m = si_requirements(ROOT, list(SI_CLOSED_PREFIX))
+    both = si_requirements(ROOT, ids)
+    cases = si_case_names(both)
+    def runner_for(merged, swap=False, drop=None):
+        name = sorted(si_case_names(merged))[0]
+        lines = {item["hook"]["script"]: si_campaign_line(item["required"], name) for item in merged["campaigns"]}
+        def run(hook, build):
+            script = hook["script"]
+            if swap:
+                script = next(name for name in lines if name != script)
+            return si_completed(0, "", "" if script == drop else lines[script])
+        return run
+    result = run_si_campaigns(Path("."), only_18m, si_case_names(only_18m), runner_for(only_18m))
+    c.expect("18m alone writes exactly si_mutants", list(result) == ["si_mutants"])
+    c.expect("18m alone keeps the v0.6 set", only_18m["mutants"] == SI_MUTANT_REQUIRED
+             and set(result["si_mutants"]) == set(SI_MUTANT_REQUIRED))
+    result = run_si_campaigns(Path("."), both, cases, runner_for(both))
+    c.expect("18m and 21m write both keys in table order", list(result) == ["si_mutants", "irq_mutants"])
+    c.expect("each key holds its own set", all(set(result[item["key"]]) == set(item["required"])
+                                              for item in both["campaigns"]))
+    c.expect("the legacy mutants key stays the 18m set", both["mutants"] == SI_MUTANT_REQUIRED)
+    c.expect_error("swapped campaign lines", lambda: run_si_campaigns(Path("."), both, cases, runner_for(both, swap=True)),
+                   "SI mutant campaign inventory or unmutated control wrong")
+    c.expect_error("a campaign without output", lambda: run_si_campaigns(
+        Path("."), both, cases, runner_for(both, drop=both["campaigns"][1]["hook"]["script"])),
+        "SI mutant campaign did not pass")
+    c.expect_error("a missing campaign result", lambda: validate_si_campaign_results(both, {"si_mutants": {}}),
+                   "SI mutant campaign missing or out of order: si_mutants, irq_mutants")
+    c.expect_error("a reordered campaign result", lambda: validate_si_campaign_results(
+        both, {"irq_mutants": {}, "si_mutants": {}}),
+        "SI mutant campaign missing or out of order: si_mutants, irq_mutants")
+    c.expect("campaigns are serial isolated hooks", all(
+        item["hook"].get("isolated") is True and item["hook"].get("timeout", 0) >= 900 for item in both["campaigns"]))
+    return c.checks
 
 
 def digest(data):
@@ -902,15 +1631,15 @@ def docs(root=ROOT, landed=None):
     for name in ("include/gamecubicle/gamecubicle.h", "docs/homebrew-vi-profile.md", "docs/qualification.md",
                  "docs/libfuturo-fit.md"):
         text = (Path(root) / name).read_text()
-        if not all(phrase in text for phrase in VIDEO_PHRASES):
+        if not all(phrase_present(text, phrase) for phrase in VIDEO_PHRASES):
             raise ValueError("missing documented boundary in " + name)
     # SI wording: the four profile phrases stay in the SI profile document; landed stages add their own files.
     text = (Path(root) / SI_PROFILE_DOC).read_text()
-    if not all(phrase in text for phrase in SI_PHRASES):
+    if not all(phrase_present(text, phrase) for phrase in SI_PHRASES):
         raise ValueError("missing documented boundary in " + SI_PROFILE_DOC)
     for name, phrases in merged["phrases"].items():
         text = (Path(root) / name).read_text()
-        if not all(phrase in text for phrase in phrases):
+        if not all(phrase_present(text, phrase) for phrase in phrases):
             raise ValueError("missing documented boundary in " + name)
     # Section checks prove document inventory only. Internal review checks claim accuracy.
 
@@ -971,7 +1700,7 @@ def docs_controls():
         else:
             raise ValueError("missing TIME-03 phrase accepted: " + header)
         target.write_text(original)
-        if not all(phrase in original for phrase in VIDEO_PHRASES):
+        if not all(phrase_present(original, phrase) for phrase in VIDEO_PHRASES):
             raise ValueError("documentation control needs the FRAME-02 phrases in the public header")
         target.write_text(original.replace(VIDEO_PHRASES[0], "field-end snapshot"))
         try:
@@ -990,9 +1719,13 @@ def docs_controls():
         for name, phrase, label in removals:
             target = temporary / name
             original = target.read_text()
-            if phrase not in original:
+            if not phrase_present(original, phrase):
                 raise ValueError("documentation control needs the %s phrase in %s" % (label, name))
-            target.write_text(original.replace(phrase, phrase.rsplit(" ", 1)[0]))
+            # A tuple entry is damaged in every alternative the document carries, so the gate must refuse it.
+            damaged = original
+            for alternative in phrase_alternatives(phrase):
+                damaged = damaged.replace(alternative, alternative.rsplit(" ", 1)[0])
+            target.write_text(damaged)
             try:
                 docs(temporary, landed)
             except ValueError as error:
@@ -1439,7 +2172,9 @@ def validate_report(report, required=None):
         if not isinstance(case.get("name"), str):
             raise ValueError("invalid evidence case name")
         names.append(case["name"])
-    if len(names) != len(set(names)) or set(names) != required:
+    # A Floor requirement accepts a superset (later plans may add cases, never drop one); a plain set stays exact.
+    if len(names) != len(set(names)) or (not required <= set(names) if isinstance(required, Floor)
+                                         else set(names) != required):
         raise ValueError("missing/duplicate/unexpected evidence case")
     if required == HOMEBREW_REQUIRED:
         campaign = report["campaign"]
@@ -1458,7 +2193,11 @@ def validate_report(report, required=None):
 def report_controls(report, required=None):
     bad = []
     empty = copy.deepcopy(report); empty["cases"] = []; bad.append(empty)
-    missing = copy.deepcopy(report); missing["cases"].pop(); bad.append(missing)
+    # The missing-name control removes a case that is in the requirement (the last such case).
+    missing = copy.deepcopy(report)
+    index = max((i for i, case in enumerate(missing["cases"]) if required is None or case["name"] in required),
+                default=len(missing["cases"]) - 1)
+    missing["cases"].pop(index); bad.append(missing)
     skipped = copy.deepcopy(report); skipped["cases"][0]["status"] = "skipped"; bad.append(skipped)
     duplicate = copy.deepcopy(report); duplicate["cases"].append(duplicate["cases"][0]); bad.append(duplicate)
     disabled = copy.deepcopy(report); disabled["ndebug"] = False; bad.append(disabled)
@@ -1579,8 +2318,7 @@ def validate_package_receipt(package,build):
         or type(vi["bytes"]) is not int or vi["bytes"]!=2457600 or type(vi["fnv1a64"]) is not str
         or vi["fnv1a64"]!=expected_vi_digest()):
         raise ValueError("VI output receipt malformed or not equal to the independent derivation")
-    if "pad_output" in keys and not same_value(package["pad_output"],si_pad_output_expected()):
-        raise ValueError("pad output receipt malformed or not equal to the independent derivation")
+    validate_receipt_derivations(package,keys)
 
 
 def package_receipt_controls(package,build):
@@ -1609,15 +2347,28 @@ def package_receipt_controls(package,build):
         x=copy.deepcopy(package);x["vi_output"][field]=value;bad.append(x)
     x=copy.deepcopy(package);x["vi_output"]["extra"]=1;bad.append(x)
     x=copy.deepcopy(package);x["vi_output"].pop("fnv1a64");bad.append(x)
-    if "pad_output" in package:
-        x=copy.deepcopy(package);x["pad_output"]["extra"]=1;bad.append(x)
-        for field in package["pad_output"]:
-            x=copy.deepcopy(package);x["pad_output"].pop(field);bad.append(x)
-            x=copy.deepcopy(package);x["pad_output"][field]=0;bad.append(x)
+    for key in RECEIPT_DERIVATIONS:
+        if key in package:
+            x=copy.deepcopy(package);x[key]["extra"]=1;bad.append(x)
+            for field in package[key]:
+                x=copy.deepcopy(package);x[key].pop(field);bad.append(x)
+                x=copy.deepcopy(package);x[key][field]=0;bad.append(x)
     for sample in bad:
         try:validate_package_receipt(sample,build)
         except ValueError:continue
         raise ValueError("incomplete/incorrect package receipt accepted")
+
+
+def si_glob_sources(globs, root=ROOT, explicit=()):
+    # Files matched by the landed stages' repository-relative globs, sorted and without the explicit sources. A glob
+    # that matches nothing for a landed stage is a defect, not an empty set.
+    found = []
+    for pattern in globs:
+        matches = sorted(path.relative_to(root).as_posix() for path in Path(root).glob(pattern) if path.is_file())
+        if not matches:
+            raise ValueError("SI stage glob matched nothing")
+        found.extend(name for name in matches if name not in explicit and name not in found)
+    return sorted(found)
 
 
 def producer_evidence(build):
@@ -1646,6 +2397,7 @@ def producer_evidence(build):
                "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
     merged = si_requirements()
     sources = tuple(dict.fromkeys(sources + SI_BASE_SOURCES + tuple(merged["sources"])))
+    sources = sources + tuple(si_glob_sources(merged["globs"], ROOT, sources))
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
                  "homebrew_api", "generated/original_dol.h", "generated/original-dol.dol",
@@ -1667,7 +2419,9 @@ def validate_producer_evidence(actual, expected):
 
 def si_evidence_controls():
     merged = si_requirements()
-    return (tuple(("sources", name) for name in SI_BASE_SOURCES + tuple(merged["sources"]))
+    explicit = SI_BASE_SOURCES + tuple(merged["sources"])
+    return (tuple(("sources", name) for name in explicit)
+            + tuple(("sources", name) for name in si_glob_sources(merged["globs"], ROOT, explicit))
             + tuple(("artifacts", name) for name in merged["artifacts"]))
 
 
@@ -1770,7 +2524,7 @@ def package_stale_control(build, expected):
         probes += [(source/name, "stale") for name in SI_BASE_SOURCES]
         probes += [(source/name, "stale") for name in merged["sources"]
                    if name not in SI_BASE_SOURCES and (not name.endswith(".json") or Path(name).name in json_rules)
-                   and name != "fixtures/si/admission.json"]
+                   and name not in {path for _name, path, _key in merged["fixture_products"]}]
         probes += [(copied/name, "stale" if name in si_exes else "missing") for name in merged["artifacts"]]
 
         def mutate_stale(target, original):
@@ -1960,8 +2714,7 @@ def canonical(build, sanitizers=False):
     jobs = ctest_jobs()  # a bad GC_CTEST_SERIAL fails here, before any generation or build
     started = time.perf_counter()
     timings = {}
-    landed = si_stages_landed()
-    validate_si_stage_pin(landed)  # a deleted or added marker fails here, before any generation or build
+    landed = si_landed_checked()  # a deleted or added marker, or a broken closed prefix, fails before any build
     si = si_requirements(ROOT, landed)
     preflight_controls()
     receipt_path = build / "check-report.json"
@@ -1976,6 +2729,7 @@ def canonical(build, sanitizers=False):
         generation(build, True)
     provenance(build); docs(); docs_controls()
     ctest_jobs_controls(); si_stage_controls()
+    si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
     stamp = time.perf_counter()
     forms_reference = forms_reference_stage()
     timings["forms_reference_seconds"] = time.perf_counter() - stamp
@@ -2098,12 +2852,9 @@ def canonical(build, sanitizers=False):
     for si_case in si["exit42"]:
         negative = run_process([build / si_case["exe"], si_case["flag"]], timeout=10, separate_stderr=True)
         validate_si_exit42(negative, si_case)
-    si_mutants = None
-    if si["mutants"] is not None:
-        # The planted-mutant campaign runs outside ctest and serial (never under -j); a timeout is never a detection.
-        for hook in si["hooks"]:
-            if hook["when"] == "campaign":
-                si_mutants = validate_si_mutants(run_si_hook(hook, build), si["mutants"], si_case_names(si))
+    # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
+    # Each landed campaign is validated against its own required set and written under its own receipt key.
+    si_campaigns = run_si_campaigns(build, si, si_case_names(si), run_si_hook)
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -2156,8 +2907,7 @@ def canonical(build, sanitizers=False):
                "host_controls": 10, "package": package, "hosted_ci": "unavailable",
                "ctest_jobs": jobs, "si_stages_landed": landed, "probe_si": si_probe, "si_reference": si_oracle,
                "si_inventories": si_inventories}
-    if si_mutants is not None:
-        receipt["si_mutants"] = si_mutants
+    receipt.update(si_campaigns)
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
     print("PASS: required semantic inventory, strict C17/NDEBUG, report controls and wrong-result rejection")
@@ -2186,12 +2936,16 @@ def main():
     group.add_argument("--check-provenance", action="store_true")
     group.add_argument("--check-docs", action="store_true")
     group.add_argument("--preflight", action="store_true", help="fast path-existence check, no build")
+    group.add_argument("--stage-controls", action="store_true", help="pure stage-table controls, no build")
     group.add_argument("--admit", action="store_true", help="explicitly record current original fixture admission; never part of verification")
     parser.add_argument("--preflight-probe", action="append", default=[], metavar="PATH", help="add one path to the preflight set")
     args = parser.parse_args()
     build = args.build_dir.resolve()
     if args.preflight:
         preflight(extra=args.preflight_probe); print("PASS: preflight")
+    elif args.stage_controls:
+        si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
+        print("PASS: stage controls")
     elif args.admit:
         ADMISSION.parent.mkdir(parents=True, exist_ok=True)
         ADMISSION.write_text(json.dumps(admission(), indent=2) + "\n")
