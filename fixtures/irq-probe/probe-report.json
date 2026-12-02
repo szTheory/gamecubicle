@@ -1,0 +1,386 @@
+{
+  "argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "probe.elf",
+    "start.s",
+    "guest.c"
+  ],
+  "attribution_missing": [],
+  "barriers": {
+    "isync": 0
+  },
+  "bounds": {
+    "declared_asm_semantic_max": 4,
+    "new_form_count_max": 6,
+    "new_form_count_semantic_max": 5
+  },
+  "c_inline_asm": [],
+  "compiled_emergent_semantic_count": 0,
+  "compiled_emergent_semantic_forms": [],
+  "counting_rule_sha256": "2cc0b9142cef314384dc3e4542bb4522770e2f3979ce07b6c6b92829d694c812",
+  "cut_failed_bounds": [],
+  "cut_verdict": "within-cut",
+  "declared_asm_semantic_count": 3,
+  "declared_asm_semantic_forms": [
+    "19/50.lk0",
+    "31/146.rc0",
+    "31/467.rc0.spr22"
+  ],
+  "elf_linked": true,
+  "forms": [
+    {
+      "class": "existing",
+      "count": 10,
+      "key": "10.crfnz0.res0.l0",
+      "name": "cmpli"
+    },
+    {
+      "class": "existing",
+      "count": 63,
+      "key": "14",
+      "name": "addi"
+    },
+    {
+      "class": "existing",
+      "count": 40,
+      "key": "15",
+      "name": "addis"
+    },
+    {
+      "class": "existing",
+      "count": 11,
+      "key": "16.bo12.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "16.bo4.aa0.lk0",
+      "name": "bc"
+    },
+    {
+      "class": "existing",
+      "count": 4,
+      "key": "18.aa0.lk0",
+      "name": "b"
+    },
+    {
+      "class": "existing",
+      "count": 47,
+      "key": "18.aa0.lk1",
+      "name": "bl"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "19/16.lk0.bo12",
+      "name": "bclr"
+    },
+    {
+      "class": "existing",
+      "count": 13,
+      "key": "19/16.lk0.bo20",
+      "name": "bclr"
+    },
+    {
+      "class": "new",
+      "count": 2,
+      "key": "19/50.lk0",
+      "name": "rfi"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "20.rc0",
+      "name": "rlwimi"
+    },
+    {
+      "class": "existing",
+      "count": 19,
+      "key": "21.rc0",
+      "name": "rlwinm"
+    },
+    {
+      "class": "existing",
+      "count": 8,
+      "key": "24",
+      "name": "ori"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "28",
+      "name": "andi."
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/146.rc0",
+      "name": "mtmsr"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/183.rc0",
+      "name": "stwux"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/23.rc0",
+      "name": "lwzx"
+    },
+    {
+      "class": "existing",
+      "count": 9,
+      "key": "31/266.oe0.rc0",
+      "name": "add"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/32.rc0.crfnz0.l0",
+      "name": "cmpl"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "31/339.rc0.spr8",
+      "name": "mfspr(8)"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/40.oe0.rc0",
+      "name": "subf"
+    },
+    {
+      "class": "existing",
+      "count": 18,
+      "key": "31/444.rc0",
+      "name": "or"
+    },
+    {
+      "class": "new",
+      "count": 1,
+      "key": "31/467.rc0.spr22",
+      "name": "mtspr(22)"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "31/467.rc0.spr8",
+      "name": "mtspr(8)"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "31/598.rc0",
+      "name": "sync"
+    },
+    {
+      "class": "existing",
+      "count": 2,
+      "key": "31/854.rc0",
+      "name": "eieio"
+    },
+    {
+      "class": "existing",
+      "count": 50,
+      "key": "32",
+      "name": "lwz"
+    },
+    {
+      "class": "existing",
+      "count": 104,
+      "key": "36",
+      "name": "stw"
+    },
+    {
+      "class": "existing",
+      "count": 3,
+      "key": "37",
+      "name": "stwu"
+    },
+    {
+      "class": "existing",
+      "count": 1,
+      "key": "40",
+      "name": "lhz"
+    },
+    {
+      "class": "existing",
+      "count": 22,
+      "key": "44",
+      "name": "sth"
+    }
+  ],
+  "forms_source": "elf",
+  "fpu_opcodes": [],
+  "link_diagnostic": null,
+  "loader_compatible": true,
+  "memory_width_forms": {
+    "16": {
+      "load": 1,
+      "store": 22
+    },
+    "32": {
+      "load": 51,
+      "store": 108
+    },
+    "8": {
+      "load": 0,
+      "store": 0
+    }
+  },
+  "new_form_count": 3,
+  "new_form_count_semantic": 3,
+  "new_forms": [
+    "19/50.lk0",
+    "31/146.rc0",
+    "31/467.rc0.spr22"
+  ],
+  "producer": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "key_id": "863aad8d55e700d9",
+    "release": "0.17.1",
+    "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+    "verification": "OpenSSL Ed25519 minisign primary+global"
+  },
+  "product": {
+    "entry": 2147496192,
+    "name": "probe.elf",
+    "segments": [
+      [
+        1,
+        276,
+        2147484928,
+        2147484928,
+        4,
+        4,
+        5,
+        4
+      ],
+      [
+        1,
+        280,
+        2147485952,
+        2147485952,
+        4,
+        4,
+        5,
+        4
+      ],
+      [
+        1,
+        284,
+        2147486208,
+        2147486208,
+        0,
+        32,
+        6,
+        4
+      ],
+      [
+        1,
+        284,
+        2147486464,
+        2147486464,
+        32,
+        32,
+        6,
+        4
+      ],
+      [
+        1,
+        316,
+        2147496192,
+        2147496192,
+        1772,
+        1772,
+        5,
+        4
+      ],
+      [
+        1,
+        2088,
+        2147500032,
+        2147500032,
+        260,
+        260,
+        6,
+        4
+      ],
+      [
+        1,
+        2348,
+        2147516416,
+        2147516416,
+        0,
+        112,
+        6,
+        4
+      ]
+    ],
+    "sha256": "e1dfb90558a5c07715f885d0ef0470f562c18472f4ae46cb491b99d2bfcb1900",
+    "size": 3504
+  },
+  "schema": 1,
+  "section_words": {
+    ".text": {
+      "class": "compiled",
+      "counted": 0,
+      "words": 352
+    },
+    ".text.asm": {
+      "class": "declared",
+      "counted": 4,
+      "words": 91
+    },
+    ".vec_dec": {
+      "class": "declared",
+      "counted": 0,
+      "words": 1
+    },
+    ".vec_ext": {
+      "class": "declared",
+      "counted": 0,
+      "words": 1
+    }
+  },
+  "sources": {
+    "guest.c": "f09b93f21e17fe2e168515881287403de33536edf99487f36d86d80be37ce15f",
+    "link.ld": "7020272eb6c39d647bb014e9c7827187ea78959dbde614c13bea88b758511858",
+    "start.s": "1ca48f475dca3283e154c17fcc655538d9481c6d3159b3bbc8c157eb7eb6194a"
+  },
+  "text_words": 445,
+  "time_base_words": [],
+  "unclassified": [],
+  "undefined_symbols": []
+}
