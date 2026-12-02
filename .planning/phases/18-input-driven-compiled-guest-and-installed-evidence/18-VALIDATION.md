@@ -51,3 +51,15 @@ All phase behaviors have automated verification; hosted CI and physical hardware
 - [ ] `nyquist_compliant: true` set after close
 
 **Approval:** pending
+
+## Second admission
+
+admission_edit_commit: db4efcbc552cb0e15fb24bcb85abd55bcf6ebdf3
+admission_commit: 9a6879f0cde5c294544effcf4859cc0f725bc080
+
+- Rehearsal in a scratch copy of the whole tree (green in both lanes with `si_stages_landed` 16a, 16b, 17):
+  `REHEARSAL_RED_PIN_MISSING` gave `FAIL: SI stage set differs from the pin: landed ['16a', '16b', '17'] pinned ['16a', '16b']`;
+  `REHEARSAL_RED_PIN_EXTRA` (stub `tools/si_mutants.py` lands 18m) gave `FAIL: SI stage set differs from the pin: landed ['16a', '16b', '17', '18m'] pinned ['16a', '16b', '17']`.
+- Edit commit: tools/check.py and fixtures/si-stages.txt only; the admission commit changes `source_sha256` only (the incidental `reference_tools.python` rewrite 3.14.4 to 3.15.2 was reverted). No canonical lane ran between the two commits.
+- Post-admission totals, all green with stages 16a, 16b, 17 (wall seconds, host load average before to after; load was elevated by other host activity): round 1 normal 12 s, sanitizers 12 s; round 2 normal 14 s, sanitizers 12 s; round 3 normal 14 s, sanitizers 12 s; serial normal 21 s, serial sanitizers 28 s. Load averages ran 4.9 to 9.7 (see build-phase18/18-04-post-runs.log).
+- tools/check.py and fixtures/original-sum.json are frozen for the rest of v0.6.
