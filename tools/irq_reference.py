@@ -107,6 +107,16 @@ OFFSET_DEC = 0x900
 TICKS_PER_RETIRED = 3
 TICKS_PER_TB = 12
 ENTRY_TICKS = 0                          # project-defined: delivery and entry cost zero ticks
+# VI beam (stage 19s). The core clock is 486 MHz, the video sample clock is 13.5 MHz and an NTSC line is 858 samples
+# (BT.601), so a sample is 36 ticks and a nominal half-line is 429 samples. The first half-line boundary is therefore
+# at tick 36 * 429 and the first instruction whose end tick reaches it is the one that retires number ceil(tick / K).
+CORE_HZ = 486_000_000
+SAMPLE_HZ = 13_500_000
+SAMPLES_PER_LINE = 858
+VI_SAMPLE_TICKS = CORE_HZ // SAMPLE_HZ
+VI_HALF_LINE_SAMPLES = SAMPLES_PER_LINE // 2
+VI_FIRST_BOUNDARY_TICKS = VI_SAMPLE_TICKS * VI_HALF_LINE_SAMPLES
+VI_FIRST_BOUNDARY_RETIRED = -(-VI_FIRST_BOUNDARY_TICKS // TICKS_PER_RETIRED)
 DEC_RESET_VALUE = 0xFFFFFFFF             # project-defined (B says all zeros)
 DEC_SIGN_BIT = 0x80000000
 
@@ -266,6 +276,8 @@ ROWS = {
     "int_dlv_handler_nops": ["nop", "nop"],
     "int_dlv_handler_rfi": ["rfi"],
     "int_dlv_handler_clear": ["li r4,0", "mtsrr1 r4", "rfi"],
+    # stage 19s: EE set, then a branch to itself so the main program can run for thousands of instructions
+    "int_split_main": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "b 0"],
 }
 
 
@@ -467,6 +479,21 @@ SCENARIOS["emask_ee"] = {"budget": 5, "events": [("mtmsr", 2, EE), ("line", 3, 1
 SCENARIOS["emask_all"] = {"budget": 5, "events": [("mtmsr", 2, MSR_STORABLE), ("line", 3, 1)]}
 
 
+# Stage 19s scenarios (program int_split_main with the tracer handler: addi r6 then rfi, so a held line alternates
+# handler addi and rfi). split_boundary raises the line at an index chosen so that the instruction whose end tick
+# reaches the first VI boundary is a handler rfi, and drops it two instructions-pairs after the boundary; the main
+# loop is a taken branch to itself (index n is a jump to the same address).
+SPLIT_RAISE = 5102
+SPLIT_DROP = 5152
+SPLIT_BUDGET = 5160
+SCENARIOS["split_boundary"] = {"budget": SPLIT_BUDGET, "events": (
+    [("mtmsr", 2, EE)] + [("jump", n, PC0 + 12) for n in range(3, SPLIT_RAISE)] +
+    [("line", SPLIT_RAISE, 1), ("line", SPLIT_DROP, 0)] + [("rfi", n) for n in range(SPLIT_RAISE + 1, SPLIT_DROP, 2)] +
+    [("jump", n, PC0 + 12) for n in range(SPLIT_DROP, SPLIT_BUDGET)])}
+# The unacknowledged-source storm: the line is held for ever and the handler is one rfi, across the first boundary.
+SCENARIOS["split_storm"] = {"budget": 8192, "events": [("mtmsr", 2, EE), ("line", 0, 1)] + span("rfi", 3, 8191)}
+
+
 def evaluate(p, scenario, pc0=PC0):
     events = scenario["events"]
     lines = {}
@@ -570,6 +597,9 @@ def static_tags(p):
             "msr_storable_mask": MSR_STORABLE, "msr_refused_mask": MSR_REFUSED, "msr_reset_value": MSR_RESET_VALUE,
             "vec_base": VECTOR_BASE, "vec_off_ext": OFFSET_EXT, "vec_off_dec": OFFSET_DEC,
             "vec_ext": VECTOR_BASE + OFFSET_EXT, "vec_dec": VECTOR_BASE + OFFSET_DEC,
+            "vi_sample_ticks": VI_SAMPLE_TICKS, "vi_half_line_samples": VI_HALF_LINE_SAMPLES,
+            "vi_first_boundary_ticks": VI_FIRST_BOUNDARY_TICKS, "vi_first_boundary_retired": VI_FIRST_BOUNDARY_RETIRED,
+            "split_raise": SPLIT_RAISE, "split_drop": SPLIT_DROP,
             "ticks_per_retired": TICKS_PER_RETIRED, "ticks_per_tb": TICKS_PER_TB, "entry_ticks": ENTRY_TICKS,
             "dec_reset_value": DEC_RESET_VALUE, "dec_sign_bit": DEC_SIGN_BIT,
             # guest header constants (source C)
