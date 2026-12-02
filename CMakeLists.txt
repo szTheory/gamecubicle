@@ -226,6 +226,20 @@ if(BUILD_TESTING)
   target_compile_options(int_split_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_split_api COMMAND int_split_api)
   set_tests_properties(int_split_api PROPERTIES TIMEOUT 10)
+  # int_dec_api (stage 19c): the decrementer against the oracle (reset value, closed-form readings, deadline edges, latch that a
+  # write does not cancel, sign-bit refusal, clock-seam rebase, external-first priority, stall across epochs, DEC-word
+  # neighbour refusals and the DEC-deadline partition cases), same wiring as int_api. The marker file tests/int_dec_api.c turns
+  # on stage 19c of the canonical gate.
+  # About 0.04 s normally and 0.80 to 0.90 s under ASan/UBSan, three runs each (one macOS arm64 machine, 2026-12-02, load average
+  # about 7.5 on that host while measuring); the timeout is max(10 s, ceil(4 x the largest measured sanitizer runtime of 0.90 s)),
+  # which is the 10 s floor.
+  add_executable(int_dec_api tests/int_dec_api.c)
+  target_include_directories(int_dec_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(int_dec_api PRIVATE gamecubicle_alloc_test)
+  set_target_properties(int_dec_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(int_dec_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME int_dec_api COMMAND int_dec_api)
+  set_tests_properties(int_dec_api PROPERTIES TIMEOUT 10)
   # int_lifecycle_api (stage 19l): reset, load, failed-operation hashes, pads kept, allocation counts, five-profile allocation
   # failure, seeded interrupt-state fuzz and seam absence. The marker file tests/int_lifecycle_api.c turns on stage 19l of the
   # canonical gate. GC_PUBLIC_HEADER_PATH lets the seam-absence case read the public header text.
@@ -267,7 +281,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_lifecycle_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -286,6 +300,7 @@ if(BUILD_TESTING)
     target_link_options(int_forms_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_delivery_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_split_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(int_dec_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_lifecycle_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
   endif()
 endif()
