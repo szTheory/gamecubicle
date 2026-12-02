@@ -168,13 +168,17 @@ if(BUILD_TESTING)
   # Under 0.1 s normally and about 0.5 s under ASan/UBSan (one macOS arm64 machine, sanitizer lane of 2026-12-01); the
   # timeout is max(10 s, four times the measured sanitizer runtime rounded up), which is the 10 s floor.
   set_tests_properties(si_transfer_api PROPERTIES TIMEOUT 10)
-  # pad_api (draft): the Phase 17 poll and pad-API cases grow in tests/pad_api_draft.c, built in both configurations but
-  # not registered with CTest until the final task of the phase renames the file and enrolls it.
-  add_executable(pad_api tests/pad_api_draft.c)
+  # pad_api: the Phase 17 poll schedule, host pad API, rumble output, lifecycle and split-invariance cases. Same wiring as
+  # si_api; the marker file tests/pad_api.c turns on stage 17 of the canonical gate.
+  add_executable(pad_api tests/pad_api.c)
   target_include_directories(pad_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_link_libraries(pad_api PRIVATE gamecubicle_alloc_test)
   set_target_properties(pad_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(pad_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME pad_api COMMAND pad_api)
+  # About 0.7 s normally and 2.8 to 3.5 s under ASan/UBSan, three runs at host load average about 13 (one macOS arm64
+  # machine, 2026-12-01); the timeout is max(10 s, ceil(4 x the largest measured sanitizer runtime of 3.466 s)) = 14 s.
+  set_tests_properties(pad_api PROPERTIES TIMEOUT 14)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)

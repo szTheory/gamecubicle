@@ -1,4 +1,4 @@
-/* Phase 17 poll cases (draft, not yet a canonical test): VI-clocked polling of the standard pads on the
+/* Phase 17 poll, host pad API and lifecycle cases (canonical test, stage 17 marker): VI-clocked polling of the standard pads on the
  * homebrew-si-1 profile. SIPOLL is read once at each field start, the first poll of a field is at half-line 15, the
  * interval is two half-lines per unit of X (X below 7 counts as 7), EN selects the ports, and every poll happens at a
  * VI half-line boundary tick, exactly once per instant, in port order.
@@ -15,11 +15,11 @@
  * emulator. When a derived value and a literal disagree, find which one is wrong from the rules; do not edit either
  * side to match the other. The command lines
  *
- *     python3 -I tools/si_reference.py --check tests/pad_api_draft.c --as pad_api.c
+ *     python3 -I tools/si_reference.py --check tests/pad_api.c
  *     python3 -I tools/si_reference.py --self-test
  *
- * Until the whole group is enrolled the draft carries a subset, so the check reports only missing ids. Every rule here
- * is spec-derived, hardware-unverified; this proves rule-following, not hardware accuracy.
+ * The check must print SI_REF_PASS with every id and row of the group present. Every rule here is spec-derived,
+ * hardware-unverified; this proves rule-following, not hardware accuracy.
  *
  * Time: an instruction that starts at model tick T observes every device event at or before T; a poll at tick T uses the
  * host store as set before the call that ended at T. K = 3 model ticks per retired instruction, so tick T is reached
