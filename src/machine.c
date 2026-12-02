@@ -619,6 +619,25 @@ static gc_stop step(gc_machine *m, uint32_t word) {
             (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) {
             m->ctr=r->gpr[rt]; break;
         }
+        if (m->has_intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0000a6)) {
+            /* mfmsr rD: rD is the only free field; the stored MSR always satisfies the storable invariant. */
+            r->gpr[rt]=m->intr.msr;
+            break;
+        }
+        if (m->has_intr &&
+            ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) || (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0003a6))) {
+            /* mfspr (XO 339) and mtspr (XO 467) of SPR 26 (SRR0) and 27 (SRR1) only; rD or rS is free and every
+             * other bit is pinned. The split field holds the low five bits of the number in the rA slot and the
+             * high five in the rB slot. mtspr stores all 32 bits raw (the refusal of refused bits happens only at
+             * rfi). This test comes before the time-base block, which refuses every other number itself. */
+            const unsigned number=ra | (rb << 5);
+            if (number==26u || number==27u) {
+                uint32_t *const reg_ref = number==26u ? &m->intr.srr0 : &m->intr.srr1;
+                if ((word & UINT32_C(0x7ff))==(339u << 1)) r->gpr[rt]=*reg_ref;
+                else *reg_ref=r->gpr[rt];
+                break;
+            }
+        }
         if (m->timed &&
             ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) ||
              (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002e6))) {
