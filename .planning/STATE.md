@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 02
+current_plan: 03
 status: executing
-stopped_at: Completed 18-01-PLAN.md
-last_updated: "2026-12-02T05:54:43.373Z"
+stopped_at: Completed 18-02-PLAN.md
+last_updated: "2026-12-02T06:10:00.000Z"
 last_activity: 2026-12-02
-last_activity_desc: Completed 18-01 (guest model and literal tape oracle, amended guest sources copied)
-state_head: eefa1ca59e7c8b8ff6ab8f99789beae6d9c06b22
+last_activity_desc: Completed 18-02 (conditional bclr BO 12, rlwimi and stwux with independent vectors and refusal neighbours)
+state_head: c9255237a74b56299286e3582e6e1115dab36046
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 16
+  completed_plans: 17
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +32,10 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 02
+Current Plan: 03
 Total Plans in Phase: 12
-Status: Executing (18-00 and 18-01 complete)
-Last activity: 2026-12-02 — Completed 18-01 guest model and literal tape oracle
+Status: Executing (18-00, 18-01 and 18-02 complete)
+Last activity: 2026-12-02 — Completed 18-02 three interpreter forms
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T05:54:43.240Z
-**Stopped at:** Completed 18-01-PLAN.md
+**Last session:** 2026-12-02T06:10:00.000Z
+**Stopped at:** Completed 18-02-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -160,6 +160,7 @@ No user action is needed.
 | Phase 17 P06 | 60min | 3 tasks | 9 files |
 | Phase 18 P00 | 25min | 3 tasks | 5 files |
 | Phase 18 P01 | about 1h | 3 tasks | 5 files |
+| Phase 18 P02 | about 20min | 3 tasks | 3 files |
 
 ## Decisions
 
@@ -228,6 +229,7 @@ No user action is needed.
 - [Phase 17]: Stage 17 landed in one commit with pad_api TIMEOUT 14 (4 x 3.466 s sanitizer); Phase 17 close minima 13.87 s normal and 14.76 s sanitizer
 - [Phase 18]: 18-00: compile-2 bytes reused unregenerated; six-word refused set accepted; one compile left
 - [Phase 18]: 18-01: one tape set sits one instruction before its poll; the wrong split leaves only that set uncut (Decision 5 reading)
+- [Phase 18]: 18-02: bclr BO 12, rlwimi and stwux decoded from fields (no compiled-word matching); forms_reference check 275 vectors, 20 known answers; stwux neighbour moved in the implementing commit
 
 ## Operator Next Steps
 
