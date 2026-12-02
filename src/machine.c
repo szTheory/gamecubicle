@@ -4,9 +4,11 @@
 #include "load_plan.h"
 #include "vi.h"
 #include "si.h"
+#include "interrupt.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
 #include "test_si.h"
+#include "test_int.h"
 static unsigned allocation_failure;
 static size_t allocation_attempts, allocation_outstanding;
 int gc_test_alloc_fail_at(unsigned index) {
@@ -51,7 +53,7 @@ struct gc_machine {
     gc_stop terminal;
     uint32_t fault_instruction;
     /* Set once from the profile descriptor; behavior reads these flags, never profile ids. */
-    uint8_t timed, windows, input;
+    uint8_t timed, windows, input, has_intr;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
     gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
     /* Serial-interface register file and the private host pad store; both embedded, so the profile adds no
@@ -65,6 +67,8 @@ struct gc_machine {
     uint8_t *video;
     gc_video_info video_info;
     uint8_t video_valid;
+    /* Interrupt state (profiles with GC_CAP_INTERRUPT only; embedded, no allocation, reset by gc_reset). */
+    gc_intr intr;
 };
 _Static_assert(sizeof(gc_video_info) == 48 && offsetof(gc_video_info, field_serial) == 32 &&
                offsetof(gc_video_info, latch_tick) == 40, "public gc_video_info layout changed");
@@ -107,9 +111,9 @@ static uint32_t signed_immediate(uint32_t word) {
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
 static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
-/* One row per profile, indexed by gc_profile_id. The timed, windows and input columns are copied into
+/* One row per profile, indexed by gc_profile_id. The timed, windows, input and intr columns are copied into
  * the machine and are the only per-profile flags that behavior reads (time-base decode, the alias and
- * hardware windows, the VI beam, the input-gated region rows). The family column is read only by the constructor option
+ * hardware windows, the VI beam, the input-gated region rows, the interrupt forms and delivery). The family column is read only by the constructor option
  * validation; the decode forms read homebrew_family(), which compares the profile id with the
  * synthetic profile. That id is also compared where the synthetic profile differs in storage or
  * completion: gc_destroy, gc_reset, gc_load, gc_load_homebrew and the two completion-pc tests in
@@ -117,16 +121,21 @@ static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFIL
 typedef struct gc_profile_desc {
     const char *name;
     uint32_t caps;
-    uint8_t family, timed, windows, input;
+    uint8_t family, timed, windows, input, intr;
 } gc_profile_desc;
 #define GC_BASE_CAPS (GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION)
 #define GC_HOMEBREW_CAPS (GC_BASE_CAPS | GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD)
+#define GC_SI_CAPS (GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO | GC_CAP_INPUT)
 static const gc_profile_desc profile_desc[] = {
-    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0},
-    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0},
-    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0},
-    {GC_HOMEBREW_SI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO | GC_CAP_INPUT, 1, 1, 1, 1},
+    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0, 0},
+    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0, 0},
+    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0, 0},
+    {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0},
+    {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1},
 };
+_Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
+               GC_PROFILE_HOMEBREW_INT == 4 && sizeof(profile_desc) / sizeof(profile_desc[0]) == 5,
+               "homebrew-int-1 is profile id 4 with capability sum 15927 on top of the 7735 of homebrew-si-1");
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
  * and the hardware window holds only the video-interface block. Both aliases show the same
@@ -331,6 +340,7 @@ gc_status gc_reset(gc_machine *m) {
     m->ticks = 0;
     vi_reset(&m->vi);
     si_reset(&m->si); /* the whole guest state; the host pad store is kept */
+    intr_reset(&m->intr);
     m->video_valid = 0; /* only the flag: no allocation, no pointer swap */
     return GC_OK;
 }
@@ -362,6 +372,24 @@ int gc_test_si_poll(gc_machine *m, unsigned port) {
 int gc_test_si_events(const gc_machine *m, uint32_t out[5]) {
     if (!m || !out || !m->input) return 0;
     for (unsigned i = 0; i < GC_SI_EVENTS; ++i) out[i] = m->si.events[i];
+    return 1;
+}
+/* Interrupt seams (src/test_int.h). All refuse a machine without the interrupt flag, which is exactly homebrew-int-1. */
+uint64_t gc_test_int_state_hash(const gc_machine *m) {
+    return (m && m->has_intr) ? intr_hash(&m->intr) : 0;
+}
+int gc_test_int_snapshot(const gc_machine *m, uint32_t out[16]) {
+    if (!m || !out || !m->has_intr) return 0;
+    const gc_intr *s = &m->intr;
+    const uint32_t v[16] = {s->msr, s->srr0, s->srr1, s->line,
+        (uint32_t)s->taken_ext, (uint32_t)(s->taken_ext >> 32), (uint32_t)s->taken_dec, (uint32_t)(s->taken_dec >> 32),
+        s->dec_value, (uint32_t)s->dec_anchor, (uint32_t)(s->dec_anchor >> 32), s->dec_pending, s->dec_armed, 0, 0, 0};
+    memcpy(out, v, sizeof(v));
+    return 1;
+}
+int gc_test_int_set_line(gc_machine *m, unsigned level) {
+    if (!m || !m->has_intr || level > 1u) return 0;
+    m->intr.line = (uint8_t)level;
     return 1;
 }
 int gc_test_vi_consistent(const gc_machine *m) {
@@ -429,7 +457,7 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
         m->video=gc_owned_malloc(GC_VIDEO_LATCH_BYTES);
         if (!m->video) { gc_owned_free(m->ram); gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
     }
-    m->profile=profile; m->timed=row->timed; m->windows=row->windows; m->input=row->input;
+    m->profile=profile; m->timed=row->timed; m->windows=row->windows; m->input=row->input; m->has_intr=row->intr;
     m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
     (void)gc_reset(m); *out=m; return GC_OK;

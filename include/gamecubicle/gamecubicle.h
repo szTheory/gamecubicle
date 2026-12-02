@@ -25,6 +25,7 @@ typedef enum gc_status {
 #define GC_HOMEBREW_PROFILE "homebrew-flat-mem1-1"
 #define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
 #define GC_HOMEBREW_SI_PROFILE "homebrew-si-1"
+#define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -32,7 +33,8 @@ typedef enum gc_status {
 #define GC_CAP_ELF_LOAD UINT32_C(1024)
 typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
 typedef enum gc_profile_id {
-    GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI, GC_PROFILE_HOMEBREW_SI
+    GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI, GC_PROFILE_HOMEBREW_SI,
+    GC_PROFILE_HOMEBREW_INT /* 4: homebrew-int-1 */
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */
@@ -58,6 +60,7 @@ typedef struct gc_profile_info {
 #define GC_CAP_SNAPSHOT UINT32_C(256)
 #define GC_CAP_GUEST_TIME UINT32_C(2048)
 #define GC_CAP_MMIO UINT32_C(4096)
+#define GC_CAP_INTERRUPT UINT32_C(8192)
 typedef enum gc_stop {
     GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT
 } gc_stop;
@@ -109,8 +112,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
                              size_t size, gc_machine **out);
 /* Options form of gc_create_homebrew that also selects the profile.
  * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
- * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI or
- * GC_PROFILE_HOMEBREW_SI (the synthetic profile and unknown values included) returns
+ * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
+ * GC_PROFILE_HOMEBREW_SI or GC_PROFILE_HOMEBREW_INT (the synthetic profile and unknown values included) returns
  * GC_INVALID_ARGUMENT before any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
@@ -122,7 +125,13 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * reachable with aligned 32-bit accesses only; it is spec-derived, hardware-unverified,
  * and has no SI interrupt delivery. Its polls are scheduled by the video-interface clock and the host drives
  * the four pads and reads the rumble output with gc_set_pad_port and gc_read_pad_output (see below).
- * gc_load_homebrew accepts all three homebrew profiles and keeps the machine's profile. */
+ * GC_PROFILE_HOMEBREW_INT ("homebrew-int-1", GC_HOMEBREW_INT_PROFILE) has everything homebrew-si-1 has and adds
+ * the INTERRUPT capability: a machine status register with save registers, the mtmsr and rfi forms and the
+ * external exception, which vectors to 0x80000500 before the next instruction fetch while the status register's
+ * external-enable bit is set. Only the external and decrementer exceptions vector; every other fault stays a
+ * sticky terminal stop. No device raises an interrupt line in this release, the profile is spec-derived and
+ * hardware-unverified, and the other four profiles refuse the new forms exactly as before.
+ * gc_load_homebrew accepts all four homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);
 gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
@@ -131,7 +140,7 @@ gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
- * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT. Capabilities are static per profile.
+ * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT; homebrew-int-1 adds INTERRUPT. Capabilities are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
