@@ -180,19 +180,24 @@ if(BUILD_TESTING)
   # machine, 2026-12-01); the timeout is max(10 s, ceil(4 x the largest measured sanitizer runtime of 3.466 s)) = 14 s.
   set_tests_properties(pad_api PROPERTIES TIMEOUT 14)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
-  # si_guest_api (stage 18g, draft name until the landing plan): the admitted compiled SI guest against the literal tape.
+  # si_guest_api (stage 18g): the admitted compiled SI guest against the literal tape.
   # The product and its header are generated offline from fixtures/si by build_si.py; the test links the public library only.
   add_custom_command(OUTPUT "${GUEST_DIR}/si.elf" "${GUEST_DIR}/si_fixture.h"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_si.py"
       --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate
-    DEPENDS tools/build_si.py tools/probe_si.py fixtures/si/fixture.elf fixtures/si/admission.draft.json
+    DEPENDS tools/build_si.py tools/probe_si.py fixtures/si/fixture.elf fixtures/si/admission.json
       fixtures/si/si_guest.c fixtures/si/start.s fixtures/si/link.ld
       fixtures/si/recipe.json fixtures/si/oracle.json fixtures/si-probe/probe-report.json VERBATIM)
-  add_executable(si_guest_api tests/si_guest_api_draft.c "${GUEST_DIR}/si_fixture.h")
+  add_executable(si_guest_api tests/si_guest_api.c "${GUEST_DIR}/si_fixture.h")
   target_include_directories(si_guest_api PRIVATE "${GUEST_DIR}")
   target_link_libraries(si_guest_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(si_guest_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(si_guest_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME si_guest_api COMMAND si_guest_api)
+  # About 0.8 s normally and 2.3 to 3.4 s under ASan/UBSan (2.275 to 2.326 s at host load average about 5 to 9, 2.56 to 3.40 s
+  # at load average 8 to 35; one macOS arm64 machine, 2026-12-02); the timeout is max(10 s, ceil(4 x the largest measured
+  # sanitizer runtime of 3.40 s)) = 14 s.
+  set_tests_properties(si_guest_api PROPERTIES TIMEOUT 14)
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)
   add_test(NAME harness_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_controls.py")

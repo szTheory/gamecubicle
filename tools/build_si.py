@@ -23,8 +23,7 @@ The gate is the implemented-form gate of the phase: every new form of the compil
 three forms recorded by fixtures/si-probe/probe-report.json (the amended SEAM-02 decision, compile 2) and
 implemented by the interpreter, within the frozen counting rule and cut of tools/probe_si.py.
 
-The admission lives under fixtures/si/admission.draft.json until the landing plan renames it to the stage
-marker fixtures/si/admission.json; both present at once is refused.
+The admission is the stage marker fixtures/si/admission.json.
 """
 import argparse
 import hashlib
@@ -350,14 +349,10 @@ UNSET = object()
 
 
 def admission_path(fixture, create=False):
-    """fixtures/si/admission.json (the stage marker) if it exists, else the draft name; both is refused."""
+    """fixtures/si/admission.json, the stage marker."""
     marker = fixture / 'admission.json'
-    draft = fixture / 'admission.draft.json'
-    require(not (marker.exists() and draft.exists()), 'si both admission names present')
-    if marker.exists():
+    if marker.exists() or create:
         return marker
-    if draft.exists() or create:
-        return draft
     raise ValueError('si admission missing')
 
 
@@ -717,9 +712,6 @@ def self_test():
             lambda a: a['probe'].update(deciding_source_sha256='1' * 64)), 'si admission mismatch')
         refused('oracle_digest_key', edit_admission(lambda a: a.update(oracle_sha256='2' * 64)),
                 'si admission mismatch')
-        refused('both_admission_names', lambda t: shutil.copy2(
-            admission_file(t), t / ('admission.json' if admission_file(t).name != 'admission.json'
-                                    else 'admission.draft.json')), 'si both admission names present')
         refused('admission_missing', lambda t: admission_file(t).unlink(), 'si admission missing')
         refused('unset_pin', lambda t: None, 'si product digest is not admitted', pinned=None)
         # The amended SEAM-02 pins in the gate decision.
