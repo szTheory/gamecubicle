@@ -37,7 +37,7 @@
 
 ### Oracle and ISR guest
 
-- [ ] **ORACLE-01**: `tools/irq_reference.py` (stdlib-only, no shared code) is authored from the manual tables and the guest-source comment algorithm, not from the research reports, simulates DEC per time-base tick, derives lines per event, carries hand-computed DEC literals and labels every project-defined rule; its commit strictly precedes the first implementation commit.
+- [x] **ORACLE-01**: `tools/irq_reference.py` (stdlib-only, no shared code) is authored from the manual tables and the guest-source comment algorithm, not from the research reports, simulates DEC per time-base tick, derives lines per event, carries hand-computed DEC literals and labels every project-defined rule; its commit strictly precedes the first implementation commit.
 - [ ] **GUEST-01**: An original ISR guest (admitted with source, recipe, producer, product and independent ancestry) acknowledges SI with a PI-mask store and VI with exact constant DI stores, owns the XFB flip, uses a DEC timeout in place of the busy-wait limit, and reproduces the v0.6 pixel and rumble literals; it is labeled an integration smoke, not proof of delivery semantics.
 - [ ] **GUEST-02**: Hand-assembled unit controls (at least 15) and planted mutants (ee_gate, vector_offset, srr0_off4, srr1_restore, rfi_no_msr, mask_polarity, edge_vs_level, dec_reload, prio_swap and others, each with a named primary case enforced per mutant inside the campaign, an unmutated control and no timeout counted as detection) carry the exception semantics, including a starved-ISR hang guard and wrong-profile refusal with unchanged state.
 
@@ -76,7 +76,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | GATE-02 | Phase 19 | Complete |
 | PROBE-01 | Phase 19 | Complete |
 | PROBE-02 | Phase 19 | Complete |
-| ORACLE-01 | Phase 19 | Pending |
+| ORACLE-01 | Phase 19 | Complete |
 | CPU-01 | Phase 19 | Pending |
 | CPU-02 | Phase 19 | Pending |
 | CPU-03 | Phase 19 | Pending |

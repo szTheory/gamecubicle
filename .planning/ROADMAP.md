@@ -70,7 +70,7 @@ Full phase detail: [v0.6 roadmap archive](milestones/v0.6-ROADMAP.md).
   5. A hand-assembled guest sees MSR/SRR0/SRR1/DEC move through mtmsr, mfmsr, mtspr, mfspr and rfi per the sourced masks (entry SRR1 0x87C0FFFF, MSR clear 0x4EF36, rfi 0xFF73); a write setting PR, POW, SE, BE, IP, ILE or LE is refused with no mutation; with EE set, a test-seam external line enters 0x500 and a DEC expiry enters 0x900 before the next fetch, external first, SRR0 at the next instruction, zero ticks and zero retired instructions for entry, while every other fault stays a sticky host stop with unchanged state.
   6. DEC and time base advance at the 1-per-12-ticks model clock with a latched request that a DEC write does not cancel and no second slicing deadline; delivery is identical across partitions that cut at the boundary-reaching instruction, the EE-enable instruction, rfi and the DEC-deadline instruction plus a one-instruction partition; an unacknowledged-source storm ends at the retire budget; and reset, successful load and failed operations match the private state hash (load equals reset, pads kept, allocation counts unchanged) with five-profile allocation-failure coverage passing under normal and actual ASan/UBSan.
 
-**Plans**: 5/14 plans executed
+**Plans**: 6/14 plans executed
 
 Plans:
 - [x] 19-01-PLAN.md — Repair the red canonical gate (repoint the archived gate-decision path, `--preflight` with a missing-path control, repair admission, both lanes green, LESSONS rule, post-repair baseline)
@@ -78,7 +78,7 @@ Plans:
 - [x] 19-02-PLAN.md — The one batched `tools/check.py` admission (closed v0.6 prefix, strict hook payload parse, floor inventories, per-campaign mutant sets, per-key receipt derivations, v0.7 stage rows transcribed from the contract and enrolled inert)
 - [x] 19-03-PLAN.md — Freeze the probe counting rule, write the real final-shape ISR guest, compile with the pinned producer and record the report
 - [x] 19-04-PLAN.md — PROBE-01 gate decision (machine-read in fixtures, prose note), land stage 19p, apply the PROBE-02 fallback to ROADMAP and REQUIREMENTS if over the cut
-- [ ] 19-05-PLAN.md — Independent stdlib-only interrupt and DEC oracle `tools/irq_reference.py` committed strictly before any implementation, stage 19o
+- [x] 19-05-PLAN.md — Independent stdlib-only interrupt and DEC oracle `tools/irq_reference.py` committed strictly before any implementation, stage 19o
 - [ ] 19-06-PLAN.md — Hot-loop bench workloads and the baseline plus pre-registered decision rule against the unmodified core
 - [ ] 19-07-PLAN.md — Tracer: `homebrew-int-1` (id 4, sum 15927), state and private seams, mtmsr, rfi, entry and pre-fetch external delivery end to end, stage 19i
 - [ ] 19-08-PLAN.md — MSR and SRR forms completed (mfmsr, mfspr/mtspr SRR0/SRR1), class matrix, neighbour and legacy refusals, stage 19f
@@ -137,7 +137,7 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 19. Gate repair, probe and CPU exception substrate | 5/14 | In Progress | - |
+| 19. Gate repair, probe and CPU exception substrate | 6/14 | In Progress | - |
 | 20. PI, VI and SI interrupt lines | 0/TBD | Not started | - |
 | 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
 
