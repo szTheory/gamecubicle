@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
 status: executing
-stopped_at: Completed 19-01-PLAN.md
-last_updated: "2026-12-02T19:33:48.892Z"
+stopped_at: Completed 19-14-PLAN.md
+last_updated: "2026-12-02T19:35:41.379Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: 968bcc3378db050fe10d59231b8e0f41fa5f7dfd
+state_head: 48c97b27df0f8830af0726aa6719bee0921bdf70
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 1
+  completed_plans: 2
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 2 of 14
+Plan: 3 of 14
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T19:33:48.873Z
-**Stopped at:** Completed 19-01-PLAN.md
+**Last session:** 2026-12-02T19:35:41.360Z
+**Stopped at:** Completed 19-14-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -184,6 +184,7 @@ No user action is needed.
 | Phase 18 P10 | 15min | 2 tasks | 6 files |
 | Phase 18 P11 | 35min | 3 tasks | 5 files |
 | Phase 19 P01 | 40min | 3 tasks | 7 files |
+| Phase 19 P14 | 8min | 2 tasks | 1 files |
 
 ## Decisions
 
@@ -258,6 +259,7 @@ No user action is needed.
 - [Phase 18]: si_guest_api TIMEOUT 14 s = max(10, ceil(4 x 3.40 s sanitizer runtime under host load)); wrong-split landing tick derived on the cut-restart call grid (113,241,156)
 - [Phase 18]: 18-09: stage 18m landed; campaign cached by input digest (cold about 40 s, warm 0.1 ms); warm minima 17.23 s normal and 16.25 s sanitizer within bounds
 - [Phase 19]: 19-01: repoint archived gate-decision path instead of copying into fixtures
+- [Phase 19]: 19-14: 19c requires 19d (not 19l) so both DEC landing orders admit
 
 ## Operator Next Steps
 

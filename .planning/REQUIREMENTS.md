@@ -9,7 +9,7 @@
 ### Gate and admission (phase 19, first)
 
 - [x] **GATE-01**: The red canonical gate is repaired first: the archived `16-GATE-DECISION.md` path is repointed in `tools/check.py`, `tools/build_si.py`, `tools/probe_si.py` and `CMakeLists.txt`, a `--preflight` path-existence check finishes in seconds, and both canonical lanes run green before other v0.7 work; LESSONS gains a rule to run the canonical gate after any archive commit.
-- [ ] **GATE-02**: One monotone batched `tools/check.py` admission closes the v0.6 debt without needing a fourth edit: the closed v0.6 stage prefix is embedded (WR-02), the SI proof hook payload is parsed (`status == "passed"`, `guest_producer_invocations == 0`, IN-03), and new private seams are enrolled; the per-mutant primary-case check, the bclr BO12/rlwimi/stwux mutants and consumer-counter controls live outside the gate in the mutant harness and tests.
+- [x] **GATE-02**: One monotone batched `tools/check.py` admission closes the v0.6 debt without needing a fourth edit: the closed v0.6 stage prefix is embedded (WR-02), the SI proof hook payload is parsed (`status == "passed"`, `guest_producer_invocations == 0`, IN-03), and new private seams are enrolled; the per-mutant primary-case check, the bclr BO12/rlwimi/stwux mutants and consumer-counter controls live outside the gate in the mutant harness and tests.
 
 ### Probe and fallback
 
@@ -73,7 +73,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | GATE-01 | Phase 19 | Complete |
-| GATE-02 | Phase 19 | Pending |
+| GATE-02 | Phase 19 | Complete |
 | PROBE-01 | Phase 19 | Pending |
 | PROBE-02 | Phase 19 | Pending |
 | ORACLE-01 | Phase 19 | Pending |
