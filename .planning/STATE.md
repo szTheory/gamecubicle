@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
-status: executing
-stopped_at: Completed 19-12-PLAN.md
-last_updated: "2026-12-02T21:27:02.836Z"
+status: verifying
+stopped_at: Completed 19-13-PLAN.md
+last_updated: "2026-12-02T21:44:35.646Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: cfa06595c6fb0cb8fcdf104d247394df3ce20ea4
+state_head: 365b1795756c3ca4e3b33ced307a608d90afee3f
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 13
+  completed_plans: 14
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -31,7 +31,7 @@ machine with reproducible behavior and integration evidence.
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
 Plan: 14 of 14
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-02 — Phase 19 execution started
 
 Progress: [░░░░░░░░░░] 0% (0 of 3 phases)
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T21:27:02.817Z
-**Stopped at:** Completed 19-12-PLAN.md
+**Last session:** 2026-12-02T21:44:35.625Z
+**Stopped at:** Completed 19-13-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -196,6 +196,7 @@ No user action is needed.
 | Phase 19 P10 | 25min | 2 tasks | 3 files |
 | Phase 19 P11 | 10min | 1 tasks | 0 files |
 | Phase 19 P12 | 55min | 2 tasks | 4 files |
+| Phase 19 P13 | 75min | 2 tasks | 5 files |
 
 ## Decisions
 
@@ -281,6 +282,7 @@ No user action is needed.
 - [Phase 19]: 19-09: intr_pending is the single priority-order site (EE, external, DEC slot); stage 19d oracle scenarios use the three-word EE preamble
 - [Phase 19]: 19-10: surface B/A 1.377 > 1.15, no redesign path for rule 1, dec_decision move; CPU-04 and DEC halves moved to Phase 20
 - [Phase 19]: 19-12: DEC-moved branch; only non-DEC partitions and the storm bound in stage 19s, DEC-deadline cut stays with 19c/Phase 20; CPU-05 left Pending
+- [Phase 19]: 19-13: lifecycle, fuzz and allocation coverage over existing state only (DEC moved); no src change needed; reserved decrementer slots asserted zero
 
 ## Operator Next Steps
 
