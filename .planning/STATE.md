@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 19
 current_phase_name: Gate repair, probe and CPU exception substrate
 status: executing
-stopped_at: Completed 19-09-PLAN.md
-last_updated: "2026-12-02T21:12:28.237Z"
+stopped_at: Completed 19-10-PLAN.md
+last_updated: "2026-12-02T21:16:03.273Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: 811435adccee36c9f86a1310ce95118fbb0e97a8
+state_head: 4786a573779028ab4b0e6036918c369dfd24630d
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 14
-  completed_plans: 10
+  completed_plans: 11
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 19 (Gate repair, probe and CPU exception substrate) — EXECUTING
-Plan: 11 of 14
+Plan: 12 of 14
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T21:12:28.218Z
-**Stopped at:** Completed 19-09-PLAN.md
+**Last session:** 2026-12-02T21:16:03.255Z
+**Stopped at:** Completed 19-10-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -193,6 +193,7 @@ No user action is needed.
 | Phase 19 P07 | 70min | 2 tasks | 9 files |
 | Phase 19 P08 | 55min | 2 tasks | 5 files |
 | Phase 19 P09 | 80min | 2 tasks | 6 files |
+| Phase 19 P10 | 25min | 2 tasks | 3 files |
 
 ## Decisions
 
@@ -276,6 +277,7 @@ No user action is needed.
 - [Phase 19]: 19-07: rfi refuses any refused SRR1 bit (oracle srr1_refusal_at_rfi), not only bits inside the restore mask
 - [Phase 19]: 19-08: SRR0/SRR1 SPR check sits before the time-base block; opcode-flip neighbours assert interrupt state unchanged rather than refusal
 - [Phase 19]: 19-09: intr_pending is the single priority-order site (EE, external, DEC slot); stage 19d oracle scenarios use the three-word EE preamble
+- [Phase 19]: 19-10: surface B/A 1.377 > 1.15, no redesign path for rule 1, dec_decision move; CPU-04 and DEC halves moved to Phase 20
 
 ## Operator Next Steps
 
