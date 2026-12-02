@@ -182,6 +182,8 @@ static const uint32_t pad_words[4][2] = {
     { UINT32_C(0x00C08080) /* ref:pad2_inbufh */, UINT32_C(0x808001FE) /* ref:pad2_inbufl */ },
     { UINT32_C(0x0AA801FE) /* ref:pad3_inbufh */, UINT32_C(0x02FD03FC) /* ref:pad3_inbufl */ },
 };
+/* The words a poll delivers for the replacement pad of the sampling cases. */
+static const uint32_t alt_words[2] = { UINT32_C(0x1080AA55) /* ref:alt_inbufh */, UINT32_C(0xAC532E2F) /* ref:alt_inbufl */ };
 #define SISR_RDST_ALL UINT32_C(0x20202020) /* ref:sisr_rdst_all_after_p1 */
 
 /* Guest rows of the oracle: the name, the words, the word count and the retired index of the SIPOLL store. */
@@ -949,7 +951,7 @@ static int contract_latest(void) {
     RUN(set_api(r.m, 0, &pad_alt));
     RUN(run_to(&r, end));
     RUN(read_trace(r.m, 2, t));
-    CHECK(t[0] == UINT32_C(0x1080AA55) /* ref:alt_inbufh */ && t[1] == UINT32_C(0xAC532E2F) /* ref:alt_inbufl */);
+    CHECK(t[0] == alt_words[0] && t[1] == alt_words[1]);
     gc_destroy(r.m);
     RUN(start_prog(&p, &r));
     RUN(set_api(r.m, 0, &pad_alt));
@@ -1062,9 +1064,226 @@ static int pad_set_contract(void) {
     return 0;
 }
 
+/* ---- pad_set_refusals ---- */
+
+enum { PROF_SYN, PROF_FLAT, PROF_VI, PROF_SI, PROF_COUNT };
+
+/* One machine of each profile over an idle guest, built from the same two-word program. */
+static int make_profile(int kind, gc_machine **out) {
+    static const uint32_t idle[2] = { B_SELF, B_SELF };
+    if (kind == PROF_SYN) {
+        uint8_t image[8];
+        put(image, B_SELF); put(image + 4, B_SELF);
+        CHECK(gc_create(image, sizeof(image), out) == GC_OK);
+        return 0;
+    }
+    const gc_profile_id id = kind == PROF_FLAT ? GC_PROFILE_HOMEBREW : kind == PROF_VI ? GC_PROFILE_HOMEBREW_VI : GC_PROFILE_HOMEBREW_SI;
+    CHECK(build_profile(idle, 2, id, out));
+    return 0;
+}
+
+/* What a refused call must leave alone: the SI state hash (0 on a profile without the input capability), the guest-time
+ * ticks where the profile has them, the registers and a window of RAM. */
+struct snap { uint64_t hash, ticks; gc_registers regs; uint8_t ram[64]; };
+static int take(const gc_machine *m, struct snap *s) {
+    gc_profile_info info;
+    memset(s, 0, sizeof(*s));
+    CHECK(gc_query_profile(m, &info) == GC_OK);
+    s->hash = gc_test_si_state_hash(m);
+    if (gc_require_capabilities(m, GC_CAP_GUEST_TIME) == GC_OK) {
+        gc_guest_time t;
+        t.struct_size = (uint32_t)sizeof(t);
+        CHECK(gc_read_guest_time(m, &t) == GC_OK);
+        s->ticks = t.ticks;
+    }
+    CHECK(gc_read_registers(m, &s->regs) == GC_OK);
+    CHECK(gc_read_memory(m, info.ram_base, s->ram, sizeof(s->ram)) == GC_OK);
+    return 0;
+}
+static int same_snap(const struct snap *a, const struct snap *b) {
+    return a->hash == b->hash && a->ticks == b->ticks && memcmp(&a->regs, &b->regs, sizeof(a->regs)) == 0 &&
+           memcmp(a->ram, b->ram, sizeof(a->ram)) == 0;
+}
+
+static unsigned set_rows;
+static int refuse_set(gc_machine *m, uint32_t port, const gc_pad_port *pad, gc_status want) {
+    struct snap a, b;
+    RUN(take(m, &a));
+    CHECK(gc_set_pad_port(m, port, pad) == want);
+    RUN(take(m, &b));
+    CHECK(same_snap(&a, &b));
+    ++set_rows;
+    return 0;
+}
+
+enum { F_SIZE, F_PORT, F_FLAGS, F_RESERVED, F_DEVICE, F_BUTTONS };
+struct bad_field { int field; uint32_t value; };
+static const struct bad_field bad_fields[] = {
+    { F_SIZE, 0 }, { F_SIZE, 23 }, { F_SIZE, 25 }, { F_SIZE, 48 }, { F_SIZE, UINT32_MAX },
+    { F_PORT, 4 }, { F_PORT, 5 }, { F_PORT, UINT32_MAX },
+    { F_FLAGS, 1 }, { F_FLAGS, UINT32_C(0x80000000) },
+    { F_RESERVED, 1 }, { F_RESERVED, 0xFFFF },
+    { F_DEVICE, 2 }, { F_DEVICE, UINT32_MAX },
+    { F_BUTTONS, 0x0080 }, { F_BUTTONS, 0x2000 }, { F_BUTTONS, 0x4000 }, { F_BUTTONS, 0x8000 }, { F_BUTTONS, 0x10000 },
+    { F_BUTTONS, UINT32_C(0x80000000) }, { F_BUTTONS, UINT32_C(0x00011F7F) }, { F_BUTTONS, UINT32_MAX },
+};
+
+static void apply_bad(gc_pad_port *p, uint32_t *port, const struct bad_field *b) {
+    switch (b->field) {
+    case F_SIZE: p->struct_size = b->value; break;
+    case F_PORT: *port = b->value; break;
+    case F_FLAGS: p->flags = b->value; break;
+    case F_RESERVED: p->reserved = (uint16_t)b->value; break;
+    case F_DEVICE: p->device = b->value; break;
+    default: p->buttons = b->value; break;
+    }
+}
+
+/* Profiles without the input capability refuse with the capability status whatever the struct holds, and before it is
+ * read: a struct of garbage bytes gets the same answer as a good one. NULL arguments come first. */
+static int refusals_capability(void) {
+    gc_pad_port junk, good = port_of(&pad_alt);
+    memset(&junk, 0xA5, sizeof(junk));
+    for (int kind = PROF_SYN; kind < PROF_SI; ++kind) {
+        gc_machine *m;
+        RUN(make_profile(kind, &m));
+        RUN(refuse_set(m, 0, &junk, GC_UNSUPPORTED_CAPABILITY));
+        RUN(refuse_set(m, 99, &junk, GC_UNSUPPORTED_CAPABILITY));
+        RUN(refuse_set(m, 0, &good, GC_UNSUPPORTED_CAPABILITY));
+        RUN(refuse_set(m, UINT32_MAX, &good, GC_UNSUPPORTED_CAPABILITY));
+        RUN(refuse_set(m, 0, NULL, GC_INVALID_ARGUMENT));
+        gc_destroy(m);
+    }
+    return 0;
+}
+
+static int pad_set_refusals(void) {
+    gc_machine *m;
+    gc_pad_port good = port_of(&pad_alt);
+    set_rows = 0;
+    RUN(refusals_capability());
+    RUN(make_profile(PROF_SI, &m));
+    /* NULL machine and NULL pad on the input profile. */
+    CHECK(gc_set_pad_port(NULL, 0, &good) == GC_INVALID_ARGUMENT);
+    CHECK(gc_set_pad_port(NULL, 0, NULL) == GC_INVALID_ARGUMENT);
+    set_rows += 2u;
+    RUN(refuse_set(m, 0, NULL, GC_INVALID_ARGUMENT));
+    /* The hash is not a constant: a valid set changes it, so every unchanged comparison below can fail. */
+    const uint64_t fresh = gc_test_si_state_hash(m);
+    CHECK(fresh != 0);
+    RUN(set_api(m, 0, &pad_alt2));
+    CHECK(gc_test_si_state_hash(m) != fresh);
+    /* Each bad field alone, then the same call with only that field made good. Ports and good pads rotate so that each
+     * good set differs from the stored one. */
+    for (size_t i = 0; i < COUNT(bad_fields); ++i) {
+        const uint32_t port = (uint32_t)(i % 4u);
+        good = port_of(((i / 4u) & 1u) ? &pad_alt2 : &pad_alt);
+        gc_pad_port bad = good;
+        uint32_t bad_port = port;
+        apply_bad(&bad, &bad_port, &bad_fields[i]);
+        RUN(refuse_set(m, bad_port, &bad, GC_INVALID_ARGUMENT));
+        const uint64_t before = gc_test_si_state_hash(m);
+        CHECK(gc_set_pad_port(m, port, &good) == GC_OK);
+        CHECK(gc_test_si_state_hash(m) != before);
+    }
+    CHECK(set_rows == 40u); /* 15 capability rows, 3 NULL rows, 22 bad-field rows */
+    gc_destroy(m);
+    return 0;
+}
+
+/* ---- pad_port_isolation ---- */
+
+/* Rumble records of the first poll of the nominal arming guest: the four ports have four different commands. */
+struct trip { uint32_t level, generation; uint64_t tick; };
+static const struct trip trip_p1[4] = {
+    { 1 /* ref:rumble_poll_p1_port0_level */, 1 /* ref:rumble_poll_p1_port0_generation */, (uint64_t)8339760 /* ref:rumble_poll_p1_port0_change_tick */ },
+    { 2 /* ref:rumble_poll_p1_port1_level */, 1 /* ref:rumble_poll_p1_port1_generation */, (uint64_t)8339760 /* ref:rumble_poll_p1_port1_change_tick */ },
+    { 0 /* ref:rumble_poll_p1_port2_level */, 0 /* ref:rumble_poll_p1_port2_generation */, (uint64_t)0 /* ref:rumble_poll_p1_port2_change_tick */ },
+    { 0 /* ref:rumble_poll_p1_port3_level */, 0 /* ref:rumble_poll_p1_port3_generation */, (uint64_t)0 /* ref:rumble_poll_p1_port3_change_tick */ },
+};
+/* Port 0 at the second poll of field 1: the same command again, so no change. */
+static const struct trip trip_p2_port0 = { 1 /* ref:rumble_poll_p2_port0_level */, 1 /* ref:rumble_poll_p2_port0_generation */,
+                                           (uint64_t)8339760 /* ref:rumble_poll_p2_port0_change_tick */ };
+
+/* Read one port's record through the public call from a poisoned struct. */
+static int read_out(const gc_machine *m, uint32_t port, gc_pad_output *o) {
+    memset(o, 0xA5, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o);
+    CHECK(gc_read_pad_output(m, port, o) == GC_OK);
+    CHECK(o->struct_size == (uint32_t)sizeof(*o) && o->reserved == 0);
+    return 0;
+}
+static int expect_trip(const gc_machine *m, uint32_t port, const struct trip *t) {
+    gc_pad_output o;
+    RUN(read_out(m, port, &o));
+    CHECK(o.motor == t->level && o.generation == t->generation && o.change_tick == t->tick);
+    return 0;
+}
+static int out_equal(const gc_pad_output *a, const gc_pad_output *b) {
+    return a->struct_size == b->struct_size && a->motor == b->motor && a->generation == b->generation &&
+           a->reserved == b->reserved && a->change_tick == b->change_tick;
+}
+
+/* Four different stores and four different motor commands at one poll instant: each port's words and rumble record are
+ * its own. A set on port 0 changes only port 0's words at the next poll and leaves every record where it was; a NONE
+ * set on port 1 changes only port 1's record. */
+static int pad_port_isolation(void) {
+    const struct row *arm = find_row("arm_nominal");
+    struct run r;
+    struct prog p;
+    uint32_t t[16];
+    gc_pad_output before[4], after[4];
+    CHECK(arm != NULL);
+    p_from_row(&p, arm, arm->count - 1u, 0);
+    RUN(p_until(&p, NOM_P1_R + 4u));
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end1 = p.index;
+    RUN(p_until(&p, NOM_P2_R + 4u));
+    for (unsigned port = 0; port < PORTS; ++port) { p_read(&p, OFF_INBUFH(port)); p_read(&p, OFF_INBUFL(port)); }
+    const uint64_t end2 = p.index;
+    CHECK(p.slots == 16u);
+    RUN(start_prog(&p, &r));
+    RUN(run_to(&r, NOM_FIELD1 / 3u));
+    RUN(probe_poll(&r, NOM_P1_TICK, PORTS, 1));
+    RUN(run_to(&r, end1));
+    RUN(read_trace(r.m, 8, t));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        CHECK(t[2 * port] == pad_words[port][0] && t[2 * port + 1] == pad_words[port][1]);
+        RUN(expect_trip(r.m, port, &trip_p1[port]));
+        RUN(read_out(r.m, port, &before[port]));
+    }
+    RUN(run_to(&r, NOM_P1_R + 100u));
+    RUN(set_api(r.m, 0, &pad_alt));
+    for (unsigned port = 0; port < PORTS; ++port) {
+        RUN(read_out(r.m, port, &after[port]));
+        CHECK(out_equal(&before[port], &after[port])); /* a set alone changes no record */
+    }
+    RUN(run_to(&r, end2));
+    RUN(read_trace(r.m, 16, t));
+    CHECK(t[8] == alt_words[0] && t[9] == alt_words[1]);
+    for (unsigned port = 1; port < PORTS; ++port) CHECK(t[8 + 2 * port] == pad_words[port][0] && t[9 + 2 * port] == pad_words[port][1]);
+    RUN(expect_trip(r.m, 0, &trip_p2_port0));
+    for (unsigned port = 1; port < PORTS; ++port) RUN(expect_trip(r.m, port, &trip_p1[port]));
+    /* NONE on port 1 stops its stop-hard level at the set tick; the other three records stay. */
+    const uint64_t set_at = r.retired;
+    gc_pad_output one;
+    for (unsigned port = 0; port < PORTS; ++port) RUN(read_out(r.m, port, &before[port]));
+    RUN(set_none(r.m, 1));
+    RUN(read_out(r.m, 1, &one));
+    CHECK(one.motor == 0u && one.generation == before[1].generation + 1u && one.change_tick == 3u * set_at);
+    for (unsigned port = 0; port < PORTS; ++port) {
+        RUN(read_out(r.m, port, &after[port]));
+        if (port != 1u) CHECK(out_equal(&before[port], &after[port]));
+    }
+    gc_destroy(r.m);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     struct test { const char *name; int (*run)(void); } tests[] = {
         {"pad_set_contract", pad_set_contract},
+        {"pad_set_refusals", pad_set_refusals},
+        {"pad_port_isolation", pad_port_isolation},
         {"poll_schedule_nominal", poll_schedule_nominal},
         {"poll_schedule_reprogrammed", poll_schedule_reprogrammed},
         {"poll_short_field_clamp", poll_short_field_clamp},
