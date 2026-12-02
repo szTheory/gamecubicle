@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.6
 current_phase: 18
 current_phase_name: Input-driven compiled guest and installed evidence
-current_plan: 09
+current_plan: 10
 status: executing
-stopped_at: Completed 18-08-PLAN.md
-last_updated: "2026-12-02T07:02:43.584Z"
+stopped_at: Completed 18-09-PLAN.md
+last_updated: "2026-12-02T07:16:15.055Z"
 last_activity: 2026-12-02
-last_activity_desc: Completed 18-08 (stage 18g landed in one commit after a scratch rehearsal; oracle wrong-split landing tick amended to 113,241,156; si_guest_api TIMEOUT 14; three green rounds per lane)
-state_head: 8ddbe9a274837c3606e8a6aa88e01baa3010a180
+last_activity_desc: Completed 18-09 (stage 18m landed: planted-mutant campaign with control, eight mutants detected, digest cache; one cold plus five warm rounds per lane, warm minima 17.23 s and 16.25 s within bounds)
+state_head: f1548a135d26564bf8b86588dae996601b9016f4
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 26
-  completed_plans: 23
+  completed_plans: 24
 milestone_name: SI standard-pad input and rumble
 ---
 
@@ -32,10 +32,10 @@ machine with reproducible behavior and integration evidence.
 
 Milestone: v0.6 (phases 16-18; 21 requirements mapped)
 Phase: 18 (Input-driven compiled guest and installed evidence) — EXECUTING
-Current Plan: 09
+Current Plan: 10
 Total Plans in Phase: 12
-Status: Executing (18-00 to 18-08 complete)
-Last activity: 2026-12-02 — Completed 18-08 stage 18g landing (oracle landing-tick amendment, rehearsal, one landing commit, TIMEOUT 14, three rounds per lane)
+Status: Executing (18-00 to 18-09 complete)
+Last activity: 2026-12-02 — Completed 18-09 stage 18m landing (SI mutant campaign, digest cache, cold 57 s / warm minima 17.23 s normal and 16.25 s sanitizer)
 
 Progress: [███████░░░] 67% (0 of 3 phases)
 
@@ -114,8 +114,8 @@ libogc boot target v0.10) toward useful play.
 
 ## Session Continuity
 
-**Last session:** 2026-12-02T06:49:43.604Z
-**Stopped at:** Completed 18-08-PLAN.md
+**Last session:** 2026-12-02T07:16:14.916Z
+**Stopped at:** Completed 18-09-PLAN.md
 **Resume file:** None
 
 Milestone v0.6 started 2026-12-01; roadmap written with phases 16-18 (v0.5 phases 13-15 complete locally).
@@ -163,6 +163,7 @@ No user action is needed.
 | Phase 18 P02 | about 20min | 3 tasks | 3 files |
 | Phase 18 P04 | 30min | 3 tasks | 3 files |
 | Phase 18 P07 | 25min | 3 tasks | 3 files |
+| Phase 18 P09 | 35min | 3 tasks | 2 files |
 
 ## Decisions
 
@@ -235,6 +236,7 @@ No user action is needed.
 - [Phase 18]: 18-04: second admission of tools/check.py (stage pin fixtures/si-stages.txt, pattern-required hooks, gc_test_si_events, probe.elf/pin/fixture.elf bound, tape digest memo); check.py and original-sum.json frozen for the rest of v0.6
 - [Phase 18]: 18-05: tagged wrong-split landing tick (grid from tick 0) disagrees with the oracle's restart-rule call counts; test asserts only the grid-independent window, amendment deferred to the 18-08 admission re-bind
 - [Phase 18]: si_guest_api TIMEOUT 14 s = max(10, ceil(4 x 3.40 s sanitizer runtime under host load)); wrong-split landing tick derived on the cut-restart call grid (113,241,156)
+- [Phase 18]: 18-09: stage 18m landed; campaign cached by input digest (cold about 40 s, warm 0.1 ms); warm minima 17.23 s normal and 16.25 s sanitizer within bounds
 
 ## Operator Next Steps
 
