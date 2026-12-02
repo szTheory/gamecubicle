@@ -209,7 +209,7 @@ route is not a display, GX, color or timing result. See [the profile document](h
 
 ## Installed pad qualification
 
-The same two installed and relocated consumer builds run `--pad <partition> <file>` on the exact
+The same two installed and relocated consumer builds run `--pad <file> <partition>` on the exact
 admitted [SI guest ELF](../fixtures/si/fixture.elf), 2,556 bytes, through the installed header and
 archive only. The partition is one of `nominal`, `fine`, `mixed` or `wrong`. There is no third build,
 matrix, cache or dependency. The consumer reads the file with an exact-size reader, creates a

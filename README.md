@@ -100,7 +100,7 @@ build-consumer/gamecubicle_consumer build/generated/original-dol.dol build/gener
 build-consumer/gamecubicle_consumer --compiled fixtures/compiled/fixture.elf
 build-consumer/gamecubicle_consumer --surface fixtures/surface/fixture.elf build/surface.pgm
 build-consumer/gamecubicle_consumer --vi fixtures/vi/fixture.elf
-build-consumer/gamecubicle_consumer --pad nominal fixtures/si/fixture.elf
+build-consumer/gamecubicle_consumer --pad fixtures/si/fixture.elf nominal
 ```
 
 The demonstration reader caps legacy files at 512 bytes, compiled-mode files at
@@ -174,7 +174,7 @@ retail compatibility. Physical controller calibration and mapping are host polic
 delivered. Running the guest needed three more instruction forms (a conditional return through the link
 register, `rlwimi` and `stwux`), each with independent vectors and refusal neighbours. The profile has an admitted compiled guest (an original freestanding C program, 2,556 bytes) that
 polls the four ports through raw registers, draws per input into the video frame buffer and drives rumble. The
-installed package replays a literal pad tape through `--pad <partition> <file>` (nominal, fine, mixed or wrong
+installed package replays a literal pad tape through `--pad <file> <partition>` (nominal, fine, mixed or wrong
 call partitions) and compares every latched pixel and rumble record with its own literals, in both the initial
 and the relocated build. The limits and the project-defined choices are listed on
 [the deviations page](docs/si-deviations.md); it is a rule check against this project's own rules, not a

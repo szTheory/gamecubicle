@@ -396,7 +396,7 @@ shows rule-following only.
   invariance. Every raw scanned-out pixel of 19 field serials and every rumble record equals the literal tape of
   `tools/si_reference.py`, with four exit-42 controls (`--wrong-byte`, `--wrong-port`, `--swap-trigger-click`,
   `--swap-word`). The oracle check prints `SI_REF_PASS vectors=1 tags=792`.
-- Installed route: `--pad <partition> <file>` in the initial and relocated consumer builds, with the literal tape,
+- Installed route: `--pad <file> <partition>` in the initial and relocated consumer builds, with the literal tape,
   `gc_read_guest_time` before every store, three call partitions, a wrong-split control, reset-keeps-pads and a
   refusal matrix; the package receipt carries a `pad_output` entry equal to the model's digests. Details are in
   [the qualification record](qualification.md#installed-pad-qualification).
