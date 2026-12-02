@@ -677,7 +677,8 @@ def resolve(identifier, p=MODEL):
 
 REQUIRED = {
     "int_api.c": ("caps_synthetic", "caps_flat", "caps_vi", "caps_si", "caps_int", "cap_interrupt", "msr_entry_clear",
-                  "srr1_entry_mask", "rfi_restore_mask", "vec_ext", "sc_tracer_d0_srr1", "sc_tracer_d0_msr"),
+                  "srr1_entry_mask", "rfi_restore_mask", "vec_ext", "sc_tracer_d0_srr1", "sc_tracer_d0_msr",
+                  "sc_dec_tracer_d0_vec", "sc_dec_tracer_d0_before", "sc_dec_tracer_d0_srr0"),
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
     "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
