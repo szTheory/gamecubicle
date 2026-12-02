@@ -152,11 +152,14 @@ SI_PROBE_CHECK = re.compile(r"PROBE_SI_CHECK_PASS (\{.*\})")
 SI_PROBE_SELF_TEST = re.compile(r"PROBE_SI_SELFTEST_PASS cases=([1-9][0-9]*)")
 SI_MUTANTS_LINE = re.compile(r"SI_MUTANTS_PASS (\{.*\})")
 SI_BUILD_SELF_TEST = re.compile(r"SI_BUILD_SELFTEST_PASS cases=([1-9][0-9]*)")
+SI_PROOF_LINE = re.compile(r"SI_PROOF_PASS (\{.*\})")
+SI_STAGE_PIN = "fixtures/si-stages.txt"
 SI_GATE_DECISION = ".planning/phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md"
 SI_VERDICTS = {"within-cut": "within-cut", "constrained-reprobed": "within-cut", "moved-to-v0.7": "over-cut"}
 # Load-bearing evidence sources that exist from Phase 16 on, whatever stage has landed.
 SI_BASE_SOURCES = ("tools/probe_si.py", "tools/si_reference.py", "fixtures/si-probe/probe-report.json",
-                   "fixtures/si-probe/si_guest.c", "docs/homebrew-si-profile.md")
+                   "fixtures/si-probe/si_guest.c", "fixtures/si-probe/probe.elf", SI_STAGE_PIN,
+                   "docs/homebrew-si-profile.md")
 
 
 def si_stage(id, marker, requires=None, ctest=(), inventories=None, exit42=(), reference=(),
@@ -184,12 +187,13 @@ SI_STAGES = (
              inventories={"si_transfer_api": SI_TRANSFER_REQUIRED},
              exit42=({"exe": "si_transfer_api", "flag": "--wrong-result", "mode": "id_word",
                       "file": "si_transfer_api.c", "tag": "id_word_port0"},),
-             reference=("tests/si_transfer_api.c",), private_symbols=("gc_test_si_poll",),
+             reference=("tests/si_transfer_api.c",), private_symbols=("gc_test_si_poll", "gc_test_si_events"),
              sources=("tests/si_transfer_api.c",), artifacts=("si_transfer_api",)),
     si_stage("17", "tests/pad_api.c", requires="16b", ctest=("pad_api",), inventories={"pad_api": PAD_REQUIRED},
              exit42=si_regex_controls(("pad_api", "--wrong-result", "PAD_WRONG_RESULT"),
                                       ("pad_api", "--wrong-split", "PAD_WRONG_SPLIT")),
              reference=("tests/pad_api.c",), sources=("tests/pad_api.c",), artifacts=("pad_api",),
+             private_symbols=("gc_test_si_set_pad", "gc_test_si_state_hash", "gc_test_si_events"),
              docs={SI_PROFILE_DOC: ("Poll schedule", "Host pad API and lifecycle", "Rumble output")},
              phrases={SI_HEADER: (SI_PHRASES[0], SI_PHRASES[2])}),
     si_stage("18", "docs/si-deviations.md", requires="17", sources=("docs/si-deviations.md",),
@@ -208,15 +212,17 @@ SI_STAGES = (
              reference=("tests/si_guest_api.c",),
              sources=("fixtures/si/si_guest.c", "fixtures/si/start.s", "fixtures/si/link.ld",
                       "fixtures/si/recipe.json", "fixtures/si/oracle.json", "fixtures/si/admission.json",
-                      "tools/build_si.py", "tests/si_guest_api.c"),
+                      "fixtures/si/fixture.elf", "tools/build_si.py", "tests/si_guest_api.c"),
              artifacts=("si_guest_api", "generated/si.elf", "generated/si_fixture.h", "si-proof.json"),
              docs={"docs/qualification.md": ("Installed pad qualification",)},
              package=SI_PAD_PACKAGE, receipt_keys=("pad_output",),
              fixture_products=(("si.elf", "fixtures/si/admission.json", "product.sha256"),),
-             hooks=({"script": "tools/build_si.py", "when": "prepare", "args": ("--build-dir", "{B}", "--prepare")},
+             hooks=({"script": "tools/build_si.py", "when": "prepare", "args": ("--build-dir", "{B}", "--prepare"),
+                     "pattern": SI_PROOF_LINE},
                     {"script": "tools/build_si.py", "when": "generate",
-                     "args": ("--build-dir", "{B}", "--generate-outputs")},
-                    {"script": "tools/build_si.py", "when": "check", "args": ("--build-dir", "{B}", "--check")},
+                     "args": ("--build-dir", "{B}", "--generate-outputs"), "pattern": SI_PROOF_LINE},
+                    {"script": "tools/build_si.py", "when": "check", "args": ("--build-dir", "{B}", "--check"),
+                     "pattern": SI_PROOF_LINE},
                     {"script": "tools/build_si.py", "when": "self_test", "args": ("--self-test",),
                      "pattern": SI_BUILD_SELF_TEST})),
     si_stage("18m", "tools/si_mutants.py", requires="17", sources=("tools/si_mutants.py",),
@@ -244,13 +250,15 @@ def si_stage_table_problems(stages=SI_STAGES):
             problems.append("stage %s exit-42 control without a CTest name" % label)
         if any(hook["when"] not in SI_HOOK_WHEN for hook in stage["hooks"]):
             problems.append("stage %s hook without a known phase" % label)
+        if any(hook["when"] != "campaign" and hook.get("pattern") is None for hook in stage["hooks"]):
+            problems.append("stage %s hook without a pass pattern" % label)
         seen.append(stage.get("id"))
     return problems
 
 
 def si_stages_landed(root=ROOT, stages=SI_STAGES):
-    # A stage is landed if and only if its marker file exists. Deleting a marker drops the stage (documented
-    # weakness); 16-BASELINE.md pins the expected set per phase close and each close compares the receipt.
+    # A stage is landed if and only if its marker file exists. canonical() compares the landed set with the tracked
+    # pin (SI_STAGE_PIN), so deleting or adding a marker fails the gate.
     root = Path(root)
     landed = []
     for stage in stages:
@@ -262,6 +270,26 @@ def si_stages_landed(root=ROOT, stages=SI_STAGES):
             raise ValueError("SI stage incomplete: " + stage["id"])
         landed.append(stage["id"])
     return landed
+
+
+def si_pinned_stages(root=ROOT, stages=SI_STAGES):
+    # The tracked plain-text pin (one id per line): the landed set is compared with it by canonical(), so a deleted
+    # or added marker fails the gate itself. It is read on demand, never at import (package scratch copies import check).
+    path = Path(root) / SI_STAGE_PIN
+    if not path.is_file():
+        raise ValueError("SI stage pin missing")
+    ids = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+    if len(set(ids)) != len(ids):
+        raise ValueError("SI stage pin duplicate id")
+    if any(name not in {stage["id"] for stage in stages} for name in ids):
+        raise ValueError("SI stage pin unknown id")
+    return ids
+
+
+def validate_si_stage_pin(landed, root=ROOT):
+    pinned = si_pinned_stages(root)
+    if set(landed) != set(pinned):
+        raise ValueError("SI stage set differs from the pin: landed %s pinned %s" % (sorted(landed), sorted(pinned)))
 
 
 def si_requirements(root=ROOT, landed=None, stages=SI_STAGES):
@@ -547,9 +575,8 @@ def run_si_hook(hook, build):
 def validate_si_hook(result, hook):
     lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
     pattern = hook.get("pattern")
-    ok = result.returncode == 0
-    if ok and pattern is not None:
-        ok = not (result.stderr or "").strip() and bool(lines) and pattern.fullmatch(lines[-1]) is not None
+    ok = (pattern is not None and result.returncode == 0 and not (result.stderr or "").strip()
+          and bool(lines) and pattern.fullmatch(lines[-1]) is not None)
     if not ok:
         raise ValueError("SI tool hook did not pass: %s %s" % (hook["script"], hook["when"]))
 
@@ -578,15 +605,21 @@ def validate_si_mutants(result, required, case_names):
     return outcomes
 
 
+_SI_PAD_OUTPUT = []
+
+
 def si_pad_output_expected():
-    result = run_si_reference(["--tape-digest"])
-    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
-    if result.returncode != 0 or (result.stderr or "").strip() or len(lines) != 1:
-        raise ValueError("independent SI tape digest unavailable")
-    value = strict_json(lines[0])
-    if not isinstance(value, dict) or set(value) != {"fields", "bytes", "fnv1a64", "rumble_fnv1a64"}:
-        raise ValueError("independent SI tape digest malformed")
-    return value
+    # Computed once per process: the model subprocess is the cost, the strict parse and key check stay as they were.
+    if not _SI_PAD_OUTPUT:
+        result = run_si_reference(["--tape-digest"])
+        lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+        if result.returncode != 0 or (result.stderr or "").strip() or len(lines) != 1:
+            raise ValueError("independent SI tape digest unavailable")
+        value = strict_json(lines[0])
+        if not isinstance(value, dict) or set(value) != {"fields", "bytes", "fnv1a64", "rumble_fnv1a64"}:
+            raise ValueError("independent SI tape digest malformed")
+        _SI_PAD_OUTPUT.append(value)
+    return copy.deepcopy(_SI_PAD_OUTPUT[0])
 
 
 def si_stage_controls():
@@ -620,6 +653,9 @@ def si_stage_controls():
         broken = [dict(stage) for stage in SI_STAGES]
         mutate(broken[1])
         expect("malformed table: " + label, si_stage_table_problems(broken) != [])
+    unpatterned = [dict(stage) for stage in SI_STAGES]
+    unpatterned[4]["hooks"] = ({"script": "tools/build_si.py", "when": "check", "args": ()},)
+    expect("malformed table: hook without a pass pattern", si_stage_table_problems(unpatterned) != [])
     with tempfile.TemporaryDirectory(prefix="gamecubicle-si-stages-") as directory:
         root = Path(directory)
         expect("no marker gives no stage", si_stages_landed(root) == [])
@@ -649,6 +685,25 @@ def si_stage_controls():
         (root / "tests/pad_api.c").unlink()
         expect_error("17 marker deleted under 18", lambda: si_stages_landed(root), "SI stage order: 18 requires 17")
     expect("base sets unchanged without markers", CTEST_REQUIRED >= BASE_CTEST_REQUIRED)
+    # The tracked stage pin: absent, duplicate and unknown files are refused; the set comparison ignores order and
+    # refuses a landed stage missing from the pin and a pinned stage that has not landed.
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-pin-") as directory:
+        root = Path(directory)
+        (root / "fixtures").mkdir()
+        pin = root / SI_STAGE_PIN
+        expect_error("pin absent", lambda: si_pinned_stages(root), "SI stage pin missing")
+        pin.write_text("16a\n16b\n16a\n")
+        expect_error("pin duplicate id", lambda: si_pinned_stages(root), "SI stage pin duplicate id")
+        pin.write_text("16a\nzz\n")
+        expect_error("pin unknown id", lambda: si_pinned_stages(root), "SI stage pin unknown id")
+        pin.write_text("17\n16a\n\n16b\n")
+        expect("pin order independent", validate_si_stage_pin(["16a", "16b", "17"], root) is None)
+        pin.write_text("16a\n16b\n")
+        expect_error("landed stage missing from the pin", lambda: validate_si_stage_pin(["16a", "16b", "17"], root),
+                     "SI stage set differs from the pin: landed ['16a', '16b', '17'] pinned ['16a', '16b']")
+        pin.write_text("16a\n16b\n17\n")
+        expect_error("pinned stage not landed", lambda: validate_si_stage_pin(["16a", "16b"], root),
+                     "SI stage set differs from the pin: landed ['16a', '16b'] pinned ['16a', '16b', '17']")
     # Exit-42 marker controls (the tag-derived marker of the transfer test comes from the independent oracle).
     def completed(code, err, out=""):
         return subprocess.CompletedProcess([], code, out, err)
@@ -696,13 +751,18 @@ def si_stage_controls():
                      "build error": "latch_point", "survivor": "ge_vs_gt", "unknown case": "ge_vs_gt"}[label])
     expect_error("campaign second line", lambda: validate_si_mutants(completed(0, "", line(outcomes) + "extra\n"),
                  SI_MUTANT_REQUIRED, cases), "SI mutant campaign did not pass")
-    # Tool hooks: a failing exit and a wrong or missing self-test marker are refused.
+    # Tool hooks: a hook without a pass pattern, a failing exit, stderr and a wrong or missing marker are refused.
     plain = {"script": "tools/build_si.py", "when": "check", "args": ()}
+    proof = {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": SI_PROOF_LINE}
     selftest = {"script": "tools/build_si.py", "when": "self_test", "args": (), "pattern": SI_BUILD_SELF_TEST}
-    expect("hook accepted", validate_si_hook(completed(0, "", "done\n"), plain) is None)
+    expect("proof hook accepted", validate_si_hook(completed(0, "", 'SI_PROOF_PASS {"a": 1}\n'), proof) is None)
     expect("self-test hook accepted",
            validate_si_hook(completed(0, "", "SI_BUILD_SELFTEST_PASS cases=3\n"), selftest) is None)
-    for label, hook, result in (("failing exit", plain, completed(1, "", "")),
+    for label, hook, result in (("without a pattern", plain, completed(0, "", "done\n")),
+                                ("failing exit", proof, completed(1, "", "")),
+                                ("proof stderr", proof, completed(0, "warning", 'SI_PROOF_PASS {}\n')),
+                                ("proof no marker", proof, completed(0, "", "done\n")),
+                                ("proof trailing text", proof, completed(0, "", 'SI_PROOF_PASS {}\nextra\n')),
                                 ("zero cases", selftest, completed(0, "", "SI_BUILD_SELFTEST_PASS cases=0\n")),
                                 ("no marker", selftest, completed(0, "", "done\n")),
                                 ("stderr", selftest, completed(0, "warning", "SI_BUILD_SELFTEST_PASS cases=3\n"))):
@@ -1818,6 +1878,7 @@ def canonical(build, sanitizers=False):
     started = time.perf_counter()
     timings = {}
     landed = si_stages_landed()
+    validate_si_stage_pin(landed)  # a deleted or added marker fails here, before any generation or build
     si = si_requirements(ROOT, landed)
     receipt_path = build / "check-report.json"
     receipt_path.unlink(missing_ok=True)
