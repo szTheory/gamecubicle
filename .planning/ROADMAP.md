@@ -157,13 +157,14 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, five-profile allocation-failure coverage, one seeded interrupt-state fuzz with controls and split-invariance properties without rebuilding the guest; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
   5. Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init` or `SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
-**Plans**: 4/9 plans executed
+**Plans**: 4/10 plans executed
 
 Plans:
 - [x] 21-00-PLAN.md — The one owner-authorized `tools/check.py` admission (decision G-01): the documentation phrase-damage control damages a one-word stage phrase for real so stage 21d can land green, and the Phase 19 WR-01 tape-digest cross-check raises on any nonzero oracle exit except the precise unknown-flag outcome before stage 21g; negative controls and three planted mutations, one commit with the `source_sha256` admission, tables and pin unchanged, the admission commit recorded for every later guard
 - [x] 21-01-PLAN.md — Oracle model amendments (`--tape-digest`, ISR guest handler counters with SI derived as 0, unit-control gaps, guest helper rows), the floor map, and the pre-registered bench and cost bounds
 - [x] 21-02-PLAN.md — `tests/irq_unit_api.c` with the 17 contract floors, CMake and sanitizer wiring and the pin line, landing stage 21u complete
 - [x] 21-03-PLAN.md — Tracer first: byte-identical `fixtures/irq/` copies, scratch output and one run to completion with oracle counters, `tools/build_irq.py` offline tool and self-test, compile replay equal to the probe product (no marker)
+- [ ] 21-03.1-PLAN.md — Guest revision (owner decision R-01, reopens D-01 once): the flip table is indexed by the frame word so all 19 fields equal the v0.6 digest, one re-probe with the pinned compiler and a re-decided gate record, a separate `model amendment` for the oracle's flip-table derivation first, `fixtures/irq/` copies and pins re-synced with a byte-equal replay, no gate file touched
 - [ ] 21-04-PLAN.md — `--irq` route in the installed consumer and `tests/irq_guest_api.c` (six floors, two exit-42 controls), proven on scratch output with a marker-guarded CMake block
 - [ ] 21-05-PLAN.md — `tools/package_check.py` irq runs and per-counter controls, admission marker written last with the pin, both lanes green, API-01, GUEST-01 and PKG-01 closed together (stage 21g)
 - [ ] 21-06-PLAN.md — `tools/irq_mutants.py` with exactly the 15 gate names and per-mutant primary-case enforcement, cold and warm cost recorded (stage 21m)
@@ -175,6 +176,7 @@ Plans:
   - Owner decision G-01 (2026-12-03): exactly one minimal `tools/check.py` admission (plan 21-00, first in the phase) repairs the stage 21d phrase-damage control, which cannot damage the one-word phrase `spec-derived`, and folds in Phase 19 review item WR-01. This amends the "no later gate edit" property for that one admission only; the gate files are frozen again afterwards and the milestone admission count of `fixtures/original-sum.json` becomes three.
   - Cuts kept from earlier milestones: no third consumer build, no new dependency or cache, mutant campaigns stay compile-only and out of ctest or use serial resource locks, and a timeout is never a detection.
   - Re-probe if the guest source changes after the Phase 19 gate decision (the v0.5 and v0.6 lesson).
+  - Owner decision R-01 (2026-12-03): plan 21-04's executor found field 19 of the admitted guest on buffer B where the v0.6 digest expects A (the handler flips by frame word parity and the ninth DI0 raise falls at the end of field 18); the guest is revised once (sixteen-set flip table indexed by the frame word), re-probed and re-decided by plan 21-03.1, inserted before 21-04; the frozen check and every gate file stay untouched.
 
 ## Progress
 
@@ -182,7 +184,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
-| 21. ISR guest, controls and installed evidence | 4/9 | In Progress | - |
+| 21. ISR guest, controls and installed evidence | 4/10 | In Progress | - |
 
 ## Rolling Horizons
 
