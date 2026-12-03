@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 20
 current_phase_name: Decrementer, PI, VI and SI interrupt lines
 status: executing
-stopped_at: Completed 20-05-PLAN.md
-last_updated: "2026-12-03T00:27:30.608Z"
+stopped_at: Completed 20-06-PLAN.md
+last_updated: "2026-12-03T00:48:22.662Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20 execution started
-state_head: 22a18418685820b837a9d0fd37343c66cc3185ab
+state_head: 5f3ed3162535308f8da9db612d22dac5eeb336e5
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 22
-  completed_plans: 19
+  completed_plans: 20
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,7 +30,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 20 (Decrementer, PI, VI and SI interrupt lines) — EXECUTING
-Plan: 6 of 8
+Plan: 7 of 8
 Status: Ready to execute
 Last activity: 2026-12-02 — Phase 20 execution started
 
@@ -131,8 +131,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T00:27:30.519Z
-**Stopped at:** Completed 20-05-PLAN.md
+**Last session:** 2026-12-03T00:48:22.566Z
+**Stopped at:** Completed 20-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -202,6 +202,7 @@ No user action is needed.
 | Phase 20 P03 | 70min | 2 tasks | 7 files |
 | Phase 20 P04 | 60min | 2 tasks | 9 files |
 | Phase 20 P05 | 55min | 2 tasks | 8 files |
+| Phase 20 P06 | 95min | 2 tasks | 2 files |
 
 ## Decisions
 
@@ -295,6 +296,9 @@ No user action is needed.
 - [Phase 20]: Stall across 2^32 epochs is proved on the pure settle functions because no seam moves the clock without rebasing
 - [Phase 20]: 20-04: intr_pending is the test-line wrapper over intr_select; machine.c computes the external level (test line, then device lines when pi_mask is nonzero) after the EE test; vi.h untouched
 - [Phase 20]: 20-05: VI 0x6C lives in gc_intr behind has_intr (src/vi.h untouched); the inspector reads a settled copy and shares external_level with the delivery check
+- [Phase 20]: Timing registers apply from the next field start per the VI document, not the next half-line boundary as the 20-06 plan text says (label vi_timing_latch_field_start)
+- [Phase 20]: Oracle refuses DI schedules that depend on the compare width at a reprogrammed field start (label vi_field_start_compare_width); scenarios avoid them
+- [Phase 20]: Clock jump keeps the beam position (label vi_clock_jump_reanchor); split scenarios use two DI sources with the jump between raises; the reprogrammed one needs about 2.7M guest instructions
 
 ## Operator Next Steps
 
