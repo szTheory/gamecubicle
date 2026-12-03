@@ -96,6 +96,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 Placement notes: ORACLE-01 sits in Phase 19 because its commit must strictly precede the first
 implementation commit, which is in Phase 19. If the PROBE-02 fallback fires, GUEST-01 and the PKG-01 `--irq`
 route move to v0.8; the hot-loop bench failed (19-10, surface B over A 1.377 against 1.15), so CPU-04 moved to Phase 20. The DEC halves of CPU-02 (SPR 22 forms), CPU-03 (0x900 entry and external-before-decrementer priority) and CPU-05 (DEC-deadline partition cut) moved with it and stay open there; the non-DEC halves are Phase 19's.
+GATE-02 extension (plan 21-00): the single batched admission of `tools/check.py` was extended once by owner decision of 2026-12-03 (G-01 in the Phase 21 context) to repair the stage 21d phrase-damage control, which cannot damage the one-word phrase `spec-derived`, and to close Phase 19 review item WR-01; the status of GATE-02 stays Complete and the milestone admission count of `fixtures/original-sum.json` becomes three.
 GUEST-02 consolidates hand-assembled controls and mutants in Phase 21; earlier phases carry their own hand
 vectors for the requirements they close.
 

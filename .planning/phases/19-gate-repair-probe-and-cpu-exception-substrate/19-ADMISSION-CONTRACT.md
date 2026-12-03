@@ -384,7 +384,7 @@ Registry from receipt key to an independent derivation and a failure label:
 
 ## Amendments
 
-(none)
+- G-01 (2026-12-03, owner decision): the last bullet of the Admission record (any later need to edit `tools/check.py` is a defect, not a third admission) is amended for exactly one admission, taken by plan 21-00 of Phase 21. It makes two fixes: the documentation phrase-damage control damages a one-word stage phrase for real (stage 21d), and the IRQ `--tape-digest` cross-check refuses every nonzero oracle exit except the unknown-flag outcome before stage 21g lands (Phase 19 review item WR-01). No stage row, name, floor, tag or pin changes.
 
 ## Admission record
 
