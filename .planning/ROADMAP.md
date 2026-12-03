@@ -151,13 +151,23 @@ Plans:
 **Depends on**: Phase 20
 **Requirements**: GUEST-01, GUEST-02, PKG-01, PKG-02, PKG-03
 **Success Criteria** (what must be TRUE):
-  1. An original ISR guest, admitted with source, recipe, producer, product and independent ancestry (no libogc, SDK or protected content, literal oracle committed before admission), acknowledges SI with a PI-mask store and VI with exact constant DI stores, owns the XFB flip and uses a DEC timeout in place of the busy-wait limit; native tests match every v0.6 pixel field and the rumble output to the literal tape, and the record labels it an integration smoke, not proof of delivery semantics.
+  1. An original ISR guest, admitted with source, recipe, producer, product and independent ancestry (no libogc, SDK or protected content, literal oracle committed before admission), clears the SI source bit by a PI-mask store and VI by exact constant DI stores, owns the XFB flip and uses a DEC timeout in place of the busy-wait limit; native tests match every v0.6 pixel field and the rumble output to the literal tape, and the record labels it an integration smoke, not proof of delivery semantics. The guest never writes SICOMCSR, so it never raises an SI interrupt: SI delivery is proven by the hand-assembled controls and planted mutants only, and the guest record, the profile document and this roadmap say so.
   2. At least 15 hand-assembled unit controls and the planted mutants (ee_gate, vector_offset, srr0_off4, srr1_restore, rfi_no_msr, mask_polarity, edge_vs_level, dec_reload, prio_swap and others) are each detected by a named primary case enforced per mutant inside the campaign, with an unmutated control and no timeout counted as detection; a starved-ISR hang guard stops at the retire budget and a wrong-profile guest is refused with unchanged state.
   3. The same two installed/relocated consumer builds gain an `--irq` route that replays the tape under ISR delivery with three partitions plus a wrong-split control; receipts carry `irq_output` and equality with the v0.6 guest's output, a per-counter negative control fails for each consumer-reported counter, legacy routes and goldens are unchanged, and no third consumer build exists.
   4. Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, five-profile allocation-failure coverage, one seeded interrupt-state fuzz with controls and split-invariance properties without rebuilding the guest; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
   5. Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init` or `SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
-**Plans**: TBD
+**Plans**: 8 plans
+
+Plans:
+- [ ] 21-01-PLAN.md — Oracle model amendments (`--tape-digest`, ISR guest handler counters with SI derived as 0, unit-control gaps, guest helper rows), the floor map, and the pre-registered bench and cost bounds
+- [ ] 21-02-PLAN.md — `tests/irq_unit_api.c` with the 17 contract floors, CMake and sanitizer wiring and the pin line, landing stage 21u complete
+- [ ] 21-03-PLAN.md — Tracer first: byte-identical `fixtures/irq/` copies, scratch output and one run to completion with oracle counters, `tools/build_irq.py` offline tool and self-test, compile replay equal to the probe product (no marker)
+- [ ] 21-04-PLAN.md — `--irq` route in the installed consumer and `tests/irq_guest_api.c` (six floors, two exit-42 controls), proven on scratch output with a marker-guarded CMake block
+- [ ] 21-05-PLAN.md — `tools/package_check.py` irq runs and per-counter controls, admission marker written last with the pin, both lanes green, API-01, GUEST-01 and PKG-01 closed together (stage 21g)
+- [ ] 21-06-PLAN.md — `tools/irq_mutants.py` with exactly the 15 gate names and per-mutant primary-case enforcement, cold and warm cost recorded (stage 21m)
+- [ ] 21-07-PLAN.md — Non-gating `int_guest` bench workload with the pre-registered bound, warm and cold cost against the registered budgets, interrupt inventory mapping table (PKG-02)
+- [ ] 21-08-PLAN.md — `docs/homebrew-int-profile.md`, scoped narrowing of the no-interrupts lines, README, header decision, close record (stage 21d, PKG-03)
 
 **Planning notes**:
   - Fallback: if Phase 19's PROBE-02 decision moved the compiled guest to v0.8, GUEST-01 and the PKG-01 `--irq` consumer route move with it; this phase then shrinks to the hand-assembled controls and mutants (GUEST-02), canonical inventories (PKG-02) and public documents (PKG-03), and the roadmap and traceability are updated.
@@ -170,7 +180,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
-| 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
+| 21. ISR guest, controls and installed evidence | 0/8 | Planned | - |
 
 ## Rolling Horizons
 
