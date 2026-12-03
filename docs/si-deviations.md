@@ -115,8 +115,8 @@ route is claimed to run libogc pad code, on any profile.
 The admitted guest of `homebrew-si-1` polls status bits with ordinary loads. Version 0.7 added the profile
 `homebrew-int-1` ([its document](homebrew-int-profile.md)) and an original interrupt-service guest, and re-ran the
 same guest behavior on it. What ran: the same literal tape and the same expected pixels and rumble records are
-reproduced by that guest under interrupt delivery, driven by the decrementer and the video-interface display
-interrupts. What did not run: the guest never writes SICOMCSR, so it never raises an SI interrupt and SI delivery is
+reproduced by that guest under interrupt delivery, driven by the video-interface display interrupts (the
+decrementer is armed beyond the window and never fires). What did not run: the guest never writes SICOMCSR, so it never raises an SI interrupt and SI delivery is
 not exercised by the guest. It is proven by hand-assembled controls and planted mutants only, and the SI status bits
 that the earlier guest polled are still polled there. The result is rule-following against an independent oracle,
 not hardware accuracy, and no result here says anything about interrupt-driven pad input of a real library. The
