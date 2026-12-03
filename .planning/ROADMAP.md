@@ -157,10 +157,10 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, five-profile allocation-failure coverage, one seeded interrupt-state fuzz with controls and split-invariance properties without rebuilding the guest; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
   5. Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init` or `SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
-**Plans**: 9 plans
+**Plans**: 1/9 plans executed
 
 Plans:
-- [ ] 21-00-PLAN.md — The one owner-authorized `tools/check.py` admission (decision G-01): the documentation phrase-damage control damages a one-word stage phrase for real so stage 21d can land green, and the Phase 19 WR-01 tape-digest cross-check raises on any nonzero oracle exit except the precise unknown-flag outcome before stage 21g; negative controls and three planted mutations, one commit with the `source_sha256` admission, tables and pin unchanged, the admission commit recorded for every later guard
+- [x] 21-00-PLAN.md — The one owner-authorized `tools/check.py` admission (decision G-01): the documentation phrase-damage control damages a one-word stage phrase for real so stage 21d can land green, and the Phase 19 WR-01 tape-digest cross-check raises on any nonzero oracle exit except the precise unknown-flag outcome before stage 21g; negative controls and three planted mutations, one commit with the `source_sha256` admission, tables and pin unchanged, the admission commit recorded for every later guard
 - [ ] 21-01-PLAN.md — Oracle model amendments (`--tape-digest`, ISR guest handler counters with SI derived as 0, unit-control gaps, guest helper rows), the floor map, and the pre-registered bench and cost bounds
 - [ ] 21-02-PLAN.md — `tests/irq_unit_api.c` with the 17 contract floors, CMake and sanitizer wiring and the pin line, landing stage 21u complete
 - [ ] 21-03-PLAN.md — Tracer first: byte-identical `fixtures/irq/` copies, scratch output and one run to completion with oracle counters, `tools/build_irq.py` offline tool and self-test, compile replay equal to the probe product (no marker)
@@ -182,7 +182,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
-| 21. ISR guest, controls and installed evidence | 0/9 | Planned | - |
+| 21. ISR guest, controls and installed evidence | 1/9 | In Progress | - |
 
 ## Rolling Horizons
 

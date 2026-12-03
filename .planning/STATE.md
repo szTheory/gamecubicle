@@ -4,17 +4,17 @@ milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
 status: planning
-stopped_at: Phase 20.1 complete, ready to plan Phase 21
-last_updated: "2026-12-03T03:16:29.265Z"
+stopped_at: Completed 21-00-PLAN.md
+last_updated: "2026-12-03T15:09:43.007Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20.1 complete, transitioned to Phase 21
-state_head: 394c94bcca196cd265a7a8d968b705cffa8e34ac
+state_head: 1524fa4e5a773aa3448d5627d405872edbdb5f22
 progress:
   total_phases: 4
   completed_phases: 2
-  total_plans: 25
-  completed_plans: 25
-  percent: 50
+  total_plans: 34
+  completed_plans: 26
+  percent: 76
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -136,8 +136,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T03:02:25.957Z
-**Stopped at:** Phase 20.1 complete, ready to plan Phase 21
+**Last session:** 2026-12-03T15:09:42.657Z
+**Stopped at:** Completed 21-00-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -213,6 +213,7 @@ No user action is needed.
 | Phase 20.1 P01 | 25min | 2 tasks | 4 files |
 | Phase 20.1 P02 | 25min | 3 tasks | 2 files |
 | Phase 20.1 P03 | 25m | 2 tasks | 2 files |
+| Phase 21 P00 | 25min | 3 tasks | 4 files |
 
 ## Decisions
 
@@ -314,6 +315,7 @@ No user action is needed.
 - [Phase 20]: 20-08: stage 20n landed with no oracle or src change; final hot-loop verdict decision=proceed, phase_close_decision proceed 2026-12-02
 - [Phase 20.1]: Alias rule project-defined, hardware-unverified; label mem_phys_alias_data_words under new mem_ prefix; oracle derived independently of src/ (model amendment commit first)
 - [Phase 20.1]: Alias branch sits after the windows/alignment guard, has_intr tested first, bound EA <= ram_size - 4 unsigned
+- [Phase 21]: 21-00: one-word stage phrases damaged by last character; IRQ tape-digest oracle strict once 21g lands (G-01)
 
 ## Operator Next Steps
 
