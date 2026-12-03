@@ -31,6 +31,7 @@ requires must be present.
     python3 -I tools/irq_reference.py --check-history [--since REV]
 """
 import argparse
+import functools
 import re
 import subprocess
 import sys
@@ -176,6 +177,297 @@ def vi_di_first_fetch(vct, hct, hlw=VI_NOMINAL_HLW, ticks_per_retired=TICKS_PER_
     require(half_line >= 1, "target half-line 0 is not evaluated at tick 0")
     tick = half_line * VI_SAMPLE_TICKS_PER_SAMPLE * hlw
     return -(-tick // ticks_per_retired)
+
+
+# VI beam timeline and the DI and SI schedules (plan 20-06). Derived from the public profile documents only (the VI document's
+# Polled timing section and the SI document's Poll schedule section; never from src/ or any test). Frame half-line numbering,
+# the DI compare rule, the clamps and the latch at field start are those documents' rules. Closed forms are checked against a
+# half-line stepping brute force over a grid in the self-test.
+VI_HLW_MIN = 342                         # latched half-line width clamp: 342 to 511, else 429 (VI document, Clamps)
+VI_HLW_MAX = 511
+VI_HLW_DEFAULT = 429
+VI_FIELD_LEN_MAX = 2047                  # latched field length clamp: 1 to 2047, else 525
+VI_FIELD_LEN_DEFAULT = 525
+
+
+def vi_clamp_hlw(programmed):
+    return programmed if VI_HLW_MIN <= programmed <= VI_HLW_MAX else VI_HLW_DEFAULT
+
+
+def vi_clamp_field_length(half_lines):
+    return half_lines if 1 <= half_lines <= VI_FIELD_LEN_MAX else VI_FIELD_LEN_DEFAULT
+
+
+def vi_regime(first_field, htr0_low, vtr, vto_pre, vto_post, vte_pre, vte_post):
+    """Timing as latched from field number `first_field` on: the HTR0 low half-line width field (9 bits), and the field lengths
+    3 x equalization (VTR bits 3:0) + pre + 2 x active lines (VTR bits 13:4) + post, with VTO for the first field of a frame and
+    VTE for the second (VI document, Polled timing and the register table). Returns (first_field, width, length0, length1)."""
+    eq = vtr & 0xF
+    active = (vtr >> 4) & 0x3FF
+    return (first_field, htr0_low & 0x1FF, 3 * eq + vto_pre + 2 * active + vto_post, 3 * eq + vte_pre + 2 * active + vte_post)
+
+
+# Reset programming of the VI document's register table: HTR0 low 0x01AD, VTR 0x0F06, VTO pre 24 post 3, VTE pre 25 post 2.
+VI_NOMINAL = (vi_regime(0, 0x01AD, 0x0F06, 24, 3, 25, 2),)
+# Reprogrammed (roadmap case): the guest stores HTR0 low 342 and VTR 0x0046 (equalization 6, active lines 4) during field 0; the
+# timing registers apply from the next field start (VI document, Latch of the timing registers).
+VI_REPROG = VI_NOMINAL + (vi_regime(1, 342, 0x0046, 24, 3, 25, 2),)
+
+
+def vi_field_plan(regimes, k):
+    """(latched half-line width, latched field length) of field number k; even fields are the first field of a frame."""
+    chosen = None
+    for regime in regimes:
+        if regime[0] <= k:
+            chosen = regime
+    require(chosen is not None, "no timing regime for field %d" % k)
+    return vi_clamp_hlw(chosen[1]), vi_clamp_field_length(chosen[2 + (k % 2)])
+
+
+def vi_di_target(vct, hct, hlw):
+    """Frame half-line at whose entry a DI status is set: 2 x (VCT - 1) plus one when HCT is above the latched width."""
+    return 2 * (vct - 1) + (1 if hct > hlw else 0)
+
+
+def vi_half_lines(regimes, jump=None):
+    """Brute force: step the beam half-line by half-line. Yields (tick, field, position, width, field length, frame half-line,
+    previous field width) at each boundary at which the beam enters a half-line, starting with tick 0. `jump` is None or
+    (R, J): the project-defined clock-jump rule (label vi_clock_jump_reanchor). After R instructions have retired (tick 3 R) the
+    clock moves to tick J; every boundary at or before 3 R has been processed; the current half-line is deemed to start at J, the
+    next boundary is one latched half-line width after J, and the position within the frame is not advanced."""
+    tick, k, q = 0, 0, 0
+    width, length = vi_field_plan(regimes, 0)
+    previous = None
+    jumped = jump is None
+    while True:
+        offset = 0 if k % 2 == 0 else vi_field_plan(regimes, k - 1)[1]
+        yield tick, k, q, width, length, offset + q, previous
+        following = tick + VI_SAMPLE_TICKS_PER_SAMPLE * width
+        if not jumped and following > TICKS_PER_RETIRED * jump[0]:
+            require(jump[1] >= TICKS_PER_RETIRED * jump[0], "the jump may not move the clock back")
+            following = jump[1] + VI_SAMPLE_TICKS_PER_SAMPLE * width
+            jumped = True
+        tick = following
+        q += 1
+        if q == length:
+            previous = width
+            k += 1
+            q = 0
+            width, length = vi_field_plan(regimes, k)
+        elif q == 1:
+            previous = None
+
+
+def vi_brute_raise_ticks(vct, hct, regimes, count, jump=None, limit=20000):
+    """Ticks of the first `count` raises of one DI source programmed before the beam enters its target, acknowledged between
+    raises (a raise happens at each entry into the target frame half-line; tick 0 is not evaluated). A target whose result
+    depends on whether the width latched at a field start applies to the compare at that same boundary is not fixed by the
+    document (label vi_field_start_compare_width) and stops with an error."""
+    require(vct >= 1, "VCT below 1 is not scheduled")
+    found = []
+    steps = 0
+    for tick, k, q, width, length, frame_half_line, previous in vi_half_lines(regimes, jump):
+        steps += 1
+        if steps > limit or len(found) >= count:
+            break
+        if tick == 0:
+            continue
+        target = vi_di_target(vct, hct, width)
+        if q == 0 and previous is not None and previous != width:
+            old = vi_di_target(vct, hct, previous)
+            require(old == target or frame_half_line not in (old, target), "compare width at a field start is not fixed")
+        if frame_half_line == target:
+            found.append(tick)
+    return found
+
+
+def vi_boundary_at_or_before(regimes, tick):
+    """Start tick of the half-line that contains `tick` (closed form over fields)."""
+    start, k = 0, 0
+    while True:
+        width, length = vi_field_plan(regimes, k)
+        step = VI_SAMPLE_TICKS_PER_SAMPLE * width
+        end = start + length * step
+        if tick < end:
+            return start + ((tick - start) // step) * step
+        start, k = end, k + 1
+
+
+def vi_di_raise_ticks(vct, hct, regimes, count, jump=None, mutate=0):
+    """Closed form of the same ticks: per field, the target frame half-line gives one position and one tick; the clock jump
+    shifts every boundary after the current half-line by (J minus the start of that half-line)."""
+    require(vct >= 1, "VCT below 1 is not scheduled")
+    raw = []
+    start, k, previous = 0, 0, None
+    while len(raw) < count and k < 400:
+        width, length = vi_field_plan(regimes, k)
+        step = VI_SAMPLE_TICKS_PER_SAMPLE * width
+        offset = 0 if k % 2 == 0 else vi_field_plan(regimes, k - 1)[1]
+        target = vi_di_target(vct, hct, width)
+        if previous is not None and previous != width:
+            old = vi_di_target(vct, hct, previous)
+            require(old == target or offset not in (old, target), "compare width at a field start is not fixed")
+        position = target - offset
+        if 0 <= position < length and not (start == 0 and position == 0):
+            raw.append(start + position * step)
+        start += length * step
+        previous = width
+        k += 1
+    if jump is None:
+        return [t + mutate for t in raw]
+    retired, new_tick = jump
+    require(new_tick >= TICKS_PER_RETIRED * retired, "the jump may not move the clock back")
+    delta = new_tick - vi_boundary_at_or_before(regimes, TICKS_PER_RETIRED * retired)
+    return [(t if t <= TICKS_PER_RETIRED * retired else t + delta) + mutate for t in raw]
+
+
+def vi_fetch_index(tick, jump=None):
+    """First fetch index whose start tick reached `tick`; after a jump at R to J, instruction n >= R starts at J + 3 (n - R)."""
+    if jump is None or tick <= TICKS_PER_RETIRED * jump[0]:
+        return -(-tick // TICKS_PER_RETIRED)
+    return jump[0] + -(-(tick - jump[1]) // TICKS_PER_RETIRED)
+
+
+def vi_brute_fetch_index(tick, jump=None):
+    """Instruction-stepping counterpart of vi_fetch_index (only for small ticks)."""
+    n = 0
+    while True:
+        start = TICKS_PER_RETIRED * n if jump is None or n < jump[0] else jump[1] + TICKS_PER_RETIRED * (n - jump[0])
+        if start >= tick:
+            return n
+        n += 1
+
+
+def vi_di_raise_fetches(vct, hct, regimes, count, jump=None):
+    """Fetch indexes at which a DI status raise first becomes visible (the first, and each later one after an acknowledge)."""
+    return [vi_fetch_index(t, jump) for t in vi_di_raise_ticks(vct, hct, regimes, count, jump)]
+
+
+def si_poll_fields(sipoll):
+    return (sipoll >> 16) & 0x3FF, (sipoll >> 4) & 0xF
+
+
+def si_poll_ticks(regimes, sipoll, store_tick, count):
+    """Closed form (SI document, Poll schedule): the SIPOLL value stored by an instruction that starts before a field start is
+    latched by that field; poll j of the field is at start + (15 + 2 x max(X, 7) x j) half-lines of the latched width while that
+    position is at most field length - 1 and EN is nonzero."""
+    x, en = si_poll_fields(sipoll)
+    found = []
+    start, k = 0, 0
+    while len(found) < count and k < 400:
+        width, length = vi_field_plan(regimes, k)
+        if en and store_tick < start:
+            step = 2 * max(x, 7)
+            polls = 0 if length - 1 < 15 else (length - 1 - 15) // step + 1
+            for j in range(polls):
+                found.append(start + (15 + step * j) * VI_SAMPLE_TICKS_PER_SAMPLE * width)
+        start += length * VI_SAMPLE_TICKS_PER_SAMPLE * width
+        k += 1
+    return found[:count]
+
+
+def si_brute_poll_ticks(regimes, sipoll, store_tick, count, limit=60000):
+    """Brute force: step the beam half-line by half-line, latch at each field start, poll at every position that matches."""
+    x, en = si_poll_fields(sipoll)
+    found, latched, steps = [], False, 0
+    for tick, k, q, width, length, frame_half_line, previous in vi_half_lines(regimes):
+        steps += 1
+        if steps > limit or len(found) >= count:
+            break
+        if q == 0:
+            latched = store_tick < tick and en != 0
+        if latched and q >= 15 and q <= length - 1 and (q - 15) % (2 * max(x, 7)) == 0:
+            found.append(tick)
+    return found
+
+
+def si_poll_fetch_index(tick):
+    """First fetch that sees a poll's RDST: the poll rides the half-line boundary like a DI status."""
+    return -(-tick // TICKS_PER_RETIRED)
+
+
+def si_transfer_complete_tick(store_index):
+    """A manual transfer completes inside the SICOMCSR store, which starts at tick 3 x index (SI document, Transfers)."""
+    return TICKS_PER_RETIRED * store_index
+
+
+def si_brute_tcint_first_fetch(store_index, horizon=10000):
+    """Step instruction by instruction: TCINT is set by the store and the first later fetch observes it."""
+    tcint = False
+    for n in range(horizon):
+        if tcint:
+            return n
+        if n == store_index:
+            tcint = True
+    return None
+
+
+VI_GRID_VCT = (1, 2, 3, 263, 264, 525)
+VI_GRID_WIDTHS = (342, 429, 511)
+VI_GRID_JUMPS = (None, (100, 300), (5000, 15000), (10400, 40000), (400000, 3000000))
+
+
+@functools.lru_cache(maxsize=None)
+def vi_grid_failures(mutate=0):
+    """Closed form against the half-line stepping brute force over VCT, HCT below, at and above the width, the three widths,
+    reprogrammed regimes and one clock jump. A disagreement (or an error on only one side) counts."""
+    regime_sets = []
+    for width in VI_GRID_WIDTHS:
+        regime_sets.append((vi_regime(0, width, 0x0F06, 24, 3, 25, 2),))
+    regime_sets.append(VI_REPROG)
+    regime_sets.append(VI_NOMINAL + (vi_regime(1, 511, 0x0F06, 24, 3, 25, 2),))
+    regime_sets.append((vi_regime(0, 300, 0x0F06, 24, 3, 25, 2),))        # clamped to 429
+    bad = 0
+    for regimes in regime_sets:
+        widths = {vi_field_plan(regimes, k)[0] for k in range(4)}
+        hcts = sorted({1} | widths | {w + 1 for w in widths})
+        for vct in VI_GRID_VCT:
+            for hct in hcts:
+                for jump in VI_GRID_JUMPS:
+                    outcome = []
+                    for fn in (lambda: vi_brute_raise_ticks(vct, hct, regimes, 2, jump),
+                               lambda: vi_di_raise_ticks(vct, hct, regimes, 2, jump, mutate)):
+                        try:
+                            outcome.append(fn())
+                        except ValueError:
+                            outcome.append("undetermined")
+                    if outcome[0] != outcome[1]:
+                        bad += 1
+    return bad
+
+
+@functools.lru_cache(maxsize=None)
+def vi_fetch_failures():
+    """The fetch index of a raise by instruction stepping against the closed form, for small ticks with and without a jump."""
+    bad = 0
+    for tick in (1, 2, 3, 4, 299, 300, 301, 30888, 70888, 123552):
+        for jump in (None, (100, 300), (5000, 15000), (10400, 40000)):
+            if jump is not None and tick <= jump[1]:
+                continue
+            if vi_brute_fetch_index(tick, jump) != vi_fetch_index(tick, jump):
+                bad += 1
+    return bad
+
+
+@functools.lru_cache(maxsize=None)
+def si_grid_failures():
+    """SI poll closed form against the half-line stepping brute force."""
+    bad = 0
+    regime_sets = (VI_NOMINAL, VI_NOMINAL + (vi_regime(1, 342, 0x0F06, 24, 3, 25, 2),), VI_REPROG,
+                   VI_NOMINAL + (vi_regime(1, 511, 0x0016, 24, 3, 25, 2),))     
+    for regimes in regime_sets:
+        for x in (0, 1, 7, 8, 246, 300, 1023):
+            for en in (0, 1, 0xF):
+                for store_tick in (24, 8108099, 8108100, 8108101):
+                    word = (x << 16) | (2 << 8) | (en << 4)
+                    if si_poll_ticks(regimes, word, store_tick, 5) != si_brute_poll_ticks(regimes, word, store_tick, 5):
+                        bad += 1
+    return bad
+
+
+@functools.lru_cache(maxsize=None)
+def si_tcint_failures():
+    return sum(1 for s in range(0, 60) if si_brute_tcint_first_fetch(s) != si_tcint_first_fetch(s))
 
 
 # VI offset 0x6C (plan 20-05): a stored 16-bit register on the interrupt profile only. The mask, the reset and the unchanged hole at
@@ -1041,6 +1333,22 @@ LABELS = (
      "S6 only; a level recomputed from the stored SI state, never stored as a line"),
     ("si_line_tcint_at_store", "project-defined", 1, "a manual transfer completes inside the SICOMCSR store (profile document), so the line is visible at the first fetch "
      "after that store; the microsecond transfer latency of hardware is not modeled; hardware-unverified"),
+    ("vi_clock_jump_reanchor", "project-defined", 1, "the test-seam clock jump (retired count R, new tick J not before 3 R) re-anchors the beam: every boundary at or before 3 R "
+     "is already processed, the current half-line is deemed to start at J, the next boundary is one latched half-line width after J and the position within the frame is not "
+     "advanced; independent source is the oracle's own timing model, the VI document's rule that consecutive boundaries are exactly one half-line width apart, with the "
+     "test-seam contract of this phase as the only addition; a jump to the unjumped tick still re-anchors; hardware-unverified"),
+    ("vi_timing_latch_field_start", "single-source", 1, "a guest-written half-line width or field length applies from the next field start, not the next half-line boundary "
+     "(VI document, Latch of the timing registers, deviation 1); no second source; hardware-unverified"),
+    ("vi_field_start_compare_width", "project-defined", 0, "whether the DI compare at the boundary that starts a reprogrammed field uses the new or the old latched width is "
+     "not fixed by the VI document; the oracle refuses a schedule whose answer depends on it and the scenarios avoid it; hardware-unverified"),
+    ("vi_di_compare_half_line_granularity", "single-source", 1, "a DI status is set when the beam enters frame half-line 2 x (VCT - 1) plus one when HCT is above the latched "
+     "width, not evaluated at tick 0, a target of half-line 0 first fires at the frame wrap; VI document only (the emulator source is corroboration, never a value source); "
+     "hardware-unverified"),
+    ("si_line_poll_set_rule", "project-defined", 1, "a poll rides the VI half-line boundary at start + (15 + 2 x max(X, 7) x j) half-lines of the latched width; RDST is set "
+     "at that tick for an attached port with a command 0x40 mode 3 in OUTBUF and an unlocked INBUF, and the first fetch whose start tick reached it sees the line; the SIPOLL "
+     "value is latched by the first field that starts after the storing instruction; SI document only; hardware-unverified"),
+    ("si_line_rdstint_or_of_rdst", "single-source", 1, "RDSTINT is the OR of the four per-channel RDST bits and reading INBUFH clears the channel's RDST (SI document, Register "
+     "file and Transfers); RDST polarity differs between sources (rdst_polarity in the SI document); hardware-unverified"),
     ("int_state_pi_mask_in_hash", "project-defined", 0, "the stored PI mask is hashed after the decrementer fields and carried in snapshot slot 13, so a stale mask "
      "cannot survive a reset or load unseen"),
     ("vi_reg_6c_mask", "single-source", 1, "VI offset 0x6C is a stored 16-bit register on the interrupt profile only; S6 names it and S4/S5 read it; the bit-0 value mask "
@@ -1259,7 +1567,36 @@ def hand_cases(p):
          and VI_6C_RESET == 0 and VI_6C_ADDR == 0xCC00206C and VI_6E_HOLE == VI_6C_OFFSET + 2)
     case("enc_vi6c_rows", assemble_row("int_vi6c_main") == [0x3CE0CC00, 0x38600001, 0xB067206C, 0xA107206C, 0x3860FFFE, 0xB067206C,
                                                             0xA127206C, 0x3860FFFF, 0xB067206C, 0xA147206C, 0x60000000])
+    # Plan 20-06, schedules (closed forms against a half-line stepping brute force, hand-computed worked examples).
+    case("vi_regime_lengths", VI_NOMINAL == ((0, 429, 525, 525),) and VI_REPROG[1] == (1, 342, 53, 53)
+         and vi_field_plan(VI_REPROG, 0) == (429, 525) and vi_field_plan(VI_REPROG, 3) == (342, 53)
+         and (vi_clamp_hlw(341), vi_clamp_hlw(342), vi_clamp_hlw(511), vi_clamp_hlw(512)) == (429, 342, 511, 429)
+         and (vi_clamp_field_length(0), vi_clamp_field_length(1), vi_clamp_field_length(2047), vi_clamp_field_length(2048)) == (525, 1, 2047, 525))
+    case("vi_grid_agreement", vi_grid_failures() == 0)
+    case("vi_grid_catches_off_by_one", vi_grid_failures(mutate=1) > 0)
+    case("vi_fetch_agreement", vi_fetch_failures() == 0)
+    case("vi_nominal_matches_first_fetch", all(vi_di_raise_fetches(v, h, VI_NOMINAL, 1)[0] == vi_di_first_fetch(v, h)
+                                               for v, h in ((2, 1), (3, 430), (4, 430), (5, 1), (263, 430))))
+    case("vi_ambiguous_field_start_refused", _refused_both(263, 400) == [True, True] and _refused_both(2, 400) == [False, False])
+    case("si_poll_grid_agreement", si_grid_failures() == 0)
+    case("si_tcint_agreement", si_tcint_failures() == 0)
+    case("vi_jump_rule_shape", vi_di_raise_ticks(3, 1, VI_NOMINAL, 1, (10400, 40000)) == [70888]
+         and vi_di_raise_ticks(2, 1, VI_NOMINAL, 1, (10400, 40000)) == [30888]
+         and vi_di_raise_ticks(3, 1, VI_NOMINAL, 1, (10400, 31200)) == [61776 + 31200 - 30888])
     return cases
+
+
+def _refused_both(vct, hct):
+    """For each side (brute force, closed form): True when it stops on the field-start compare-width ambiguity for a width change at field 1."""
+    regimes = VI_NOMINAL + (vi_regime(1, 342, 0x0F06, 24, 3, 25, 2),)
+    out = []
+    for fn in (lambda: vi_brute_raise_ticks(vct, hct, regimes, 2), lambda: vi_di_raise_ticks(vct, hct, regimes, 2)):
+        try:
+            fn()
+            out.append(False)
+        except ValueError:
+            out.append(True)
+    return out
 
 
 def known_answers(p):
@@ -1413,6 +1750,52 @@ def known_answers(p):
           [scenario_field(p, "dec_tracer", f) for f in ("p0_dec", "p0_pending", "p0_dectaken", "p0_msr")]
           + [scenario_field(p, "dec_latch", f) for f in ("p0_pending", "p0_dec", "p0_msr", "p1_pending", "p1_dec", "p1_msr")]
           == [0xFFFFFFFF, 0, 1, 0x8000, 2, 0xFFFFFFFF, 0, 6, 0x7FFFFFFE, 0x8000])
+    # Plan 20-06, VI schedule worked examples of the VI document, by hand. A half-line is 429 x 36 = 15,444 ticks at the nominal width. DI0 with VCT 2
+    # and HCT 1: half-line 2, tick 30,888, first fetch 30,888 / 3 = 10,296. VCT 263 and HCT 430 at the start of the second field: target 2 x 262 + 1 =
+    # 525 half-lines, tick 525 x 15,444 = 8,108,100, fetch 2,702,700. The frame-wrap case, VCT 1 and HCT 1: target 0 is not evaluated at tick 0, so it first
+    # fires at the wrap, tick 1,050 x 15,444 = 16,216,200, fetch 5,405,400. The document's second raise of VCT 2 and HCT 1 after an acknowledge is at tick
+    # 16,216,200 + 30,888 = 16,247,088, fetch 5,415,696 (the document's 5,415,701 retired adds the five instructions of its polling loop).
+    worked = (vi_di_raise_ticks(2, 1, VI_NOMINAL, 2), vi_di_raise_fetches(2, 1, VI_NOMINAL, 2), vi_di_raise_ticks(263, 430, VI_NOMINAL, 1),
+              vi_di_raise_fetches(263, 430, VI_NOMINAL, 1), vi_di_raise_ticks(1, 1, VI_NOMINAL, 1), vi_di_raise_fetches(1, 1, VI_NOMINAL, 1))
+    known("vi_worked_examples", "di0(2,1) ticks=%s fetches=%s; di0(263,430)=%s/%s; wrap(1,1)=%s/%s" % worked,
+          worked == ([30888, 16247088], [10296, 5415696], [8108100], [2702700], [16216200], [5405400]))
+    # Reprogrammed timing (VI document, Latch of the timing registers; SI document worked values). HLW 342 is 36 x 342 = 12,312 ticks per half-line, from field 1
+    # (tick 8,108,100). With the field length kept at 525, field 2 starts at 8,108,100 + 525 x 12,312 = 14,571,900 (the SI document's value). With VTR 0x0046
+    # (equalization 6, active lines 4) both fields are 3 x 6 + 24 + 2 x 4 + 3 = 53 and 3 x 6 + 25 + 8 + 2 = 53 half-lines, so field 2 starts at
+    # 8,108,100 + 53 x 12,312 = 8,760,636 and a DI0 programmed for VCT 264, HCT 1 (frame half-line 526, position 1 of field 1) fires at 8,108,100 + 12,312 =
+    # 8,120,412, fetch 2,706,804; VCT 2, HCT 1 fires in field 0 at 30,888 and again in the next frame at 8,760,636 + 2 x 12,312 = 8,785,260, fetch 2,928,420.
+    long_342 = VI_NOMINAL + (vi_regime(1, 342, 0x0F06, 24, 3, 25, 2),)
+    reprog = (8108100 + vi_field_plan(long_342, 1)[1] * 36 * vi_field_plan(long_342, 1)[0],
+              8108100 + vi_field_plan(VI_REPROG, 1)[1] * 36 * vi_field_plan(VI_REPROG, 1)[0],
+              vi_di_raise_ticks(264, 1, VI_REPROG, 1), vi_di_raise_fetches(264, 1, VI_REPROG, 1),
+              vi_di_raise_ticks(2, 1, VI_REPROG, 2), vi_di_raise_fetches(2, 1, VI_REPROG, 2))
+    known("vi_reprogrammed", "field2_start_len525=%d field2_start_len53=%d di0(264,1)=%s/%s di0(2,1)=%s/%s" % reprog,
+          reprog == (14571900, 8760636, [8120412], [2706804], [30888, 8785260], [10296, 2928420]))
+    # Clock jump (label vi_clock_jump_reanchor), by hand. R = 10,400 retired is tick 31,200, inside half-line 2 (started at 30,888); J = 40,000. The current half-line is
+    # deemed to start at 40,000, so the boundary entering half-line 3 is at 40,000 + 15,444 = 55,444 and half-line 4 at 70,888; a DI1 target of half-line 4
+    # (VCT 3, HCT 1) therefore fires at 70,888 (unjumped 61,776) and the fetch is R + (70,888 - 40,000) / 3 = 10,400 + 10,296 = 20,696. Half-line 2's raise
+    # (tick 30,888 at or before 31,200) is not moved: fetch 10,296.
+    jumped = (vi_di_raise_ticks(3, 1, VI_NOMINAL, 1), vi_di_raise_ticks(3, 1, VI_NOMINAL, 1, (10400, 40000)),
+              vi_di_raise_fetches(3, 1, VI_NOMINAL, 1, (10400, 40000)), vi_di_raise_fetches(2, 1, VI_NOMINAL, 1, (10400, 40000)))
+    known("vi_clock_jump", "di1(3,1) unjumped=%s jumped=%s fetch=%s; di0(2,1) fetch=%s" % jumped,
+          jumped == ([61776], [70888], [20696], [10296]))
+    # Reprogrammed with a jump, by hand: R = 2,706,900 is tick 8,120,700, inside field 1 position 1 (started 8,120,412); J = 8,200,000 shifts later boundaries by
+    # 8,200,000 - 8,120,412 = 79,588, so DI1 for VCT 265, HCT 1 (frame half-line 528, position 3 of field 1, unjumped 8,108,100 + 3 x 12,312 = 8,145,036) is at
+    # 8,224,624 and the fetch is 2,706,900 + (8,224,624 - 8,200,000) / 3 = 2,706,900 + 8,208 = 2,715,108.
+    rejump = (vi_di_raise_ticks(265, 1, VI_REPROG, 1), vi_di_raise_ticks(265, 1, VI_REPROG, 1, (2706900, 8200000)),
+              vi_di_raise_fetches(265, 1, VI_REPROG, 1, (2706900, 8200000)))
+    known("vi_clock_jump_reprogrammed", "di1(265,1) unjumped=%s jumped=%s fetch=%s" % rejump, rejump == ([8145036], [8224624], [2715108]))
+    # SI schedule, by hand. A manual transfer completes inside the SICOMCSR store of retired index s (the store starts at tick 3 s), so the first fetch that sees TCINT
+    # is s + 1: store index 8 gives fetch 9. The poll schedule (SI document worked values) for SIPOLL 0x00F602F0 (X 246, EN 0xF) stored at index 8 (tick 24, before
+    # the field 1 start) at the nominal width: field 1 starts at 8,108,100 and poll 0 is 15 half-lines later, 8,108,100 + 231,660 = 8,339,760, fetch 2,779,920; poll 1
+    # is 15 + 492 = 507 half-lines later, 8,108,100 + 507 x 15,444 = 8,108,100 + 7,830,108 = 15,938,208, fetch 5,312,736; a third would be at 15 + 984 = 999 half-lines,
+    # beyond the 525 of the field (the SIPOLL value stays latched, so field 2 polls again). With HLW 342 from field 1: 8,108,100 + 15 x 12,312 = 8,292,780 and 8,108,100 + 507 x 12,312 = 8,108,100 + 6,242,184 = 14,350,284.
+    # A store at tick 8,108,100 (not before the field start) is latched by field 2 (start 16,216,200): 16,216,200 + 231,660 = 16,447,860; a zero SIPOLL polls nothing.
+    si_nominal = si_poll_ticks(VI_NOMINAL, 0x00F602F0, 24, 2)
+    si_all = (si_tcint_first_fetch(8), si_transfer_complete_tick(8), si_nominal, [si_poll_fetch_index(t) for t in si_nominal],
+              si_poll_ticks(long_342, 0x00F602F0, 24, 2), si_poll_ticks(VI_NOMINAL, 0x00F602F0, 8108100, 1), si_poll_ticks(VI_NOMINAL, 0, 24, 1))
+    known("si_schedule", "tcint store=8 fetch=%d tick=%d; poll ticks=%s fetches=%s; at_342=%s; late_store=%s; zero=%s" % si_all,
+          si_all == (9, 24, [8339760, 15938208], [2779920, 5312736], [8292780, 14350284], [16447860], []))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
