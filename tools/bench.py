@@ -30,12 +30,15 @@ DRIVER = ROOT / 'tools/bench_advance.c'
 DEFAULT_FIXTURE = ROOT / 'fixtures/surface/fixture.elf'
 FIXTURE_SIZE = 1080
 MIN_SAMPLES = 9
-WORKLOADS = ('surface', 'store_loop', 'si_guest', 'int_ee0', 'int_isr')
+WORKLOADS = ('surface', 'store_loop', 'si_guest', 'int_ee0', 'int_isr', 'int_guest')
 LEGACY_WORKLOADS = ('surface', 'store_loop', 'si_guest')  # every tree can run these
-INT_WORKLOADS = ('int_ee0', 'int_isr')  # only a tree whose public header defines the int profile macro
+INT_WORKLOADS = ('int_ee0', 'int_isr', 'int_guest')  # only a tree whose public header defines the int profile macro;
+# int_guest is candidate-side only and non-gating: the frozen verdict tool reads no row of that name
 INT_PROFILE_MACRO = 'GC_HOMEBREW_INT_PROFILE'
 DEFAULT_SI_FIXTURE = ROOT / 'fixtures/si/fixture.elf'
 SI_FIXTURE_CAP = 4096
+DEFAULT_IRQ_FIXTURE = ROOT / 'fixtures/irq/fixture.elf'
+IRQ_FIXTURE_CAP = 4096
 FLAGS = ['-std=c17', '-O3', '-DNDEBUG', '-Wall', '-Wextra', '-Wpedantic', '-Werror']
 ARCHIVE_LIMIT = 256 * 1024 * 1024
 
@@ -76,6 +79,13 @@ def check_si_fixture(path):
         data = handle.read(SI_FIXTURE_CAP + 1)
     if not data or len(data) > SI_FIXTURE_CAP:
         fail('si fixture size (empty or above %d bytes)' % SI_FIXTURE_CAP)
+
+
+def check_irq_fixture(path):
+    with open(path, 'rb') as handle:
+        data = handle.read(IRQ_FIXTURE_CAP + 1)
+    if not data or len(data) > IRQ_FIXTURE_CAP:
+        fail('irq fixture size (empty or above %d bytes)' % IRQ_FIXTURE_CAP)
 
 
 def elf_entry_offset(data):
@@ -203,8 +213,9 @@ def parse_run(stdout, samples, expected):
     return rows
 
 
-def run_driver(binary, fixture, si_fixture, samples, expected):
-    result = command([binary, fixture, '--samples', samples, '--si-fixture', si_fixture], stdout=subprocess.PIPE,
+def run_driver(binary, fixture, si_fixture, irq_fixture, samples, expected):
+    result = command([binary, fixture, '--samples', samples, '--si-fixture', si_fixture,
+                      '--irq-fixture', irq_fixture], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE, text=True)
     if result.returncode == 3:
         fail('workload drift: ' + result.stderr.strip())
@@ -221,7 +232,7 @@ def describe_host():
     return '%s %s' % (platform.system(), platform.machine()), version.stdout.splitlines()[0].strip()
 
 
-def benchmark(trees, fixture, si_fixture, rounds, samples, work):
+def benchmark(trees, fixture, si_fixture, irq_fixture, rounds, samples, work):
     binaries = []  # per tree: list of (binary, expected workload set)
     descriptions = []
     for index, (kind, value) in enumerate(trees):
@@ -249,7 +260,7 @@ def benchmark(trees, fixture, si_fixture, rounds, samples, work):
     for _ in range(rounds):
         for index, runs in enumerate(binaries):  # interleaved A,B,A,B
             for binary, expected in runs:
-                for name, row in run_driver(binary, fixture, si_fixture, samples, expected).items():
+                for name, row in run_driver(binary, fixture, si_fixture, irq_fixture, samples, expected).items():
                     slot = pooled[index][name]
                     if slot['clock'] not in (None, row['clock']) or slot['retired'] not in (None, row['retired_per_sample']):
                         fail('driver identity changed between rounds')
@@ -312,6 +323,7 @@ def parse_arguments(argv):
     parser.add_argument('--samples', type=int, default=MIN_SAMPLES)
     parser.add_argument('--fixture', type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument('--si-fixture', type=Path, default=DEFAULT_SI_FIXTURE)
+    parser.add_argument('--irq-fixture', type=Path, default=DEFAULT_IRQ_FIXTURE)
     parser.add_argument('--json-out', type=Path)
     parser.add_argument('--self-test', action='store_true')
     return parser.parse_args(argv)
@@ -345,14 +357,14 @@ def self_test():
         # 2. The built driver detects workload drift (and accepts the pristine fixture).
         binary = work / 'bench-selftest'
         build_tree(ROOT, binary)
-        pristine = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE], stdout=subprocess.PIPE,
+        pristine = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE, '--irq-fixture', DEFAULT_IRQ_FIXTURE], stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, text=True)
         require(pristine.returncode == 0 and 'BENCH_DRIFT' not in pristine.stderr, 'pristine fixture not accepted')
         require(good[196:200] != bytes(4), 'drift control bytes already zero')
         # Offset 196 is the first word of compiled_main (0x80003110): zero is refused at retirement 4.
         corrupt = work / 'drift.elf'
         corrupt.write_bytes(good[:196] + bytes(4) + good[200:])
-        drifted = command([binary, corrupt, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE], stdout=subprocess.PIPE,
+        drifted = command([binary, corrupt, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE, '--irq-fixture', DEFAULT_IRQ_FIXTURE], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True)
         require(drifted.returncode == 3 and 'BENCH_DRIFT surface retired=3 ' in drifted.stderr,
                 'drift fixture not detected: status %d %s' % (drifted.returncode, drifted.stderr))
@@ -404,7 +416,7 @@ def self_test():
         require(si_good[entry_offset:entry_offset + 4] != bytes(4), 'si control word already zero')
         si_corrupt = work / 'si-drift.elf'
         si_corrupt.write_bytes(si_good[:entry_offset] + bytes(4) + si_good[entry_offset + 4:])
-        drifted = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', si_corrupt],
+        drifted = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', si_corrupt, '--irq-fixture', DEFAULT_IRQ_FIXTURE],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         require(drifted.returncode == 3 and 'BENCH_DRIFT si_guest ' in drifted.stderr,
                 'si drift fixture not detected: status %d %s' % (drifted.returncode, drifted.stderr))
@@ -419,7 +431,7 @@ def self_test():
         require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS, 'bare tree workload set')
         (bare / 'gamecubicle.h').write_text('#define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"\n')
         require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS + INT_WORKLOADS, 'int tree workload set')
-        live = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE],
+        live = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE, '--irq-fixture', DEFAULT_IRQ_FIXTURE],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         expected = tree_workloads(ROOT)
         rows = parse_run(live.stdout, MIN_SAMPLES, tuple(w for w in expected if w != 'int_isr'))
@@ -450,7 +462,7 @@ def self_test():
         if tree_has_int_profile(ROOT):
             seam = work / 'bench-selftest-seam'
             build_tree(ROOT, seam, seam=True)
-            args = [seam, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE]
+            args = [seam, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE, '--irq-fixture', DEFAULT_IRQ_FIXTURE]
             pristine = command(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             require(pristine.returncode == 0, 'pristine int_isr not accepted: ' + pristine.stderr)
             drifted = command(args + ['--corrupt-handler'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -464,12 +476,85 @@ def self_test():
             require(short.returncode == 3 and 'BENCH_DRIFT int_isr ' in short.stderr and 'retired=4096 ' in short.stderr,
                     'int_isr entry-count drift not detected: status %d %s' % (short.returncode, short.stderr))
             plain = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE,
-                             '--short-handler'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             '--irq-fixture', DEFAULT_IRQ_FIXTURE, '--short-handler'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             require(plain.returncode == 2 and 'BENCH_ARGS' in plain.stderr and not plain.stdout,
                     'the non-seam binary accepted a handler control: status %d' % plain.returncode)
             cases += 1
         else:
             print('BENCH_CASE_SKIPPED int_isr drift control (tree has no int profile)', file=sys.stderr)
+
+        # 11. int_guest controls (normal binary, no private seam): the pristine admitted guest is accepted (the exact
+        #     entry check of the oracle counters passes); a zeroed first guest word, a handler vector replaced by a
+        #     bare rfi (the retired counts stay exact but the entries multiply, so only the entry check can catch it)
+        #     and a driver that expects one entry too many are each refused as BENCH_DRIFT int_guest with exit 3.
+        if tree_has_int_profile(ROOT):
+            irq_good = DEFAULT_IRQ_FIXTURE.read_bytes()
+            entry_vaddr, entry_offset = elf_entry_offset(irq_good)
+            require(irq_good[entry_offset:entry_offset + 4] != bytes(4), 'irq control word already zero')
+            import struct
+            vector_offset = None
+            phoff = struct.unpack('>I', irq_good[28:32])[0]
+            phentsize, phnum = struct.unpack('>HH', irq_good[42:46])
+            for index in range(phnum):
+                base = phoff + index * phentsize
+                kind, offset, vaddr = struct.unpack('>III', irq_good[base:base + 12])
+                if kind == 1 and vaddr == 0x80000500:
+                    vector_offset = offset
+            require(vector_offset is not None and irq_good[vector_offset:vector_offset + 4] != bytes.fromhex('4c000064'),
+                    'external vector word not found or already a bare rfi')
+            irq_zero = work / 'irq-zero.elf'
+            irq_zero.write_bytes(irq_good[:entry_offset] + bytes(4) + irq_good[entry_offset + 4:])
+            irq_rfi = work / 'irq-rfi.elf'
+            irq_rfi.write_bytes(irq_good[:vector_offset] + bytes.fromhex('4c000064') + irq_good[vector_offset + 4:])
+            args = [binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE]
+            pristine = command(args + ['--irq-fixture', DEFAULT_IRQ_FIXTURE], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+            require(pristine.returncode == 0 and 'BENCH_DRIFT' not in pristine.stderr and
+                    '"workload":"int_guest"' in pristine.stdout, 'pristine int_guest not accepted: ' + pristine.stderr)
+            for label, extra in (('zeroed entry word', ['--irq-fixture', irq_zero]),
+                                 ('bare rfi handler vector', ['--irq-fixture', irq_rfi]),
+                                 ('wrong expected entry count', ['--irq-fixture', DEFAULT_IRQ_FIXTURE, '--irq-expect-wrong'])):
+                drifted = command(args + extra, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                require(drifted.returncode == 3 and 'BENCH_DRIFT int_guest ' in drifted.stderr,
+                        'int_guest drift not detected (%s): status %d %s' % (label, drifted.returncode, drifted.stderr))
+            missing = command(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            require(missing.returncode == 2 and 'BENCH_ARGS' in missing.stderr and not missing.stdout,
+                    'a missing --irq-fixture was accepted')
+            cases += 1
+            print('BENCH_CASE int_guest entry check and drift controls ok', file=sys.stderr)
+        else:
+            print('BENCH_CASE_SKIPPED int_guest controls (tree has no int profile)', file=sys.stderr)
+
+        # 12. The frozen verdict tool ignores an extra candidate-side row: the verdict over the same six candidate
+        #     files with and without an int_guest row is byte-identical (decision line, table and exit decision).
+        import bench_verdict
+        retired = {'surface': 1629, 'store_loop': 819200, 'si_guest': 262144, 'int_ee0': 262144, 'int_isr': 262144,
+                   'int_guest': 51351300}
+
+        def candidate_docs(extra):
+            def build(i):
+                a = {'surface': 100000 + 7 * i, 'store_loop': 1000000 + 7 * i, 'si_guest': 100000 + 7 * i,
+                     'int_ee0': None, 'int_isr': None}
+                b = {'surface': 100000 + 7 * i, 'store_loop': 1000000 + 7 * i, 'si_guest': 100000 + 7 * i,
+                     'int_ee0': 100000 + 7 * i, 'int_isr': 100000 + 7 * i}
+                if extra:
+                    b['int_guest'] = 900000000 + i
+                return bench_verdict.synth({'A': bench_verdict.BASELINE_TREE, 'B': bench_verdict.CANDIDATE_TREE}, a, b,
+                                           retired=retired)
+            return bench_verdict.files(build)
+
+        verdicts = []
+        for extra in (False, True):
+            buffer = io.StringIO()
+            constants = bench_verdict.frozen()
+            decision, details = bench_verdict.judge(bench_verdict.aa_docs(), candidate_docs(extra), constants)
+            with contextlib.redirect_stdout(buffer):
+                bench_verdict.report(decision, details, constants)
+            verdicts.append((decision, buffer.getvalue()))
+        require(verdicts[0][0] == 'proceed' and verdicts[0] == verdicts[1],
+                'the verdict differs with an extra int_guest row')
+        cases += 1
+        print('BENCH_CASE verdict ignores extra row (identical report with and without int_guest)', file=sys.stderr)
     print('BENCH_SELFTEST_PASS cases=%d' % cases)
 
 
@@ -481,8 +566,9 @@ def main(argv):
     validate_arguments(args.trees, args.samples, args.rounds, args.json_out)
     check_fixture(args.fixture)
     check_si_fixture(args.si_fixture)
+    check_irq_fixture(args.irq_fixture)
     with tempfile.TemporaryDirectory(prefix='gamecubicle-bench-') as name:
-        descriptions, pooled = benchmark(args.trees, args.fixture, args.si_fixture, args.rounds, args.samples, Path(name))
+        descriptions, pooled = benchmark(args.trees, args.fixture, args.si_fixture, args.irq_fixture, args.rounds, args.samples, Path(name))
     summary = report(descriptions, pooled, args.rounds, args.samples)
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

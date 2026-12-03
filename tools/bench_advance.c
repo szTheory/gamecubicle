@@ -2,9 +2,12 @@
  * tools/check.py or CI. It uses only the public header and keeps every host clock
  * outside the core. Reset is never inside a timed window.
  *
- * Usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH] [--corrupt-handler] [--short-handler]
+ * Usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH] [--irq-fixture PATH]
+ *        [--irq-expect-wrong] [--corrupt-handler] [--short-handler]
  *        (N >= 9, default 9; --corrupt-handler and --short-handler are the int_isr drift controls of the
- *        self-test and are refused by a binary that has no int_isr workload)
+ *        self-test and are refused by a binary that has no int_isr workload; --irq-fixture is required by a
+ *        binary that has the int profile and is accepted and ignored by one that has not; --irq-expect-wrong is
+ *        the int_guest entry-count control of the self-test and is refused by a binary without the profile)
  * Exit:  0 success, 1 harness failure, 2 usage, 3 workload drift (never slowdown).
  *
  * Workloads. surface and store_loop are the original two and are unchanged. si_guest runs the
@@ -14,6 +17,14 @@
  * workload. int_ee0 is the same guest on homebrew-int-1 with EE never set (no delivery); it is
  * compiled only when the public header defines GC_HOMEBREW_INT_PROFILE, so a tree without that
  * profile simply lacks the row (bench.py prints n/a, not a failure).
+ *
+ * int_guest is the admitted compiled ISR guest (default fixtures/irq/fixture.elf, PATH of --irq-fixture) on
+ * homebrew-int-1, advanced through its whole 19-field window of INT_GUEST_RETIRED retired instructions per sample
+ * with the v0.6 literal pad tape applied between calls (the same literals and the same trimming as
+ * tests/irq_guest_api.c). It runs in the normal binary, so every entry is raised by the device lines (no private
+ * test seam). It is a candidate-side-only, non-gating row; the frozen verdict tool ignores it. After every sample
+ * the taken external and decrementer counters read through gc_read_interrupt_state must equal the oracle counters
+ * of python3 -I tools/irq_reference.py --guest-counters (ext_entries 19, dec_entries 0), else BENCH_DRIFT int_guest.
  *
  * int_isr is built only into the separate seam binary (BENCH_ISR_ONLY, compiled by bench.py with
  * GC_TEST_ALLOCATIONS=1 and the tree's private src directory on the include path, only for trees
@@ -79,6 +90,7 @@
 #define SI_FIXTURE_CAP 4096u
 #define SI_GUEST_CALLS 64u
 #define ISR_CALLS 64u
+#define IRQ_FIXTURE_CAP 4096u
 /* Exact entry count of one int_isr sample (review finding IN-02). A sample retires ISR_CALLS times
  * GC_MAX_BUDGET instructions. The first ISR_PROLOGUE are the main line (lis, ori, mtmsr); the first entry is
  * delivered right after the mtmsr, and from then on every group of ISR_ENTRY_LEN instructions is one entry
@@ -183,6 +195,88 @@ static BENCH_UNUSED int guest_window(gc_machine *m, const char *workload, uint64
 static BENCH_UNUSED int si_guest_sample(gc_machine *m, uint64_t *ns) { return guest_window(m, "si_guest", ns); }
 #ifdef GC_HOMEBREW_INT_PROFILE
 static BENCH_UNUSED int int_ee0_sample(gc_machine *m, uint64_t *ns) { return guest_window(m, "int_ee0", ns); }
+
+/* The 19-field window: FIELDS * FIELD_TICKS ticks at 3 ticks per retired instruction = 51351300 instructions. */
+#define IG_FIELDS 19u
+#define IG_FIELD_TICKS UINT64_C(8108100)
+#define IG_TICKS_PER_INSTRUCTION 3u
+#define INT_GUEST_RETIRED ((uint64_t)IG_FIELDS * IG_FIELD_TICKS / IG_TICKS_PER_INSTRUCTION)
+/* From the oracle run python3 -I tools/irq_reference.py --guest-counters: ext_entries 19, dec_entries 0. */
+#define INT_GUEST_EXT_ENTRIES 19u
+#define INT_GUEST_DEC_ENTRIES 0u
+#define IG_PORTS 4u
+#define IG_TAPE 28u
+struct ig_tuple { uint64_t tick; uint8_t port, device; uint16_t buttons; int8_t sx, sy, cx, cy; uint8_t tl, tr; };
+/* The v0.6 literal pad tape (the literals of tests/irq_guest_api.c): a set at model tick T is applied once exactly
+ * T / 3 instructions have retired, between two calls. */
+static const struct ig_tuple ig_tape[IG_TAPE] = {
+    {9652500, 0, 1, 0x0000, 0, 0, 0, 0, 0, 0}, {9652500, 1, 1, 0x0000, 0, 0, 0, 0, 0, 0},
+    {9652500, 2, 1, 0x0000, 0, 0, 0, 0, 0, 0}, {9652500, 3, 1, 0x0000, 0, 0, 0, 0, 0, 0},
+    {25868700, 0, 1, 0x0100, -128, -128, 0, 0, 0, 0}, {25868700, 1, 1, 0x0200, -128, 127, 0, 0, 0, 0},
+    {25868700, 2, 1, 0x0300, 127, -128, 0, 0, 0, 0}, {25868700, 3, 1, 0x0000, 127, 127, 0, 0, 0, 0},
+    {42084900, 0, 1, 0x0000, -64, 64, 0, 0, 0, 128}, {42084900, 1, 1, 0x0000, 64, -64, 0, 0, 128, 0},
+    {42084900, 2, 1, 0x0060, 0, 0, 0, 0, 0, 0}, {42084900, 3, 1, 0x0000, 32, -32, 0, 0, 127, 127},
+    {58301100, 0, 1, 0x1F7F, 127, -128, 0, 0, 0, 0}, {58301100, 1, 1, 0x0100, -1, 1, 0, 0, 0, 0},
+    {58301100, 2, 1, 0x0200, 1, -1, 0, 0, 0, 0}, {58301100, 3, 1, 0x1C00, -127, 126, 0, 0, 0, 0},
+    {74517300, 0, 1, 0x0104, -96, 96, -64, 32, 16, 32}, {74517300, 1, 1, 0x0208, 96, -96, 64, -32, 48, 192},
+    {74517300, 2, 1, 0x0610, 16, 48, 8, -8, 160, 64}, {74517300, 3, 1, 0x1301, -16, -48, 120, -120, 255, 255},
+    {90733500, 0, 1, 0x0400, 112, 112, 0, 0, 0, 128}, {90733500, 1, 1, 0x0300, -32, 32, 0, 0, 128, 0},
+    {90733500, 2, 1, 0x0001, 8, -8, 0, 0, 0, 0}, {90733500, 3, 0, 0x0000, 0, 0, 0, 0, 0, 0},
+    {106949700, 0, 1, 0x0000, -128, 127, 0, 0, 0, 0}, {106949700, 1, 1, 0x0200, 127, 127, 0, 0, 0, 128},
+    {113235405, 2, 1, 0x0100, -128, -128, 0, 0, 255, 127}, {123165900, 3, 1, 0x0001, 0, 0, 0, 0, 0, 0},
+};
+static unsigned irq_expect_ext = INT_GUEST_EXT_ENTRIES; /* self-test control: --irq-expect-wrong adds one */
+
+static int ig_set_pad(gc_machine *m, unsigned port, const struct ig_tuple *e) {
+    gc_pad_port pad;
+    memset(&pad, 0, sizeof(pad));
+    pad.struct_size = (uint32_t)sizeof(pad);
+    pad.device = (e && e->device) ? GC_PAD_STANDARD : GC_PAD_NONE;
+    if (e && e->device) {
+        pad.buttons = e->buttons;
+        pad.stick_x = e->sx; pad.stick_y = e->sy; pad.c_x = e->cx; pad.c_y = e->cy;
+        pad.trigger_l = e->tl; pad.trigger_r = e->tr;
+    }
+    return gc_set_pad_port(m, port, &pad) == GC_OK ? 0 : -1;
+}
+
+/* One int_guest sample. Reset and the fixed input state (all four ports without a pad, as after creation) are
+ * untimed; the timed window is the whole guest run with the tape applied. Each call is trimmed to the next tape
+ * tick, so the retired count of every call is exact. */
+static BENCH_UNUSED int int_guest_sample(gc_machine *m, uint64_t *ns) {
+    gc_progress p = {GC_BUDGET_EXHAUSTED, 0, 0, 0};
+    gc_interrupt_state state;
+    uint64_t start, end, retired = 0;
+    unsigned next = 0;
+    int drifted = 0;
+    if (gc_reset(m) != GC_OK) return -1;
+    for (unsigned port = 0; port < IG_PORTS; ++port)
+        if (ig_set_pad(m, port, NULL)) return -1;
+    if (!now_ns(&start)) return -1;
+    while (retired < INT_GUEST_RETIRED) {
+        uint64_t limit = INT_GUEST_RETIRED, n = GC_MAX_BUDGET;
+        while (next < IG_TAPE && ig_tape[next].tick / IG_TICKS_PER_INSTRUCTION <= retired) {
+            if (ig_set_pad(m, ig_tape[next].port, &ig_tape[next])) return -1;
+            ++next;
+        }
+        if (next < IG_TAPE && ig_tape[next].tick / IG_TICKS_PER_INSTRUCTION < limit)
+            limit = ig_tape[next].tick / IG_TICKS_PER_INSTRUCTION;
+        if (n > limit - retired) n = limit - retired;
+        if (!n) return -1;
+        if (gc_advance(m, (uint32_t)n, &p) != GC_OK) return -1;
+        if (p.retired != n || p.stop != GC_BUDGET_EXHAUSTED) { drifted = 1; break; }
+        retired += n;
+    }
+    if (!now_ns(&end)) return -1;
+    if (drifted) drift("int_guest", &p);
+    memset(&state, 0, sizeof(state));
+    state.struct_size = (uint32_t)sizeof(state);
+    if (gc_read_interrupt_state(m, &state) != GC_OK) return -1;
+    /* Exact entry check: entries raised by the device lines, never by a test line. */
+    if (state.taken_external != irq_expect_ext || state.taken_decrementer != INT_GUEST_DEC_ENTRIES) drift("int_guest", &p);
+    *ns = end - start;
+    return 0;
+}
 #endif
 
 #ifdef BENCH_HAVE_ISR
@@ -265,7 +359,9 @@ int main(int argc, char **argv) {
     static uint8_t fixture[FIXTURE_CAP + 1u];
     static uint8_t si_fixture[SI_FIXTURE_CAP + 1u];
     size_t size = 0, si_size = 0;
-    const char *si_path = NULL;
+    const char *si_path = NULL, *irq_path = NULL;
+    static uint8_t irq_fixture[IRQ_FIXTURE_CAP + 1u];
+    size_t irq_size = 0;
     if (argc < 2) { fputs("BENCH_ARGS usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH]\n", stderr); return 2; }
     for (int i = 2; i < argc;) {
         if (strcmp(argv[i], "--corrupt-handler") == 0 || strcmp(argv[i], "--short-handler") == 0) {
@@ -277,12 +373,23 @@ int main(int argc, char **argv) {
             fputs("BENCH_ARGS handler controls need the int_isr seam binary\n", stderr); return 2;
 #endif
         }
+        if (strcmp(argv[i], "--irq-expect-wrong") == 0) {
+#ifdef GC_HOMEBREW_INT_PROFILE
+            irq_expect_ext = INT_GUEST_EXT_ENTRIES + 1u;
+            i += 1;
+            continue;
+#else
+            fputs("BENCH_ARGS --irq-expect-wrong needs the int profile\n", stderr); return 2;
+#endif
+        }
         if (i + 1 >= argc) { fputs("BENCH_ARGS usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH]\n", stderr); return 2; }
         if (strcmp(argv[i], "--samples") == 0) {
             if (!parse_samples(argv[i + 1], &samples)) { fputs("BENCH_ARGS invalid --samples value\n", stderr); return 2; }
             if (samples < MIN_SAMPLES) { fputs("BENCH_ARGS --samples below 9 is refused\n", stderr); return 2; }
         } else if (strcmp(argv[i], "--si-fixture") == 0) {
             si_path = argv[i + 1];
+        } else if (strcmp(argv[i], "--irq-fixture") == 0) {
+            irq_path = argv[i + 1];
         } else {
             fputs("BENCH_ARGS usage: bench_advance <surface-fixture-path> [--samples N] [--si-fixture PATH]\n", stderr); return 2;
         }
@@ -306,6 +413,7 @@ int main(int argc, char **argv) {
         if (failed) { fputs("BENCH_ERROR int_isr run\n", stderr); return 1; }
     }
     (void)fixture; (void)si_fixture; (void)size; (void)si_size; (void)si_path;
+    (void)irq_fixture; (void)irq_size; (void)irq_path;
     return 0;
 #else
     fputs("BENCH_ERROR int_isr requires the profile macro and the private seam\n", stderr); return 1;
@@ -316,6 +424,13 @@ int main(int argc, char **argv) {
     if (!si_path) { fputs("BENCH_ARGS --si-fixture is required\n", stderr); return 2; }
     reason = read_fixture(si_path, si_fixture, SI_FIXTURE_CAP, &si_size);
     if (reason) { fprintf(stderr, "BENCH_ERROR si fixture %s\n", reason); return 1; }
+#ifdef GC_HOMEBREW_INT_PROFILE
+    if (!irq_path) { fputs("BENCH_ARGS --irq-fixture is required\n", stderr); return 2; }
+    reason = read_fixture(irq_path, irq_fixture, IRQ_FIXTURE_CAP, &irq_size);
+    if (reason) { fprintf(stderr, "BENCH_ERROR irq fixture %s\n", reason); return 1; }
+#else
+    (void)irq_fixture; (void)irq_size; (void)irq_path;
+#endif
 
     if (gc_create_homebrew(GC_CONTENT_ELF, fixture, size, &machine) != GC_OK) {
         fputs("BENCH_ERROR surface create\n", stderr); return 1;
@@ -357,6 +472,16 @@ int main(int argc, char **argv) {
         failed = run_workload("int_ee0", machine, samples, int_ee0_sample, (uint64_t)SI_GUEST_CALLS * GC_MAX_BUDGET);
         gc_destroy(machine);
         if (failed) { fputs("BENCH_ERROR int_ee0 run\n", stderr); return 1; }
+    }
+    {
+        const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_INT, GC_CONTENT_ELF};
+        machine = NULL;
+        if (gc_create_homebrew_ex(&options, irq_fixture, irq_size, &machine) != GC_OK) {
+            fputs("BENCH_ERROR int_guest create\n", stderr); return 1;
+        }
+        failed = run_workload("int_guest", machine, samples, int_guest_sample, INT_GUEST_RETIRED);
+        gc_destroy(machine);
+        if (failed) { fputs("BENCH_ERROR int_guest run\n", stderr); return 1; }
     }
 #endif
     return 0;
