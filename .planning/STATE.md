@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
 status: planning
-stopped_at: Phase 21 context gathered
-last_updated: "2026-12-03T01:59:04.389Z"
+stopped_at: "Completed 20.1-01-PLAN.md (red by design: int_alias_words, int_alias_dr)"
+last_updated: "2026-12-03T02:53:18.814Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 3399545ab0f83f8de2c98e4c2b7866da847b2c5b
+state_head: 76f696d8a6ddf0abd1214cfd79357063aa659031
 progress:
   total_phases: 4
   completed_phases: 2
-  total_plans: 22
-  completed_plans: 22
+  total_plans: 25
+  completed_plans: 23
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -135,9 +135,9 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T01:49:35.164Z
-**Stopped at:** Phase 21 context gathered
-**Resume file:** .planning/phases/21-isr-guest-controls-and-installed-evidence/21-CONTEXT.md
+**Last session:** 2026-12-03T02:53:18.583Z
+**Stopped at:** Completed 20.1-01-PLAN.md (red by design: int_alias_words, int_alias_dr)
+**Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
 Automated apps/tests stay background/headless to preserve desktop focus.
@@ -209,6 +209,7 @@ No user action is needed.
 | Phase 20 P06 | 95min | 2 tasks | 2 files |
 | Phase 20 P07 | 150min | 2 tasks | 5 files |
 | Phase 20 P08 | 120min | 2 tasks | 5 files |
+| Phase 20.1 P01 | 25min | 2 tasks | 4 files |
 
 ## Decisions
 
@@ -308,6 +309,7 @@ No user action is needed.
 - [Phase 20]: Plan 20-07: the label table is printed by int_lines_api --labels because the frozen gate report schema takes no extra case keys
 - [Phase 20]: Plan 20-07: oracle models the reset-enabled DI0 and DI1 registers (label vi_di_reset_enables); a Phase 21 guest must clear or acknowledge DI1 before using the VI line
 - [Phase 20]: 20-08: stage 20n landed with no oracle or src change; final hot-loop verdict decision=proceed, phase_close_decision proceed 2026-12-02
+- [Phase 20.1]: Alias rule project-defined, hardware-unverified; label mem_phys_alias_data_words under new mem_ prefix; oracle derived independently of src/ (model amendment commit first)
 
 ## Operator Next Steps
 
