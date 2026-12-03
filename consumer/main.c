@@ -925,6 +925,325 @@ cleanup:
     return result;
 }
 
+/* --irq route (D-09, D-10, Phase 21): replays the v0.6 tape on the compiled ISR guest under interrupt delivery on
+ * homebrew-int-1, reading everything through the installed header only. The pad tape, drawing and rumble tables above are
+ * the independent v0.6 literals; the two digests below are the oracle's tape digest line. The counters on the pass line are
+ * the consumer's own report from the inspector and the guest mailbox, not an independent proof: the proof of the counters
+ * is the comparison with the oracle's guest counters made by the verifier of plan 21-05 and the floor test. The drive loop
+ * is bounded by the retire budget of the 19-field window and never by a wall-clock limit. */
+#define IRQ_PRODUCT_SIZE 3728u
+#define IRQ_CAPABILITIES 15927u
+#define IRQ_MAILBOX_WORDS 26u
+#define IRQ_EXT_ENTRIES 19u /* the oracle's inspector count at the window end (guest_ext_entries) */
+#define IRQ_EXT_MARGIN 8u   /* a healthy run holds taken_external <= field serial + margin at every latch */
+#define IRQ_VI_ENTRIES 18u
+#define IRQ_FRAME_WORD 9u
+#define IRQ_FNV UINT64_C(0x015c5382976e4725)
+#define IRQ_RUMBLE_FNV UINT64_C(0x1c7eb80bd0d93265)
+#define IRQ_DEC_RESET UINT32_C(0xFFFFFFFF)
+#define IRQ_PI_BIT16 UINT32_C(0x00010000)
+
+struct irq_run {
+    gc_machine *machine;
+    unsigned policy;
+    uint32_t rng;
+    uint64_t retired;
+    unsigned next, seen, sets, reads;
+    uint64_t digest, rumble_digest;
+    uint32_t mailbox[IRQ_MAILBOX_WORDS];
+};
+
+static int irq_fail(const char *reason, unsigned field, unsigned port, unsigned long long offset,
+                    unsigned long long observed, unsigned long long expected) {
+    fprintf(stderr, "CONSUMER_IRQ_RESULT_FAIL reason=%s field=%u port=%u offset=%llu observed=%llu expected=%llu\n",
+            reason, field, port, offset, observed, expected);
+    return 1;
+}
+
+static void irq_paint_frames(unsigned serial) {
+    while (pad_next_frame <= PAD_FRAMES && pad_next_frame <= pad_completed[serial - 1u]) {
+        for (unsigned port = 0; port < PAD_PORTS; ++port)
+            pad_paint(pad_buffers[pad_next_frame % 2u], &pad_draws[pad_next_frame - 1u][port]);
+        ++pad_next_frame;
+    }
+}
+
+/* After a call: when a new field has latched, check the entry count against the starved bound, then read the field and every
+ * port's rumble record and compare both with the literal expectation. Returns 0 on success, 1 on a failure. */
+static int irq_observe(struct irq_run *r) {
+    gc_video_info info, again;
+    memset(&info, 0, sizeof(info));
+    info.struct_size = (uint32_t)sizeof(info);
+    const gc_status status = gc_query_video(r->machine, &info);
+    if (status == GC_NO_FRAME) return 0;
+    if (status != GC_OK) { fprintf(stderr, "CONSUMER_CORE_FAIL route=IRQ status=%u\n", (unsigned)status); return 1; }
+    if (info.field_serial == r->seen) return 0;
+    const unsigned serial = r->seen + 1u;
+    gc_interrupt_state state;
+    memset(&state, 0, sizeof(state));
+    state.struct_size = (uint32_t)sizeof(state);
+    if (gc_read_interrupt_state(r->machine, &state) != GC_OK) {
+        fputs("CONSUMER_CORE_FAIL route=IRQ status=inspector\n", stderr);
+        return 1;
+    }
+    if (state.taken_external > (uint64_t)serial + IRQ_EXT_MARGIN) {
+        fprintf(stderr, "CONSUMER_IRQ_FAIL reason=starved margin=%u fields=%u\n", IRQ_EXT_MARGIN, PAD_FIELDS);
+        return 1;
+    }
+    if (r->seen >= PAD_FIELDS || info.field_serial != serial || info.flags != 0 || info.format != GC_VIDEO_YUYV422 ||
+        info.width != 2u * PAD_ROW_WORDS || info.height != PAD_FIELD_ROWS || info.stride_bytes != PAD_ROW_BYTES ||
+        info.required_bytes != PAD_FIELD_BYTES || info.parity != r->seen % 2u ||
+        info.latch_tick != PAD_FIELD_TICKS * serial)
+        return irq_fail("raw", serial, 0, 0, info.field_serial, serial);
+    memset(&again, 0, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again);
+    if (gc_read_video(r->machine, &again, pad_frame, sizeof(pad_frame)) != GC_OK || memcmp(&again, &info, sizeof(info)) != 0)
+        return irq_fail("raw", serial, 0, 0, again.field_serial, serial);
+    irq_paint_frames(serial);
+    const uint8_t *buffer = pad_buffers[pad_displayed[serial - 1u]];
+    const unsigned parity = r->seen % 2u;
+    for (unsigned row = 0; row < PAD_FIELD_ROWS; ++row) {
+        const uint8_t *expected = buffer + (size_t)(2u * row + parity) * PAD_ROW_BYTES;
+        const uint8_t *got = pad_frame + (size_t)row * PAD_ROW_BYTES;
+        if (memcmp(expected, got, PAD_ROW_BYTES) != 0) {
+            for (unsigned i = 0; i < PAD_ROW_BYTES; ++i) {
+                if (expected[i] == got[i]) continue;
+                unsigned port = 0;
+                while (port + 1u < PAD_PORTS && i / 4u >= pad_band_origin[port + 1u]) ++port;
+                return irq_fail("raw", serial, port, (unsigned long long)row * PAD_ROW_BYTES + i, got[i], expected[i]);
+            }
+        }
+    }
+    for (size_t i = 0; i < PAD_FIELD_BYTES; ++i) r->digest = (r->digest ^ pad_frame[i]) * VI_FNV_PRIME;
+    for (uint32_t port = 0; port < PAD_PORTS; ++port) {
+        gc_pad_output out;
+        memset(&out, 0, sizeof(out));
+        out.struct_size = (uint32_t)sizeof(out);
+        if (gc_read_pad_output(r->machine, port, &out) != GC_OK) {
+            fputs("CONSUMER_CORE_FAIL route=IRQ status=rumble\n", stderr);
+            return 1;
+        }
+        const struct pad_rumble *e = &pad_rumble_table[serial - 1u][port];
+        if (out.struct_size != sizeof(out) || out.reserved != 0) return irq_fail("rumble", serial, port, 3, out.reserved, 0);
+        if (out.motor != e->motor) return irq_fail("rumble", serial, port, 0, out.motor, e->motor);
+        if (out.generation != e->generation) return irq_fail("rumble", serial, port, 1, out.generation, e->generation);
+        if (out.change_tick != e->tick) return irq_fail("rumble", serial, port, 2, out.change_tick, e->tick);
+        const uint8_t bytes[5] = {(uint8_t)out.motor, (uint8_t)out.generation, (uint8_t)(out.generation >> 8),
+                                  (uint8_t)(out.generation >> 16), (uint8_t)(out.generation >> 24)};
+        for (unsigned i = 0; i < sizeof(bytes); ++i) r->rumble_digest = (r->rumble_digest ^ bytes[i]) * VI_FNV_PRIME;
+    }
+    ++r->seen;
+    return 0;
+}
+
+/* gc_read_guest_time before the set, asserting the exact tick (the wrong partition lets the one late set land after the
+ * call that contains its tick), then the set. */
+static int irq_apply(struct irq_run *r, unsigned index) {
+    const struct pad_tuple *e = &pad_tape[index];
+    gc_guest_time now;
+    memset(&now, 0, sizeof(now));
+    now.struct_size = (uint32_t)sizeof(now);
+    if (gc_read_guest_time(r->machine, &now) != GC_OK || now.ticks_per_retired != PAD_TICKS_PER_INSTRUCTION ||
+        now.ticks != r->retired * PAD_TICKS_PER_INSTRUCTION)
+        return irq_fail("time", 0, e->port, index, now.ticks, r->retired * PAD_TICKS_PER_INSTRUCTION);
+    ++r->reads;
+    if (r->policy == PAD_WRONG && pad_late_set(index)) {
+        if (now.ticks <= e->tick + PAD_TICKS_PER_INSTRUCTION ||
+            now.ticks - e->tick > (uint64_t)PAD_NOMINAL_BUDGET * PAD_TICKS_PER_INSTRUCTION)
+            return irq_fail("time", 0, e->port, index, now.ticks, e->tick);
+    } else if (now.ticks != e->tick) {
+        return irq_fail("time", 0, e->port, index, now.ticks, e->tick);
+    }
+    gc_pad_port pad;
+    memset(&pad, 0, sizeof(pad));
+    pad.struct_size = (uint32_t)sizeof(pad);
+    pad.device = e->device ? GC_PAD_STANDARD : GC_PAD_NONE;
+    if (e->device) {
+        pad.buttons = e->buttons;
+        pad.stick_x = e->sx; pad.stick_y = e->sy; pad.c_x = e->cx; pad.c_y = e->cy;
+        pad.trigger_l = e->tl; pad.trigger_r = e->tr;
+    }
+    const gc_status status = gc_set_pad_port(r->machine, e->port, &pad);
+    if (status != GC_OK) { fprintf(stderr, "CONSUMER_CORE_FAIL route=IRQ status=%u\n", (unsigned)status); return 1; }
+    ++r->sets;
+    return 0;
+}
+
+static uint32_t irq_budget(struct irq_run *r) {
+    switch (r->policy) {
+    case PAD_FINE: return PAD_FINE_BUDGET;
+    case PAD_MIXED: return 1u + pad_xorshift(&r->rng) % PAD_NOMINAL_BUDGET;
+    default: return PAD_NOMINAL_BUDGET;
+    }
+}
+
+/* Retire the whole 19-field window in calls of the policy's budget, each trimmed to the next tape tick (the wrong policy
+ * leaves the one late set uncut). The window end is the retire budget: the loop never runs past it. */
+static int irq_drive(struct irq_run *r) {
+    memset(pad_buffers, 0, sizeof(pad_buffers));
+    pad_next_frame = 1;
+    r->retired = 0; r->next = 0; r->seen = 0;
+    while (r->retired < PAD_END_RETIRED) {
+        while (r->next < PAD_TAPE_COUNT && pad_tape[r->next].tick / PAD_TICKS_PER_INSTRUCTION <= r->retired) {
+            const int rc = irq_apply(r, r->next);
+            if (rc) return rc;
+            ++r->next;
+        }
+        uint64_t limit = PAD_END_RETIRED;
+        for (unsigned i = r->next; i < PAD_TAPE_COUNT; ++i) {
+            if (r->policy == PAD_WRONG && pad_late_set(i)) continue;
+            if (pad_tape[i].tick / PAD_TICKS_PER_INSTRUCTION < limit) limit = pad_tape[i].tick / PAD_TICKS_PER_INSTRUCTION;
+            break;
+        }
+        uint64_t n = irq_budget(r);
+        if (limit <= r->retired) return irq_fail("time", 0, 0, r->next, limit, r->retired);
+        if (n > limit - r->retired) n = limit - r->retired;
+        gc_progress progress;
+        memset(&progress, 0, sizeof(progress));
+        if (gc_advance(r->machine, (uint32_t)n, &progress) != GC_OK || progress.retired != n ||
+            progress.stop != GC_BUDGET_EXHAUSTED) {
+            fputs("CONSUMER_CORE_FAIL route=IRQ status=advance\n", stderr);
+            return 1;
+        }
+        r->retired += n;
+        const int rc = irq_observe(r);
+        if (rc) return rc;
+    }
+    if (r->seen != PAD_FIELDS) return irq_fail("raw", r->seen, 0, 0, r->seen, PAD_FIELDS);
+    uint8_t raw[4u * IRQ_MAILBOX_WORDS];
+    if (gc_read_memory(r->machine, PAD_MAILBOX, raw, sizeof(raw)) != GC_OK) {
+        fputs("CONSUMER_CORE_FAIL route=IRQ status=memory\n", stderr);
+        return 1;
+    }
+    for (unsigned i = 0; i < IRQ_MAILBOX_WORDS; ++i) r->mailbox[i] = pad_get32(raw + 4u * i);
+    return 0;
+}
+
+/* The inspector reads of D-10, all through the installed header. Before the run: the reset state against the oracle's reset
+ * literals (twice, equal), then a wrong struct size, a larger one, a NULL destination and a NULL machine, each refused with
+ * GC_INVALID_ARGUMENT and leaving the caller's buffer unchanged, and the state read again afterwards equal byte for byte. On the
+ * same image created as homebrew-si-1 (no interrupt capability) the read refuses with GC_UNSUPPORTED_CAPABILITY, even with a
+ * zero struct size (the capability is checked before the size is read), leaving the buffer unchanged. */
+static int irq_inspector_controls(gc_machine *machine, const uint8_t *image, size_t size, gc_interrupt_state *reset) {
+    gc_interrupt_state again, buffer, kept;
+    memset(reset, 0, sizeof(*reset));
+    reset->struct_size = (uint32_t)sizeof(*reset);
+    if (gc_read_interrupt_state(machine, reset) != GC_OK) return irq_fail("inspector", 0, 0, 1, 0, 1);
+    if (reset->struct_size != sizeof(*reset) || reset->flags != 0 || reset->reserved != 0 || reset->msr != 0 ||
+        reset->srr0 != 0 || reset->srr1 != 0 || reset->dec != IRQ_DEC_RESET || reset->pi_intsr != IRQ_PI_BIT16 ||
+        reset->pi_intmr != 0 || reset->pending != 0 || reset->taken_external != 0 || reset->taken_decrementer != 0)
+        return irq_fail("inspector", 0, 0, 2, reset->msr, 0);
+    memset(&again, 0, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again);
+    if (gc_read_interrupt_state(machine, &again) != GC_OK || memcmp(&again, reset, sizeof(again)) != 0)
+        return irq_fail("inspector", 0, 0, 3, again.dec, reset->dec);
+    for (unsigned entry = 0; entry < 4u; ++entry) {
+        memset(&buffer, 0xA5, sizeof(buffer));
+        buffer.struct_size = (uint32_t)sizeof(buffer);
+        if (entry == 0) buffer.struct_size = (uint32_t)sizeof(buffer) - 1u;
+        if (entry == 1) buffer.struct_size = (uint32_t)sizeof(buffer) + 1u;
+        kept = buffer;
+        const gc_status status = entry == 2 ? gc_read_interrupt_state(machine, NULL)
+                               : entry == 3 ? gc_read_interrupt_state(NULL, &buffer)
+                                            : gc_read_interrupt_state(machine, &buffer);
+        if (status != GC_INVALID_ARGUMENT || memcmp(&kept, &buffer, sizeof(buffer)) != 0)
+            return irq_fail("refusal", 0, 0, 4u + entry, (unsigned long long)status, GC_INVALID_ARGUMENT);
+    }
+    memset(&again, 0, sizeof(again));
+    again.struct_size = (uint32_t)sizeof(again);
+    if (gc_read_interrupt_state(machine, &again) != GC_OK || memcmp(&again, reset, sizeof(again)) != 0)
+        return irq_fail("refusal", 0, 0, 8, again.dec, reset->dec);
+    gc_machine *legacy = NULL;
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_SI, GC_CONTENT_ELF};
+    if (gc_create_homebrew_ex(&options, image, size, &legacy) != GC_OK) return irq_fail("refusal", 0, 0, 9, 0, 1);
+    for (unsigned entry = 0; entry < 2u; ++entry) {
+        memset(&buffer, 0xA5, sizeof(buffer));
+        buffer.struct_size = entry ? 0u : (uint32_t)sizeof(buffer);
+        kept = buffer;
+        const gc_status status = gc_read_interrupt_state(legacy, &buffer);
+        if (status != GC_UNSUPPORTED_CAPABILITY || memcmp(&kept, &buffer, sizeof(buffer)) != 0) {
+            gc_destroy(legacy);
+            return irq_fail("refusal", 0, 0, 10u + entry, (unsigned long long)status, GC_UNSUPPORTED_CAPABILITY);
+        }
+    }
+    gc_destroy(legacy);
+    return 0;
+}
+
+static int irq_route(const char *path, const char *partition) {
+    static const char *const names[4] = {"nominal", "fine", "mixed", "wrong"};
+    unsigned policy = 4;
+    for (unsigned i = 0; i < 4; ++i) if (strcmp(partition, names[i]) == 0) policy = i;
+    if (policy == 4) { fputs("CONSUMER_INPUT_FAIL route=IRQ reason=argument\n", stderr); return 2; }
+    static uint8_t image[IRQ_PRODUCT_SIZE + 1u];
+    size_t size;
+    const char *reason = read_fixture(path, image, IRQ_PRODUCT_SIZE, &size);
+    if (!reason && size != IRQ_PRODUCT_SIZE) reason = "size";
+    if (reason) { fprintf(stderr, "CONSUMER_INPUT_FAIL route=IRQ reason=%s\n", reason); return 2; }
+    gc_machine *machine = NULL;
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_INT, GC_CONTENT_ELF};
+    gc_status status = gc_create_homebrew_ex(&options, image, size, &machine);
+    if (status != GC_OK) {
+        if (status == GC_MALFORMED_CONTENT || status == GC_UNSUPPORTED_CONTENT) {
+            fputs("CONSUMER_INPUT_FAIL route=IRQ reason=load\n", stderr);
+            return 2;
+        }
+        fprintf(stderr, "CONSUMER_CORE_FAIL route=IRQ status=%u\n", (unsigned)status);
+        return 1;
+    }
+    int result = 1, rc;
+    gc_profile_info profile;
+    uint32_t capabilities;
+    gc_interrupt_state reset, end;
+    struct irq_run run;
+    if (gc_query_profile(machine, &profile) != GC_OK || profile.id != GC_PROFILE_HOMEBREW_INT ||
+        strcmp(profile.name, "homebrew-int-1") != 0 || strcmp(GC_HOMEBREW_INT_PROFILE, "homebrew-int-1") != 0 ||
+        gc_query_capabilities(machine, &capabilities) != GC_OK || capabilities != IRQ_CAPABILITIES) {
+        fputs("CONSUMER_IRQ_RESULT_FAIL reason=profile_or_capability\n", stderr);
+        goto cleanup;
+    }
+    rc = irq_inspector_controls(machine, image, size, &reset);
+    memset(image, 0, sizeof(image)); /* Original input cannot supply later execution or reset. */
+    if (rc) { result = rc; goto cleanup; }
+    memset(&run, 0, sizeof(run));
+    run.machine = machine; run.policy = policy; run.rng = PAD_MIXED_SEED;
+    run.digest = VI_FNV_BASIS; run.rumble_digest = VI_FNV_BASIS;
+    rc = irq_drive(&run);
+    if (rc) { result = rc; goto cleanup; }
+    memset(&end, 0, sizeof(end));
+    end.struct_size = (uint32_t)sizeof(end);
+    if (gc_read_interrupt_state(machine, &end) != GC_OK) {
+        fputs("CONSUMER_CORE_FAIL route=IRQ status=inspector\n", stderr);
+        goto cleanup;
+    }
+    if (run.mailbox[0] != PAD_FRAMES || run.mailbox[1] != 0) {
+        result = irq_fail("raw", 0, 0, run.mailbox[0] != PAD_FRAMES ? 0 : 1, run.mailbox[0] != PAD_FRAMES ? run.mailbox[0] : run.mailbox[1], PAD_FRAMES);
+        goto cleanup;
+    }
+    if (run.mailbox[20] != IRQ_VI_ENTRIES || run.mailbox[21] != 0 || run.mailbox[22] != 0 || run.mailbox[23] != 0 ||
+        run.mailbox[25] != IRQ_FRAME_WORD || end.taken_external != IRQ_EXT_ENTRIES || end.taken_decrementer != 0) {
+        result = irq_fail("counters", 0, 0, run.mailbox[20], end.taken_external, IRQ_EXT_ENTRIES);
+        goto cleanup;
+    }
+    if (run.digest != IRQ_FNV || run.rumble_digest != IRQ_RUMBLE_FNV) {
+        result = irq_fail("digest", 0, 0, run.digest != IRQ_FNV ? 0 : 1, run.digest != IRQ_FNV ? run.digest : run.rumble_digest,
+                          run.digest != IRQ_FNV ? IRQ_FNV : IRQ_RUMBLE_FNV);
+        goto cleanup;
+    }
+    printf("CONSUMER_PASS route=IRQ profile=homebrew-int-1 partition=%s fields=%u bytes=%llu fnv1a64=%016llx "
+           "rumble_fnv1a64=%016llx ext_taken=%llu dec_taken=%llu vi_isr=%u si_isr=%u dec_isr=%u spurious=%u frame=%u "
+           "pending=%u msr=%08x srr0=%08x srr1=%08x dec_value=%08x sets=%u guest_time_reads=%u "
+           "reset_read=ok size_refusal=invalid null_refusal=invalid wrong_profile=capability\n",
+           partition, PAD_FIELDS, (unsigned long long)PAD_FIELDS * PAD_FIELD_BYTES, (unsigned long long)run.digest,
+           (unsigned long long)run.rumble_digest, (unsigned long long)end.taken_external,
+           (unsigned long long)end.taken_decrementer, run.mailbox[20], run.mailbox[21], run.mailbox[22], run.mailbox[23],
+           run.mailbox[25], end.pending, end.msr, end.srr0, end.srr1, end.dec, run.sets, run.reads);
+    result = 0;
+cleanup:
+    gc_destroy(machine);
+    return result;
+}
+
 int main(int argc,char **argv) {
     if(argc>=2 && strcmp(argv[1],"--vi")==0) {
         if(argc!=3) {fputs("CONSUMER_INPUT_FAIL route=VI reason=argument\n",stderr);return 2;}
@@ -933,6 +1252,10 @@ int main(int argc,char **argv) {
     if(argc>=2 && strcmp(argv[1],"--pad")==0) {
         if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=PAD reason=argument\n",stderr);return 2;}
         return pad_route(argv[2],argv[3]);
+    }
+    if(argc>=2 && strcmp(argv[1],"--irq")==0) {
+        if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=IRQ reason=argument\n",stderr);return 2;}
+        return irq_route(argv[2],argv[3]);
     }
     if(argc>=2 && strcmp(argv[1],"--surface")==0) {
         if(argc!=4) {fputs("CONSUMER_INPUT_FAIL route=SURFACE reason=argument\n",stderr);return 2;}
