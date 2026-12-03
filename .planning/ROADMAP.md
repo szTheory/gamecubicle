@@ -8,7 +8,7 @@
 - [x] **v0.4 — Compiler-built software framebuffer** — phases 10–12 complete locally. [Archive](milestones/v0.4-ROADMAP.md).
 - [x] **v0.5 — Guest time, MMIO and VI scanout** — phases 13–15 complete locally. [Archive](milestones/v0.5-ROADMAP.md).
 - [x] **v0.6 — SI standard-pad input and rumble** — phases 16–18 complete locally (shipped 2026-12-02, 21 of 21 requirements, audit `tech_debt`). [Archive](milestones/v0.6-ROADMAP.md).
-- [ ] **v0.7 — Interrupt/exception substrate** — phases 19–21, in progress (0 of 3 complete). [Requirements](REQUIREMENTS.md).
+- [ ] **v0.7 — Interrupt/exception substrate** — phases 19, 20, 20.1 and 21 complete locally (4 of 4 phases, 35 of 35 plans; audit `tech_debt`, no blockers); awaiting milestone completion. [Requirements](REQUIREMENTS.md).
 
 These are local GSD planning checkpoints, not software releases or publication.
 Evidence: [v0.6 audit](milestones/v0.6-MILESTONE-AUDIT.md),
@@ -17,17 +17,16 @@ Evidence: [v0.6 audit](milestones/v0.6-MILESTONE-AUDIT.md),
 
 ## Current Position
 
-v0.7 "Interrupt/exception substrate" is active; Phase 19 (gate repair and admission, probe, CPU
-exception substrate) is next and not started. Selection basis:
+v0.7 "Interrupt/exception substrate" has all four phases (19, 20, 20.1 and 21) complete and verified;
+the [v0.7 audit](v0.7-MILESTONE-AUDIT.md) is `tech_debt` with no blockers and milestone completion is
+next. Selection basis:
 [v0.7 synthesis](research/v0.7-SYNTHESIS.md), [adversarial review](research/v0.7-ADVERSARIAL.md) and
 [sequencing lens](research/v0.7-SEQUENCING-PRODUCT.md), adopted under AUTONOMY.md. v0.7 is a
 machine-substrate milestone (an additive `homebrew-int-1` profile delivering external 0x500 and
 decrementer 0x900 exceptions from PI/VI/SI lines), not a boot, libogc or retail-compatibility claim.
-The compiled-guest fallback gate (PROBE-02) is decided in Phase 19: if the real final ISR guest
-exceeds the form cut after the source is constrained, a hand-assembled double ships as the evidence,
-the compiled guest and its `--irq` consumer route move to v0.8 and this roadmap is updated; the
-hot-loop bench failed (19-10), so DEC moved to Phase 20. The canonical gate is red on main until Phase 19 plan
-one repoints the archived gate-decision path. AI audio (v0.8), GX (v0.9) and a libogc boot target
+The compiled-guest fallback gate (PROBE-02) was decided in Phase 19 and did not fire: the compiled ISR
+guest and its `--irq` consumer route shipped in Phase 21. The hot-loop bench failed (19-10), so DEC moved
+to Phase 20. The canonical gate was repaired in Phase 19 and both canonical lanes pass. AI audio (v0.8), GX (v0.9) and a libogc boot target
 (v0.10) are not authorized by this milestone. License, visibility, publication, release, remote
 provisioning and physical testing retain their separate authority gates.
 
@@ -184,6 +183,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
+| 20.1. Physical RAM alias for data accesses on the interrupt profile | 3/3 | Complete    | 2026-12-02 |
 | 21. ISR guest, controls and installed evidence | 10/10 | Complete    | 2026-12-03 |
 
 ## Rolling Horizons

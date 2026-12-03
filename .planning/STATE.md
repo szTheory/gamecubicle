@@ -11,10 +11,10 @@ last_activity_desc: Phase 21 complete
 state_head: c8caac12f88a31106ff4d406159e1c134e694983
 progress:
   total_phases: 4
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 35
   completed_plans: 35
-  percent: 75
+  percent: 100
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -26,7 +26,7 @@ See [PROJECT.md](PROJECT.md) (updated 2026-12-02), [milestone history](MILESTONE
 [AUTONOMY.md](AUTONOMY.md).
 **Core value:** Run rights-cleared GameCube software faithfully through a deterministic
 machine with reproducible behavior and integration evidence.
-**Current focus:** Phase 20 — Decrementer, PI, VI and SI interrupt lines
+**Current focus:** v0.7 milestone completion (all four phases complete; audit `tech_debt`, no blockers)
 
 ## Current Position
 
@@ -36,7 +36,7 @@ Total Plans in Phase: 9
 Status: All phases complete
 Last activity: 2026-12-03 — Phase 21 complete
 
-Progress: [████████░░] 75% (0 of 3 phases)
+Progress: [██████████] 100% (4 of 4 phases, 35 of 35 plans)
 
 
 ## Accumulated Context
@@ -112,7 +112,7 @@ equals 750" is inference); single-source or conflicting items are project-define
 
 ## Blockers and Limits
 
-The canonical gate is red on main until Phase 19 plan one repoints the archived `16-GATE-DECISION.md` path. The pinned producer is cached outside the repo for replays. GX/EFB, interrupts, SI,
+The canonical gate was repaired in Phase 19 and both canonical lanes pass (the earlier red state is historical). The pinned producer is cached outside the repo for replays. GX/EFB, interrupts, SI,
 audio, calibrated color, general ABI/libogc, retail boot, hardware/cycle accuracy, other hosts,
 hosted CI, LibFuturo adoption (no YUYV format, analog axes, four-port identity or rumble output
 in its current contract, read read-only 2026-11-25) and playable-game compatibility remain
@@ -135,6 +135,19 @@ because the verification projection reads stale after later phases changed cover
 Earlier debt (v0.5) was folded into v0.6 as DEBT-01 and SEAM-04 and verified. [ROADMAP.md](ROADMAP.md) preserves rolling
 candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
+### v0.7 carry-forward (v0.8 candidates, from the [v0.7 audit](v0.7-MILESTONE-AUDIT.md); the audit is `tech_debt`, no blockers)
+
+| Item | Status | Owner |
+|------|--------|-------|
+| v0.6 SI mutant-harness debt scheduled to v0.7 and not delivered (W-5): `tools/si_mutants.py` per-mutant primary-case enforcement; `bclr` BO12, `rlwimi` and `stwux` mutants; per-counter controls for the pad route | Open, re-deferred to v0.8 | none |
+| SI-line mutant for the irq campaign (W-1): needs a fourth `tools/check.py` admission (the mutant set is set-equality). Until then the public docs say no planted mutant touches the SI line derivation | Open | none |
+| Embed a closed v0.7 stage prefix in the gate: a v0.7 marker deleted together with its pin line still passes (documented as a known limitation in `docs/si-deviations.md`) | Open, untracked before this entry | none |
+| Machine-gate `--check-history` (W-7, ORACLE-01 ordering; passes on demand, not in the canonical lanes) | Open | none |
+| Docs mapping of the 4 `int_alias_*` cases and 13 of 17 `int_api` cases (W-6; protected indirectly by oracle `REQUIRED_ROWS` and ctest) | Open | none |
+| Open review items: Phase 19 IN-04; Phase 20 IN-03, IN-04; Phase 20.1 IN-01, IN-02, IN-04; Phase 21 IN-02 to IN-05 (W-8 includes the either-or PI-mask and upper-bound-only DEC checks of `tests/irq_guest_api.c`) | Open | none |
+| The guest's DEC timeout path never fires in an installed run (W-2, `dec_taken` 0); the 0x900 handler and mailbox-word-1 early exit have layout evidence only, stated honestly in the docs | Accepted | none |
+| `tools/irq_reference.py` comments still carry planning ids (W-4 remainder); left unedited to keep the frozen-region history check untouched | Open, cosmetic | none |
+
 ## Session Continuity
 
 **Last session:** 2026-12-03T18:28:55.614Z
@@ -143,7 +156,7 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
 Automated apps/tests stay background/headless to preserve desktop focus.
-Next actor: GSD workflow — discuss/plan Phase 19, then `/gsd-autonomous` per AUTONOMY.md.
+Next actor: GSD workflow — complete milestone v0.7 (owner chose docs fixes first, then completion).
 No user action is needed.
 
 ## Performance Metrics
@@ -340,8 +353,8 @@ No user action is needed.
 ## Operator Next Steps
 
 
-- Discuss and plan Phase 19 with /gsd-discuss-phase 19, then /gsd-plan-phase 19 (or /gsd-autonomous)
+- Complete milestone v0.7 with /gsd-complete-milestone (audit: v0.7-MILESTONE-AUDIT.md)
 
 ### Blockers
 
-- 21-07 checkpoint: normal-lane cold budget missed (99.99 s vs 82.17 s); owner decision needed
+- None. The 21-07 normal-lane cold budget miss (99.99 s vs 82.17 s) was waived by the owner on 2026-12-03; the registered literal is unedited.
