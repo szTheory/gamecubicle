@@ -109,7 +109,7 @@ Plans:
   5. Device-raised delivery matches `tools/irq_reference.py` and is identical across partitions 1/17/4096/random at nominal and reprogrammed (HLW 342, short field) timing, with the one-boundary-per-call static assertion intact, a wrong-split control failing, and every single-source or conflicting item (cause write semantics, bit 16, DI target width) labeled project-defined or hardware-unverified.
   6. The decrementer obligations moved from Phase 19 hold: DEC reads and writes through mtspr/mfspr (SPR 22), a DEC expiry enters 0x900 before the next fetch with external first, one latched request that a DEC write does not cancel, no second slicing deadline, delivery identical across partitions that cut at the DEC-deadline instruction, `int_dec_api` stage row 19c passing, and the DEC half of the `tools/irq_reference.py` scenarios matched.
 
-**Plans**: 6/8 plans executed
+**Plans**: 7/8 plans executed
 
 Plans:
 - [x] 20-01-PLAN.md — Hot-loop overhead: committed verdict tool for the frozen rule, exact int_isr drift check, reproduction of the 1.377, diagnosis and capability-split fix (at most two attempts), `overhead_decision` line
@@ -118,7 +118,7 @@ Plans:
 - [x] 20-04-PLAN.md — PI cause and mask rows on the new profile only, VI and SI lines derived from device state, stored mask in hash and snapshot, header comment rewrites, three tracer cases
 - [x] 20-05-PLAN.md — VI 0x6C stored 16-bit register on the new profile only, `gc_read_interrupt_state` with the frozen 56-byte layout, two tracer cases
 - [x] 20-06-PLAN.md — Oracle device-line catalog (model amendments): VI and SI schedule closed forms with brute force, line and split scenarios, label registry, REQUIRED sets for 20l and 20n
-- [ ] 20-07-PLAN.md — `tests/int_lines_api.c` with the ten floors, device-line split invariance at nominal and reprogrammed timing, both controls, label table, stage 20l (completes PI-01, PI-02, VI-01)
+- [x] 20-07-PLAN.md — `tests/int_lines_api.c` with the ten floors, device-line split invariance at nominal and reprogrammed timing, both controls, label table, stage 20l (completes PI-01, PI-02, VI-01)
 - [ ] 20-08-PLAN.md — `tests/int_state_api.c` with the five floors and named consumers, stage 20n (completes API-01), final hot-loop measurement and Phase 20 close evidence
 
 **Planning notes**:
@@ -151,7 +151,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
-| 20. PI, VI and SI interrupt lines | 6/8 | In Progress | - |
+| 20. PI, VI and SI interrupt lines | 7/8 | In Progress | - |
 | 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons

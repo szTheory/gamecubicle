@@ -26,9 +26,9 @@
 
 ### Devices and lines
 
-- [ ] **PI-01**: PI cause (0xCC003000) and mask (0xCC003004) are 32-bit-only region rows on the new profile with SI bit 0x8 and VI bit 0x100, read-only derived mirrors with project-defined write semantics; the external line is (cause & mask) != 0 as a derived level and the decrementer is the only latched request.
-- [ ] **PI-02**: The VI line is the OR over DI0-DI3 of (status & enable) and the SI line is (RDST & mask) or (TCINT & mask), each computed from existing device state with no new queue; INT status sets regardless of enable and clears per the cited protocol; single-source and conflicting items (cause write semantics, bit 16, DI target width) are labeled.
-- [ ] **VI-01**: VI offset 0x6C closes as a stored 16-bit register (mask 0x0001, reset 0, no timing effect) on the new profile with the Dolphin-versus-libogc reset conflict recorded, and no change on legacy profiles.
+- [x] **PI-01**: PI cause (0xCC003000) and mask (0xCC003004) are 32-bit-only region rows on the new profile with SI bit 0x8 and VI bit 0x100, read-only derived mirrors with project-defined write semantics; the external line is (cause & mask) != 0 as a derived level and the decrementer is the only latched request.
+- [x] **PI-02**: The VI line is the OR over DI0-DI3 of (status & enable) and the SI line is (RDST & mask) or (TCINT & mask), each computed from existing device state with no new queue; INT status sets regardless of enable and clears per the cited protocol; single-source and conflicting items (cause write semantics, bit 16, DI target width) are labeled.
+- [x] **VI-01**: VI offset 0x6C closes as a stored 16-bit register (mask 0x0001, reset 0, no timing effect) on the new profile with the Dolphin-versus-libogc reset conflict recorded, and no change on legacy profiles.
 
 ### Public surface and lifecycle
 
@@ -83,9 +83,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CPU-04 | Phase 20 | Complete |
 | CPU-05 | Phase 19 | Complete |
 | API-02 | Phase 19 | Complete |
-| PI-01 | Phase 20 | Pending |
-| PI-02 | Phase 20 | Pending |
-| VI-01 | Phase 20 | Pending |
+| PI-01 | Phase 20 | Complete |
+| PI-02 | Phase 20 | Complete |
+| VI-01 | Phase 20 | Complete |
 | API-01 | Phase 20 | Pending |
 | GUEST-01 | Phase 21 | Pending |
 | GUEST-02 | Phase 21 | Pending |
