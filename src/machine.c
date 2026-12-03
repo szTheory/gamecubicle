@@ -248,9 +248,22 @@ static const gc_region *region_find(const gc_machine *m, uint32_t ea) {
  * Both return nonzero for a fault, which callers map to GC_MEMORY_FAULT before
  * any destination, address-update register or PC changes. Instruction fetch and
  * the gc_read_memory inspector deliberately do not use these accessors. */
+/* Physical alias of the interrupt profile (project-defined, hardware-unverified; label id
+ * mem_phys_alias_data_words of tools/irq_reference.py): an aligned 32-bit data access whose
+ * effective address EA is not above the RAM size minus 4 reaches RAM at byte offset EA, the same
+ * bytes the cached window shows at 0x80000000 + EA (one RAM store, no copy). Interrupt profile only
+ * and these two word accessors only: halfword, byte, dcbf, instruction fetch and the inspector do
+ * not use it, MSR.DR and MSR.IR are not consulted, and the legacy profiles fault at low addresses as
+ * before. It exists because exception entry in the probed guest runs with address translation off,
+ * so its state block is reached at the physical addresses. Aliases add no model time. */
+_Static_assert(GC_HOMEBREW_RAM_SIZE <= GC_HOMEBREW_RAM_BASE, "low alias cannot overlap the cached window");
 static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out) {
     uint32_t off;
     if (!m->windows || (ea & 3u)) return 1;
+    if (m->has_intr && ea <= m->ram_size - 4u) {
+        *out = read_word(m->ram + ea);
+        return 0;
+    }
     if (alias_offset(ea, 4, &off)) {
         *out = read_word(m->ram + off);
         return 0;
@@ -264,6 +277,10 @@ static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out
 static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t value) {
     uint32_t off;
     if (!m->windows || (ea & 3u)) return 1;
+    if (m->has_intr && ea <= m->ram_size - 4u) {
+        write_word(m->ram + ea, value);
+        return 0;
+    }
     if (alias_offset(ea, 4, &off)) {
         write_word(m->ram + off, value);
         return 0;
