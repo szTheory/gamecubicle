@@ -878,21 +878,35 @@ def si_pad_output_expected():
     return copy.deepcopy(_SI_PAD_OUTPUT[0])
 
 
-def irq_output_expected(script=None):
+def irq_digest_required(landed=None):
+    # Stage 21g adds --tape-digest to the oracle, so from the moment 21g has landed the oracle must answer and agree.
+    return "21g" in (si_stages_landed() if landed is None else landed)
+
+
+def irq_output_expected(script=None, required=None):
     # The interrupt-service guest reproduces the v0.6 pad output, so the independent derivation is the pad-digest
     # derivation. Once the oracle is landed and answers --tape-digest (a Phase 21 model amendment, not delivered by
-    # the oracle of Phase 19) the digest it prints must equal that derivation too; an oracle that does not answer the
-    # flag (nonzero exit) is not consulted, one that answers differently is refused.
+    # the oracle of Phase 19) the digest it prints must equal that derivation too. Before stage 21g has landed only an
+    # absent oracle and the precise argparse refusal of the flag (exit 2 naming --tape-digest) are tolerated; every
+    # other nonzero exit is a failure. The tolerance ends when 21g lands: then nothing is tolerated (WR-01).
+    required = irq_digest_required() if required is None else required
     expected = si_pad_output_expected()
     path = ROOT / IRQ_REFERENCE_SCRIPT if script is None else Path(script)
-    if path.is_file():
-        result = run_process([sys.executable, "-I", path, "--tape-digest"], timeout=30, separate_stderr=True)
-        if result.returncode == 0:
-            lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
-            if (result.stderr or "").strip() or len(lines) != 1:
-                raise ValueError("independent IRQ tape digest malformed")
-            if not same_value(strict_json(lines[0]), expected):
-                raise ValueError("independent IRQ tape digest differs from the pad derivation")
+    if not path.is_file():
+        if required:
+            raise ValueError("independent IRQ tape digest unavailable")
+        return expected
+    result = run_process([sys.executable, "-I", path, "--tape-digest"], timeout=30, separate_stderr=True)
+    if result.returncode != 0:
+        if (not required and result.returncode == 2
+                and "unrecognized arguments: --tape-digest" in (result.stderr or "")):
+            return expected
+        raise ValueError("independent IRQ tape digest oracle failed")
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    if (result.stderr or "").strip() or len(lines) != 1:
+        raise ValueError("independent IRQ tape digest malformed")
+    if not same_value(strict_json(lines[0]), expected):
+        raise ValueError("independent IRQ tape digest differs from the pad derivation")
     return expected
 
 
@@ -1446,11 +1460,27 @@ def si_receipt_key_controls():
         scripts = {"good": "import sys\nsys.stdout.write(%r + '\\n')\n" % text,
                    "wrong": "import sys\nsys.stdout.write(%r + '\\n')\n" % wrong,
                    "silent": "import sys\nsys.exit(2)\n",
+                   "crash": "import sys\nsys.exit(1)\n",
+                   "unknown": "import sys\nsys.stderr.write('error: unrecognized arguments: --tape-digest\\n')\nsys.exit(2)\n",
                    "noisy": "import sys\nsys.stdout.write(%r + '\\n')\nsys.stderr.write('warning\\n')\n" % text}
         for name, source in scripts.items():
             (root / (name + ".py")).write_text(source)
-        c.expect("an absent oracle is not consulted", irq_output_expected(root / "absent.py") == expected)
-        c.expect("an oracle that does not answer is not consulted", irq_output_expected(root / "silent.py") == expected)
+        failed = "independent IRQ tape digest oracle failed"
+        c.expect("the digest is not required before 21g", not irq_digest_required(["20l", "20n", "21u"]))
+        c.expect("the digest is required once 21g is listed", irq_digest_required(["21u", "21g"]))
+        c.expect("an absent oracle is tolerated when not required",
+                 irq_output_expected(root / "absent.py", required=False) == expected)
+        c.expect("an unknown-flag oracle is tolerated when not required",
+                 irq_output_expected(root / "unknown.py", required=False) == expected)
+        c.expect_error("a crashing oracle when not required", lambda: irq_output_expected(root / "crash.py", required=False), failed)
+        c.expect_error("an exit 2 without the flag text when not required",
+                       lambda: irq_output_expected(root / "silent.py", required=False), failed)
+        c.expect_error("a crashing oracle once required", lambda: irq_output_expected(root / "crash.py", required=True), failed)
+        c.expect_error("an exit 2 without the flag text once required",
+                       lambda: irq_output_expected(root / "silent.py", required=True), failed)
+        c.expect_error("an unknown-flag oracle once required", lambda: irq_output_expected(root / "unknown.py", required=True), failed)
+        c.expect_error("an absent oracle once required", lambda: irq_output_expected(root / "absent.py", required=True),
+                       "independent IRQ tape digest unavailable")
         c.expect("an oracle with the same digest is accepted", irq_output_expected(root / "good.py") == expected)
         c.expect_error("an oracle with another digest", lambda: irq_output_expected(root / "wrong.py"),
                        "independent IRQ tape digest differs from the pad derivation")
@@ -1644,6 +1674,19 @@ def docs(root=ROOT, landed=None):
     # Section checks prove document inventory only. Internal review checks claim accuracy.
 
 
+def damage_phrase(text, entry):
+    # A multi-word alternative loses its last word, a one-word alternative its last character, so every alternative
+    # of the gate entry the text carries is really damaged. A damage that changes nothing, or leaves the gate
+    # satisfied, is refused: a control that damages nothing proves nothing.
+    damaged = text
+    for alternative in phrase_alternatives(entry):
+        shortened = alternative.rsplit(" ", 1)[0]
+        damaged = damaged.replace(alternative, shortened if shortened != alternative else alternative[:-1])
+    if damaged == text or phrase_present(damaged, entry):
+        raise ValueError("documentation control cannot damage the phrase gate")
+    return damaged
+
+
 def docs_controls():
     controlled = {
         "README.md": {"Export the admitted surface PGM"},
@@ -1722,10 +1765,7 @@ def docs_controls():
             if not phrase_present(original, phrase):
                 raise ValueError("documentation control needs the %s phrase in %s" % (label, name))
             # A tuple entry is damaged in every alternative the document carries, so the gate must refuse it.
-            damaged = original
-            for alternative in phrase_alternatives(phrase):
-                damaged = damaged.replace(alternative, alternative.rsplit(" ", 1)[0])
-            target.write_text(damaged)
+            target.write_text(damage_phrase(original, phrase))
             try:
                 docs(temporary, landed)
             except ValueError as error:
@@ -1735,6 +1775,22 @@ def docs_controls():
             else:
                 raise ValueError("missing %s phrase accepted: %s" % (label, name))
             target.write_text(original)
+    # The damage helper itself: three samples are damaged for real, two are refused with one clear message.
+    samples = [("alpha beta gamma", "beta gamma", "alpha beta"), ("x spec-derived y", "spec-derived", "x spec-derive y"),
+               ("a one two b three", ("one two", "three"), "a one b thre")]
+    for text, entry, wanted in samples:
+        if damage_phrase(text, entry) != wanted:
+            raise ValueError("documentation damage control wrong: " + repr(entry))
+        checks += 1
+    for text, entry in (("alpha", "beta gamma"), ("aaaa", "aa")):
+        try:
+            damage_phrase(text, entry)
+        except ValueError as error:
+            if str(error) != "documentation control cannot damage the phrase gate":
+                raise ValueError("documentation control rejected for wrong reason: " + str(error))
+            checks += 1
+        else:
+            raise ValueError("documentation damage that proves nothing accepted: " + repr(entry))
     return checks
 
 
