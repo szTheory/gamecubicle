@@ -342,9 +342,9 @@ if(BUILD_TESTING)
     target_compile_options(irq_guest_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
     if(EXISTS "${IRQ_MARKER}")
       add_test(NAME irq_guest_api COMMAND irq_guest_api)
-      # About 1.7 s normally and 9.8 s under ASan/UBSan in the Release configuration of the canonical lanes (one macOS arm64
+      # About 1.7 s normally and 4.7 to 9.8 s under ASan/UBSan (the consumer route 0.6 s) in the Release configuration of the canonical lanes (one macOS arm64
       # machine, 2026-12-03; the guest is run seven times in one process, the one-instruction partition included); the timeout
-      # is max(10 s, ceil(4 x the measured sanitizer runtime of 9.83 s)) = 40 s.
+      # is max(10 s, ceil(4 x the largest measured sanitizer runtime of 9.83 s)) = 40 s.
       set_tests_properties(irq_guest_api PROPERTIES TIMEOUT 40)
     endif()
   endif()
