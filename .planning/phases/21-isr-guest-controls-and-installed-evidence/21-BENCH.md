@@ -106,3 +106,50 @@ BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid
 ```
 
 Scope: one host, warm minima at the recorded load, local regression evidence and not hardware cycles; each invocation builds fresh trees, so the first sample of an invocation is the untimed warm-up. The result is a measurement of the per-fetch device-line derivation of the real guest with EE set and a nonzero PI mask against the same tree's EE-never-set guest. It moves no frozen threshold.
+
+### Cost results (plan 21-07, 2026-12-03)
+
+Host `uname -sm`: `Darwin arm64`. Local evidence from one host, not hardware cycles; headless, `nice -n 10`, tree at the plan's own commits (`src/` and `include/` equal `2e68a2d`; only tools, tests, fixtures and planning files changed). Numbers are the lane receipt key `timings.total_seconds` (`build/check-report.json`, `build-sanitizers/check-report.json`); the wall time of the same run is within 0.1 s of it. One-minute load average read just before each run (`uptime`, coarse resolution); the machine had other work running, so the figures are upper bounds on quiet cost, and the load fell from about 8 to about 3 during the sitting.
+
+Warm rounds, interleaved normal then sanitizer (`python3 tools/check.py --build-dir build`, then `python3 tools/check.py --build-dir build-sanitizers --sanitizers`):
+
+| Round | Lane | Load (1 min) | total_seconds | native_controls_seconds | package_seconds | Reading |
+|---|---|---|---|---|---|---|
+| 1 | normal | 5.70 | 38.30 | 6.34 | 16.29 | first run after tool edits, not used for the warm minimum |
+| 1 | sanitizer | 8.13 | 77.18 | 61.78 | 0.01 | cold (the native controls stage ran about 44 s longer than later rounds: the mutant campaign cache of this build directory was empty after the tool edits); not used |
+| 2 | normal | 6.76 | 32.64 | 5.84 | 13.57 | warm |
+| 2 | sanitizer | 6.72 | 30.50 | 17.67 | 0.01 | warm |
+| 3 | normal | 6.64 | 30.89 | 5.43 | 12.94 | warm |
+| 3 | sanitizer | 5.58 | 29.63 | 17.32 | 0.01 | warm |
+| 4 | normal | 5.29 | 30.96 | 5.42 | 12.92 | warm |
+| 4 | sanitizer | 4.60 | 29.20 | 16.95 | 0.01 | warm |
+
+Warm minima are taken over the three warm rounds 2 to 4 of each lane, as the start-of-phase minima were.
+
+Cold runs: the budget (b) case, the first run after a build-file edit. A comment-only line was appended to `CMakeLists.txt` in the working tree, each lane was run once in its existing build directory, and the file was restored from a copy afterwards (`git diff --quiet HEAD -- CMakeLists.txt` exits 0 after every cold sitting). The edit forces a reconfigure; the native controls stage then ran about 70 s (normal) and 66 s (sanitizer) longer than in warm rounds, which is consistent with the mutant campaigns rerunning from an empty cache (not isolated further).
+
+| Sitting | Lane | Load (1 min) | total_seconds | native_controls_seconds | package_seconds | Reading |
+|---|---|---|---|---|---|---|
+| cold 1 | normal | 4.99 | 99.99 | 74.62 | 12.82 | cold, the budgeted figure |
+| cold 1 | sanitizer | 4.13 | 95.70 | 83.51 | 0.01 | cold, the budgeted figure |
+| cold 2 (repeat, same method) | normal | 3.91 | 97.13 | 72.83 | 12.41 | cold, quoted for repeatability only |
+| cold 2 (repeat, same method) | sanitizer | 2.89 | 96.03 | 84.09 | 0.01 | cold, quoted for repeatability only |
+
+The budgeted cold figure of each lane is its first measurement (cold 1); the repeat is quoted for repeatability and replaces nothing. The campaign cold figure is the 31.45 s of `21-MUTANTS.md` (warm 0.0002 s, a cache hit; the hook cap of 900 s is the only hard cap).
+
+```
+warm_min_normal_seconds: 30.89
+warm_min_sanitizer_seconds: 29.20
+cold_normal_seconds: 99.99
+cold_sanitizer_seconds: 95.70
+campaign_cold_seconds: 31.45
+warm_bound_normal_check: pass
+warm_bound_sanitizer_check: pass
+cold_budget_normal_check: fail
+cold_budget_sanitizer_check: pass
+campaign_cold_target_check: pass
+```
+
+Reading. The warm bounds hold in both lanes (normal 30.89 s against 36.98 s, sanitizer 29.20 s against 45.41 s). The cold budget of the sanitizer lane holds (95.70 s against 100.89 s, 5.19 s under; the repeat 96.03 s). The cold budget of the normal lane is MISSED: 99.99 s against 82.17 s, over by 17.82 s (the repeat read 97.13 s, over by 14.96 s). The miss is reproduced and is not a load effect (the load was lower in the repeat). The registered budget, the literals and the frozen files are not changed to make it pass; the miss is reported for an owner decision. The budget text defined the cold case as at most 3 times the start-of-phase warm minimum of the same lane; the start-of-phase normal minimum (27.39 s) was a low single round, and the same lane's warm minimum now reads 30.89 s, 1.13 times it (inside the 1.35 times warm bound). The observed cause of the cold excess is the native controls stage (74.62 s and 72.83 s against 5.4 s warm), which reruns the mutant campaigns after the build-file edit; this is an observation, not an isolated cause. The first sanitizer lane run with the campaign cold (106.11 s) and the normal lane first run (69.71 s) reported by `21-MUTANTS.md` were not build-file edits and are not the budgeted case.
+
+Scope: one host, minima over three warm rounds at the recorded load, local evidence and not hardware cycles or a hosted estimate. Plan 21-08 owns the final minima of the phase.

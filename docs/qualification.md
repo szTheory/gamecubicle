@@ -458,6 +458,135 @@ Unix static-archive and Makefiles layout; Windows, other hosts and tool floors r
 unqualified. Scoped deterministic Darwin archive/install metadata preserves tested bytes
 across install/relocation; no cross-host binary-reproducibility claim follows.
 
+## Interrupt inventories and cost
+
+This section maps every case of the interrupt stage inventories to the test file that runs it and to the stage
+of `tools/check.py` that requires it, then maps the required properties of the interrupt route to named existing
+cases, then states the local cost bound. It adds no gate row, no workflow job and no dependency; the inventories
+are the ones `tools/check.py` already validates, and the mapping is kept complete by a command that compares
+this section with the stage table.
+
+| Case name | Test file | Stage |
+|---|---|---|
+| `int_tracer_roundtrip` | `tests/int_api.c` | 19i |
+| `int_profile_caps` | `tests/int_api.c` | 19i |
+| `int_legacy_sums` | `tests/int_api.c` | 19i |
+| `int_wrong_profile_refusal` | `tests/int_api.c` | 19i |
+| `int_msr_classes` | `tests/int_forms_api.c` | 19f |
+| `int_spr_srr_roundtrip` | `tests/int_forms_api.c` | 19f |
+| `int_neighbour_refusals` | `tests/int_forms_api.c` | 19f |
+| `int_forms_encodings` | `tests/int_forms_api.c` | 19f |
+| `int_mtmsr_refused_unchanged` | `tests/int_forms_api.c` | 19f |
+| `int_msr_reserved_masked` | `tests/int_forms_api.c` | 19f |
+| `int_legacy_form_refusals` | `tests/int_forms_api.c` | 19f |
+| `int_rfi_masks` | `tests/int_forms_api.c` | 19f |
+| `int_delivery_terminal_state` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_ee_gate` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_entry_masks` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_level_reentry` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_storm_bound` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_srr0_cases` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_other_faults_sticky` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_vector_content_fault` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_zero_cost` | `tests/int_delivery_api.c` | 19d |
+| `int_delivery_ee_enable_timing` | `tests/int_delivery_api.c` | 19d |
+| `int_split_one_instruction` | `tests/int_split_api.c` | 19s |
+| `int_split_cut_boundary` | `tests/int_split_api.c` | 19s |
+| `int_split_wrong_split` | `tests/int_split_api.c` | 19s |
+| `int_split_storm_ticks` | `tests/int_split_api.c` | 19s |
+| `int_split_cut_rfi` | `tests/int_split_api.c` | 19s |
+| `int_split_cut_ee_enable` | `tests/int_split_api.c` | 19s |
+| `int_split_static_assertions` | `tests/int_split_api.c` | 19s |
+| `int_split_random` | `tests/int_split_api.c` | 19s |
+| `int_life_alloc_counts` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_load_equals_reset` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_failed_ops_hash` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_pads_kept` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_alloc_failure_five_profiles` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_state_fuzz` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_seam_absence` | `tests/int_lifecycle_api.c` | 19l |
+| `int_life_reset` | `tests/int_lifecycle_api.c` | 19l |
+| `int_dec_rebase_seam` | `tests/int_dec_api.c` | 19c |
+| `int_dec_reset_value` | `tests/int_dec_api.c` | 19c |
+| `int_dec_sign_bit_refusal` | `tests/int_dec_api.c` | 19c |
+| `int_dec_deadline_edges` | `tests/int_dec_api.c` | 19c |
+| `int_dec_split_cut_deadline` | `tests/int_dec_api.c` | 19c |
+| `int_dec_forms_refusals` | `tests/int_dec_api.c` | 19c |
+| `int_dec_closed_form` | `tests/int_dec_api.c` | 19c |
+| `int_dec_latch_no_cancel` | `tests/int_dec_api.c` | 19c |
+| `int_dec_priority_external_first` | `tests/int_dec_api.c` | 19c |
+| `int_dec_stall_one_request` | `tests/int_dec_api.c` | 19c |
+| `int_pi_registers` | `tests/int_lines_api.c` | 20l |
+| `int_vi_6c` | `tests/int_lines_api.c` | 20l |
+| `int_vi_line` | `tests/int_lines_api.c` | 20l |
+| `int_si_line` | `tests/int_lines_api.c` | 20l |
+| `int_level_reentry` | `tests/int_lines_api.c` | 20l |
+| `int_lines_labels` | `tests/int_lines_api.c` | 20l |
+| `int_pi_legacy_faults` | `tests/int_lines_api.c` | 20l |
+| `int_lines_wrong_split` | `tests/int_lines_api.c` | 20l |
+| `int_pi_width_matrix` | `tests/int_lines_api.c` | 20l |
+| `int_lines_split_invariance` | `tests/int_lines_api.c` | 20l |
+| `int_state_counters` | `tests/int_state_api.c` | 20n |
+| `int_state_layout` | `tests/int_state_api.c` | 20n |
+| `int_state_refusals` | `tests/int_state_api.c` | 20n |
+| `int_state_consumers` | `tests/int_state_api.c` | 20n |
+| `int_state_values` | `tests/int_state_api.c` | 20n |
+| `irq_unit_level_ack_missing` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_starved_isr_guard` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_srr1_msr_roundtrip` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_ee0_no_delivery` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_level_ack_one_of_two` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_vector_dec` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_ee_set_with_pending` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_mask_off` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_wrong_profile_refusal` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_vector_ext` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_rfi_target_alignment` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_late_enable_hang_guard` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_reset_state` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_ext_over_dec` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_split_invariance` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_srr0_next_instr` | `tests/irq_unit_api.c` | 21u |
+| `irq_unit_dec_edge` | `tests/irq_unit_api.c` | 21u |
+| `irq_guest_rumble` | `tests/irq_guest_api.c` | 21g |
+| `irq_guest_controls` | `tests/irq_guest_api.c` | 21g |
+| `irq_guest_pixels` | `tests/irq_guest_api.c` | 21g |
+| `irq_guest_cross_guest_equal` | `tests/irq_guest_api.c` | 21g |
+| `irq_guest_layout` | `tests/irq_guest_api.c` | 21g |
+| `irq_guest_split_invariance` | `tests/irq_guest_api.c` | 21g |
+
+Properties and the named cases that meet them:
+
+| Property | Named cases and evidence |
+|---|---|
+| Unit controls with floors and planted mutants | the `irq_unit_*` cases of `tests/irq_unit_api.c` (stage 21u) and the unmutated control plus 14 planted delivery mutants of `tools/irq_mutants.py` (stage 21m), each mutant detected by its named primary case |
+| Seeded fuzz with non-vacuity gates | `int_life_state_fuzz` in `tests/int_lifecycle_api.c`: 200 seeded episodes whose measured coverage (calls ending with a nonzero mask, with the high mask bit set, and so on) must stay above fixed floors |
+| Allocation-failure coverage on all five profiles | `int_life_alloc_failure_five_profiles` and `int_life_alloc_counts` in `tests/int_lifecycle_api.c` |
+| Split invariance of delivery | `int_split_random`, `int_split_one_instruction`, `int_split_cut_boundary`, `int_split_storm_ticks`, `int_split_cut_ee_enable`, `int_split_cut_rfi` and the wrong-split control `int_split_wrong_split` in `tests/int_split_api.c`; `int_lines_split_invariance` in `tests/int_lines_api.c`; `irq_unit_split_invariance` in `tests/irq_unit_api.c`; `irq_guest_split_invariance` in `tests/irq_guest_api.c` |
+| No guest rebuild offline | the offline admission check of the interrupt guest product reports `guest_producer_invocations` 0 in its receipt (`build/irq-proof.json`), and the package flow runs the installed guest without invoking the producer |
+
+Cost of the interrupt route, measured on one macOS arm64 host (`Darwin arm64`) under a bound that was written
+before the data. The figures are local regression evidence from a loaded shared machine (one-minute load
+average 3 to 8), not hardware cycles, not a hosted estimate and not emulator throughput.
+
+- Warm lane totals (`timings.total_seconds`, minimum over three warm rounds): 30.89 s for
+  `python3 tools/check.py --build-dir build` and 29.20 s for the sanitizer lane, against registered bounds of
+  36.98 s and 45.41 s (1.35 times the warm minima before the interrupt route was enrolled). Both hold.
+- Cold lane totals, the first run after a comment-only edit of `CMakeLists.txt`: 95.70 s (sanitizer lane), inside
+  its registered budget of 100.89 s, and 99.99 s (normal lane, 97.13 s on a repeat), over its registered budget
+  of 82.17 s by 17.82 s. The normal-lane cold budget is therefore missed and is reported as a miss; the
+  budget has not been changed.
+- Mutant campaign: the cold campaign (empty cache) took 31.45 s against a registered target of 450 s, the warm
+  run is a cache hit (0.0002 s), and the 900 s hook timeout remains the only hard cap. The campaign is
+  compile-only and serial; each mutant costs about 2 s.
+- No new cache, dependency or matrix cell was added for any of this.
+- A manual, non-gating bench row, `int_guest` in `tools/bench.py`, advances the admitted interrupt guest through
+  its whole 19-field window (51,351,300 retired instructions per sample) on the interrupt profile with every entry
+  raised by the device lines, and checks the taken external and decrementer entry counts exactly after every
+  sample. One valid sitting (six interleaved invocations of 15 samples with an A/A control) read 3.439 ns per
+  retired instruction against 2.575 for the same tree's guest with external interrupts never enabled, a ratio of
+  1.34 against a registered bound of 1.5. The frozen bench verdict does not read the row and is unchanged.
+
 ## Limits and next scope
 
 Qualification covers the original assembly guests and this exact admitted externally
