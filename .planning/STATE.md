@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
-current_plan: 8
+current_plan: 9
 status: executing
-stopped_at: Completed 21-05-PLAN.md
-last_updated: "2026-12-03T17:35:14.897Z"
+stopped_at: Completed 21-06-PLAN.md
+last_updated: "2026-12-03T17:47:52.115Z"
 last_activity: 2026-12-03
 last_activity_desc: Phase 20.1 complete, transitioned to Phase 21
-state_head: c26b7e11c73c75c85d5d481245aea33656b84462
+state_head: 51ee793b59ac7ec25349f5fa363a068463790e3a
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 35
-  completed_plans: 32
+  completed_plans: 33
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -31,7 +31,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 21 — ISR guest, controls and installed evidence
-Current Plan: 8
+Current Plan: 9
 Total Plans in Phase: 9
 Status: Ready to execute
 Last activity: 2026-12-03 — Plan 21-01 executed (oracle amendments, floor map, bench pre-registration)
@@ -137,8 +137,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T17:35:14.471Z
-**Stopped at:** Completed 21-05-PLAN.md
+**Last session:** 2026-12-03T17:47:51.784Z
+**Stopped at:** Completed 21-06-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -221,6 +221,7 @@ No user action is needed.
 | Phase 21 P03.1 | 1 session | 3 tasks | 13 files |
 | Phase 21 P04 | 1h | 3 tasks | 3 files |
 | Phase 21 P05 | 75 min | 3 tasks | 8 files |
+| Phase 21 P06 | 40min | 2 tasks | 4 files |
 
 ## Decisions
 
@@ -330,6 +331,7 @@ No user action is needed.
 - [Phase 21]: 21-04: --irq route reused after re-verification; guest counters checked as relations; irq_guest_api guarded by marker or GC_IRQ_SCRATCH_DIR, TIMEOUT 40 s from 9.83 s sanitizer maximum
 - [Phase 21]: 21-05: starved-ISR control patches the display-interrupt acknowledgement immediate of a temporary product copy, offset found by ELF parse; counter controls change each of 18 fields alone
 - [Phase 21]: 21-05: stage 21g marker landed last with pin and CMake; API-01, GUEST-01, PKG-01 Complete on the installed irq receipt
+- [Phase 21]: 21-06: mutant detection is the first failing case equal to the primary; mutants sharpened by evidence, never weakened
 
 ## Operator Next Steps
 

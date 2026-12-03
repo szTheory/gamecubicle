@@ -157,7 +157,7 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, five-profile allocation-failure coverage, one seeded interrupt-state fuzz with controls and split-invariance properties without rebuilding the guest; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
   5. Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init` or `SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
-**Plans**: 7/10 plans executed
+**Plans**: 8/10 plans executed
 
 Plans:
 - [x] 21-00-PLAN.md — The one owner-authorized `tools/check.py` admission (decision G-01): the documentation phrase-damage control damages a one-word stage phrase for real so stage 21d can land green, and the Phase 19 WR-01 tape-digest cross-check raises on any nonzero oracle exit except the precise unknown-flag outcome before stage 21g; negative controls and three planted mutations, one commit with the `source_sha256` admission, tables and pin unchanged, the admission commit recorded for every later guard
@@ -167,7 +167,7 @@ Plans:
 - [x] 21-03.1-PLAN.md — Guest revision (owner decision R-01, reopens D-01 once): the flip table is indexed by the frame word so all 19 fields equal the v0.6 digest, one re-probe with the pinned compiler and a re-decided gate record, a separate `model amendment` for the oracle's flip-table derivation first, `fixtures/irq/` copies and pins re-synced with a byte-equal replay, no gate file touched
 - [x] 21-04-PLAN.md — `--irq` route in the installed consumer and `tests/irq_guest_api.c` (six floors, two exit-42 controls), proven on scratch output with a marker-guarded CMake block
 - [x] 21-05-PLAN.md — `tools/package_check.py` irq runs and per-counter controls, admission marker written last with the pin, both lanes green, API-01, GUEST-01 and PKG-01 closed together (stage 21g)
-- [ ] 21-06-PLAN.md — `tools/irq_mutants.py` with exactly the 15 gate names and per-mutant primary-case enforcement, cold and warm cost recorded (stage 21m)
+- [x] 21-06-PLAN.md — `tools/irq_mutants.py` with exactly the 15 gate names and per-mutant primary-case enforcement, cold and warm cost recorded (stage 21m)
 - [ ] 21-07-PLAN.md — Non-gating `int_guest` bench workload with the pre-registered bound, warm and cold cost against the registered budgets, interrupt inventory mapping table (PKG-02)
 - [ ] 21-08-PLAN.md — `docs/homebrew-int-profile.md`, scoped narrowing of the no-interrupts lines, README, header decision, close record (stage 21d, PKG-03)
 
@@ -184,7 +184,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
-| 21. ISR guest, controls and installed evidence | 7/10 | In Progress | - |
+| 21. ISR guest, controls and installed evidence | 8/10 | In Progress | - |
 
 ## Rolling Horizons
 
