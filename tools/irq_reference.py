@@ -958,6 +958,239 @@ SCENARIOS["si_tracer"] = {"budget": SI_TR_BUDGET, "source": (0, 1), "events": (
     [("jump", n, SI_TR_SPIN) for n in range(SI_TR_ACK + 1, SI_TR_BUDGET)])}
 
 
+# --- Plan 20-06: device-line and split scenarios (stage 20l) and the consumer scenarios of stage 20n -------------------------------
+# Programs are oracle rows (hand-assembled below). r7 is the hardware base 0xCC000000: the PI cause is 0x3000(r7), the PI mask 0x3004(r7), DIk high
+# 0x2030 + 4k(r7), DIk low 0x2032 + 4k(r7), VTR 0x2000(r7), HTR0 low 0x2006(r7), VI 0x6C 0x206C(r7), SI OUTBUF0 0x6400(r7), INBUFH0 0x6404(r7), INBUFL0
+# 0x6408(r7), SIPOLL 0x6430(r7), SICOMCSR 0x6434(r7). Every raise, entry and acknowledge index below comes from the schedule closed forms above or from the
+# handler layout; nothing is typed in. A DI high store keeps the enable bit 12 and clears the status unless bit 15 is set (VI document), so the store that
+# enables a source whose status is already set uses 0x9000 | VCT.
+HW_DI_HIGH = tuple(0x2030 + 4 * k for k in range(4))
+HW_DI_LOW = tuple(0x2032 + 4 * k for k in range(4))
+SPIN_MAIN_WORD = {}                                                   # row name -> word index of its final branch-to-self
+HANDLER_BDNZ_PC = VECTOR_BASE + OFFSET_EXT + 12                       # the delay loop of int_lines_or_handler is its word 3
+
+
+def _vi_setup(k, vct, hct=1, mask="li r3,0x100"):
+    return ["lis r7,0xCC00", mask, "stw r3,0x3004(r7)", "li r4,%d" % hct, "sth r4,0x%X(r7)" % HW_DI_LOW[k],
+            "li r4,0x%X" % (DI_ENABLE_BIT | vct), "sth r4,0x%X(r7)" % HW_DI_HIGH[k]]
+
+
+_EE_WORDS = ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3"]
+for _k, _vct in enumerate((2, 3, 4, 5)):                              # DI0 to DI3 alone: half-lines 2, 4, 6 and 8 at HCT 1
+    ROWS["int_lines_di%d_main" % _k] = _vi_setup(_k, _vct) + _EE_WORDS + ["b 0"]
+    ROWS["int_lines_di%d_handler" % _k] = ["lwz r8,0x3000(r7)", "li r9,0x%X" % (DI_ENABLE_BIT | _vct), "sth r9,0x%X(r7)" % HW_DI_HIGH[_k], "rfi"]
+# two sources: DI0 (VCT 2, HCT 1: half-line 2) and DI1 (VCT 2, HCT 430: half-line 3); the handler waits 6,000 instructions (more than the 5,148 that
+# separate the two raises), acknowledges DI0 (the line stays up through DI1), then DI1
+ROWS["int_lines_or_main"] = (["lis r7,0xCC00", "li r3,0x100", "stw r3,0x3004(r7)", "li r4,1", "sth r4,0x2032(r7)", "li r4,430", "sth r4,0x2036(r7)",
+                              "li r4,0x1002", "sth r4,0x2030(r7)", "sth r4,0x2034(r7)"] + _EE_WORDS + ["b 0"])
+ROWS["int_lines_or_handler"] = ["lwz r8,0x3000(r7)", "li r4,6000", "mtctr r4", "bdnz 0", "li r9,0x1002", "sth r9,0x2030(r7)", "sth r9,0x2034(r7)", "rfi"]
+# a source whose enable is clear: DI0 programmed for VCT 2 with the enable clear, EE set, a 12,000-instruction delay, a read of DI0 high (status readable), then
+# the enabling store 0x9002 (bit 15 set keeps the status)
+ROWS["int_lines_disabled_main"] = (_vi_setup(0, 2)[:5] + ["li r4,2", "sth r4,0x2030(r7)"] + _EE_WORDS + ["li r4,12000", "mtctr r4", "bdnz 0", "lhz r10,0x2030(r7)",
+                                    "li r4,0x9002", "sth r4,0x2030(r7)", "b 0"])
+# EE clear while the source asserts, then set after a 12,000-instruction delay
+ROWS["int_lines_ee_main"] = _vi_setup(0, 2) + ["li r4,12000", "mtctr r4", "bdnz 0"] + _EE_WORDS + ["b 0"]
+ROWS["int_lines_maskzero_main"] = _vi_setup(0, 2, mask="li r3,0") + _EE_WORDS + ["b 0"]
+ROWS["int_lines_reentry_main"] = _vi_setup(0, 2) + _EE_WORDS + ["b 0"]
+ROWS["int_lines_handler_noack"] = ["lwz r8,0x3000(r7)", "addi r6,r6,1", "rfi"]
+ROWS["int_lines_handler_vi_ack"] = ["lwz r8,0x3000(r7)", "addi r6,r6,1", "li r9,0x1002", "sth r9,0x2030(r7)", "rfi"]
+# the 0x6C no-timing-effect pair: the same program with the three register-access words replaced by three no-ops
+ROWS["int_lines_6c_access_main"] = _vi_setup(0, 2) + ["li r3,1", "sth r3,0x206C(r7)", "lhz r8,0x206C(r7)"] + _EE_WORDS + ["b 0"]
+ROWS["int_lines_6c_noop_main"] = _vi_setup(0, 2) + ["nop", "nop", "nop"] + _EE_WORDS + ["b 0"]
+# SI: transfer complete with the mask bit clear (SICOMCSR word 0x00030801) is int_si_main with word 3 changed
+ROWS["int_lines_si_nomask_main"] = list(ROWS["int_si_main"])
+ROWS["int_lines_si_nomask_main"][3] = "lis r3,0x0003"
+# SI read status: OUTBUF0 holds command 0x40 with mode 3 (0x00400300), SIPOLL is 0x00F602F0, SICOMCSR holds only the read-status mask bit 27 (0x08000000)
+# or, in the mask-off variant, zero; EE is set and the main program spins; the handler reads the cause, INBUFH (clears RDST) and INBUFL (releases the lock)
+_SI_POLL_SETUP = ["lis r7,0xCC00", "li r3,8", "stw r3,0x3004(r7)", "lis r3,0x0040", "ori r3,r3,0x0300", "stw r3,0x6400(r7)", "lis r3,0x00F6", "ori r3,r3,0x02F0",
+                  "stw r3,0x6430(r7)"]
+ROWS["int_lines_si_poll_main"] = _SI_POLL_SETUP + ["lis r3,0x0800", "stw r3,0x6434(r7)"] + _EE_WORDS + ["b 0"]
+ROWS["int_lines_si_poll_nomask_main"] = _SI_POLL_SETUP + ["lis r3,0", "stw r3,0x6434(r7)"] + _EE_WORDS + ["b 0"]
+ROWS["int_lines_si_poll_handler"] = ["lwz r8,0x3000(r7)", "lwz r9,0x6404(r7)", "lwz r10,0x6408(r7)", "rfi"]
+# split scenarios: two sources (DI0 and DI1), the handler acknowledges both, one clock jump between the raises
+ROWS["int_lines_split_nominal_main"] = (["lis r7,0xCC00", "li r3,0x100", "stw r3,0x3004(r7)", "li r4,1", "sth r4,0x2032(r7)", "sth r4,0x2036(r7)", "li r4,0x1002",
+                                         "sth r4,0x2030(r7)", "li r4,0x1003", "sth r4,0x2034(r7)"] + _EE_WORDS + ["b 0"])
+ROWS["int_lines_split_nominal_handler"] = ["lwz r8,0x3000(r7)", "addi r6,r6,1", "li r9,0x1002", "sth r9,0x2030(r7)", "li r9,0x1003", "sth r9,0x2034(r7)", "rfi"]
+# reprogrammed: VTR 0x0046 (equalization 6, active lines 4: fields of 53 half-lines) and HTR0 low 342 are stored during field 0 and apply from field 1; DI0 targets
+# VCT 264 (frame half-line 526, position 1 of field 1) and DI1 VCT 265 (528, position 3)
+ROWS["int_lines_split_reprog_main"] = (["lis r7,0xCC00", "li r3,0x100", "stw r3,0x3004(r7)", "li r4,0x46", "sth r4,0x2000(r7)", "li r4,342", "sth r4,0x2006(r7)",
+                                        "li r4,1", "sth r4,0x2032(r7)", "sth r4,0x2036(r7)", "li r4,0x1108", "sth r4,0x2030(r7)", "li r4,0x1109",
+                                        "sth r4,0x2034(r7)"] + _EE_WORDS + ["b 0"])
+ROWS["int_lines_split_reprog_handler"] = ["lwz r8,0x3000(r7)", "addi r6,r6,1", "li r9,0x1108", "sth r9,0x2030(r7)", "li r9,0x1109", "sth r9,0x2034(r7)", "rfi"]
+
+
+def _spin_pc(row_name):
+    return PC0 + 4 * (len(ROWS[row_name]) - 1)
+
+
+def _vi_single(k, vct):
+    """One DI source alone: PI mask is the VI bit, EE at index 9, spin at word 10; the handler is load, li, acknowledging store, rfi."""
+    raise_ = vi_di_raise_fetches(vct, 1, VI_NOMINAL, 1)[0]
+    ack = raise_ + 3
+    budget = ack + 5
+    spin = _spin_pc("int_lines_di%d_main" % k)
+    return {"budget": budget, "devices": True, "probes": (raise_, raise_ + 1, budget), "events": [
+        ("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 6, k, DI_ENABLE_BIT | vct), ("mtmsr", 9, EE), ("spin", 10, raise_ - 1, spin),
+        ("dev_di_set", raise_, k), ("dev_di_store", raise_ + 2, k, DI_ENABLE_BIT | vct), ("rfi", ack), ("spin", ack + 1, budget - 1, spin)]}
+
+
+for _k, _vct in enumerate((2, 3, 4, 5)):
+    SCENARIOS["lines_di%d" % _k] = _vi_single(_k, _vct)
+
+
+def _lines_or():
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    raise1 = vi_di_raise_fetches(2, 430, VI_NOMINAL, 1)[0]
+    wait = 6000
+    require(raise0 + 3 < raise1 < raise0 + 3 + wait + 1, "the second source must rise inside the handler's delay loop")
+    last = raise0 + 3 + wait                                           # index of the li after the delay loop
+    budget = last + 3 + 1 + 5
+    spin = _spin_pc("int_lines_or_main")
+    return {"budget": budget, "devices": True, "probes": (raise0, last + 2, last + 3, budget), "events": [
+        ("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 8, 0, 0x1002), ("dev_di_store", 9, 1, 0x1002), ("mtmsr", 12, EE), ("spin", 13, raise0 - 1, spin),
+        ("dev_di_set", raise0, 0), ("dev_di_set", raise1, 1), ("spin", raise0 + 3, last - 2, HANDLER_BDNZ_PC),
+        ("dev_di_store", last + 1, 0, 0x1002), ("dev_di_store", last + 2, 1, 0x1002), ("rfi", last + 3), ("spin", last + 4, budget - 1, spin)]}
+
+
+SCENARIOS["lines_or"] = _lines_or()
+
+
+def _lines_disabled():
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    delay = 12000
+    after = 12 + delay                                                 # index of the lhz after the delay loop (bdnz at word 12)
+    require(raise0 < after, "the status must be set before the enabling store")
+    entry_at = after + 3
+    budget = entry_at + 3 + 1 + 5
+    spin = _spin_pc("int_lines_disabled_main")
+    return {"budget": budget, "devices": True, "probes": (after, entry_at, budget), "events": [
+        ("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 6, 0, 0x0002), ("mtmsr", 9, EE), ("spin", 12, after - 2, PC0 + 48), ("dev_di_set", raise0, 0),
+        ("dev_di_store", after + 2, 0, 0x9002), ("dev_di_store", entry_at + 2, 0, 0x1002), ("rfi", entry_at + 3), ("spin", entry_at + 4, budget - 1, spin)]}
+
+
+SCENARIOS["lines_disabled"] = _lines_disabled()
+
+
+def _lines_ee_gate():
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    delay = 12000
+    after = 9 + delay                                                  # index of the lis after the delay loop (bdnz at word 9)
+    require(raise0 < after, "the source must assert while EE is clear")
+    ee_at = after + 2
+    entry_at = ee_at + 1
+    budget = entry_at + 3 + 1 + 5
+    spin = _spin_pc("int_lines_ee_main")
+    return {"budget": budget, "devices": True, "probes": (ee_at, entry_at, budget), "events": [
+        ("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 6, 0, 0x1002), ("spin", 9, after - 2, PC0 + 36), ("dev_di_set", raise0, 0), ("mtmsr", ee_at, EE),
+        ("dev_di_store", entry_at + 2, 0, 0x1002), ("rfi", entry_at + 3), ("spin", entry_at + 4, budget - 1, spin)]}
+
+
+SCENARIOS["lines_ee_gate"] = _lines_ee_gate()
+
+
+def _lines_mask_zero():
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    budget = raise0 + 20
+    return {"budget": budget, "devices": True, "probes": (budget,), "events": [
+        ("dev_pimask", 2, 0), ("dev_di_store", 6, 0, 0x1002), ("mtmsr", 9, EE), ("spin", 10, budget - 1, PC0 + 40), ("dev_di_set", raise0, 0)]}
+
+
+SCENARIOS["lines_mask_zero"] = _lines_mask_zero()
+
+
+def _lines_reentry(acknowledge):
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    spin = _spin_pc("int_lines_reentry_main")
+    events = [("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 6, 0, 0x1002), ("mtmsr", 9, EE), ("spin", 10, raise0 - 1, spin), ("dev_di_set", raise0, 0)]
+    if acknowledge:                       # lwz, addi, li, sth (acknowledge), rfi: one entry
+        budget = raise0 + 10
+        events += [("dev_di_store", raise0 + 3, 0, 0x1002), ("rfi", raise0 + 4), ("spin", raise0 + 5, budget - 1, spin)]
+    else:                                 # lwz, addi, rfi, and the line is still asserted at the fetch after the rfi: an entry every three fetches
+        budget = raise0 + 30
+        events += [("rfi", raise0 + 3 * j + 2) for j in range(10)]
+    return {"budget": budget, "devices": True, "probes": (budget,), "events": events}
+
+
+SCENARIOS["lines_reentry_noack"] = _lines_reentry(False)
+SCENARIOS["lines_reentry_ack"] = _lines_reentry(True)
+
+
+def _lines_6c(access):
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    ack = raise0 + 3
+    budget = ack + 5
+    name = "int_lines_6c_access_main" if access else "int_lines_6c_noop_main"
+    spin = _spin_pc(name)
+    return {"budget": budget, "devices": True, "probes": (raise0, budget), "events": [
+        ("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 6, 0, 0x1002), ("mtmsr", 12, EE), ("spin", 13, raise0 - 1, spin), ("dev_di_set", raise0, 0),
+        ("dev_di_store", raise0 + 2, 0, 0x1002), ("rfi", ack), ("spin", ack + 1, budget - 1, spin)]}
+
+
+SCENARIOS["lines_6c_access"] = _lines_6c(True)
+SCENARIOS["lines_6c_noop"] = _lines_6c(False)
+
+
+def _lines_si_tc(masked):
+    """The transfer-complete path of the si_tracer rows with the mask bit set (the acknowledge keeps it) or clear."""
+    word = 0x40030801 if masked else 0x00030801
+    raise0 = si_tcint_first_fetch(8)
+    budget = raise0 + 8
+    name = "int_si_main" if masked else "int_lines_si_nomask_main"
+    spin = _spin_pc(name)
+    events = [("dev_pimask", 2, PI_SI_BIT), ("mtmsr", 7, EE), ("dev_comcsr", 8, word)]
+    if masked:
+        events += [("dev_comcsr", raise0 + 2, 0xC0000000), ("rfi", raise0 + 3), ("spin", raise0 + 4, budget - 1, spin)]
+    else:
+        events += [("spin", 9, budget - 1, spin)]
+    return {"budget": budget, "devices": True, "probes": (budget,), "events": events}
+
+
+SCENARIOS["lines_si_tc"] = _lines_si_tc(True)
+SCENARIOS["lines_si_tc_nomask"] = _lines_si_tc(False)
+SI_POLL_WORD = 0x00F602F0                 # X 246, Y 2, EN 0xF (SI document worked value), stored by the instruction of index 8
+
+
+def _lines_si_poll(masked):
+    poll = si_poll_fetch_index(si_poll_ticks(VI_NOMINAL, SI_POLL_WORD, TICKS_PER_RETIRED * 8, 1)[0])
+    budget = poll + 9
+    spin = _spin_pc("int_lines_si_poll_main")
+    events = [("dev_pimask", 2, PI_SI_BIT), ("dev_comcsr", 10, 0x08000000 if masked else 0), ("mtmsr", 13, EE), ("dev_rdst_set", poll)]
+    if masked:
+        events += [("spin", 14, poll - 1, spin), ("dev_inbuf_read", poll + 1), ("rfi", poll + 3), ("spin", poll + 4, budget - 1, spin)]
+    else:
+        events += [("spin", 14, budget - 1, spin)]
+    return {"budget": budget, "devices": True, "probes": (budget,), "events": events}
+
+
+SCENARIOS["lines_si_poll"] = _lines_si_poll(True)
+SCENARIOS["lines_si_poll_nomask"] = _lines_si_poll(False)
+
+
+def _lines_split(regimes, vcts, jump, main, handler, ee_index, stores):
+    """Two sources raised at their closed-form fetches (the second one after the clock jump), the handler acknowledging both."""
+    r0 = vi_di_raise_fetches(vcts[0], 1, regimes, 1, jump)[0]
+    r1 = vi_di_raise_fetches(vcts[1], 1, regimes, 1, jump)[0]
+    require(r0 + 6 < jump[0] < r1, "the jump must fall between the two handlers")
+    budget = r1 + 6 + 1 + 5
+    spin = _spin_pc(main)
+    highs = tuple(DI_ENABLE_BIT | v for v in vcts)
+    events = [("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", stores[0], 0, highs[0]), ("dev_di_store", stores[1], 1, highs[1]), ("mtmsr", ee_index, EE),
+              ("clock", jump[0], jump[1]), ("spin", ee_index + 1, r0 - 1, spin), ("dev_di_set", r0, 0), ("dev_di_set", r1, 1)]
+    for r in (r0, r1):
+        events += [("dev_di_store", r + 3, 0, highs[0]), ("dev_di_store", r + 5, 1, highs[1]), ("rfi", r + 6)]
+    events += [("spin", r0 + 7, r1 - 1, spin), ("spin", r1 + 7, budget - 1, spin)]
+    return {"budget": budget, "devices": True, "probes": (budget,), "events": events}
+
+
+LINES_JUMP_NOMINAL = (10400, 40000)        # retired count and new tick of the jump (label vi_clock_jump_reanchor); inside half-line 2, after the first handler
+LINES_JUMP_REPROG = (2706900, 8200000)     # inside field 1 position 1, after the first handler
+SCENARIOS["lines_split_nominal"] = _lines_split(VI_NOMINAL, (2, 3), LINES_JUMP_NOMINAL, "int_lines_split_nominal_main", "int_lines_split_nominal_handler", 12, (7, 9))
+SCENARIOS["lines_split_reprogrammed"] = _lines_split(VI_REPROG, (264, 265), LINES_JUMP_REPROG, "int_lines_split_reprog_main", "int_lines_split_reprog_handler",
+                                                     16, (11, 13))
+# stage 20n consumer scenario: EE set, nothing asserting, a spin for 61 instructions
+SCENARIOS["lines_idle"] = {"budget": 64, "devices": True, "probes": (64,), "events": [("mtmsr", 2, EE), ("spin", 3, 63, PC0 + 12)]}
+
+
 # Plan 20-06 additions to the event model (existing scenarios keep their outputs; guarded by the existing known answers):
 #   ("spin", first, last, target)  every instruction of indexes first to last is a taken branch to `target` (a run of "jump" events, fast-forwarded)
 #   ("clock", n, J)                at fetch point n the clock is moved to tick J (label vi_clock_jump_reanchor); later ticks are 3 x index plus the skew
@@ -1195,6 +1428,10 @@ def static_tags(p):
             "int_state_size": INT_STATE_SIZE, "int_pending_external": INT_PENDING_EXTERNAL,
             "int_pending_decrementer": INT_PENDING_DECREMENTER, "int_pending_deliverable": INT_PENDING_DELIVERABLE,
             "vi_6c_offset": VI_6C_OFFSET, "vi_6c_addr": VI_6C_ADDR, "vi_6c_mask": VI_6C_MASK, "vi_6c_reset": VI_6C_RESET,
+            "lines_jump_nominal_retired": LINES_JUMP_NOMINAL[0], "lines_jump_nominal_tick": LINES_JUMP_NOMINAL[1],
+            "lines_jump_reprog_retired": LINES_JUMP_REPROG[0], "lines_jump_reprog_tick": LINES_JUMP_REPROG[1],
+            "vi_reprog_hlw": VI_REPROG[1][1], "vi_reprog_field_length": VI_REPROG[1][2], "vi_reprog_vtr": 0x0046,
+            "si_poll_word": SI_POLL_WORD, "si_comcsr_tc_mask_word": 0x40030801, "si_comcsr_ack_word": 0xC0000000,
             "vi_6e_hole": VI_6E_HOLE, "vi_6c_readback_1": vi_6c_store(1), "vi_6c_readback_2": vi_6c_store(0xFFFE),
             "vi_6c_readback_3": vi_6c_store(0xFFFF),
             # guest header constants (source C)
@@ -1256,6 +1493,27 @@ def resolve(identifier, p=MODEL):
     if match:
         value, index, at = (int(match[k]) for k in (1, 2, 3))
         return None if dec_refused(value) or at <= index else dec_closed_read(value, index, at)
+    match = re.fullmatch(r"di_(fetch|tick)_v([0-9]+)_h([0-9]+)_w([0-9]+)_n([0-9]+)", identifier)
+    if match:
+        vct, hct, width, k = (int(match[i]) for i in (2, 3, 4, 5))
+        if vct < 1:
+            return None
+        regimes = (vi_regime(0, width, 0x0F06, 24, 3, 25, 2),)
+        try:
+            ticks = vi_di_raise_ticks(vct, hct, regimes, k + 1)
+        except ValueError:
+            return None
+        if len(ticks) <= k:
+            return None
+        return ticks[k] if match[1] == "tick" else vi_fetch_index(ticks[k])
+    match = re.fullmatch(r"si_poll_(fetch|tick)_x([0-9]+)_w([0-9]+)_n([0-9]+)", identifier)
+    if match:
+        x, width, k = (int(match[i]) for i in (2, 3, 4))
+        regimes = (vi_regime(0, width, 0x0F06, 24, 3, 25, 2),)
+        ticks = si_poll_ticks(regimes, (x << 16) | (2 << 8) | 0xF0, TICKS_PER_RETIRED * 8, k + 1)
+        if len(ticks) <= k:
+            return None
+        return ticks[k] if match[1] == "tick" else si_poll_fetch_index(ticks[k])
     if identifier.startswith("sc_"):
         for name in sorted(SCENARIOS, key=len, reverse=True):
             if identifier.startswith("sc_" + name + "_"):
@@ -1301,8 +1559,32 @@ REQUIRED = {
                       "dec_deadline_w10_i0", "dec_deadline_w0_i2", "ticks_per_tb", "w_mtspr_dec_r3", "w_mfspr_r4_dec",
                       "sc_dec_tracer_d0_before", "sc_dec_tracer_pc", "sc_dec_latch_d0_before", "sc_dec_latch_pc",
                       "sc_dec_prio_guest_d2_before", "sc_dec_prio_guest_pc", "sc_dec_sign_refused_refused_at"),
-    "int_lines_api.c": ("vec_ext",),
-    "int_state_api.c": ("msr_reset_value",),
+    "int_lines_api.c": ("vec_ext", "pi_cause_addr", "pi_mask_addr", "pi_si_bit", "pi_vi_bit", "pi_bit16", "pi_mask_width", "pi_mask_reset",
+                        "pi_mask_store_all_ones", "di_enable_bit", "vi_6c_offset", "vi_6c_addr", "vi_6c_mask", "vi_6c_reset", "vi_6e_hole",
+                        "vi_6c_readback_1", "vi_6c_readback_2", "vi_6c_readback_3", "di_fetch_v2_h1_w429_n0", "di_fetch_v2_h1_w429_n1",
+                        "si_poll_fetch_x246_w429_n0", "si_poll_fetch_x246_w342_n0",
+                        "sc_lines_di0_d0_before", "sc_lines_di1_d0_before", "sc_lines_di2_d0_before", "sc_lines_di3_d0_before",
+                        "sc_lines_or_d0_before", "sc_lines_or_p1_pending", "sc_lines_or_p2_pending", "sc_lines_disabled_p0_di0",
+                        "sc_lines_disabled_d0_before", "sc_lines_mask_zero_deliveries", "sc_lines_mask_zero_p0_intsr", "sc_lines_ee_gate_d0_before",
+                        "sc_lines_ee_gate_p0_pending", "sc_lines_reentry_noack_ext", "sc_lines_reentry_noack_retired", "sc_lines_reentry_ack_ext",
+                        "sc_lines_si_tc_d0_before", "sc_lines_si_tc_d0_cause", "sc_lines_si_tc_nomask_deliveries", "sc_lines_si_poll_d0_before",
+                        "sc_lines_si_poll_nomask_deliveries", "sc_lines_6c_access_d0_before", "sc_lines_6c_noop_d0_before",
+                        "sc_lines_6c_access_ticks", "sc_lines_6c_noop_ticks",
+                        "lines_jump_nominal_retired", "lines_jump_nominal_tick", "lines_jump_reprog_retired", "lines_jump_reprog_tick",
+                        "vi_reprog_hlw", "vi_reprog_field_length", "vi_reprog_vtr",
+                        "sc_lines_split_nominal_d0_before", "sc_lines_split_nominal_d1_before", "sc_lines_split_nominal_ticks", "sc_lines_split_nominal_tb",
+                        "sc_lines_split_nominal_retired", "sc_lines_split_nominal_pc", "sc_lines_split_nominal_ext",
+                        "sc_lines_split_reprogrammed_d0_before", "sc_lines_split_reprogrammed_d1_before", "sc_lines_split_reprogrammed_ticks",
+                        "sc_lines_split_reprogrammed_tb", "sc_lines_split_reprogrammed_retired", "sc_lines_split_reprogrammed_pc",
+                        "sc_lines_split_reprogrammed_ext"),
+    "int_state_api.c": ("msr_reset_value", "dec_reset_value", "pi_bit16", "pi_mask_reset", "int_state_size", "int_pending_external",
+                        "int_pending_decrementer", "int_pending_deliverable", "int_state_off_struct_size", "int_state_off_flags", "int_state_off_msr",
+                        "int_state_off_srr0", "int_state_off_srr1", "int_state_off_dec", "int_state_off_intsr", "int_state_off_intmr",
+                        "int_state_off_pending", "int_state_off_reserved", "int_state_off_taken_ext", "int_state_off_taken_dec",
+                        "sc_lines_idle_p0_pending", "sc_lines_idle_ext", "sc_vi_tracer_p0_pending", "sc_vi_tracer_p2_pending", "sc_vi_tracer_p0_intsr",
+                        "sc_lines_reentry_noack_ext", "sc_lines_reentry_noack_p0_pending", "sc_lines_split_nominal_ext",
+                        "sc_lines_split_nominal_p0_pending", "sc_lines_split_reprogrammed_p0_pending", "sc_dec_tracer_p0_dectaken",
+                        "sc_dec_latch_p1_pending"),
     "irq_unit_api.c": ("vec_ext", "vec_dec"),
     "irq_guest_api.c": ("pi_mask_on", "pi_ack_si_mask", "dec_arm_guest"),
 }
@@ -1456,6 +1738,15 @@ LABELS = (
      "value is latched by the first field that starts after the storing instruction; SI document only; hardware-unverified"),
     ("si_line_rdstint_or_of_rdst", "single-source", 1, "RDSTINT is the OR of the four per-channel RDST bits and reading INBUFH clears the channel's RDST (SI document, Register "
      "file and Transfers); RDST polarity differs between sources (rdst_polarity in the SI document); hardware-unverified"),
+    ("vi_level_reentry_without_ack", "project-defined", 0, "a handler that does not acknowledge the source re-enters at every fetch after its rfi while EE is set and the "
+     "line is asserted, bounded only by the retire budget; no stored line, queue or edge exists; hardware-unverified"),
+    ("vi_disabled_source_status_readable", "project-defined", 0, "a DI source whose enable is clear still sets its status and the status reads back through bit 15 of the "
+     "DI high half while the cause bit and the line stay clear; setting the enable later asserts at the next fetch if the status is still set (an enabling store keeps it "
+     "only with bit 15 set); the VI document fixes the status rule, the line rule is the single-source vi_line_formula; hardware-unverified"),
+    ("vi_di_store_clears_status_only", "single-source", 1, "a store to a DI high half keeps the enable and target bits, clears the status when bit 15 of the value is clear and "
+     "leaves it when bit 15 is set; a store never sets the status (VI document, DI0 to DI3 rule); hardware-unverified"),
+    ("pi_mask_zero_blocks_line", "project-defined", 0, "with the PI mask zero the external line stays low whatever the cause holds (the cause bit still mirrors the device "
+     "line); mask resets to 0; hardware-unverified"),
     ("int_state_pi_mask_in_hash", "project-defined", 0, "the stored PI mask is hashed after the decrementer fields and carried in snapshot slot 13, so a stale mask "
      "cannot survive a reset or load unseen"),
     ("vi_reg_6c_mask", "single-source", 1, "VI offset 0x6C is a stored 16-bit register on the interrupt profile only; S6 names it and S4/S5 read it; the bit-0 value mask "
@@ -1690,6 +1981,47 @@ def hand_cases(p):
     case("vi_jump_rule_shape", vi_di_raise_ticks(3, 1, VI_NOMINAL, 1, (10400, 40000)) == [70888]
          and vi_di_raise_ticks(2, 1, VI_NOMINAL, 1, (10400, 40000)) == [30888]
          and vi_di_raise_ticks(3, 1, VI_NOMINAL, 1, (10400, 31200)) == [61776 + 31200 - 30888])
+    # Plan 20-06, scenario catalog (the headline values are hand-computed in known_answers).
+    case("row_lines_words", all(len(ROWS["int_lines_di%d_main" % k]) == 11 for k in range(4)) and len(ROWS["int_lines_or_main"]) == 14
+         and len(ROWS["int_lines_disabled_main"]) == 17 and len(ROWS["int_lines_ee_main"]) == 14 and len(ROWS["int_lines_split_nominal_main"]) == 14
+         and len(ROWS["int_lines_split_reprog_main"]) == 18 and len(ROWS["int_lines_si_poll_main"]) == 15
+         and len(ROWS["int_lines_6c_access_main"]) == len(ROWS["int_lines_6c_noop_main"]) == 14)
+    case("row_lines_encodings", assemble_row("int_lines_or_handler")[3] == 0x42000000 and assemble_row("int_lines_or_handler")[2] == 0x7C8903A6
+         and assemble_row("int_lines_disabled_main")[13] == 0xA0000000 | (10 << 21) | (7 << 16) | 0x2030 | 0 and asm("li r4,0x9002") == 0x38809002
+         and asm("lhz r10,0x2030(r7)") == 0xA1472030 and asm("bdnz 0") == 0x42000000)
+    case("row_lines_di0_equals_vi_rows", assemble_row("int_lines_di0_main") == assemble_row("int_vi_main")
+         and assemble_row("int_lines_di0_handler") == assemble_row("int_vi_handler"))
+    case("row_lines_6c_pair_same_length", len(ROWS["int_lines_6c_access_main"]) == len(ROWS["int_lines_6c_noop_main"])
+         and assemble_row("int_lines_6c_noop_main")[7:10] == [asm("nop")] * 3
+         and [i for i, (a, b) in enumerate(zip(ROWS["int_lines_6c_access_main"], ROWS["int_lines_6c_noop_main"])) if a != b] == [7, 8, 9])
+    case("scn_lines_di0_equals_vi_tracer", all(
+        {k: v for k, v in evaluate(p, SCENARIOS["lines_di0"]).items() if k not in ("probes", "entry_cause", "cause")}
+        == {k: v for k, v in evaluate(p, SCENARIOS["vi_tracer"]).items() if k not in ("probes", "entry_cause", "cause")} for _ in (0,)))
+    case("scn_lines_si_tc_equals_si_tracer", [(d["before"], d["srr0"], d["srr1"], d["msr"]) for d in evaluate(p, SCENARIOS["lines_si_tc"])["deliveries"]]
+         == [(d["before"], d["srr0"], d["srr1"], d["msr"]) for d in evaluate(p, SCENARIOS["si_tracer"])["deliveries"]]
+         and evaluate(p, SCENARIOS["lines_si_tc"])["ticks"] == evaluate(p, SCENARIOS["si_tracer"])["ticks"])
+    case("scn_lines_6c_pair_equal", all(
+        {k: v for k, v in evaluate(p, SCENARIOS["lines_6c_access"]).items() if k != "entry_cause"}
+        == {k: v for k, v in evaluate(p, SCENARIOS["lines_6c_noop"]).items() if k != "entry_cause"} for _ in (0,)))
+    case("scn_lines_device_events_gate_line", evaluate(p, {"budget": 6, "devices": True, "events": [
+        ("dev_pimask", 0, 0x100), ("dev_di_store", 1, 0, 0x1002), ("mtmsr", 2, EE), ("dev_di_set", 3, 0)]})["deliveries"][0]["before"] == 3
+         and not evaluate(p, {"budget": 6, "devices": True, "events": [("dev_pimask", 0, 0), ("dev_di_store", 1, 0, 0x1002), ("mtmsr", 2, EE),
+                                                                      ("dev_di_set", 3, 0)]})["deliveries"]
+         and not evaluate(p, {"budget": 6, "devices": True, "events": [("dev_pimask", 0, 0x100), ("dev_di_store", 1, 0, 0x0002), ("mtmsr", 2, EE),
+                                                                      ("dev_di_set", 3, 0)]})["deliveries"])
+    case("scn_lines_status_store_rule", evaluate(p, {"budget": 5, "devices": True, "probes": (4,), "events": [
+        ("dev_di_set", 0, 0), ("dev_di_store", 1, 0, 0x9002), ("dev_di_store", 2, 1, 0x1003), ("dev_di_store", 3, 0, 0x1002)]})["probes"][0]["di"]
+         == [0x1002, 0x1003, 0, 0])
+    case("scn_lines_si_rules", evaluate(p, {"budget": 8, "devices": True, "probes": (2, 4, 7), "events": [
+        ("dev_comcsr", 0, 0x40000001), ("dev_comcsr", 2, 0xC0000000), ("dev_comcsr", 4, 0x08000000), ("dev_rdst_set", 5), ("dev_inbuf_read", 6)]})["probes"]
+         and [pr["intsr"] for pr in evaluate(p, {"budget": 8, "devices": True, "probes": (1, 3, 6, 7), "events": [
+             ("dev_comcsr", 0, 0x40000001), ("dev_comcsr", 2, 0xC0000000), ("dev_comcsr", 4, 0x08000000), ("dev_rdst_set", 5),
+             ("dev_inbuf_read", 6)]})["probes"]] == [0x10008, 0x10000, 0x10008, 0x10000])
+    case("tags_schedule_resolve", resolve("di_fetch_v2_h1_w429_n0", p) == 10296 and resolve("di_tick_v2_h1_w429_n1", p) == 16247088
+         and resolve("si_poll_fetch_x246_w429_n1", p) == 5312736 and resolve("si_poll_tick_x246_w342_n1", p) == 6463800 + 507 * 12312
+         and resolve("di_fetch_v0_h1_w429_n0", p) is None and resolve("di_fetch_v600_h1_w429_n0", p) is None)
+    case("lines_clock_jump_inputs", LINES_JUMP_NOMINAL == (10400, 40000) and LINES_JUMP_REPROG == (2706900, 8200000)
+         and all(t >= 3 * r for r, t in (LINES_JUMP_NOMINAL, LINES_JUMP_REPROG)))
     return cases
 
 
@@ -1903,6 +2235,104 @@ def known_answers(p):
               si_poll_ticks(long_342, 0x00F602F0, 24, 2), si_poll_ticks(VI_NOMINAL, 0x00F602F0, 8108100, 1), si_poll_ticks(VI_NOMINAL, 0, 24, 1))
     known("si_schedule", "tcint store=8 fetch=%d tick=%d; poll ticks=%s fetches=%s; at_342=%s; late_store=%s; zero=%s" % si_all,
           si_all == (9, 24, [8339760, 15938208], [2779920, 5312736], [8292780, 14350284], [16447860], []))
+    # Plan 20-06, device-line scenarios, hand-computed. A raise is 5,148 x (frame half-line) instructions at the nominal width (15,444 ticks / 3). Single source,
+    # HCT 1: DI0 VCT 2 half-line 2, DI1 VCT 3 half-line 4, DI2 VCT 4 half-line 6, DI3 VCT 5 half-line 8: raise 10,296, 20,592, 30,888, 41,184. The handler is
+    # load, li, acknowledging store, rfi (four instructions), so five instructions of the spin follow and the run ends at raise + 8 retired (3 ticks each): 10,304 / 30,912,
+    # 20,600 / 61,800, 30,896 / 92,688, 41,192 / 123,576. One external entry at the spin (word 10: 0x80003128), SRR1 0x8000, MSR 0 after entry, cause 0x10100 at the
+    # entry and 0x10000 after the acknowledge; the DI high half reads 0x9000 | VCT while the status is set (status 0x8000, enable 0x1000) and 0x1000 | VCT after.
+    for k, (raise_, retired, ticks) in enumerate(((10296, 10304, 30912), (20592, 20600, 61800), (30888, 30896, 92688), (41184, 41192, 123576))):
+        t = evaluate(p, SCENARIOS["lines_di%d" % k])
+        known("lines_di%d" % k, "before=%d srr0=0x%08X retired=%d ticks=%d ext=%d entry_cause=0x%X di_at_entry=0x%04X di_end=0x%04X" % (
+            t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], t["ext"], t["entry_cause"][0],
+            scenario_field(p, "lines_di%d" % k, "p0_di%d" % k), scenario_field(p, "lines_di%d" % k, "p2_di%d" % k)),
+              (t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["deliveries"][0]["srr1"], t["deliveries"][0]["msr"], t["retired"], t["ticks"],
+               t["ext"], t["entry_cause"][0], t["cause"], len(t["deliveries"]), scenario_field(p, "lines_di%d" % k, "p0_di%d" % k),
+               scenario_field(p, "lines_di%d" % k, "p2_di%d" % k))
+              == (raise_, 0x80003128, 0x8000, 0, retired, ticks, 1, 0x10100, 0x10000, 1, 0x9000 | (2 + k), 0x1000 | (2 + k)))
+    # lines_or: DI0 VCT 2 HCT 1 (half-line 2, fetch 10,296) and DI1 VCT 2 HCT 430 (half-line 3, tick 46,332, fetch 15,444). The entry is before 10,296 at the spin
+    # (word 13: 0x80003134). The handler: load (10,296), li (10,297), mtctr (10,298), the bdnz delay loop 6,000 executions (10,299 to 16,298), li r9 (16,299), the
+    # acknowledge of DI0 (16,300), the acknowledge of DI1 (16,301), rfi (16,302); DI1 rises at 15,444, inside the loop. After 16,301 retired DI0 is clear and DI1 set: the
+    # line still asserts (cause 0x10100, pending 1 because EE is clear in the handler); after 16,302 both are clear (cause 0x10000, pending 0). The rfi restores EE, five
+    # spin instructions follow: 16,308 retired, 48,924 ticks, one entry.
+    t = evaluate(p, SCENARIOS["lines_or"])
+    known("lines_or", "before=%d srr0=0x%08X retired=%d ticks=%d ext=%d; after_ack0 pending=%d cause=0x%X di=%s; after_ack1 pending=%d cause=0x%X" % (
+        t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], t["ext"], t["probes"][1]["pending"], t["probes"][1]["intsr"],
+        ["0x%04X" % v for v in t["probes"][1]["di"][:2]], t["probes"][2]["pending"], t["probes"][2]["intsr"]),
+          (t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], t["ext"], len(t["deliveries"]), t["probes"][0]["pending"],
+           t["probes"][1]["n"], t["probes"][1]["pending"], t["probes"][1]["intsr"], t["probes"][1]["di"][:2], t["probes"][2]["n"], t["probes"][2]["pending"],
+           t["probes"][2]["intsr"]) == (10296, 0x80003134, 16308, 48924, 1, 1, 5, 16301, 1, 0x10100, [0x1002, 0x9002], 16302, 0, 0x10000))
+    # lines_disabled: DI0 VCT 2 with the enable clear sets its status at fetch 10,296 (inside the delay loop that spans indexes 12 to 12,011); the read of DI0 high is index
+    # 12,012 and sees status 0x8000 plus VCT 2 = 0x8002 with the cause 0x10000 and pending 0 (EE is set but nothing asserts); the enabling store 0x9002 is index 12,014 and
+    # keeps the status, so the line rises at 12,015 and the entry is before 12,015 at the spin (word 16: 0x80003140), pending 5 and cause 0x10100; the handler's rfi is index
+    # 12,018, five spin instructions follow: 12,024 retired, 36,072 ticks.
+    t = evaluate(p, SCENARIOS["lines_disabled"])
+    known("lines_disabled", "before=%d srr0=0x%08X retired=%d ticks=%d; readable di0=0x%04X cause=0x%X pending=%d" % (
+        t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], t["probes"][0]["di"][0], t["probes"][0]["intsr"], t["probes"][0]["pending"]),
+          (t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], len(t["deliveries"]), t["probes"][0]["di"][0],
+           t["probes"][0]["intsr"], t["probes"][0]["pending"], t["probes"][1]["pending"], t["probes"][1]["intsr"])
+          == (12015, 0x80003140, 12024, 36072, 1, 0x8002, 0x10000, 0, 5, 0x10100))
+    # lines_mask_zero: the status rises at 10,296 and the source is enabled, but the PI mask the guest stored is 0, so the cause shows the VI bit (0x10100) and the line stays
+    # low: no entry; 20 instructions past the raise: 10,316 retired, 30,948 ticks, pending 0.
+    t = evaluate(p, SCENARIOS["lines_mask_zero"])
+    known("lines_mask_zero", "deliveries=%d retired=%d ticks=%d cause=0x%X mask=0x%X pending=%d" % (
+        len(t["deliveries"]), t["retired"], t["ticks"], t["probes"][0]["intsr"], t["probes"][0]["intmr"], t["probes"][0]["pending"]),
+          (len(t["deliveries"]), t["retired"], t["ticks"], t["probes"][0]["intsr"], t["probes"][0]["intmr"], t["probes"][0]["pending"], t["ext"])
+          == (0, 10316, 30948, 0x10100, 0, 0, 0))
+    # lines_ee_gate: the status rises at 10,296 with EE clear (pending 1, no entry); the delay loop (indexes 9 to 12,008), lis 12,009, ori 12,010, the mtmsr 12,011; the entry
+    # is before 12,012 at the spin (word 13: 0x80003134), pending 5; the handler (four instructions) ends with the rfi at 12,015 and five spin instructions follow: 12,021
+    # retired, 36,063 ticks.
+    t = evaluate(p, SCENARIOS["lines_ee_gate"])
+    known("lines_ee_gate", "before=%d srr0=0x%08X retired=%d ticks=%d; before_mtmsr pending=%d at_entry pending=%d" % (
+        t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], t["probes"][0]["pending"], t["probes"][1]["pending"]),
+          (t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], len(t["deliveries"]), t["probes"][0]["n"], t["probes"][0]["pending"],
+           t["probes"][1]["pending"]) == (12012, 0x80003134, 12021, 36063, 1, 12011, 1, 5))
+    # Level re-entry. The handler without an acknowledge is load, addi, rfi (three instructions) and the rfi restores EE with the line still asserted, so the entries are at
+    # 10,296 + 3 j; the budget 10,326 admits j = 0 to 9 (an entry needs a fetch below the budget): ten entries, 10,326 retired, 30,978 ticks, every SRR0 the spin
+    # (0x80003128), EE restored and the line still asserted (pending 5). The acknowledging handler (load, addi, li, store, rfi) enters once: budget 10,306, 30,918 ticks.
+    t = evaluate(p, SCENARIOS["lines_reentry_noack"])
+    u = evaluate(p, SCENARIOS["lines_reentry_ack"])
+    known("lines_reentry", "noack entries=%d first=%d last=%d retired=%d ticks=%d pending=%d; ack entries=%d retired=%d ticks=%d" % (
+        t["ext"], t["deliveries"][0]["before"], t["deliveries"][-1]["before"], t["retired"], t["ticks"], t["probes"][0]["pending"], u["ext"], u["retired"], u["ticks"]),
+          (t["ext"], [d["before"] for d in t["deliveries"]], {d["srr0"] for d in t["deliveries"]}, t["retired"], t["ticks"], t["msr"], t["probes"][0]["pending"],
+           u["ext"], u["retired"], u["ticks"], u["msr"], u["probes"][0]["pending"])
+          == (10, [10296 + 3 * j for j in range(10)], {0x80003128}, 10326, 30978, 0x8000, 5, 1, 10306, 30918, 0x8000, 0))
+    # The 0x6C pair: both programs have 14 words (the three access words are replaced by three no-ops), so every index is the same: the raise is 10,296, the entry is at the spin
+    # (word 13: 0x80003134), 10,304 retired, 30,912 ticks, one entry in both.
+    t, u = evaluate(p, SCENARIOS["lines_6c_access"]), evaluate(p, SCENARIOS["lines_6c_noop"])
+    known("lines_6c_pair", "access before=%d retired=%d ticks=%d; noop before=%d retired=%d ticks=%d" % (
+        t["deliveries"][0]["before"], t["retired"], t["ticks"], u["deliveries"][0]["before"], u["retired"], u["ticks"]),
+          (t["deliveries"][0]["before"], t["deliveries"][0]["srr0"], t["retired"], t["ticks"], u["deliveries"][0]["before"], u["deliveries"][0]["srr0"], u["retired"],
+           u["ticks"]) == (10296, 0x80003134, 10304, 30912, 10296, 0x80003134, 10304, 30912))
+    # SI paths. Transfer complete (store index 8, first fetch 9, handler load 9, lis 10, acknowledging store 11, rfi 12, spin to 17): with the mask bit 0x40000000 the entry is
+    # before 9 (cause 0x10008), 17 retired, 51 ticks; with the word 0x00030801 (no mask bit) TCINT is set and nothing enters: cause stays 0x10000, 17 retired, 51 ticks. Read
+    # status: SIPOLL stored at index 8, poll 0 at tick 8,339,760, fetch 2,779,920; the entry is there at the spin (word 14: 0x80003138), cause 0x10008; the handler (load, INBUFH
+    # read which clears RDST, INBUFL read, rfi) leaves four spin instructions... five: the budget is the entry plus 9, so 2,779,929 retired, 8,339,787 ticks; without the mask bit
+    # the status is set and nothing enters.
+    t, u = evaluate(p, SCENARIOS["lines_si_tc"]), evaluate(p, SCENARIOS["lines_si_tc_nomask"])
+    v, w = evaluate(p, SCENARIOS["lines_si_poll"]), evaluate(p, SCENARIOS["lines_si_poll_nomask"])
+    known("lines_si", "tc before=%d cause=0x%X retired=%d ticks=%d; tc_nomask deliveries=%d cause=0x%X; poll before=%d srr0=0x%08X cause=0x%X retired=%d ticks=%d; poll_nomask deliveries=%d" % (
+        t["deliveries"][0]["before"], t["entry_cause"][0], t["retired"], t["ticks"], len(u["deliveries"]), u["cause"], v["deliveries"][0]["before"],
+        v["deliveries"][0]["srr0"], v["entry_cause"][0], v["retired"], v["ticks"], len(w["deliveries"])),
+          (t["deliveries"][0]["before"], t["entry_cause"][0], t["cause"], t["retired"], t["ticks"], len(u["deliveries"]), u["cause"], u["retired"], u["ticks"],
+           v["deliveries"][0]["before"], v["deliveries"][0]["srr0"], v["entry_cause"][0], v["cause"], v["retired"], v["ticks"], len(w["deliveries"]), w["cause"],
+           w["retired"], w["probes"][0]["pending"])
+          == (9, 0x10008, 0x10000, 17, 51, 0, 0x10000, 17, 51, 2779920, 0x80003138, 0x10008, 0x10000, 2779929, 8339787, 0, 0x10000, 2779929, 0))
+    # Split invariance scenarios. Nominal: DI0 VCT 2 and DI1 VCT 3 at HCT 1; DI0 raises at fetch 10,296; the handler (seven instructions, rfi at 10,302) is over before the jump
+    # at 10,400 retired; DI1's half-line 4 is at 70,888 after the jump (the vi_clock_jump known answer), fetch 20,696; its handler ends with the rfi at 20,702 and five spin
+    # instructions follow: 20,708 retired. Ticks: 3 x 20,708 = 62,124 plus the skew 40,000 - 3 x 10,400 = 8,800, so 70,924, time base 70,924 / 12 = 5,910 (5,910 x 12 = 70,920).
+    # Reprogrammed: DI0 VCT 264 at fetch 2,706,804, DI1 VCT 265 after the jump (2,706,900 retired to tick 8,200,000) at 2,715,108, rfi at 2,715,114, 2,715,120 retired; skew
+    # 8,200,000 - 8,120,700 = 79,300, ticks 8,145,360 + 79,300 = 8,224,660, time base 685,388 (685,388 x 12 = 8,224,656). Both entries return to the spin (words 13 and 17).
+    t, u = evaluate(p, SCENARIOS["lines_split_nominal"]), evaluate(p, SCENARIOS["lines_split_reprogrammed"])
+    known("lines_split", "nominal before=%s retired=%d ticks=%d tb=%d; reprogrammed before=%s retired=%d ticks=%d tb=%d" % (
+        [d["before"] for d in t["deliveries"]], t["retired"], t["ticks"], t["tb"], [d["before"] for d in u["deliveries"]], u["retired"], u["ticks"], u["tb"]),
+          ([d["before"] for d in t["deliveries"]], {d["srr0"] for d in t["deliveries"]}, t["retired"], t["ticks"], t["tb"], t["ext"], t["pc"], t["msr"],
+           [d["before"] for d in u["deliveries"]], {d["srr0"] for d in u["deliveries"]}, u["retired"], u["ticks"], u["tb"], u["ext"], u["pc"], u["msr"])
+          == ([10296, 20696], {0x80003134}, 20708, 70924, 5910, 2, 0x80003134, 0x8000,
+              [2706804, 2715108], {0x80003144}, 2715120, 8224660, 685388, 2, 0x80003144, 0x8000))
+    # lines_idle: EE set at index 2, then 61 spin instructions: 64 retired, 192 ticks, time base 16, nothing pending, nothing taken, cause 0x10000.
+    t = evaluate(p, SCENARIOS["lines_idle"])
+    known("lines_idle", "retired=%d ticks=%d tb=%d ext=%d pending=%d cause=0x%X" % (t["retired"], t["ticks"], t["tb"], t["ext"], t["probes"][0]["pending"], t["probes"][0]["intsr"]),
+          (t["retired"], t["ticks"], t["tb"], t["ext"], t["dec"], t["probes"][0]["pending"], t["probes"][0]["intsr"], t["msr"]) == (64, 192, 16, 0, 0, 0, 0x10000, 0x8000))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
