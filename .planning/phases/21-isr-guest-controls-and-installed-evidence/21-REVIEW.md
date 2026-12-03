@@ -169,3 +169,19 @@ harmless because the mutant binaries consume only the generated test blocks unde
 _Reviewed: 2026-12-03_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Fixes applied
+
+Fix pass, scope WR-01, WR-02, WR-03, IN-01 and IN-06. IN-02 to IN-05 were out of the requested scope and are deferred, recorded as skipped.
+
+- WR-01 fixed (170e5b5): `docs/si-deviations.md` now says the guest is driven by the video-interface display interrupts and that the decrementer is armed beyond the window and never fires, matching `docs/homebrew-int-profile.md`.
+- WR-02 fixed (eab0331): `tools/bench.py` classifies a tree by the alias-rule label in `src/machine.c`; a tree with the interrupt macro but without the rule gets the driver built with `-DBENCH_NO_INT_GUEST` (`tools/bench_advance.c`), runs no `int_guest`, and the summary records `outcomes: {A: {int_guest: not_applicable}}` while the result row stays null, so the frozen verdict tool is untouched. The bench self-test gained a baseline-side skip control (a copy of the tree with the label renamed, run end to end) and a verdict-identity control for the record (13 cases, `BENCH_SELFTEST_PASS cases=13`).
+- WR-03 fixed (oracle amendment b06af2a, consumer and verifier ba30ecd): `tools/irq_reference.py --guest-end-state` states pending 0, MSR and SRR1 0x8000, SRR0 0x8000310C and inclusive DEC bounds 0x002C1C3F to 0x002C7DE7, derived from the DI schedule and the entry and rfi rules (self-test now 162 cases, 75 known answers). The consumer checks those, `sets == 28` (the v0.6 tape length) and `reads == sets`; `tools/package_check.py` compares the same fields with the oracle and the v0.6 tape length, and each pass-line field is still rejected when changed alone. The receipt `irq_output` is unchanged. The decrementer value is a range check plus equality with the reference run, because the arming instruction's exact index is compiled-code dependent. Status: fixed, requires human verification (logic of the bounds).
+- IN-01 fixed (612d0d2): planning identifiers removed from comments in `consumer/main.c`, `tests/irq_unit_api.c` and `tests/irq_guest_api.c`; comment-only, `--check` still passes for both tests.
+- IN-06 fixed (8fd48da): the `irq.elf` rule lists `tools/probe_irq.py`, `tools/build_surface.py`, `tools/irq_reference.py` and every `fixtures/irq-probe` file `build_irq.py` reads, all with the source-directory prefix.
+- IN-02, IN-03, IN-04, IN-05 skipped: out of requested scope, deferred.
+
+Verification: `python3 tools/check.py --build-dir build` exit 0 and `python3 tools/check.py --build-dir build-sanitizers --sanitizers` exit 0, run in the main checkout (worktrees disabled by config), plus the build_irq, irq_mutants, irq_reference (self-test and check-history) and bench self-tests.
+
+_Fixed: 2026-12-03_
+_Fixer: Claude (gsd-code-fixer)_
