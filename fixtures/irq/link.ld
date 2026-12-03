@@ -47,7 +47,7 @@ ASSERT(ADDR(.vec_ext) + SIZEOF(.vec_ext) <= ADDR(.vec_dec), "vectors do not over
 ASSERT(ADDR(.vec_dec) + SIZEOF(.vec_dec) <= ADDR(.isr_state), "vector below state words")
 ASSERT(SIZEOF(.isr_state) == 32, "isr state size")
 ASSERT(ADDR(.isr_state) + SIZEOF(.isr_state) <= ADDR(.isr_tab), "state below table")
-ASSERT(SIZEOF(.isr_tab) == 32, "isr table size")
+ASSERT(SIZEOF(.isr_tab) == 256, "isr table size")
 ASSERT(ADDR(.isr_tab) + SIZEOF(.isr_tab) <= ADDR(.text.asm), "table below code")
 ASSERT(ADDR(.text.asm) == 0x80003100, "declared assembly at text base")
 ASSERT(SIZEOF(.text.asm) > 0, "declared assembly output section is nonempty")

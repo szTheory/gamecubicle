@@ -21,9 +21,11 @@
  *      3 to the VI and SI counters by masking and shifting; adds one minus the OR of those two bits
  *      to the spurious counter; adds the DI0 interrupt status bit (bit 15 of the high half, read
  *      before the acknowledgement) to the frame word; then OWNS THE XFB FLIP: it writes the four
- *      base-register halves of the buffer selected by frame word parity from a fixed table (odd
- *      shows buffer B at 0x81000000, even shows buffer A at 0x80100000), which is idempotent while
- *      the frame word is unchanged. It then ACKNOWLEDGES VI by exact constant stores to all four DI
+ *      base-register halves of the buffer selected from a fixed sixteen-set table indexed by the
+ *      frame word (frame words 1, 3, 5 and 7 show buffer B at 0x81000000, every other frame word
+ *      shows buffer A at 0x80100000, so the display after the ninth DI0 entry stays on buffer A
+ *      like the last field of the v0.6 guest), which is idempotent while the frame word is
+ *      unchanged. It then ACKNOWLEDGES VI by exact constant stores to all four DI
  *      high registers whose enable and target-line bits equal the guest-programmed values above and
  *      whose interrupt bit is clear, and ACKNOWLEDGES SI by a constant PI-mask store that clears
  *      the SI source bit (mask 0x100). SI delivery is therefore one-shot per field: the main loop

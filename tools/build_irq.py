@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Admit and verify the original compiled ISR guest (fixtures/irq).
 
-The guest is the Phase 19 deciding draft, kept byte for byte (sources, recipe and product equal the probe
-fixtures/irq-probe); this tool binds those bytes, a literal oracle and a stage marker together. Offline operations
+The guest is the revised draft of the re-decided gate record (compiles_used 2), kept byte for byte (sources,
+recipe and product equal the probe fixtures/irq-probe); this tool binds those bytes, a literal oracle and a stage marker together. Offline operations
 (--check, --prepare, --generate, --generate-outputs, --self-test, --scratch, --compare-counters) never invoke the
 guest producer. The operations that compile (--admit, --rebuild) take an explicit archive from the caller,
 authenticate it by size, SHA-256 and compiler identity, compile only the three admitted sources in an isolated
@@ -62,14 +62,14 @@ PROBE_ELF = PROBE_DIR / 'probe.elf'
 GATE_DECISION = PROBE_DIR / 'gate-decision.json'
 REFERENCE = ROOT / 'tools/irq_reference.py'
 SOURCE_NAMES = ('guest.c', 'start.s', 'link.ld')
-# Source pins: the deciding sources of the Phase 19 gate decision (fixtures/irq-probe/gate-decision.json).
+# Source pins: the revised deciding sources of the re-decided gate (compiles_used 2, fixtures/irq-probe/gate-decision.json).
 SOURCE_DIGESTS = {
-    'guest.c': 'f09b93f21e17fe2e168515881287403de33536edf99487f36d86d80be37ce15f',
-    'start.s': '1ca48f475dca3283e154c17fcc655538d9481c6d3159b3bbc8c157eb7eb6194a',
-    'link.ld': '7020272eb6c39d647bb014e9c7827187ea78959dbde614c13bea88b758511858',
+    'guest.c': '5f5a28962aa20217b09b143854b9dc9fc23ac74282d25ec24c615bbe6ece5320',
+    'start.s': '60f944283ae327d248ba8bc383645a1cfc46c82fc8ca89337b17f9c04bfe57d7',
+    'link.ld': '877f9883f24e9f48356ddb5ac32d0b152bca2d028420796e27e09fb27bded4d5',
 }
 PRODUCT_NAME = 'irq.elf'
-PRODUCT_SHA = 'e1dfb90558a5c07715f885d0ef0470f562c18472f4ae46cb491b99d2bfcb1900'  # the deciding product; None refuses
+PRODUCT_SHA = 'be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896'  # the revised deciding product; None refuses
 ARCHIVE_SHA = build_surface.ARCHIVE_SHA
 COMPILER_SHA = build_surface.COMPILER_SHA
 TOOLCHAIN = build_surface.TOOLCHAIN
@@ -104,8 +104,8 @@ RECIPE = {
 RIGHTS = {
     'source': 'Original project-authored freestanding C source; local validation only.',
     'source_header_comment': ('The guest header comment still reads "Draft ... not admitted" because the source is '
-                              'kept byte-identical to the deciding draft of the Phase 19 gate decision; editing it '
-                              'would void the pinned digest.'),
+                              'kept byte-identical to the deciding revised draft of the re-decided gate (compiles_used 2); '
+                              'editing it would void the pinned digest.'),
     'startup_linker': 'Original project-authored startup and linker script; no SDK, CRT or third-party homebrew library.',
     'producer': ('Official Zig 0.17.1 development tool only; Zig MIT and bundled '
                  'LLVM/Clang/LLD Apache-2.0 WITH LLVM-exception; no tool redistribution.'),
@@ -264,7 +264,7 @@ def check_product(oracle, product):
     palette = words_of(oracle['palette_words'], 32, 'palette')
     offsets = words_of(oracle['row_offsets'], 32, 'row offsets')
     command = words_of([oracle['arm_word']], 1, 'command word')
-    flips = words_of(oracle['flip_table_words'], 8, 'flip table')
+    flips = words_of(oracle['flip_table_words'], 64, 'flip table')
     vectors = {VECTOR_EXT: words_of([oracle['vector_words']['ext']], 1, 'vector word'),
                VECTOR_DEC: words_of([oracle['vector_words']['dec']], 1, 'vector word')}
     wanted = {row['address']: row for row in oracle['segments']}
@@ -672,6 +672,8 @@ def self_test():
                 'irq vector word differs from the oracle')
         refused('oracle_flip_word', edit_oracle(lambda o: o['flip_table_words'].__setitem__(
             5, o['flip_table_words'][5] ^ 1)), 'irq flip table differs from the oracle')
+        refused('oracle_old_flip_table', edit_oracle(lambda o: o.update(flip_table_words=o['flip_table_words'][:8])),
+                'irq oracle flip table')
         refused('oracle_counter', edit_oracle(lambda o: o['counters'].update(vi_entries=o['counters']['vi_entries'] + 1)),
                 'irq oracle counters differ from the live oracle')
         refused('oracle_si_counter', edit_oracle(lambda o: o['counters'].update(si_entries=1)),
@@ -701,6 +703,8 @@ def self_test():
                  'irq vector word differs from the oracle')
         repinned('product_flip_word', lambda d: d.__setitem__(byte_at(TABLE_ADDRESS, 31), d[byte_at(TABLE_ADDRESS, 31)] ^ 1),
                  'irq flip table differs from the oracle')
+        repinned('product_table_segment_size', lambda d: (put32(d, phdr(TABLE_ADDRESS) + 16, 32), put32(d, phdr(TABLE_ADDRESS) + 20, 32)),
+                 'irq segment size')
         repinned('product_text_byte', lambda d: d.__setitem__(byte_at(ENTRY, 8), d[byte_at(ENTRY, 8)] ^ 1),
                  'irq product differs from the probe product')
         repinned('product_segment_flags', lambda d: put32(d, phdr(INPUT_ADDRESS) + 24, 5), 'irq segment attributes')

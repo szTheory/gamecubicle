@@ -16,8 +16,9 @@
 # State block (cached 0x80000A00, physical 0x00000A00):
 #   +0x00 saved r11   +0x04 saved r12   +0x08 VI count      +0x0C SI count
 #   +0x10 DEC count   +0x14 spurious    +0x18 frame word    +0x1C external entries
-# Flip table (cached 0x80000B00): set 0 at +0x00 shows buffer A, set 1 at +0x10 shows buffer B; four
-# words each, one VI base-register half in the low 16 bits (top high, top low, bottom high, bottom low).
+# Flip table (cached 0x80000B00): sixteen sets of four words (256 bytes) indexed by the frame word, set j at
+# +0x10*j; sets 1, 3, 5 and 7 show buffer B, every other set shows buffer A. Each word carries one VI
+# base-register half in the low 16 bits (top high, top low, bottom high, bottom low).
 
 .section .vec_ext,"ax",@progbits
     b isr_ext
@@ -31,6 +32,20 @@
 .section .isr_tab,"a",@progbits
     .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
     .long 0x00001008, 0x00000000, 0x00001008, 0x00000028
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00001008, 0x00000000, 0x00001008, 0x00000028
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00001008, 0x00000000, 0x00001008, 0x00000028
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00001008, 0x00000000, 0x00001008, 0x00000028
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
+    .long 0x00000010, 0x00000000, 0x00000010, 0x00000500
 
 .section .text.asm.start,"ax",@progbits
 .globl _start
@@ -115,24 +130,24 @@ isr_ext:
     lwz 11, 0x0A18(0)
     add 11, 11, 12
     stw 11, 0x0A18(0)
-    # flip: write the four base-register halves of the buffer selected by the frame word parity
+    # flip: write the four base-register halves of the buffer selected by the frame word (table index = frame word x 16)
     lwz 12, 0x0A18(0)
-    rlwinm 11, 12, 4, 27, 27
+    rlwinm 11, 12, 4, 24, 27
     lwz 12, 0x0B00(11)
     lis 11, 0xCC00
     sth 12, 0x201C(11)
     lwz 12, 0x0A18(0)
-    rlwinm 11, 12, 4, 27, 27
+    rlwinm 11, 12, 4, 24, 27
     lwz 12, 0x0B04(11)
     lis 11, 0xCC00
     sth 12, 0x201E(11)
     lwz 12, 0x0A18(0)
-    rlwinm 11, 12, 4, 27, 27
+    rlwinm 11, 12, 4, 24, 27
     lwz 12, 0x0B08(11)
     lis 11, 0xCC00
     sth 12, 0x2024(11)
     lwz 12, 0x0A18(0)
-    rlwinm 11, 12, 4, 27, 27
+    rlwinm 11, 12, 4, 24, 27
     lwz 12, 0x0B0C(11)
     lis 11, 0xCC00
     sth 12, 0x2026(11)
