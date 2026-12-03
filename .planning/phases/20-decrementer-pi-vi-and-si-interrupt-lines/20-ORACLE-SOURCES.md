@@ -14,6 +14,7 @@ evidence; the manuals describe the 750 family, not the console processor.
 | 20-02 | model amendment: guest-level decrementer rows and dec_tracer scenario | rows `int_dec_main`, `int_dec_handler`; scenario `dec_tracer`; three known answers; two hand cases |
 | 20-03 | model amendment: guest-level decrementer scenarios and rows for stage 19c | rows `int_dec_latch_main`, `int_dec_sign_main`; scenarios `dec_latch`, `dec_prio_guest`, `dec_sign_refused`; five known answers; REQUIRED tags of `int_dec_api.c` |
 | 20-04 | model amendment: PI constants, VI line scenario and labels | PI tags (cause and mask addresses, SI bit 0x8, VI bit 0x100, bit 16, mask width 0x3FFF, reset 0), `sth` encoder, `vi_di_first_fetch`, rows `int_vi_main` and `int_vi_handler`, scenario `vi_tracer`, two known answers plus the first-fetch answers, six labels, REQUIRED tags of `int_api.c` |
+| 20-05 | model amendment: VI 0x6C register tags, rows and labels | tags (offset, address 0xCC00206C, mask 0x0001, reset 0, hole 0x6E, three readbacks 1, 0, 1), `lhz` encoder (primary opcode 40), row `int_vi6c_main`, two known answers and two hand cases, three labels, REQUIRED tags of `int_api.c` |
 
 ## Per-fact table
 
@@ -34,3 +35,6 @@ evidence; the manuals describe the 750 family, not the console processor.
 | DI target width | VCT and HCT keep 10 bits in the register file; S6 declares 11 | 2 (conflict) | profile document against S6 | project-defined, hardware-unverified (`vi_di_target_width`) |
 | First status fetch of a DI program | frame half-line 2 x (VCT - 1) plus one when HCT is above the width 429; 15,444 ticks per half-line; the first fetch whose start tick (3 per instruction) reached the boundary; VCT 2, HCT 1 gives half-line 2, tick 30,888, fetch 10,296 | 1 | D (profile document, DI0 to DI3 rule and the worked poll that leaves after 10,299 = 10,296 + 3) | project-defined clock rule, hardware-unverified |
 | `sth` encoding | primary opcode 44, D-form | 2 | A Table A-2, B instruction page | architecture-fact |
+| VI 0x6C register | a stored 16-bit register on the interrupt profile only; a halfword store keeps bit 0 (0xFFFE reads 0, 0xFFFF reads 1), a load returns it; no timing effect; 0x6E stays a hole so a 32-bit access at 0x6C faults | 1 | S6 names the register, S4/S5 read it (research F7); mask and no-effect rule project-defined | single-source (`vi_reg_6c_mask`), hardware-unverified |
+| VI 0x6C reset | 0 | 2 (conflict) | Dolphin resets to 1, libogc to 0 | project-defined, hardware-unverified (`vi_reg_6c_reset`, `vi_reg_6c_reset_source_conflict`) |
+| `lhz` encoding | primary opcode 40, D-form | 2 | A Table A-2, B instruction page | architecture-fact |
