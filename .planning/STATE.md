@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
-status: planning
-stopped_at: Completed 21-00-PLAN.md
-last_updated: "2026-12-03T15:09:43.007Z"
-last_activity: 2026-12-02
+current_plan: 3
+status: executing
+stopped_at: Completed 21-01-PLAN.md
+last_updated: "2026-12-03T15:29:40.289Z"
+last_activity: 2026-12-03
 last_activity_desc: Phase 20.1 complete, transitioned to Phase 21
-state_head: 1524fa4e5a773aa3448d5627d405872edbdb5f22
+state_head: fd9b9304ff1f0e68ec769ed15dae828f73badb4c
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 34
-  completed_plans: 26
-  percent: 76
+  completed_plans: 27
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -31,9 +31,10 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 21 — ISR guest, controls and installed evidence
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-02 — Phase 20.1 complete, transitioned to Phase 21
+Current Plan: 3
+Total Plans in Phase: 9
+Status: Ready to execute
+Last activity: 2026-12-03 — Plan 21-01 executed (oracle amendments, floor map, bench pre-registration)
 
 Progress: [█████░░░░░] 50% (0 of 3 phases)
 
@@ -136,8 +137,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T15:09:42.657Z
-**Stopped at:** Completed 21-00-PLAN.md
+**Last session:** 2026-12-03T15:29:29.818Z
+**Stopped at:** Completed 21-01-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -214,6 +215,7 @@ No user action is needed.
 | Phase 20.1 P02 | 25min | 3 tasks | 2 files |
 | Phase 20.1 P03 | 25m | 2 tasks | 2 files |
 | Phase 21 P00 | 25min | 3 tasks | 4 files |
+| Phase 21 P01 | 95min | 3 tasks | 4 files |
 
 ## Decisions
 
@@ -316,6 +318,7 @@ No user action is needed.
 - [Phase 20.1]: Alias rule project-defined, hardware-unverified; label mem_phys_alias_data_words under new mem_ prefix; oracle derived independently of src/ (model amendment commit first)
 - [Phase 20.1]: Alias branch sits after the windows/alignment guard, has_intr tested first, bound EA <= ram_size - 4 unsigned
 - [Phase 21]: 21-00: one-word stage phrases damaged by last character; IRQ tape-digest oracle strict once 21g lands (G-01)
+- [Phase 21]: 21-01: guest counters have one observation point per key (mailbox at done for five, inspector at window end for ext_entries 19); SI entries derived as 0 because the guest never writes SICOMCSR
 
 ## Operator Next Steps
 
