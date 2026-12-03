@@ -328,7 +328,12 @@ if(BUILD_TESTING)
       DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_irq.py ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/fixture.elf
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/admission.json ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/guest.c
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/start.s ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/link.ld
-        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/recipe.json ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/oracle.json VERBATIM)
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/recipe.json ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/oracle.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/probe_irq.py ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_surface.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/irq_reference.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq-probe/gate-decision.json ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq-probe/guest.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq-probe/link.ld ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq-probe/probe-report.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq-probe/probe.elf ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq-probe/start.s VERBATIM)
     set(IRQ_GUEST_HEADER "${GUEST_DIR}/irq_fixture.h")
     set(IRQ_GUEST_INCLUDE "${GUEST_DIR}")
   elseif(GC_IRQ_SCRATCH_DIR AND EXISTS "${GC_IRQ_SCRATCH_DIR}/irq_fixture.h")
