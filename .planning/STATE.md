@@ -4,16 +4,16 @@ milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
 status: planning
-stopped_at: Completed 20.1-02-PLAN.md
-last_updated: "2026-12-03T02:58:51.261Z"
+stopped_at: Completed 20.1-03-PLAN.md
+last_updated: "2026-12-03T03:02:26.218Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: 369a0fe1cf9987f5b17bf3eab95fe28fb7c0b9fc
+state_head: 2b9cc658d88cb398d35df4b0ab97d23eb92dbcaf
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 25
-  completed_plans: 24
+  completed_plans: 25
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -135,8 +135,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T02:58:51.016Z
-**Stopped at:** Completed 20.1-02-PLAN.md
+**Last session:** 2026-12-03T03:02:25.957Z
+**Stopped at:** Completed 20.1-03-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -211,6 +211,7 @@ No user action is needed.
 | Phase 20 P08 | 120min | 2 tasks | 5 files |
 | Phase 20.1 P01 | 25min | 2 tasks | 4 files |
 | Phase 20.1 P02 | 25min | 3 tasks | 2 files |
+| Phase 20.1 P03 | 25m | 2 tasks | 2 files |
 
 ## Decisions
 
