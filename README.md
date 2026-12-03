@@ -205,3 +205,8 @@ firmware/disc boot, graphics/audio/controllers, persistence or game compatibilit
 and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU, guest-derived A/V/input,
 playable software and distinct boot/media routes remain future work. No software release
 or external adoption is claimed.
+
+## License
+
+Apache License 2.0; see `LICENSE`. GameCubicle is an independent project and is not affiliated with
+or endorsed by Nintendo. No firmware, game or SDK content is included or required.
