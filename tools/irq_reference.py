@@ -802,6 +802,43 @@ def dec_closed_read(value, index, at):
     return (value - (tb_at(at) - tb_at(index))) & M32
 
 
+def dec_epoch_state(tb, width=32):
+    """Independent epoch walk of the decrementer from the all-ones reset (anchored at time base 0), in Python
+    big integers and one crossing at a time (no shift or mask trick): the register passes from 0 to all ones, bit 0
+    changing 0 to 1 (B 2.3.13.1), at time base anchor + value + 1; at that crossing the width-bit counter has
+    wrapped to all ones, so the next crossing is exactly 2**width counts later. Returns (anchor, pending,
+    next_crossing, read at tb): anchor is the last crossing at or before tb (0 when none), pending is 1 when any
+    crossing happened (one latched request however many), next_crossing is the first crossing after tb."""
+    top = (1 << width) - 1
+    anchor, value, pending = 0, top, 0
+    while tb >= anchor + value + 1:
+        pending = 1
+        anchor = anchor + value + 1
+        value = top
+    return anchor, pending, anchor + value + 1, (value - (tb - anchor)) % (1 << width)
+
+
+def dec_epoch_brute(tb, width):
+    """Per-tick simulation of a width-bit counter that resets to all ones at time base 0, counts down one per time
+    base tick and records every 0 to all-ones step; the same four outputs as dec_epoch_state (cross-check, small
+    widths only)."""
+    top = (1 << width) - 1
+    dec, anchor, pending = top, 0, 0
+    for now in range(1, tb + 1):
+        previous = dec
+        dec = (dec - 1) & top
+        if previous >> (width - 1) == 0 and dec >> (width - 1) == 1:
+            pending, anchor = 1, now
+    read, nxt, ahead = dec, 0, dec
+    for now in range(tb + 1, tb + (1 << width) + 2):  # the first later 0 to all-ones step
+        previous = ahead
+        ahead = (ahead - 1) & top
+        if previous >> (width - 1) == 0 and ahead >> (width - 1) == 1:
+            nxt = now
+            break
+    return anchor, pending, nxt, read
+
+
 class Lcg:
     """A fixed 64-bit linear congruential generator (the MMIX constants), so seeds replay identically."""
 
@@ -1505,6 +1542,14 @@ def resolve(identifier, p=MODEL):
     if match:
         value, index, at = (int(match[k]) for k in (1, 2, 3))
         return None if dec_refused(value) or at <= index else dec_closed_read(value, index, at)
+    match = re.fullmatch(r"dec_stall_e([0-9]+)_([dm])([0-9]+)_(anchor|pending|crossing|read)", identifier)
+    if match:
+        epochs, delta, field = int(match[1]), int(match[3]), match[4]
+        tb = (epochs << 32) + (delta if match[2] == "d" else -delta)
+        if tb < 0:
+            return None
+        anchor, pending, crossing, read = dec_epoch_state(tb)
+        return {"anchor": anchor, "pending": pending, "crossing": crossing, "read": read}[field]
     match = re.fullmatch(r"di_(fetch|tick)_v([0-9]+)_h([0-9]+)_w([0-9]+)_n([0-9]+)", identifier)
     if match:
         vct, hct, width, k = (int(match[i]) for i in (2, 3, 4, 5))
@@ -1702,6 +1747,9 @@ LABELS = (
     ("priority_external_over_decrementer", "architecture-fact", 2, "A Table 4-3 (4 over 6), B Table 6-4 (5 over 6)"),
     ("external_request_not_cancelled_by_entry", "architecture-fact", 2, "B 6.5.5, A 4.5.5 (INT stays asserted until the handler runs)"),
     ("dec_bit0_transition_request", "architecture-fact", 2, "B 2.3.13.1 and 6.5.9, A Table 4-2"),
+    ("dec_stall_epochs_one_request", "project-defined", 1, "a time-base jump over one, two or three whole 2^32 epochs leaves exactly one latched request "
+     "(B 6.5.9 names one request, the manuals give no count) and the next crossing is exactly 2^32 counts after the last one (the 32-bit register wraps from 0 to all ones, "
+     "B 2.3.13.1); the oracle walks the epochs one crossing at a time in big integers and cross-checks that walk against a per-tick simulation at width 8; hardware-unverified"),
     ("dec_one_pending_cancelled_when_taken", "architecture-fact", 1, "B 6.5.9"),
     ("spr_numbers_srr0_srr1_dec", "architecture-fact", 2, "A Table 2-48, B SPR encoding listing"),
     ("opcode_xo_mfmsr_mtmsr_mfspr_mtspr_rfi", "architecture-fact", 2, "A Table A-2, B instruction pages"),
@@ -1873,6 +1921,10 @@ def hand_cases(p):
         case("dec_agree_%d" % value, all(dec_agreement(p, value, i) for i in DEC_INDEXES))
     case("dec_sign_bit_refused", all(dec_refused(v) for v in DEC_REFUSED_TABLE) and not dec_refused(0x7FFFFFFF))
     case("dec_random_2000", dec_random_failures(p) == 0)
+    # The epoch walk against a per-tick simulation of a narrow counter, then the 32-bit anchors by hand.
+    case("dec_epoch_walk_width8", all(dec_epoch_state(t, 8) == dec_epoch_brute(t, 8) for t in range(0, 1100)))
+    case("dec_epoch_walk_known", dec_epoch_state((3 << 32) + 5) == (3 << 32, 1, 4 << 32, 0xFFFFFFFF - 5) and
+         dec_epoch_state((1 << 32) - 1) == (0, 0, 1 << 32, 0) and dec_epoch_state(2 << 32) == (2 << 32, 1, 3 << 32, 0xFFFFFFFF))
     case("dec_read_wrap", dec_closed_read(0, 0, 4) == 0xFFFFFFFF and dec_brute_read(0, 0, 8) == 0xFFFFFFFE)
     # Scenarios against literals derived by hand (see known answers for the derivations).
     t = evaluate(p, SCENARIOS["tracer"])
