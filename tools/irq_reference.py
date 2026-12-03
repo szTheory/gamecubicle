@@ -507,11 +507,160 @@ def vi_6c_store(value):
 SPR = {"lr": 8, "ctr": 9, "dec": 22, "srr0": 26, "srr1": 27}   # A Table 2-48, B Table 8-? SPR list
 
 
+# --- 2b. Physical RAM alias for data words (Phase 20.1, project-defined, hardware-unverified) --------------
+#
+# The rule, stated before any code uses it. On the interrupt profile only, a 32-bit data load or store whose
+# effective address EA is below 0x80000000, a multiple of 4, with EA + 4 not above the RAM size (24 MiB =
+# 0x01800000), reaches the RAM at byte offset EA: the same bytes the cached address 0x80000000 + EA shows.
+# Every other access at those addresses faults as before: halfword and byte forms, misaligned words, EA + 4
+# above the RAM size, instruction fetch, the dcbf probe, and every access on the four legacy profiles. MSR.DR
+# and MSR.IR are stored inert and are not consulted. The rule exists because entry runs with address
+# translation off in the probed guest's own words (source C, the header comment of fixtures/irq-probe/start.s)
+# and that guest addresses its state block through rA = 0 forms; whether the console behaves so is
+# hardware-unverified. The only inputs are this statement, the public 24 MiB RAM size of the profile documents
+# (source D) and that guest header comment; nothing here is taken from src/, from a test or from a run.
+
+ALIAS_RAM_SIZE = 24 * 1024 * 1024                # source D: the profile RAM size, never typed as hex
+ALIAS_CACHED_BASE = 0x80000000                   # the cached window base (the vector base of section 1)
+ALIAS_PATTERN_A, ALIAS_PATTERN_B, ALIAS_PATTERN_C = 0x12345678, 0xCAFEF00D, 0x5A5AA5A5
+ALIAS_WIDTH = {"lwz": 4, "stw": 4, "lhz": 2, "sth": 2, "stb": 1, "fetch": 4}
+
+
+class AliasRule:
+    """The alias rule as parameters: replaceable by a mutant in the self-test."""
+
+    def __init__(self, ram_size=ALIAS_RAM_SIZE, widths=(4,), fetch=False, interrupt_only=True):
+        self.ram_size = ram_size
+        self.widths = widths
+        self.fetch = fetch
+        self.interrupt_only = interrupt_only
+
+
+def alias_reaches(rule, kind, ea, interrupt_profile=True):
+    """True when an access of `kind` (lwz, stw, lhz, sth, stb or fetch) at EA reaches RAM through the alias."""
+    require(kind in ALIAS_WIDTH, "unknown access kind: " + kind)
+    if kind == "fetch" and not rule.fetch:
+        return False
+    if rule.interrupt_only and not interrupt_profile:
+        return False
+    width = ALIAS_WIDTH[kind]
+    if width not in rule.widths and kind != "fetch":
+        return False
+    if ea >= ALIAS_CACHED_BASE or ea % width != 0:
+        return False
+    return ea + width <= rule.ram_size
+
+
+ALIAS_ROWS = {
+    "int_alias_main": ["lis r3,0x1234", "ori r3,r3,0x5678", "stw r3,0x0A00(r0)", "lwz r4,0x0A00(r0)", "lis r5,0x8000",
+                       "lwz r6,0x0A00(r5)", "lis r7,0xCAFE", "ori r7,r7,0xF00D", "stw r7,0x0A10(r5)", "lwz r8,0x0A10(r0)",
+                       "lis r9,0x0180", "stw r3,-4(r9)", "lwz r10,-4(r9)", "nop"],
+    "int_alias_dr": ["li r3,0x10", "mtmsr r3", "lis r4,0x5A5A", "ori r4,r4,0xA5A5", "stw r4,0x0A20(r0)",
+                     "lwz r5,0x0A20(r0)", "mfmsr r6", "nop"],
+    "int_alias_f_lwz_odd": ["lwz r8,0x0A02(r0)", "nop"],
+    "int_alias_f_lhz": ["lhz r8,0x0A00(r0)", "nop"],
+    "int_alias_f_sth": ["sth r3,0x0A00(r0)", "nop"],
+    "int_alias_f_stb": ["stb r3,0x0A00(r0)", "nop"],
+    "int_alias_f_lwz_end": ["lis r9,0x0180", "lwz r8,0(r9)", "nop"],
+    "int_alias_f_stw_end": ["lis r9,0x0180", "stw r3,0(r9)", "nop"],
+    "int_alias_f_lwz_endodd": ["lis r9,0x0180", "lwz r8,-2(r9)", "nop"],
+    "int_alias_f_fetch": ["lis r6,0x8000", "lis r5,0x6000", "stw r5,0x0A00(r6)", "li r3,0x0A00", "mtlr r3", "blr", "nop"],
+    "int_alias_legacy_lwz": ["lwz r8,0x0A00(r0)", "nop"],
+    "int_alias_legacy_stw": ["stw r3,0x0A00(r0)", "nop"],
+}
+ALIAS_FAULT_ROWS = ("int_alias_f_lwz_odd", "int_alias_f_lhz", "int_alias_f_sth", "int_alias_f_stb", "int_alias_f_lwz_end",
+                    "int_alias_f_stw_end", "int_alias_f_lwz_endodd")
+ALIAS_IDS = (
+    "alias_ram_size", "alias_pattern_a", "alias_pattern_b", "alias_pattern_c", "alias_cached_x00000a00",
+    "alias_cached_x00000a04", "alias_cached_x00000a10", "alias_cached_x00000a20", "alias_cached_x017ffffc",
+    "alias_main_r4", "alias_main_r6", "alias_main_r8", "alias_main_r10", "alias_main_mem_x00000a00",
+    "alias_main_mem_x00000a04", "alias_main_mem_x00000a10", "alias_main_mem_x017ffffc", "alias_dr_r5", "alias_dr_r6",
+    "alias_dr_mem_x00000a20", "alias_fault_lwz_e00000a02", "alias_fault_lhz_e00000a00", "alias_fault_sth_e00000a00",
+    "alias_fault_stb_e00000a00", "alias_fault_lwz_e01800000", "alias_fault_stw_e01800000", "alias_fault_lwz_e017ffffe",
+    "alias_fault_fetch_e00000a00", "alias_fault_legacy_lwz_e00000a00", "alias_fault_legacy_stw_e00000a00")
+
+
+def alias_evaluate(p, row_name, interrupt_profile=True):
+    """Run a row of the alias section under the rule: registers, byte memory by physical offset, MSR and the
+    index of the first faulting word (None when no word faults). Supports only the forms the rows use."""
+    regs = [0] * 32
+    mem = {}
+    msr = MSR_RESET_VALUE
+    ops = {32: "lwz", 36: "stw", 40: "lhz", 44: "sth", 38: "stb"}
+    for index, word in enumerate(assemble_row(row_name)):
+        op, rt, ra, imm = word >> 26, (word >> 21) & 31, (word >> 16) & 31, word & 0xFFFF
+        simm = imm - 0x10000 if imm & 0x8000 else imm
+        base = regs[ra] if ra else 0
+        if op == 14:
+            regs[rt] = (base + simm) & M32
+        elif op == 15:
+            regs[rt] = (base + (simm << 16)) & M32
+        elif op == 24:
+            regs[ra] = regs[rt] | imm
+        elif op == 31 and (word >> 1) & 0x3FF == XO_MTMSR:
+            require(not mtmsr_refused(regs[rt]), "evaluator: refused mtmsr value")
+            msr = mtmsr_store(regs[rt])
+        elif op == 31 and (word >> 1) & 0x3FF == XO_MFMSR:
+            regs[rt] = msr
+        elif op in ops:
+            kind = ops[op]
+            width = ALIAS_WIDTH[kind]
+            ea = (base + simm) & M32
+            if ea < ALIAS_CACHED_BASE:
+                if not alias_reaches(p.alias, kind, ea, interrupt_profile):
+                    return {"regs": regs, "mem": mem, "msr": msr, "fault": index}
+                phys = ea
+            else:
+                phys = ea - ALIAS_CACHED_BASE
+                if phys % width or phys + width > ALIAS_RAM_SIZE:
+                    return {"regs": regs, "mem": mem, "msr": msr, "fault": index}
+            if kind.startswith("l"):
+                regs[rt] = int.from_bytes(bytes(mem.get(phys + k, 0) for k in range(width)), "big")
+            else:
+                for k, byte in enumerate((regs[rt] & ((1 << (8 * width)) - 1)).to_bytes(width, "big")):
+                    mem[phys + k] = byte
+        else:
+            raise ValueError("evaluator: unsupported word 0x%08X" % word)
+    return {"regs": regs, "mem": mem, "msr": msr, "fault": None}
+
+
+def alias_mem_word(result, offset):
+    return int.from_bytes(bytes(result["mem"].get(offset + k, 0) for k in range(4)), "big")
+
+
+def alias_tag(identifier, p):
+    """Value of one alias_ tag id, or None."""
+    fixed = {"alias_ram_size": p.alias.ram_size, "alias_pattern_a": ALIAS_PATTERN_A, "alias_pattern_b": ALIAS_PATTERN_B,
+             "alias_pattern_c": ALIAS_PATTERN_C}
+    if identifier in fixed:
+        return fixed[identifier]
+    match = re.fullmatch(r"alias_cached_x([0-9a-f]{8})", identifier)
+    if match:
+        return ALIAS_CACHED_BASE + int(match[1], 16)
+    match = re.fullmatch(r"alias_main_r(4|6|8|10)", identifier)
+    if match:
+        return alias_evaluate(p, "int_alias_main")["regs"][int(match[1])]
+    match = re.fullmatch(r"alias_main_mem_x([0-9a-f]{8})", identifier)
+    if match:
+        return alias_mem_word(alias_evaluate(p, "int_alias_main"), int(match[1], 16))
+    match = re.fullmatch(r"alias_dr_r(5|6)", identifier)
+    if match:
+        return alias_evaluate(p, "int_alias_dr")["regs"][int(match[1])]
+    match = re.fullmatch(r"alias_dr_mem_x([0-9a-f]{8})", identifier)
+    if match:
+        return alias_mem_word(alias_evaluate(p, "int_alias_dr"), int(match[1], 16))
+    match = re.fullmatch(r"alias_fault_(legacy_)?(lwz|stw|lhz|sth|stb|fetch)_e([0-9a-f]{8})", identifier)
+    if match:
+        return 0 if alias_reaches(p.alias, match[2], int(match[3], 16), interrupt_profile=match[1] is None) else 1
+    return None
+
+
 class Params:
     """Every rule the delivery model uses, replaceable by a mutant in the self-test."""
 
     def __init__(self, srr1_mask=SRR1_ENTRY_MASK, entry_clear=MSR_ENTRY_CLEAR, restore=RFI_RESTORE_MASK,
-                 dec_cross_offset=1, external_first=True):
+                 dec_cross_offset=1, external_first=True, alias=None):
+        self.alias = alias if alias is not None else AliasRule()
         self.srr1_mask = srr1_mask
         self.entry_clear = entry_clear
         self.restore = restore
@@ -562,6 +711,7 @@ def b_form(offset, lk=0):
 # Primary opcodes and extended opcodes read from the opcode-sorted listing (A Table A-2).
 OP_ADDI, OP_ADDIS, OP_ORI, OP_ORIS, OP_LWZ, OP_STW, OP_STWU = 14, 15, 24, 25, 32, 36, 37
 OP_LHZ = 40                              # halfword load and zero (A Table A-2, B instruction page: primary opcode 40)
+OP_STB = 38                              # byte store (A Table A-2, B instruction page: primary opcode 38)
 OP_STH = 44                              # halfword store (A Table A-2, B instruction page: primary opcode 44)
 XO_MFMSR, XO_MTMSR, XO_MFSPR, XO_MTSPR, XO_RFI, XO_ISYNC, XO_BCLR, XO_SYNC = 83, 146, 339, 467, 50, 150, 16, 598
 
@@ -603,9 +753,9 @@ def asm(line):
         return d_form(OP_ADDI if mnem == "addi" else OP_ADDIS, reg(ops[0]), reg(ops[1]), number(ops[2]))
     if mnem in ("ori", "oris") and n == 3:
         return d_form(OP_ORI if mnem == "ori" else OP_ORIS, reg(ops[1]), reg(ops[0]), number(ops[2]))
-    if mnem in ("lwz", "stw", "stwu", "sth", "lhz") and n == 2:
+    if mnem in ("lwz", "stw", "stwu", "sth", "lhz", "stb") and n == 2:
         d, ra = disp(ops[1])
-        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU, "sth": OP_STH, "lhz": OP_LHZ}[mnem], reg(ops[0]), ra, d)
+        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU, "sth": OP_STH, "lhz": OP_LHZ, "stb": OP_STB}[mnem], reg(ops[0]), ra, d)
     if mnem in ("b", "bl") and n == 1:
         return b_form(number(ops[0]), 1 if mnem == "bl" else 0)
     if mnem == "bdnz" and n == 1:
@@ -697,6 +847,8 @@ ROWS = {
     # stage 19s: EE set, then a branch to itself so the main program can run for thousands of instructions
     "int_split_main": ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "b 0"],
 }
+
+ROWS.update(ALIAS_ROWS)
 
 
 def assemble_row(name):
@@ -1534,6 +1686,9 @@ def resolve(identifier, p=MODEL):
     value = word_value(identifier)
     if value is not None:
         return value
+    value = alias_tag(identifier, p)
+    if value is not None:
+        return value
     match = re.fullmatch(r"dec_deadline_w([0-9]+)_i([0-9]+)", identifier)
     if match:
         value, index = int(match[1]), int(match[2])
@@ -1607,7 +1762,7 @@ REQUIRED = {
                   "sc_dec_latch_p0_dec", "sc_dec_latch_p0_intsr", "sc_dec_latch_p0_intmr", "sc_dec_latch_p0_pending",
                   "sc_dec_latch_p0_ext", "sc_dec_latch_p0_dectaken", "sc_dec_latch_p1_msr", "sc_dec_latch_p1_srr0",
                   "sc_dec_latch_p1_srr1", "sc_dec_latch_p1_dec", "sc_dec_latch_p1_intsr", "sc_dec_latch_p1_intmr",
-                  "sc_dec_latch_p1_pending", "sc_dec_latch_p1_ext", "sc_dec_latch_p1_dectaken"),
+                  "sc_dec_latch_p1_pending", "sc_dec_latch_p1_ext", "sc_dec_latch_p1_dectaken") + ALIAS_IDS,
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
     "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
@@ -1820,6 +1975,11 @@ LABELS = (
     ("int_state_layout_contract", "project-defined", 0, "gc_read_interrupt_state is a 56-byte read-only struct (u32 at 0 4 8 12 16 20 24 28 32 36, u64 at 40 and 48) with pending bits 1, 2 and 4; "
      "an interface contract with no hardware counterpart, frozen once published, hardware-unverified"),
     ("no_delivery_at_budget_end", "project-defined", 0, "a call that exhausts its budget delivers at the first fetch of the next call"),
+    ("mem_phys_alias_data_words", "project-defined", 0, "hardware-unverified: on the interrupt profile only, a 32-bit data load or store at a "
+     "naturally aligned effective address below 0x80000000 with EA + 4 not above the 24 MiB RAM size reaches RAM byte offset EA (the bytes the cached address "
+     "0x80000000 + EA shows); halfword and byte forms, dcbf, instruction fetch, the inspector and the four legacy profiles fault as before; MSR.DR and MSR.IR are "
+     "not consulted; the id uses the new registry prefix mem_ outside the four Phase 20 prefixes (pi_, vi_, si_line_, int_state_); the guest's own header comment "
+     "is the only support (entry runs with translation off)"),
 )
 
 
@@ -2087,6 +2247,30 @@ def hand_cases(p):
          and resolve("di_fetch_v0_h1_w429_n0", p) is None and resolve("di_fetch_v600_h1_w429_n0", p) is None)
     case("lines_clock_jump_inputs", LINES_JUMP_NOMINAL == (10400, 40000) and LINES_JUMP_REPROG == (2706900, 8200000)
          and all(t >= 3 * r for r, t in (LINES_JUMP_NOMINAL, LINES_JUMP_REPROG)))
+    # Phase 20.1: physical RAM alias for data words (hand derivations in known_answers).
+    case("alias_enc_d_forms", (asm("lis r3,0x1234"), asm("stw r3,0x0A00(r0)"), asm("stw r3,-4(r9)"), asm("stb r3,0x0A00(r0)"),
+                               asm("lhz r8,0x0A00(r0)"), asm("sth r3,0x0A00(r0)"), asm("lwz r8,0x0A02(r0)"))
+         == (0x3C601234, 0x90600A00, 0x9069FFFC, 0x98600A00, 0xA1000A00, 0xB0600A00, 0x81000A02))
+    case("alias_ram_bound_last_word", ALIAS_RAM_SIZE == 0x01800000 and p.alias.ram_size - 4 == 0x017FFFFC
+         and resolve("alias_ram_size", p) == 0x01800000 and resolve("alias_cached_x017ffffc", p) == 0x817FFFFC)
+    case("alias_rule_shape", alias_reaches(p.alias, "lwz", 0xA00) and alias_reaches(p.alias, "stw", 0x017FFFFC)
+         and not alias_reaches(p.alias, "lwz", 0x01800000) and not alias_reaches(p.alias, "lhz", 0xA00)
+         and not alias_reaches(p.alias, "fetch", 0xA00) and not alias_reaches(p.alias, "lwz", 0xA00, False)
+         and not alias_reaches(p.alias, "lwz", 0x80000A00) and resolve("alias_fault_fetch_e00000a00", p) == 1)
+    r = alias_evaluate(p, "int_alias_main")
+    case("alias_main_run", r["fault"] is None and (r["regs"][4], r["regs"][6], r["regs"][8], r["regs"][10]) == (0x12345678, 0x12345678, 0xCAFEF00D, 0x12345678)
+         and (alias_mem_word(r, 0xA00), alias_mem_word(r, 0xA04), alias_mem_word(r, 0xA10), alias_mem_word(r, 0x017FFFFC)) == (0x12345678, 0, 0xCAFEF00D, 0x12345678))
+    r = alias_evaluate(p, "int_alias_dr")
+    case("alias_dr_run", r["fault"] is None and r["regs"][6] == 0x10 and r["regs"][5] == 0x5A5AA5A5 and r["msr"] == 0x10
+         and alias_mem_word(r, 0xA20) == 0x5A5AA5A5)
+    case("alias_data_faults", [alias_evaluate(p, n)["fault"] for n in ALIAS_FAULT_ROWS] == [0, 0, 0, 0, 1, 1, 1]
+         and all(resolve(i, p) == 1 for i in ("alias_fault_lwz_e00000a02", "alias_fault_lhz_e00000a00", "alias_fault_sth_e00000a00",
+                                              "alias_fault_stb_e00000a00", "alias_fault_lwz_e01800000", "alias_fault_stw_e01800000",
+                                              "alias_fault_lwz_e017ffffe")))
+    case("alias_legacy_tags", resolve("alias_fault_legacy_lwz_e00000a00", p) == 1 and resolve("alias_fault_legacy_stw_e00000a00", p) == 1
+         and alias_evaluate(p, "int_alias_legacy_lwz", False)["fault"] == 0 and alias_evaluate(p, "int_alias_legacy_stw", False)["fault"] == 0)
+    case("alias_rows_shape", len([n for n in ROWS if n.startswith("int_alias_")]) == 12 and len(ROWS["int_alias_main"]) == 14
+         and len(ROWS["int_alias_dr"]) == 8 and len(ALIAS_IDS) == 30 and all(resolve(i, p) is not None for i in ALIAS_IDS))
     return cases
 
 
@@ -2452,6 +2636,42 @@ def known_answers(p):
     # Guest constants: PI mask bit 3 (0x8) and bit 8 (0x100) make 0x108; the SI acknowledge store keeps 0x100.
     known("guest_pi_masks", "on=0x%X ack_si=0x%X" % (tags["pi_mask_on"], tags["pi_ack_si_mask"]),
           (tags["pi_mask_on"], tags["pi_ack_si_mask"]) == (0x108, 0x100))
+    # Phase 20.1 alias section, derived by hand. D-form words are (opcode << 26) | (rt << 21) | (ra << 16) | imm:
+    #   lis r3,0x1234 = addis, opcode 15: 0x3C000000 + 0x00600000 + 0x1234 = 0x3C601234
+    #   stw r3,0x0A00(r0) = opcode 36: 0x90000000 + 0x00600000 + 0x0A00 = 0x90600A00
+    #   stw r3,-4(r9) = 0x90600000 + (9 << 16 = 0x90000) + 0xFFFC = 0x9069FFFC
+    #   stb r3,0x0A00(r0) = opcode 38: 0x98000000 + 0x00600000 + 0x0A00 = 0x98600A00
+    #   lhz r8,0x0A00(r0) = opcode 40, rt 8 = 0x01000000: 0xA0000000 + 0x01000000 + 0x0A00 = 0xA1000A00
+    #   sth r3,0x0A00(r0) = opcode 44: 0xB0000000 + 0x00600000 + 0x0A00 = 0xB0600A00
+    #   lwz r8,0x0A02(r0) = opcode 32: 0x80000000 + 0x01000000 + 0x0A02 = 0x81000A02
+    enc = (asm("lis r3,0x1234"), asm("stw r3,0x0A00(r0)"), asm("stw r3,-4(r9)"), asm("stb r3,0x0A00(r0)"), asm("lhz r8,0x0A00(r0)"),
+           asm("sth r3,0x0A00(r0)"), asm("lwz r8,0x0A02(r0)"))
+    known("alias_encodings", " ".join("0x%08X" % w for w in enc),
+          enc == (0x3C601234, 0x90600A00, 0x9069FFFC, 0x98600A00, 0xA1000A00, 0xB0600A00, 0x81000A02))
+    # RAM size 24 MiB = 24 x 0x100000 = 0x01800000; its last word starts at 0x01800000 - 4 = 0x017FFFFC.
+    known("alias_last_word", "ram=0x%08X last=0x%08X" % (p.alias.ram_size, p.alias.ram_size - 4),
+          (p.alias.ram_size, p.alias.ram_size - 4) == (0x01800000, 0x017FFFFC))
+    # int_alias_main by hand: r3 = 0x12345678 (lis then ori); the word store at physical 0xA00 holds it; r4 reads it back; r5 = 0x80000000
+    # so r6 reads the cached 0x80000A00 = physical 0xA00 = 0x12345678; r7 = 0xCAFEF00D stored at cached 0x80000A10 = physical 0xA10, so r8 =
+    # 0xCAFEF00D; r9 = 0x01800000, the store at -4 hits physical 0x017FFFFC and r10 reads it back; physical 0xA04 is never written (zero).
+    r = alias_evaluate(p, "int_alias_main")
+    known("alias_main_run", "r4=0x%08X r6=0x%08X r8=0x%08X r10=0x%08X a00=0x%08X a04=0x%08X a10=0x%08X last=0x%08X" % (
+        r["regs"][4], r["regs"][6], r["regs"][8], r["regs"][10], alias_mem_word(r, 0xA00), alias_mem_word(r, 0xA04),
+        alias_mem_word(r, 0xA10), alias_mem_word(r, 0x017FFFFC)),
+          r["fault"] is None and (r["regs"][4], r["regs"][6], r["regs"][8], r["regs"][10]) == (0x12345678, 0x12345678, 0xCAFEF00D, 0x12345678)
+          and (alias_mem_word(r, 0xA00), alias_mem_word(r, 0xA04), alias_mem_word(r, 0xA10), alias_mem_word(r, 0x017FFFFC))
+          == (0x12345678, 0, 0xCAFEF00D, 0x12345678))
+    # int_alias_dr by hand: li r3,0x10 then mtmsr stores 0x10 (DR, bit value 0x10, is a stored-inert bit in the storable mask 0xB936); r4 =
+    # 0x5A5A0000 | 0xA5A5 = 0x5A5AA5A5, stored at physical 0xA20 and read back into r5; mfmsr r6 reads 0x10.
+    r = alias_evaluate(p, "int_alias_dr")
+    known("alias_dr_run", "r5=0x%08X r6=0x%08X msr=0x%08X a20=0x%08X" % (r["regs"][5], r["regs"][6], r["msr"], alias_mem_word(r, 0xA20)),
+          r["fault"] is None and (r["regs"][5], r["regs"][6], r["msr"], alias_mem_word(r, 0xA20)) == (0x5A5AA5A5, 0x10, 0x10, 0x5A5AA5A5))
+    # Fault rows by hand: the first four (word at an odd halfword offset 0xA02, halfword load, halfword store, byte store) fault at word 0;
+    # the three end rows load or store at EA 0x01800000 (RAM size, no room for a word) or 0x017FFFFE (misaligned) after the lis at word 0,
+    # so fault at word 1; the legacy rows fault at word 0 on a legacy profile.
+    fidx = [alias_evaluate(p, n)["fault"] for n in ALIAS_FAULT_ROWS]
+    lidx = [alias_evaluate(p, n, False)["fault"] for n in ("int_alias_legacy_lwz", "int_alias_legacy_stw")]
+    known("alias_fault_rows", "data=%s legacy=%s" % (fidx, lidx), fidx == [0, 0, 0, 0, 1, 1, 1] and lidx == [0, 0])
     return out
 
 
@@ -2465,7 +2685,11 @@ def self_test():
                ("restore_mask_bit", Params(restore=RFI_RESTORE_MASK | MSR_VALUE["PM"])),
                ("dec_off_by_one", Params(dec_cross_offset=2)),
                ("dec_off_by_one_low", Params(dec_cross_offset=0)),
-               ("priority_swapped", Params(external_first=False)))
+               ("priority_swapped", Params(external_first=False)),
+               ("alias_halfword", Params(alias=AliasRule(widths=(2, 4)))),
+               ("alias_fetch", Params(alias=AliasRule(fetch=True))),
+               ("alias_bound", Params(alias=AliasRule(ram_size=ALIAS_RAM_SIZE + 4))),
+               ("alias_legacy", Params(alias=AliasRule(interrupt_only=False))))
     mutant_lines = []
     for name, mutant in mutants:
         caught = any(not ok for _, ok in hand_cases(mutant)) or any(not ok for _, _, ok in known_answers(mutant))
