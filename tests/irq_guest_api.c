@@ -1,8 +1,8 @@
-/* Native evidence of the compiled ISR guest (stage 21g draft test, requirement GUEST-01, decision D-04): the admitted revised
+/* Native evidence of the compiled ISR guest (stage 21g): the admitted revised
  * guest runs on the homebrew-int-1 profile against the v0.6 literal tape and the exact interrupt delivery of the core, and the
  * test compares every raw byte of the nineteen latched fields and every rumble record with the v0.6 literals. Six floors and two
  * exit-42 controls. This file is an integration smoke of the admitted guest against the v0.6 literals; it is not a proof of
- * delivery semantics, which the unit controls of stage 21u and the planted mutants carry (L-08). Everything here is
+ * delivery semantics, which the unit controls of stage 21u and the planted mutants carry. Everything here is
  * spec-derived and hardware-unverified: it proves rule-following by a project-defined guest, not hardware accuracy.
  *
  * Independence rule: a literal that carries a spec fact of the interrupt oracle is followed by a tag comment made of the word
@@ -18,14 +18,14 @@
  *
  * must print IRQ_REF_PASS.
  *
- * The guest never writes SICOMCSR, so SI delivery is not exercised here (A-02): the SI handler count is the literal zero of
+ * The guest never writes SICOMCSR, so SI delivery is not exercised here: the SI handler count is the literal zero of
  * guest_si_entries, and the vector 0x500 deliveries counted are the VI display interrupts of the guest. The decrementer is armed
  * with a deadline that is never reached in the window, so the DEC count is zero as well.
  *
  * Time and drawing rules are those of the SI guest test: a set at model tick T is applied after exactly T / 3 retired
  * instructions (K = 3 ticks per instruction), between two calls; the block of frame f and port p is eight words wide and eight
  * rows tall at row_offset[group] + column, buffer B for odd frames and A for even frames; a latched field shows the buffer rows
- * parity, parity + 2 and so on. The revised guest selects the displayed buffer by the frame word (R-01).
+ * parity, parity + 2 and so on. The revised guest selects the displayed buffer by the frame word.
  *
  * Only the public interface is used: gc_create_homebrew_ex, gc_advance, gc_read_guest_time, gc_set_pad_port,
  * gc_read_pad_output, gc_query_video, gc_read_video, gc_read_memory, gc_read_registers and gc_read_interrupt_state. The compiled
@@ -95,8 +95,7 @@ static const char *active = "irq_guest_api";
 #define INT_STATE_RESET_DEC UINT32_C(0xFFFFFFFF)
 #define IMAGE_BYTES 2048u
 
-/* The committed oracle block: the two vector words and the sixty-four flip-table words (sixteen sets indexed by the frame word,
- * R-01). */
+/* The committed oracle block: the two vector words and the sixty-four flip-table words (sixteen sets indexed by the frame word). */
 #define VEC_EXT_WORD UINT32_C(1207970872)
 #define VEC_DEC_WORD UINT32_C(1207970112)
 static const uint32_t flip_table[64] = {

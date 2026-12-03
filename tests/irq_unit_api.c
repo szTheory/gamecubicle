@@ -1,5 +1,5 @@
-/* Stage 21u: hand-assembled unit controls for the exception semantics of the homebrew-int-1 profile (requirement GUEST-02, first
- * half; D-06 of the Phase 21 context). Seventeen floors, one named case each, in contract order. Every guest is a few
+/* Stage 21u: hand-assembled unit controls for the exception semantics of the homebrew-int-1 profile (the first half of the
+ * guest controls). Seventeen floors, one named case each, in contract order. Every guest is a few
  * hand-assembled oracle rows, run through gc_advance on the interrupt profile; the machine is driven only through the public
  * interface plus the private seams of the allocation-test library variant that this test links (src/test_int.h: the host test
  * line, the state hash and the snapshot, and the clock jump of the split scenarios is not used here).

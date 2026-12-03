@@ -925,11 +925,11 @@ cleanup:
     return result;
 }
 
-/* --irq route (D-09, D-10, Phase 21): replays the v0.6 tape on the compiled ISR guest under interrupt delivery on
+/* --irq route: replays the v0.6 tape on the compiled ISR guest under interrupt delivery on
  * homebrew-int-1, reading everything through the installed header only. The pad tape, drawing and rumble tables above are
  * the independent v0.6 literals; the two digests below are the oracle's tape digest line. The counters on the pass line are
  * the consumer's own report from the inspector and the guest mailbox, not an independent proof: the proof of the counters
- * is the comparison with the oracle's guest counters made by the verifier of plan 21-05 and the floor test. The drive loop
+ * is the comparison with the oracle's guest counters made by the package verifier and the floor test. The drive loop
  * is bounded by the retire budget of the 19-field window and never by a wall-clock limit. */
 #define IRQ_PRODUCT_SIZE 3728u
 #define IRQ_CAPABILITIES 15927u
@@ -1127,7 +1127,7 @@ static int irq_drive(struct irq_run *r) {
     return 0;
 }
 
-/* The inspector reads of D-10, all through the installed header. Before the run: the reset state against the oracle's reset
+/* The inspector reads, all through the installed header. Before the run: the reset state against the oracle's reset
  * literals (twice, equal), then a wrong struct size, a larger one, a NULL destination and a NULL machine, each refused with
  * GC_INVALID_ARGUMENT and leaving the caller's buffer unchanged, and the state read again afterwards equal byte for byte. On the
  * same image created as homebrew-si-1 (no interrupt capability) the read refuses with GC_UNSUPPORTED_CAPABILITY, even with a
