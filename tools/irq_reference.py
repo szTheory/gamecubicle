@@ -1384,6 +1384,10 @@ def scenario_field(p, name, field):
     if match:
         k = int(match[1])
         return result["entry_cause"][k] if k < len(result["entry_cause"]) else None
+    match = re.fullmatch(r"p([0-9]+)_n", field)
+    if match:                                           # the retired count at which probe k reads the inspector (plan 20-07)
+        k = int(match[1])
+        return result["probes"][k]["n"] if k < len(result["probes"]) else None
     match = re.fullmatch(r"p([0-9]+)_(msr|srr0|srr1|dec|intsr|intmr|pending|ext|dectaken)", field)
     if match:
         k = int(match[1])
