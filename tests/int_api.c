@@ -960,6 +960,165 @@ static int int_wrong_profile_refusal(void) {
     return 0;
 }
 
+/* Phase 20.1: the physical RAM alias for 32-bit data words on the interrupt profile (project-defined,
+ * hardware-unverified; the rule and its label mem_phys_alias_data_words are written in tools/irq_reference.py). An access
+ * at EA below 0x80000000, word aligned, with EA + 4 not above the RAM size reaches RAM offset EA, the bytes the cached address
+ * 0x80000000 + EA shows. Everything else at those addresses faults as before. Expected values are oracle tags. */
+#define ALIAS_RAM_SIZE UINT32_C(0x01800000) /* ref:alias_ram_size */
+#define ALIAS_A UINT32_C(0x12345678) /* ref:alias_pattern_a */
+#define ALIAS_B UINT32_C(0xCAFEF00D) /* ref:alias_pattern_b */
+#define ALIAS_C UINT32_C(0x5A5AA5A5) /* ref:alias_pattern_c */
+#define ALIAS_CACHED_A00 UINT32_C(0x80000A00) /* ref:alias_cached_x00000a00 */
+#define ALIAS_CACHED_A04 UINT32_C(0x80000A04) /* ref:alias_cached_x00000a04 */
+#define ALIAS_CACHED_A10 UINT32_C(0x80000A10) /* ref:alias_cached_x00000a10 */
+#define ALIAS_CACHED_A20 UINT32_C(0x80000A20) /* ref:alias_cached_x00000a20 */
+#define ALIAS_CACHED_LAST UINT32_C(0x817FFFFC) /* ref:alias_cached_x017ffffc */
+#define ALIAS_MAIN_R4 UINT32_C(0x12345678) /* ref:alias_main_r4 */
+#define ALIAS_MAIN_R6 UINT32_C(0x12345678) /* ref:alias_main_r6 */
+#define ALIAS_MAIN_R8 UINT32_C(0xCAFEF00D) /* ref:alias_main_r8 */
+#define ALIAS_MAIN_R10 UINT32_C(0x12345678) /* ref:alias_main_r10 */
+#define ALIAS_MAIN_MEM_A00 UINT32_C(0x12345678) /* ref:alias_main_mem_x00000a00 */
+#define ALIAS_MAIN_MEM_A04 UINT32_C(0x00000000) /* ref:alias_main_mem_x00000a04 */
+#define ALIAS_MAIN_MEM_A10 UINT32_C(0xCAFEF00D) /* ref:alias_main_mem_x00000a10 */
+#define ALIAS_MAIN_MEM_LAST UINT32_C(0x12345678) /* ref:alias_main_mem_x017ffffc */
+#define ALIAS_DR_R5 UINT32_C(0x5A5AA5A5) /* ref:alias_dr_r5 */
+#define ALIAS_DR_R6 UINT32_C(0x00000010) /* ref:alias_dr_r6 */
+#define ALIAS_DR_MEM_A20 UINT32_C(0x5A5AA5A5) /* ref:alias_dr_mem_x00000a20 */
+#define ALIAS_FETCH_FAULTS UINT32_C(1) /* ref:alias_fault_fetch_e00000a00 */
+
+static const struct { const char *name; uint32_t words[14]; } alias_main_row =
+    {"int_alias_main", {UINT32_C(0x3C601234), UINT32_C(0x60635678), UINT32_C(0x90600A00), UINT32_C(0x80800A00),
+                        UINT32_C(0x3CA08000), UINT32_C(0x80C50A00), UINT32_C(0x3CE0CAFE), UINT32_C(0x60E7F00D),
+                        UINT32_C(0x90E50A10), UINT32_C(0x81000A10), UINT32_C(0x3D200180), UINT32_C(0x9069FFFC),
+                        UINT32_C(0x8149FFFC), UINT32_C(0x60000000)}};
+static const struct { const char *name; uint32_t words[8]; } alias_dr_row =
+    {"int_alias_dr", {UINT32_C(0x38600010), UINT32_C(0x7C600124), UINT32_C(0x3C805A5A), UINT32_C(0x6084A5A5),
+                      UINT32_C(0x90800A20), UINT32_C(0x80A00A20), UINT32_C(0x7CC000A6), UINT32_C(0x60000000)}};
+static const struct { const char *name; uint32_t words[7]; } alias_fetch_row =
+    {"int_alias_f_fetch", {UINT32_C(0x3CC08000), UINT32_C(0x3CA06000), UINT32_C(0x90A60A00), UINT32_C(0x38600A00),
+                           UINT32_C(0x7C6803A6), UINT32_C(0x4E800020), UINT32_C(0x60000000)}};
+
+/* An access program: the words, the index of the access word and whether the oracle says it faults (tagged). */
+typedef struct { const char *name; uint32_t words[4]; uint32_t count; uint32_t access; uint32_t faults; } alias_fault_case;
+static const alias_fault_case alias_fault_cases[] = {
+    {"int_alias_f_lwz_odd", {UINT32_C(0x81000A02), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_lwz_e00000a02 */},
+    {"int_alias_f_lhz", {UINT32_C(0xA1000A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_lhz_e00000a00 */},
+    {"int_alias_f_sth", {UINT32_C(0xB0600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_sth_e00000a00 */},
+    {"int_alias_f_stb", {UINT32_C(0x98600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_stb_e00000a00 */},
+    {"int_alias_f_lwz_end", {UINT32_C(0x3D200180), UINT32_C(0x81090000), UINT32_C(0x60000000)}, 3u, 1u,
+     UINT32_C(1) /* ref:alias_fault_lwz_e01800000 */},
+    {"int_alias_f_stw_end", {UINT32_C(0x3D200180), UINT32_C(0x90690000), UINT32_C(0x60000000)}, 3u, 1u,
+     UINT32_C(1) /* ref:alias_fault_stw_e01800000 */},
+    {"int_alias_f_lwz_endodd", {UINT32_C(0x3D200180), UINT32_C(0x8109FFFE), UINT32_C(0x60000000)}, 3u, 1u,
+     UINT32_C(1) /* ref:alias_fault_lwz_e017ffffe */},
+};
+static const alias_fault_case alias_legacy_cases[] = {
+    {"int_alias_legacy_lwz", {UINT32_C(0x81000A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_legacy_lwz_e00000a00 */},
+    {"int_alias_legacy_stw", {UINT32_C(0x90600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_legacy_stw_e00000a00 */},
+};
+
+/* Run to the access word, then one more instruction must stop with a memory fault at that word: nothing retired, the
+ * registers, both state hashes and (on the timed profiles) the ticks unchanged, and pc unchanged. */
+static int alias_access_faults(gc_profile_id profile, const alias_fault_case *c) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers before, after; uint64_t hash_int, hash_si, t0 = 0, t1 = 0;
+    CHECK(c->faults == 1u && c->access < c->count);
+    CHECK(build(c->words, c->count, NULL, 0, profile, &m));
+    if (c->access) CHECK(gc_advance(m, c->access, &pr) == GC_OK && pr.retired == c->access && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &before) == GC_OK);
+    hash_int = gc_test_int_state_hash(m); hash_si = gc_test_si_state_hash(m);
+    if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t0) == 0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_MEMORY_FAULT && pr.retired == 0 && pr.instruction == c->words[c->access]);
+    CHECK(gc_read_registers(m, &after) == GC_OK && memcmp(&before, &after, sizeof(before)) == 0 && pr.pc == before.pc);
+    CHECK(gc_test_int_state_hash(m) == hash_int && gc_test_si_state_hash(m) == hash_si);
+    if (profile != GC_PROFILE_HOMEBREW_INT) CHECK(hash_int == 0);
+    if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t1) == 0 && t1 == t0);
+    gc_destroy(m);
+    return 0;
+}
+
+static int alias_read_word(gc_machine *m, uint32_t address, uint32_t *out) {
+    uint8_t b[4];
+    CHECK(gc_read_memory(m, address, b, 4) == GC_OK);
+    *out = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+    return 0;
+}
+
+/* Registers and the four tagged cached words (0x80000A00, 0x80000A04, 0x80000A10 and the last RAM word). */
+static int alias_observe(gc_machine *m, gc_registers *regs, uint32_t mem[4]) {
+    CHECK(gc_read_registers(m, regs) == GC_OK);
+    CHECK(alias_read_word(m, ALIAS_CACHED_A00, &mem[0]) == 0 && alias_read_word(m, ALIAS_CACHED_A04, &mem[1]) == 0);
+    CHECK(alias_read_word(m, ALIAS_CACHED_A10, &mem[2]) == 0 && alias_read_word(m, ALIAS_CACHED_LAST, &mem[3]) == 0);
+    return 0;
+}
+
+/* Tracer path: a store through the low alias and a load through it, the cached view of the same bytes, a cached store seen
+ * through the alias and the last RAM word. The alias adds no time, touches no interrupt state and does not depend on how the
+ * run is split into calls. */
+static int int_alias_words(void) {
+    gc_machine *m = NULL, *m1 = NULL, *m5 = NULL; gc_progress pr; gc_registers regs, regs1, regs5;
+    uint32_t mem[4], mem1[4], mem5[4]; uint64_t ticks, hash0;
+    CHECK(ALIAS_RAM_SIZE == GC_HOMEBREW_RAM_SIZE && sizeof(alias_main_row.words) / 4 == 14);
+    CHECK(build(alias_main_row.words, 14, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    hash0 = gc_test_int_state_hash(m);
+    CHECK(gc_advance(m, 14, &pr) == GC_OK && pr.retired == 14 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(alias_observe(m, &regs, mem) == 0);
+    CHECK(regs.gpr[3] == ALIAS_A && regs.gpr[7] == ALIAS_B && regs.gpr[9] == ALIAS_RAM_SIZE);
+    CHECK(regs.gpr[4] == ALIAS_MAIN_R4 && regs.gpr[6] == ALIAS_MAIN_R6 && regs.gpr[8] == ALIAS_MAIN_R8 && regs.gpr[10] == ALIAS_MAIN_R10);
+    CHECK(mem[0] == ALIAS_MAIN_MEM_A00 && mem[1] == ALIAS_MAIN_MEM_A04 && mem[2] == ALIAS_MAIN_MEM_A10 && mem[3] == ALIAS_MAIN_MEM_LAST);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == (uint64_t)K_TICKS * 14u);
+    CHECK(gc_test_int_state_hash(m) == hash0);
+    CHECK(build(alias_main_row.words, 14, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m1));
+    for (unsigned i = 0; i < 14; ++i) CHECK(gc_advance(m1, 1, &pr) == GC_OK && pr.retired == 1 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(alias_observe(m1, &regs1, mem1) == 0 && memcmp(&regs, &regs1, sizeof(regs)) == 0 && memcmp(mem, mem1, sizeof(mem)) == 0);
+    CHECK(build(alias_main_row.words, 14, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m5));
+    CHECK(gc_advance(m5, 5, &pr) == GC_OK && pr.retired == 5 && gc_advance(m5, 5, &pr) == GC_OK && pr.retired == 5);
+    CHECK(gc_advance(m5, 4, &pr) == GC_OK && pr.retired == 4 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(alias_observe(m5, &regs5, mem5) == 0 && memcmp(&regs, &regs5, sizeof(regs)) == 0 && memcmp(mem, mem5, sizeof(mem)) == 0);
+    gc_destroy(m); gc_destroy(m1); gc_destroy(m5);
+    return 0;
+}
+
+/* Negative controls on the interrupt profile: the forms outside the rule fault unchanged, the last RAM word works (in
+ * int_alias_words) and instruction fetch from the alias is outside the rule. */
+static int int_alias_bounds(void) {
+    gc_machine *m = NULL; gc_progress pr; uint32_t cached;
+    for (size_t i = 0; i < COUNT(alias_fault_cases); ++i) CHECK(alias_access_faults(GC_PROFILE_HOMEBREW_INT, &alias_fault_cases[i]) == 0);
+    /* A word stored at cached 0x80000A00, then a branch through LR to 0x00000A00: the fetch faults although the alias holds a nop. */
+    CHECK(sizeof(alias_fetch_row.words) / 4 == 7 && ALIAS_FETCH_FAULTS == 1u);
+    CHECK(build(alias_fetch_row.words, 7, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, 6, &pr) == GC_OK && pr.retired == 6 && pr.stop == GC_BUDGET_EXHAUSTED && pr.pc == UINT32_C(0x00000A00));
+    CHECK(alias_read_word(m, ALIAS_CACHED_A00, &cached) == 0 && cached == UINT32_C(0x60000000));
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_FETCH_FAULT && pr.retired == 0 && pr.instruction == 0 && pr.pc == UINT32_C(0x00000A00));
+    gc_destroy(m);
+    return 0;
+}
+
+/* Negative controls on the four legacy profiles: the same low-address word accesses fault exactly as before. */
+static int int_alias_legacy(void) {
+    for (size_t p = 0; p < COUNT(legacy_profiles); ++p)
+        for (size_t i = 0; i < COUNT(alias_legacy_cases); ++i) CHECK(alias_access_faults(legacy_profiles[p], &alias_legacy_cases[i]) == 0);
+    return 0;
+}
+
+/* The alias does not consult MSR.DR: with DR stored (and read back by mfmsr) or clear, the same bytes are reached. */
+static int int_alias_dr(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t words[8], cached;
+    CHECK(sizeof(alias_dr_row.words) / 4 == 8);
+    CHECK(build(alias_dr_row.words, 8, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, 8, &pr) == GC_OK && pr.retired == 8 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[5] == ALIAS_DR_R5 && regs.gpr[6] == ALIAS_DR_R6);
+    CHECK(alias_read_word(m, ALIAS_CACHED_A20, &cached) == 0 && cached == ALIAS_DR_MEM_A20);
+    gc_destroy(m); m = NULL;
+    memcpy(words, alias_dr_row.words, sizeof(words));
+    words[0] = UINT32_C(0x60000000); words[1] = UINT32_C(0x60000000); /* DR stays clear */
+    CHECK(build(words, 8, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, 8, &pr) == GC_OK && pr.retired == 8 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[5] == ALIAS_DR_R5 && regs.gpr[6] == 0u);
+    CHECK(alias_read_word(m, ALIAS_CACHED_A20, &cached) == 0 && cached == ALIAS_DR_MEM_A20);
+    gc_destroy(m);
+    return 0;
+}
+
 /* Negative control (enrolled in the canonical gate): the queried capability sum is compared with the tagged sum
  * plus one, a deliberately wrong expectation, so the process must fail with exit status 42 and exactly the marker
  * line on stderr; a harness that reported success here would prove nothing. */
@@ -991,6 +1150,10 @@ int main(int argc, char **argv) {
         {"int_vi_6c_tracer", int_vi_6c_tracer},
         {"int_state_tracer", int_state_tracer},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
+        {"int_alias_words", int_alias_words},
+        {"int_alias_bounds", int_alias_bounds},
+        {"int_alias_legacy", int_alias_legacy},
+        {"int_alias_dr", int_alias_dr},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
     if (argc != 1) return 2;
