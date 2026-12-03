@@ -252,7 +252,7 @@ static size_t isr_dol(uint8_t *bytes) {
         put_be32(bytes + 256 + 16 + 4 * i, handler_words[i]);
     }
     if (corrupt_handler) put_be32(bytes + 256 + 16, 0);
-    if (short_handler) put_be32(bytes + 256 + 16 + 4, handler_words[3]); /* addi, rfi: entry length 3 */
+    if (short_handler) put_be32(bytes + 256 + 16 + 4, handler_words[3]); /* addi, rfi: entry length 2 */
     put_be32(bytes + 0x00, 256);      put_be32(bytes + 0x48, ENTRY_PC);   put_be32(bytes + 0x90, 16);
     put_be32(bytes + 0x04, 256 + 16); put_be32(bytes + 0x4c, EXT_VECTOR); put_be32(bytes + 0x94, 16);
     put_be32(bytes + 0xe0, ENTRY_PC);

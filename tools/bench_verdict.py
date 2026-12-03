@@ -129,6 +129,11 @@ def judge(aa, cand, k):
     """Returns (decision, details). Raises VerdictError on refused input."""
     check_set(aa, '--aa', k, False)
     check_set(cand, '--candidate', k, True)
+    if k.get('SIDE_WORK_CHECK', True):  # a mutant switches this off; frozen() never carries it
+        for label, docs in (('--aa', aa), ('--candidate', cand)):
+            for w in LEGACY:
+                if pooled(docs, 'A', w)[1] != pooled(docs, 'B', w)[1]:
+                    refuse('%s: retired_per_sample differs between side A and side B for %s' % (label, w))
     noise = {w: Fraction(pooled(aa, 'B', w)[0], pooled(aa, 'A', w)[0]) for w in LEGACY}
     ratio = {w: Fraction(pooled(cand, 'B', w)[0], pooled(cand, 'A', w)[0]) for w in LEGACY}
     perinstr = {w: Fraction(*pooled(cand, 'B', w)) for w in LEGACY + INT}
@@ -345,6 +350,27 @@ def self_test():
     require(refused(lambda: aa_docs(rounds=3), 'rounds is not 1'), 'a multi-round file was accepted')
     cases += 1
     require(refused(lambda: aa_docs(samples=14), 'samples_per_round'), 'a 14-sample file was accepted')
+    cases += 1
+
+    # Side A and side B must have run the same amount of work (retired_per_sample), in --aa and --candidate.
+    def drifted(docs, side, workload):
+        out = []
+        for doc in docs:
+            rows = dict(doc['rows'])
+            minimum, retired = rows[(side, workload)]
+            rows[(side, workload)] = (minimum, retired + 1)
+            out.append(dict(doc, rows=rows))
+        return out
+    require(refused(lambda: judge(aa, drifted(cand, 'B', 'surface'), k), 'differs between side A and side B'),
+            'a candidate with different work on side B was accepted')
+    cases += 1
+    require(refused(lambda: judge(drifted(aa, 'A', 'si_guest'), cand, k), 'differs between side A and side B'),
+            'an A/A set with different work on its sides was accepted')
+    cases += 1
+    mutant = dict(k)
+    mutant['SIDE_WORK_CHECK'] = False
+    require(not refused(lambda: judge(aa, drifted(cand, 'B', 'surface'), mutant), 'differs between side A and side B'),
+            'the side-work mutant escaped')
     cases += 1
 
     # One mutant per frozen constant (both directions) and one for the baseline: the boundary suite or the
