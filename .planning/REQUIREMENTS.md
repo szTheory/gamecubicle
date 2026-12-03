@@ -45,7 +45,7 @@
 
 - [x] **PKG-01**: The same two installed/relocated consumer builds gain an `--irq` route replaying the same tape under ISR delivery with three partitions plus a wrong-split control, receipts carrying `irq_output` and cross-guest equality with the v0.6 guest, a per-counter negative control for consumer-reported counters, and no third build.
 - [x] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, a seeded interrupt-state fuzz with controls and split-invariance properties; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
-- [ ] **PKG-03**: Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init`/`SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
+- [x] **PKG-03**: Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init`/`SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
 ## v2 / Future Requirements
 
@@ -91,7 +91,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | GUEST-02 | Phase 21 | Complete (stage 21u unit controls plus stage 21m campaign: 14 planted mutants each detected by its named primary case, unmutated control passed; plan 21-06) |
 | PKG-01 | Phase 21 | Complete (receipt irq_output equal to the v0.6 digests, twelve irq names, two builds; plan 21-05) |
 | PKG-02 | Phase 21 | Complete (docs/qualification.md maps all 86 interrupt inventory names to test file and stage and the properties to named cases; 21-BENCH.md records warm minima 30.89 s normal and 29.20 s sanitizer inside the registered bounds, sanitizer cold 95.70 s inside its budget, campaign cold 31.45 s; the normal-lane cold run after a CMakeLists.txt edit read 99.99 s against the registered 82.17 s budget and is a reported miss awaiting an owner decision; plan 21-07) |
-| PKG-03 | Phase 21 | Pending |
+| PKG-03 | Phase 21 | Complete (stage 21d landed in one commit with its pin and both canonical lanes green: docs/homebrew-int-profile.md with nine headings, six phrases and a row for every oracle label; no-interrupts lines scoped to their profiles; corrected libogc first-contact list; v0.8 stated as AI audio without DSP execution; README section; plan 21-08) |
 
 Placement notes: ORACLE-01 sits in Phase 19 because its commit must strictly precede the first
 implementation commit, which is in Phase 19. If the PROBE-02 fallback fires, GUEST-01 and the PKG-01 `--irq`

@@ -613,3 +613,31 @@ Observations of this repository, not general laws.
   (surface 1.012, store_loop 0.998, si_guest 0.983, int_ee0 1.126 x si_guest against a 1.200 bound).
 - The int_ee0 over si_guest ratio moves with host load between sittings (1.074 to 1.126 here and in Phase 20); it is the rule
   nearest its bound, so a future sitting on a busier host can fail it without any code change.
+
+## Phase 21 interrupt guest, controls and installed evidence lessons
+
+Observations of this repository, not general laws.
+
+- A frozen mutant set is exact: a superset allowance written in a context file was wrong until it was checked against the
+  gate, and the campaign carries exactly the 15 names the gate lists (one unmutated control and 14 mutants, each with a named
+  primary case). Check a planning allowance against the frozen gate before building to it.
+- A compiled product carries its source file name, so a renamed copy of the same source changes the product bytes and its
+  digest. Fixture identity checks therefore compare the product built from the admitted path, never a copy under another name.
+- A stage marker that is also the file under development keeps the lane red until its pin lands. The profile document was
+  developed in scratch, and the document, the pin line and the lane evidence landed in one commit, so no commit in history
+  has a marker without its wiring (both lanes green at that commit).
+- An oracle needs a scenario for each guard the catalog lacks before a control can be written: the starved-handler and
+  late-enable hang guards, the wrong-profile refusal and the level-acknowledge controls each needed an oracle scenario first,
+  and the model change landed as its own commit before the code that uses it (the history check enforces the order).
+- Decision lines are computed from recorded numbers by a command, not typed: the bench decision, the cost verdict and the
+  phase close decision are each derived from the lines above them, so a changed number changes the decision.
+- A guest that never writes a register cannot prove that register's behavior. The interrupt guest never writes SICOMCSR, so
+  SI delivery rests on hand-assembled controls and planted mutants only, and every public statement says so in plain words
+  instead of letting the passing guest imply it.
+- Narrowing a public statement keeps the gate alive: each "no interrupts" line named the profile it describes through the
+  alternative wording the frozen phrase gate already accepted, so no gate edit was needed and no heading was dropped.
+- A comment-only header edit is proven, not asserted: the preprocessed output of the header after the edit equals the output
+  of the header at the baseline commit.
+- A substring check for the host name misfires when the host is named with a common stem (a three-letter name matches words
+  such as the system noun and the operating-system name). Such a check cannot be satisfied by honest prose on that host, so
+  the new document avoids the stem and the acceptance record names the check as unsatisfiable for the older committed lines.
