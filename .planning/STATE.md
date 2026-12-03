@@ -4,17 +4,16 @@ milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
 status: planning
-stopped_at: Phase 20 complete, ready to plan Phase 21
-last_updated: "2026-12-03T01:45:22.272Z"
+stopped_at: Phase 21 context gathered
+last_updated: "2026-12-03T01:49:35.283Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: f8cb86fb6af62c57c7339d955799dc58da8de8bf
+state_head: f30fcb185c37650d1caaf3e939fff0c0dcd97662
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 22
   completed_plans: 22
-  percent: 67
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -132,9 +131,9 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T01:31:17.357Z
-**Stopped at:** Phase 20 complete, ready to plan Phase 21
-**Resume file:** None
+**Last session:** 2026-12-03T01:49:35.164Z
+**Stopped at:** Phase 21 context gathered
+**Resume file:** .planning/phases/21-isr-guest-controls-and-installed-evidence/21-CONTEXT.md
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
 Automated apps/tests stay background/headless to preserve desktop focus.
