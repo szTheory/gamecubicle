@@ -1,0 +1,78 @@
+# Phase 21 bench and cost pre-registration
+
+Written by plan 21-01 on 2026-12-03, before any Phase 21 workload, test, fixture or tool that it measures exists (the check is by command: this file's first commit contains no `tests/irq_unit_api.c`, `tools/build_irq.py`, `tools/irq_mutants.py` or `fixtures/irq/`). Decisions D-13 and D-14. A later sitting reports against these numbers and never edits them; a change is a dated amendment paragraph at the end of the file, written before the data it concerns.
+
+Host for every number below, `uname -sm`: `Darwin arm64`. Local evidence from one host, not hardware cycles. Every run was headless under `nice -n 10`; the one-minute load average was read just before each run (`uptime`, coarse resolution) and is recorded because the machine had other work running.
+
+## Frozen inputs
+
+| Item | Value |
+|---|---|
+| Plan start revision | `2e68a2d` (the interrupt substrate of Phases 19 and 20; `src/` and `include/` equal it at this plan) |
+| Frozen verdict tool | `tools/bench_verdict.py`, last changed in commit `f7f8bcf`, sha256 `a7f794196b59480ac2efd1caade12bce2af897e83856d4a509ff10f924036970` at plan start; `git diff --quiet 2e68a2d -- tools/bench_verdict.py` exits 0 |
+| Verdict rules and noise bound | rules 1 to 5 and the noise bound 1.10 exactly as in `19-BASELINE.md` and `20-BENCH.md`; none is moved by this phase |
+| A-side baseline revision | `783b47cb9993fdd755d23b0e6269b851381b9f32` (the tool refuses any other A side) |
+| Retired-work equality | the tool's check that side A and side B retire the same work per sample for the three legacy workloads stays as it is |
+
+Code observation (newly read at this plan, not a measurement): in `tools/bench_verdict.py`, `parse` keeps every workload name it finds under `results` (rows with a usable `min_ns` and `retired_per_sample`), and `judge` reads only `surface`, `store_loop`, `si_guest`, `int_ee0` and `int_isr` by name. A further row on side B is therefore accepted and ignored by the verdict. Whether `tools/bench.py` can emit it without editing the verdict tool is settled by plan 21-07. If it cannot, no edit is made to `tools/bench_verdict.py`: the close record then states that the per-fetch device-line derivation with EE set and a nonzero PI mask stays unmeasured by the frozen verdict, and raw pooled minima are reported.
+
+## Workload int_guest (candidate side only, non-gating)
+
+- What runs: the admitted compiled ISR guest (`fixtures/irq/`) on profile `homebrew-int-1`, with the v0.6 literal pad tape applied as the guest test applies it, advanced for the whole 19-field window of 51,351,300 retired instructions per sample (the window of `python3 -I tools/irq_reference.py --guest-counters`). It runs in the normal binary: the private test-line seam is not linked, so every entry is raised by the device lines.
+- It is reported as an extra row on side B of the invocation files. It is not a rule of the frozen verdict and does not gate the phase; the outcome is stated in the close record either way.
+- Comparison row: `int_ee0` of the same tree and the same sitting (the compiled v0.6 guest with EE never set).
+
+## Procedure
+
+At least 6 interleaved invocations of 15 samples each (`aa1, c1, ..., aa6, c6`, an A/A invocation then a candidate invocation), under `nice -n 10`, headless, load read before each invocation, host described with `uname -sm` only. The A/A control runs in the same sitting. Pooled minima over the invocations are the figures. A sitting whose A/A ratio of minima for `surface`, `store_loop` or `si_guest` exceeds 1.10 is invalid and is repeated; no bound is judged from it.
+
+## Bound (registered now)
+
+The `int_guest` per-retired-instruction pooled minimum is at most 1.5 times the same-tree `int_ee0` per-retired-instruction pooled minimum.
+
+- Noise rule: the sitting must be valid under the A/A rule above; the A/A spread of the sitting is quoted beside the result. A ratio inside the A/A spread of the bound is reported as inconclusive and is not rounded in either direction.
+- Outcome stated either way: pass, fail or inconclusive is written in the close record with the raw pooled minima. A fail is a finding about the per-fetch device derivation, not a reason to move any frozen threshold.
+- Exact entry check: after each sample the taken external-entry counter read through `gc_read_interrupt_state` equals the oracle's `ext_entries` for the same window (19 for the 19-field window) and the taken decrementer counter equals the oracle's `dec_entries` for the full window (0). These are device-raised entries; the count of any test-line entry is never used. A drift aborts the sample, as the `int_isr` exact check does.
+
+## Cost budget
+
+Start-of-phase warm baseline, newly executed in this plan on the tree at the plan's own commits (oracle amendments only, no `src/`, `include/` or CMake change): `python3 tools/check.py --build-dir build` and `python3 tools/check.py --build-dir build-sanitizers --sanitizers`, interleaved normal then sanitizer, `nice -n 10`. The timing keys are the lane receipt's `timings.total_seconds`, `timings.native_controls_seconds` and `timings.package_seconds` (`build/check-report.json` and `build-sanitizers/check-report.json`).
+
+| Round | Lane | Load (1 min) | total_seconds | native_controls_seconds | package_seconds | Reading |
+|---|---|---|---|---|---|---|
+| 1 | normal | 6.74 | 69.12 | 47.10 | 10.02 | cold (the native controls stage ran 38 to 42 s longer than in later rounds; a mutant campaign cache miss is the likely cause and is not isolated) |
+| 1 | sanitizer | 6.23 | 70.25 | 57.94 | 0.01 | cold (same reading) |
+| 2 | normal | 5.96 | 30.33 | 5.60 | 12.17 | warm |
+| 2 | sanitizer | 7.13 | 34.38 | 19.49 | 0.01 | warm |
+| 3 | normal | 9.00 | 34.21 | 6.18 | 13.46 | warm |
+| 3 | sanitizer | 10.50 | 37.32 | 21.65 | 0.01 | warm |
+| 4 | normal | 10.59 | 27.39 | 4.69 | 10.84 | warm |
+| 4 | sanitizer | 9.07 | 33.63 | 19.86 | 0.01 | warm |
+
+Three warm rounds per lane were taken (rounds 2 to 4); round 1 is reported as cold and is not used for a warm minimum. Warm minimum per lane at the start of the phase (the lowest total_seconds of the three warm rounds): normal 27.39 s (round 4), sanitizer 33.63 s (round 4). The load was between 6 and 10.6, so these are upper bounds on quiet cost, as in `19-BASELINE.md`.
+
+For context only: the Phase 19 post-repair baseline (`19-BASELINE.md`) read 17.57 s (normal) and 16.36 s (sanitizer) warm. Phases 19 and 20 added stages and campaign work since, so the start-of-phase minima above are the reference of this phase; the figures differ by about 1.6 times (normal) and 2.1 times (sanitizer).
+
+Registered literals (each is the start-of-phase warm minimum times the stated factor, rounded up to 0.01 s):
+
+- (a) Warm bound: the final warm minimum of each lane is at most 1.35 times its start-of-phase warm minimum.
+- (b) Cold budget: the first run after a build-file (`CMakeLists.txt`) or new-test edit is at most 3 times the start-of-phase warm minimum of the same lane.
+- (c) Mutant campaign: the cold run (empty campaign cache) and the warm run (cache hit) are both reported; the `tools/check.py` hook timeout of 900 seconds is the only hard cap, and the registered target for the cold campaign is at most 450 seconds.
+
+```
+warm_bound_normal_seconds: 36.98
+warm_bound_sanitizer_seconds: 45.41
+cold_budget_normal_seconds: 82.17
+cold_budget_sanitizer_seconds: 100.89
+campaign_cold_target_seconds: 450
+```
+
+The observed first-round cold runs (69.12 s and 70.25 s) are inside these cold budgets. They were not caused by a build-file edit, so they are an observation about cache misses, not a measurement of the budgeted cold case.
+
+## Reading rule
+
+Cold rounds are labeled cold and never enter a warm minimum. A `CMakeLists.txt` edit forces the next lane run cold, and a new test file enrolled in CMake does too; that run is the cold figure of the budget (b). Scope is one host and local evidence, not hardware cycles. A number reported against this file names the receipt timing key it comes from. Warm figures are minima over at least three rounds per lane with the load of each round recorded.
+
+## Results
+
+None yet. Plan 21-07 appends the sitting for the `int_guest` bound and plan 21-08 appends the final lane minima against the literals above, each below a dated heading, without editing anything above.

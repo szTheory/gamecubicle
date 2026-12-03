@@ -144,3 +144,14 @@ This phase adds no new hardware behavior. `src/` and `include/` are expected to 
 ---
 
 *Phase: 21-ISR guest, controls and installed evidence*
+
+## Planning amendments (2026-12-02)
+
+Recorded by plan 21-01 without rewriting any decision above. Each item corrects or sharpens a decision against evidence found while checking the plans; the decision text stays as written.
+
+- **A-01 (corrects D-07):** D-07's allowance for extra mutants as a superset is wrong against the frozen gate. `IRQ_MUTANT_REQUIRED` in `tools/check.py` requires exactly the 15 names (`unmutated_control` plus 14 planted), so exactly 15 names are emitted and no extra mutant. A further mutant would need a gate edit, which L-03 and G-01 forbid.
+- **A-02 (sharpens D-02, D-03):** the ISR guest never writes SICOMCSR (its SI stores are the four output words, the poll word, the status or copy request and the handler's PI mask store), so both SI mask bits stay at their reset value 0, the SI line never rises and the guest never raises an SI interrupt. The oracle therefore derives the SI entry count as 0 from that rule, not as a typed literal. SI delivery is proven by the hand-assembled controls and the planted mutants only. The guest record, `docs/homebrew-int-profile.md` and the ROADMAP wording say so and must not claim an SI interrupt from the guest.
+- **A-03 (header decision, sharpens D-16 for the SI header):** a comment-only edit of the `homebrew-int-1` block in `include/gamecubicle/gamecubicle.h` is made in plan 21-08 only if a `cc -E -P` comparison of the header against commit 2e68a2d shows an identical token stream and the gated phrases stay. Otherwise the edit is deferred with that stated reason. `src/` and `include/` are otherwise untouched.
+- **A-04 (cites D-13, D-14):** the bench bound, the cost budgets and the measurement procedure are those of `21-BENCH.md`, which is committed before any Phase 21 workload, test or fixture exists. A number there is a pre-registration; a later sitting reports against it and never edits it.
+- **A-05 (sharpens D-05):** before the 21g marker lands, the guest test and the package runs use `tools/build_irq.py` scratch output (`--scratch DIR`), which reads no admission file. The marker `fixtures/irq/admission.json` is written last, in plan 21-05, after the build tool, the guest test, the consumer `--irq` route and the package irq runs all pass.
+- **A-06 (sharpens D-03):** the oracle's `--guest-counters` line has one observation point per key, stated in `tools/irq_reference.py` and in `21-ORACLE-MAP.md`: five keys are the values the guest publishes into its mailbox when it reaches its done label; `ext_entries` is the inspector's taken external-entry counter at the end of the 19-field window. The two differ by the one DI1 entry that falls after the guest went idle (18 versus 19).
