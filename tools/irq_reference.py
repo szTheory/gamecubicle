@@ -31,6 +31,7 @@ requires must be present.
     python3 -I tools/irq_reference.py --check-history [--since REV]
 """
 import argparse
+import bisect
 import functools
 import re
 import subprocess
@@ -957,16 +958,58 @@ SCENARIOS["si_tracer"] = {"budget": SI_TR_BUDGET, "source": (0, 1), "events": (
     [("jump", n, SI_TR_SPIN) for n in range(SI_TR_ACK + 1, SI_TR_BUDGET)])}
 
 
+# Plan 20-06 additions to the event model (existing scenarios keep their outputs; guarded by the existing known answers):
+#   ("spin", first, last, target)  every instruction of indexes first to last is a taken branch to `target` (a run of "jump" events, fast-forwarded)
+#   ("clock", n, J)                at fetch point n the clock is moved to tick J (label vi_clock_jump_reanchor); later ticks are 3 x index plus the skew
+#   device scenarios ("devices": True) derive the level from device state instead of a host-set line:
+#   fetch-point events  ("dev_di_set", n, k) DI status k set before fetch n;  ("dev_rdst_set", n) SI RDST set before fetch n (a poll)
+#   instruction events  ("dev_di_store", n, k, value) DI high store (enable = bit 12, status cleared when bit 15 is clear, never set);
+#                       ("dev_pimask", n, value) PI mask store; ("dev_comcsr", n, word) SICOMCSR store (SI document order: clear TCINT when bit 31
+#                       is set, store the mask bits, run the transfer when bit 0 is set, which sets TCINT); ("dev_inbuf_read", n) INBUFH read clears RDST
+_EVAL_CACHE = {}
+
+
 def evaluate(p, scenario, pc0=PC0):
+    key = (id(scenario), pc0, p.srr1_mask, p.entry_clear, p.restore, p.dec_cross_offset, p.external_first)
+    if key not in _EVAL_CACHE:
+        _EVAL_CACHE[key] = (scenario, _evaluate(p, scenario, pc0))      # the scenario is kept so its id cannot be reused
+    return _EVAL_CACHE[key][1]
+
+
+def _evaluate(p, scenario, pc0=PC0):
     events = scenario["events"]
-    lines = {}
-    work = {}
+    lines, work, fetch_dev, clock, spins = {}, {}, {}, {}, []
     for event in events:
-        if event[0] == "line":
+        kind = event[0]
+        if kind == "line":
             lines.setdefault(event[1], []).append(event[2])
+        elif kind in ("dev_di_set", "dev_rdst_set"):
+            fetch_dev.setdefault(event[1], []).append(event)
+        elif kind == "clock":
+            require(event[1] not in clock, "two clock events at one index")
+            clock[event[1]] = event[2]
+        elif kind == "spin":
+            require(event[1] <= event[2], "empty spin")
+            spins.append((event[1], event[2], event[3]))
         else:
             require(event[1] not in work, "two instruction events at one index")
             work[event[1]] = event
+    spins.sort()
+    spin_starts = [sp[0] for sp in spins]
+    stops = sorted(set(lines) | set(fetch_dev) | set(clock) | set(work) | set(scenario.get("probes", ())))
+    devices = bool(scenario.get("devices"))
+    di_status, di_enable, di_vct = [0] * 4, [0] * 4, list(scenario.get("di_vct", (0, 0, 0, 0)))
+    si = {"tcint": 0, "rdst": 0, "tcmask": 0, "rdmask": 0}
+    pi_mask = 0
+    skew = 0                                            # ticks added by clock jumps
+
+    def tbf(m):
+        return (m * TICKS_PER_RETIRED + skew) // TICKS_PER_TB
+
+    def device_cause():
+        return pi_cause(vi_line(di_status, di_enable),
+                        si_line(si["rdst"], si["rdmask"], si["tcint"], si["tcmask"]))
+
     msr = MSR_RESET_VALUE
     srr0 = srr1 = 0
     line = 0
@@ -974,25 +1017,38 @@ def evaluate(p, scenario, pc0=PC0):
     cross = DEC_RESET_VALUE + p.dec_cross_offset      # anchored at time base 0 by the reset value
     n, pc = 0, pc0
     dec_w_value, dec_w_tb = DEC_RESET_VALUE, 0         # the last decrementer write (the reset value anchored at time base 0)
-    out = {"deliveries": [], "ext": 0, "dec": 0, "refused": None, "probes": []}
+    out = {"deliveries": [], "ext": 0, "dec": 0, "refused": None, "probes": [], "entry_cause": []}
     while True:
         for level in lines.get(n, ()):
             line = level
-        tb = tb_at(n)
+        for event in fetch_dev.get(n, ()):
+            if event[0] == "dev_di_set":
+                di_status[event[2]] = 1
+            else:
+                si["rdst"] = 1
+        if n in clock:
+            require(clock[n] >= n * TICKS_PER_RETIRED + skew, "the jump may not move the clock back")
+            skew = clock[n] - n * TICKS_PER_RETIRED
+        effective = line
+        if devices:
+            effective = 1 if ext_line(line, device_cause(), pi_mask) else 0
+        tb = tbf(n)
         while cross <= tb:
             pending = 1
             cross += 1 << 32
         if n in scenario.get("probes", ()):
             # the inspector as of now: after n retired instructions, before the delivery check of fetch n
             source = scenario.get("source", (0, 0))
-            out["probes"].append({"n": n, "msr": msr, "srr0": srr0, "srr1": srr1,
-                                  "dec": (dec_w_value - (tb - dec_w_tb)) & M32,
-                                  "intsr": pi_cause(source[0] and line, source[1] and line),
-                                  "intmr": scenario.get("mask", 0), "pending": int_pending_bits(msr, line, pending),
-                                  "ext": out["ext"], "dec_taken": out["dec"]})
+            probe = {"n": n, "msr": msr, "srr0": srr0, "srr1": srr1,
+                     "dec": (dec_w_value - (tb - dec_w_tb)) & M32,
+                     "intsr": device_cause() if devices else pi_cause(source[0] and line, source[1] and line),
+                     "intmr": pi_mask if devices else scenario.get("mask", 0), "pending": int_pending_bits(msr, effective, pending),
+                     "ext": out["ext"], "dec_taken": out["dec"]}
+            probe["di"] = [(di_status[k] << 15) | (di_enable[k] << 12) | di_vct[k] for k in range(4)]
+            out["probes"].append(probe)
         if n >= scenario["budget"]:
             break
-        offset = delivery(p, msr, line, pending)
+        offset = delivery(p, msr, effective, pending)
         if offset is not None:
             result = entry(p, msr, pc, offset)
             srr0, srr1, msr, pc = result["srr0"], result["srr1"], result["msr"], result["vector"]
@@ -1003,9 +1059,28 @@ def evaluate(p, scenario, pc0=PC0):
                 out["ext"] += 1
             out["deliveries"].append({"vec": result["vector"], "before": n, "srr0": result["srr0"],
                                       "srr1": result["srr1"], "msr": result["msr"]})
+            source = scenario.get("source", (0, 0))
+            out["entry_cause"].append(device_cause() if devices else pi_cause(source[0] and line, source[1] and line))
         event = work.get(n)
         if event is None:
-            pc = (pc + 4) & M32
+            index = bisect.bisect_right(spin_starts, n) - 1
+            if index >= 0 and spins[index][1] >= n:
+                target = spins[index][2]
+                if offset is None:
+                    # nothing can change before the next stop: not the line, the device state, the msr or the clock, and the
+                    # decrementer request only at the first fetch whose time base reached the crossing
+                    limit = min(spins[index][1] + 1, scenario["budget"])
+                    nxt = bisect.bisect_right(stops, n)
+                    if nxt < len(stops):
+                        limit = min(limit, stops[nxt])
+                    if not pending:
+                        limit = min(limit, -(-(TICKS_PER_TB * cross - skew) // TICKS_PER_RETIRED))
+                    if limit > n + 1:
+                        pc, n = target, limit
+                        continue
+                pc = target
+            else:
+                pc = (pc + 4) & M32
         elif event[0] == "mtmsr":
             if mtmsr_refused(event[2]):
                 out["refused"] = (n, "mtmsr")
@@ -1016,8 +1091,8 @@ def evaluate(p, scenario, pc0=PC0):
             if dec_refused(event[2]):
                 out["refused"] = (n, "mtdec")
                 break
-            cross = tb_at(n) + event[2] + p.dec_cross_offset      # a write never clears the latched request
-            dec_w_value, dec_w_tb = event[2], tb_at(n)
+            cross = tbf(n) + event[2] + p.dec_cross_offset      # a write never clears the latched request
+            dec_w_value, dec_w_tb = event[2], tbf(n)
             pc = (pc + 4) & M32
         elif event[0] in ("mtsrr0", "mtsrr1"):
             if event[0] == "mtsrr0":
@@ -1033,11 +1108,35 @@ def evaluate(p, scenario, pc0=PC0):
                 break
             result = rfi(p, msr, srr0, srr1)
             msr, pc = result["msr"], result["pc"]
+        elif event[0] == "dev_di_store":
+            k, value = event[2], event[3]
+            di_enable[k] = 1 if value & DI_ENABLE_BIT else 0
+            di_vct[k] = value & 0x3FF
+            if not value & 0x8000:                          # a store can only clear the status (VI document, DI rule)
+                di_status[k] = 0
+            pc = (pc + 4) & M32
+        elif event[0] == "dev_pimask":
+            pi_mask = pi_mask_store(event[2])
+            pc = (pc + 4) & M32
+        elif event[0] == "dev_comcsr":
+            word = event[2]
+            if word & 0x80000000:
+                si["tcint"] = 0
+            si["tcmask"] = 1 if word & 0x40000000 else 0
+            si["rdmask"] = 1 if word & 0x08000000 else 0
+            if word & 1:
+                si["tcint"] = 1                             # the transfer completes inside the store
+            pc = (pc + 4) & M32
+        elif event[0] == "dev_inbuf_read":
+            si["rdst"] = 0
+            pc = (pc + 4) & M32
         else:
             raise ValueError("unknown event " + event[0])
         n += 1
-    out["cause"] = pi_cause(*scenario.get("source", (0, 0)))
-    out.update({"retired": n, "ticks": n * TICKS_PER_RETIRED + 0 * ENTRY_TICKS, "tb": tb_at(n), "msr": msr,
+    source = scenario.get("source", (0, 0))
+    out["cause"] = device_cause() if devices else pi_cause(*source)
+    ticks_total = n * TICKS_PER_RETIRED + skew
+    out.update({"retired": n, "ticks": ticks_total + 0 * ENTRY_TICKS, "tb": ticks_total // TICKS_PER_TB, "msr": msr,
                 "srr0": srr0, "srr1": srr1, "pc": pc, "pending": pending})
     return out
 
@@ -1048,11 +1147,19 @@ def scenario_field(p, name, field):
     if match:
         k = int(match[1])
         return result["deliveries"][k][match[2]] if k < len(result["deliveries"]) else None
+    match = re.fullmatch(r"d([0-9]+)_cause", field)
+    if match:
+        k = int(match[1])
+        return result["entry_cause"][k] if k < len(result["entry_cause"]) else None
     match = re.fullmatch(r"p([0-9]+)_(msr|srr0|srr1|dec|intsr|intmr|pending|ext|dectaken)", field)
     if match:
         k = int(match[1])
         key = "dec_taken" if match[2] == "dectaken" else match[2]
         return result["probes"][k][key] if k < len(result["probes"]) else None
+    match = re.fullmatch(r"p([0-9]+)_di([0-3])", field)
+    if match:
+        k = int(match[1])
+        return result["probes"][k]["di"][int(match[2])] if k < len(result["probes"]) else None
     simple = {"ext": result["ext"], "dec": result["dec"], "retired": result["retired"], "ticks": result["ticks"],
               "tb": result["tb"], "msr": result["msr"], "srr0": result["srr0"], "srr1": result["srr1"],
               "pc": result["pc"], "deliveries": len(result["deliveries"]), "pending": result["pending"],
