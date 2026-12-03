@@ -103,3 +103,12 @@ No critical issues. Two warnings concern the verification tooling, not the emula
 _Reviewed: 2026-12-02_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Fixes applied
+
+Fix pass, scope WR-01, WR-02 and IN-02 only.
+
+- WR-01 fixed: `judge()` in `tools/bench_verdict.py` refuses (exit 2) when `retired_per_sample` differs between side A and side B for any legacy workload, in both the A/A and the candidate sets. The self-test gained two refusal cases and a mutant that switches the check off (36 cases, `BENCH_VERDICT_SELFTEST_PASS cases=36`). The recorded verdict re-derived from `build/bench-20-08-aa1..6.json` and `c1..6.json` is unchanged: `BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid decision=proceed`.
+- WR-02 fixed: `tools/irq_reference.py` now derives the settled DEC anchor, pending bit, next crossing and read for stalls of 1, 2 and 3 epochs of 2^32, the exact boundary and the counts just before a crossing (ids `dec_stall_e<k>_<d|m><n>_<field>`), by a big-integer per-crossing walk cross-checked against a per-tick width-8 simulation, with label `dec_stall_epochs_one_request`. `tests/int_dec_api.c` compares the implementation against those tagged literals. Mutants of the epoch step in `src/interrupt.h` (an off-by-one in the wrap, a wrong epoch width) fail `int_dec_stall_one_request`; `src/` was restored byte for byte.
+- IN-02 fixed: comment in `tools/bench_advance.c` now says entry length 2.
+- IN-01, IN-03, IN-04, IN-05 deferred, noted only; no edit.
