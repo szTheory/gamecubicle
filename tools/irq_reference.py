@@ -964,6 +964,12 @@ SCENARIOS["si_tracer"] = {"budget": SI_TR_BUDGET, "source": (0, 1), "events": (
 # 0x6408(r7), SIPOLL 0x6430(r7), SICOMCSR 0x6434(r7). Every raise, entry and acknowledge index below comes from the schedule closed forms above or from the
 # handler layout; nothing is typed in. A DI high store keeps the enable bit 12 and clears the status unless bit 15 is set (VI document), so the store that
 # enables a source whose status is already set uses 0x9000 | VCT.
+# Reset state of the four DI registers (VI profile document register table, two-source): DI0 high 0x1107 and low 0x01AE (enable set, line 263, column 430),
+# DI1 high 0x1001 and low 0x0001 (enable set, line 1, column 1), DI2 and DI3 all zero. A guest that never programs a source sees its status rise at the
+# closed-form tick of its reset target (label vi_di_reset_enables).
+VI_DI_RESET_ENABLE = (1, 1, 0, 0)
+VI_DI_RESET_VCT = (263, 1, 0, 0)
+VI_DI_RESET_HCT = (430, 1, 0, 0)
 HW_DI_HIGH = tuple(0x2030 + 4 * k for k in range(4))
 HW_DI_LOW = tuple(0x2032 + 4 * k for k in range(4))
 SPIN_MAIN_WORD = {}                                                   # row name -> word index of its final branch-to-self
@@ -1154,7 +1160,9 @@ def _lines_si_poll(masked):
     poll = si_poll_fetch_index(si_poll_ticks(VI_NOMINAL, SI_POLL_WORD, TICKS_PER_RETIRED * 8, 1)[0])
     budget = poll + 9
     spin = _spin_pc("int_lines_si_poll_main")
-    events = [("dev_pimask", 2, PI_SI_BIT), ("dev_comcsr", 10, 0x08000000 if masked else 0), ("mtmsr", 13, EE), ("dev_rdst_set", poll)]
+    reset_di0 = vi_di_raise_fetches(VI_DI_RESET_VCT[0], VI_DI_RESET_HCT[0], VI_NOMINAL, 1)[0]      # the reset-enabled DI0 rises before the poll and stays set
+    require(14 < reset_di0 < poll, "the reset DI0 status must rise inside the spin before the poll")
+    events = [("dev_pimask", 2, PI_SI_BIT), ("dev_comcsr", 10, 0x08000000 if masked else 0), ("mtmsr", 13, EE), ("dev_di_set", reset_di0, 0), ("dev_rdst_set", poll)]
     if masked:
         events += [("spin", 14, poll - 1, spin), ("dev_inbuf_read", poll + 1), ("rfi", poll + 3), ("spin", poll + 4, budget - 1, spin)]
     else:
@@ -1231,7 +1239,7 @@ def _evaluate(p, scenario, pc0=PC0):
     spin_starts = [sp[0] for sp in spins]
     stops = sorted(set(lines) | set(fetch_dev) | set(clock) | set(work) | set(scenario.get("probes", ())))
     devices = bool(scenario.get("devices"))
-    di_status, di_enable, di_vct = [0] * 4, [0] * 4, list(scenario.get("di_vct", (0, 0, 0, 0)))
+    di_status, di_enable, di_vct = [0] * 4, list(VI_DI_RESET_ENABLE), list(scenario.get("di_vct", VI_DI_RESET_VCT))   # reset table of the VI document
     si = {"tcint": 0, "rdst": 0, "tcmask": 0, "rdmask": 0}
     pi_mask = 0
     skew = 0                                            # ticks added by clock jumps
@@ -1747,6 +1755,7 @@ LABELS = (
     ("vi_disabled_source_status_readable", "project-defined", 0, "a DI source whose enable is clear still sets its status and the status reads back through bit 15 of the "
      "DI high half while the cause bit and the line stay clear; setting the enable later asserts at the next fetch if the status is still set (an enabling store keeps it "
      "only with bit 15 set); the VI document fixes the status rule, the line rule is the single-source vi_line_formula; hardware-unverified"),
+    ("vi_di_reset_enables", "project-defined", 2, "the VI profile document resets DI0 to enable set with target line 263 and column 430 and DI1 to enable set with line 1 and column 1 (its register table, two sources); a guest that never programs them sees the DI0 status rise at tick 8,108,100 and the DI1 status at the frame wrap, and the VI cause bit mirrors any set status whatever the PI mask says; the scenarios past those ticks carry them; hardware-unverified"),
     ("vi_di_store_clears_status_only", "single-source", 1, "a store to a DI high half keeps the enable and target bits, clears the status when bit 15 of the value is clear and "
      "leaves it when bit 15 is set; a store never sets the status (VI document, DI0 to DI3 rule); hardware-unverified"),
     ("pi_mask_zero_blocks_line", "project-defined", 0, "with the PI mask zero the external line stays low whatever the cause holds (the cause bit still mirrors the device "
@@ -2309,7 +2318,8 @@ def known_answers(p):
            u["ticks"]) == (10296, 0x80003134, 10304, 30912, 10296, 0x80003134, 10304, 30912))
     # SI paths. Transfer complete (store index 8, first fetch 9, handler load 9, lis 10, acknowledging store 11, rfi 12, spin to 17): with the mask bit 0x40000000 the entry is
     # before 9 (cause 0x10008), 17 retired, 51 ticks; with the word 0x00030801 (no mask bit) TCINT is set and nothing enters: cause stays 0x10000, 17 retired, 51 ticks. Read
-    # status: SIPOLL stored at index 8, poll 0 at tick 8,339,760, fetch 2,779,920; the entry is there at the spin (word 14: 0x80003138), cause 0x10008; the handler (load, INBUFH
+    # status: SIPOLL stored at index 8, poll 0 at tick 8,339,760, fetch 2,779,920; the entry is there at the spin (word 14: 0x80003138), cause 0x10108 (the SI bit and, from the reset-enabled DI0
+    # whose status rose at tick 8,108,100, before the poll, the VI bit 0x100; the mask names the SI bit only, so only the SI line asserts); the handler (load, INBUFH
     # read which clears RDST, INBUFL read, rfi) leaves four spin instructions... five: the budget is the entry plus 9, so 2,779,929 retired, 8,339,787 ticks; without the mask bit
     # the status is set and nothing enters.
     t, u = evaluate(p, SCENARIOS["lines_si_tc"]), evaluate(p, SCENARIOS["lines_si_tc_nomask"])
@@ -2320,7 +2330,7 @@ def known_answers(p):
           (t["deliveries"][0]["before"], t["entry_cause"][0], t["cause"], t["retired"], t["ticks"], len(u["deliveries"]), u["cause"], u["retired"], u["ticks"],
            v["deliveries"][0]["before"], v["deliveries"][0]["srr0"], v["entry_cause"][0], v["cause"], v["retired"], v["ticks"], len(w["deliveries"]), w["cause"],
            w["retired"], w["probes"][0]["pending"])
-          == (9, 0x10008, 0x10000, 17, 51, 0, 0x10000, 17, 51, 2779920, 0x80003138, 0x10008, 0x10000, 2779929, 8339787, 0, 0x10000, 2779929, 0))
+          == (9, 0x10008, 0x10000, 17, 51, 0, 0x10000, 17, 51, 2779920, 0x80003138, 0x10108, 0x10100, 2779929, 8339787, 0, 0x10100, 2779929, 0))
     # Split invariance scenarios. Nominal: DI0 VCT 2 and DI1 VCT 3 at HCT 1; DI0 raises at fetch 10,296; the handler (seven instructions, rfi at 10,302) is over before the jump
     # at 10,400 retired; DI1's half-line 4 is at 70,888 after the jump (the vi_clock_jump known answer), fetch 20,696; its handler ends with the rfi at 20,702 and five spin
     # instructions follow: 20,708 retired. Ticks: 3 x 20,708 = 62,124 plus the skew 40,000 - 3 x 10,400 = 8,800, so 70,924, time base 70,924 / 12 = 5,910 (5,910 x 12 = 70,920).
