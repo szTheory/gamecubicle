@@ -2266,6 +2266,46 @@ def guest_counters_line():
     return json.dumps(guest_counters(), sort_keys=True)
 
 
+# Phase 21 ISR guest layout, authored from the guest startup design (the routine order and instruction counts of the
+# draft startup file and the link script contract), never from a compiled product: the two vector words and the eight
+# flip-table words the installed fixture must carry.
+#   Declared assembly starts at the text base 0x80003100: _start (lis, ori, bl, b = 4 words), then irq_enable (4),
+#   irq_arm_dec (2), io_barrier (2) and mem_sync (2), then the external handler (66 words), then the decrementer handler.
+GUEST_TEXT_BASE = 0x80003100
+GUEST_VECTOR_EXT = 0x80000500
+GUEST_VECTOR_DEC = 0x80000900
+GUEST_START_WORDS = 4
+GUEST_HELPER_WORDS = 4 + 2 + 2 + 2
+GUEST_ISR_EXT_WORDS = 66
+GUEST_BUFFERS = (0x00100000, 0x01000000)       # physical bases of the cached buffers at 0x80100000 and 0x81000000
+GUEST_ROW_BYTES = 1280                          # 640 samples x 2 bytes: the bottom field starts one row below the top
+VI_PAGE_FLAG = 0x1000                           # high-half flag: the base is stored pre-shifted right by 5
+
+
+def vi_base_halves(physical, row_bytes):
+    """The four low-16-bit register halves (top high, top low, bottom high, bottom low) that give a field base."""
+    halves = []
+    for base in (physical, physical + row_bytes):
+        if physical >= 1 << 24:
+            value, flag = base >> 5, VI_PAGE_FLAG
+        else:
+            value, flag = base, 0
+        halves += [flag | (value >> 16), value & 0xFFFF]
+    return halves
+
+
+def guest_layout():
+    ext_at = GUEST_TEXT_BASE + 4 * (GUEST_START_WORDS + GUEST_HELPER_WORDS)
+    dec_at = ext_at + 4 * GUEST_ISR_EXT_WORDS
+    return {"vector_words": {"ext": asm("b %d" % (ext_at - GUEST_VECTOR_EXT)),
+                             "dec": asm("b %d" % (dec_at - GUEST_VECTOR_DEC))},
+            "flip_table_words": [h for physical in GUEST_BUFFERS for h in vi_base_halves(physical, GUEST_ROW_BYTES)]}
+
+
+def guest_layout_line():
+    return json.dumps(guest_layout(), sort_keys=True)
+
+
 def guest_tags():
     counters = guest_counters()
     return {"guest_" + name: value for name, value in counters.items()}
@@ -3056,6 +3096,18 @@ def known_answers(p):
     known("wrong_profile", "refused_at=%d retired=%d msr=0x%08X pc=0x%08X deliveries=%d" % (
         t["refused"][0], t["retired"], t["msr"], t["pc"], len(t["deliveries"])),
           (t["refused"][0], t["retired"], t["msr"], t["pc"], len(t["deliveries"])) == (2, 2, 0, 0x80003108, 0))
+    #   Guest layout: external handler at 0x80003100 + 4 x 14 = 0x80003138, branch offset 0x3138 - 0x500 = 0x2C38, word 0x48000000 |
+    #   0x2C38 = 0x48002C38; decrementer handler at 0x80003138 + 4 x 66 = 0x80003240, offset 0x3240 - 0x900 = 0x2940, 0x48002940.
+    #   Buffer A at physical 0x00100000: top 0x0010 0x0000, bottom one 1280-byte row on, 0x00100500: 0x0010 0x0500. Buffer B at
+    #   physical 0x01000000 is past 2^24: stored shifted right by 5 with the flag, 0x01000000 >> 5 = 0x00080000 gives 0x1008 0x0000
+    #   and (0x01000000 + 1280) >> 5 = 0x00080028 gives 0x1008 0x0028.
+    lay = guest_layout()
+    known("guest_layout", "vectors=%s flip=%s" % (["0x%08X" % lay["vector_words"][k] for k in ("ext", "dec")],
+                                                  ["0x%04X" % w for w in lay["flip_table_words"]]),
+          lay == {"vector_words": {"ext": 0x48002C38, "dec": 0x48002940},
+                  "flip_table_words": [0x0010, 0x0000, 0x0010, 0x0500, 0x1008, 0x0000, 0x1008, 0x0028]}
+          and 0x48000000 | 0x2C38 == 0x48002C38 and 0x3100 + 4 * 14 == 0x3138 and 0x3138 + 4 * 66 == 0x3240
+          and 0x3240 - 0x900 == 0x2940 and 0x01000000 >> 5 == 0x00080000 and (0x01000000 + 1280) >> 5 == 0x00080028)
     return out
 
 
@@ -3112,6 +3164,7 @@ def main(argv):
     parser.add_argument("--since", metavar="REV")
     parser.add_argument("--tape-digest", action="store_true", help="print the v0.6 pixel and rumble digest line the ISR guest must reproduce")
     parser.add_argument("--guest-counters", action="store_true", help="print the ISR guest handler counters of the 19-field window")
+    parser.add_argument("--guest-layout", action="store_true", help="print the ISR guest vector words and flip-table words")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -3120,6 +3173,9 @@ def main(argv):
         return 0
     if args.guest_counters:
         print(guest_counters_line())
+        return 0
+    if args.guest_layout:
+        print(guest_layout_line())
         return 0
     if args.check:
         return check_file(args.check)
