@@ -138,11 +138,11 @@ Plans:
   2. The rule is project-defined and hardware-unverified: it is labeled, covered by a hand-assembled test whose expected values come from the oracle (a `model amendment` commit first), with negative controls, and the probed guest runs to completion with no stop and no storm.
   3. The frozen hot-loop verdict rule is re-run after the `src/` change and passes (or the phase stops with a checkpoint); both canonical lanes are green; `tools/check.py` and `fixtures/original-sum.json` are unchanged.
   4. The phase records the Phase 21 handoff facts: the probed guest never raises an SI interrupt (it never writes SICOMCSR), so SI delivery stays proven by hand controls only; the scratch feasibility evidence is recorded as planning evidence, not oracle input.
-**Plans:** 1/3 plans executed
+**Plans:** 2/3 plans executed
 
 Plans:
 - [x] 20.1-01-PLAN.md — Oracle model amendment (alias rule, rows, tags, label `mem_phys_alias_data_words`, rejected mutants) first, then four alias cases in `tests/int_api.c` recorded red against the unpatched source, and the rule record for Phase 21
-- [ ] 20.1-02-PLAN.md — The bounded low-address word alias in the two cold slow paths of `src/machine.c`, int_api green, scratch evidence (pre-fix control, real guest to completion under 4096 and 17 partitions, eight mutants), both canonical lanes
+- [x] 20.1-02-PLAN.md — The bounded low-address word alias in the two cold slow paths of `src/machine.c`, int_api green, scratch evidence (pre-fix control, real guest to completion under 4096 and 17 partitions, eight mutants), both canonical lanes
 - [ ] 20.1-03-PLAN.md — Frozen hot-loop verdict re-run on the patched tree (`20.1-BENCH.md` with its own decision line), phase close evidence, lessons
 
 ### Phase 21: ISR guest, controls and installed evidence
