@@ -94,3 +94,7 @@ Lanes (macOS arm64, `uname -sm` only; load is the one-minute average at start):
 | `python3 tools/check.py --build-dir build-sanitizers --sanitizers` | final | 0 | 68.6 s | 3.4 |
 
 Two things found while landing, both fixed in the marker commit: the stale `build/package-proof.json` of the pre-21g lane was removed first (the lane deletes it itself at start, and the first attempt failed at `surface_controls` because its synthetic receipt lacked `irq_output`); and `tools/build_irq.py` accepted `--fixture-dir` but ignored it in the offline modes, so the planned tampered-copy control could not fail; the directory is now passed through, and a tampered product byte in a scratch copy ends with `IRQ_PROOF_FAIL: irq product digest`.
+
+## Scope of the installed evidence (plan 21-05, task 3)
+
+API-01, GUEST-01 and PKG-01 were marked complete on the receipt: `build/package-proof.json` lists both `initial_irq` and `relocated_irq`, `irq_output` equals the v0.6 pad output of the same run and `consumer_builds` is 2. The limits of that evidence are these. The SI interrupt delivery is not exercised by this guest: it never writes SICOMCSR and the oracle derives zero SI entries, so the SI count in every pass line is the literal zero; delivery semantics are carried by the hand-assembled controls and mutants of stages 21u and 21m. The counters in the pass lines are the installed consumer's own report (they prove it printed them, not that an outside observer saw each internal event). The two installed builds, initial and relocated, are the only consumer builds.

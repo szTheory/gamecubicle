@@ -32,18 +32,18 @@
 
 ### Public surface and lifecycle
 
-- [ ] **API-01**: `gc_read_interrupt_state` returns a frozen 56-byte read-only struct (exact size, capability checked before the size field, whole struct written) with MSR, SRR0, SRR1, DEC, PI cause and mask, pending bits and taken counters; no host injection API and no new `gc_stop` value; it is kept only with named consumers (native tests and the installed `--irq` route).
+- [x] **API-01**: `gc_read_interrupt_state` returns a frozen 56-byte read-only struct (exact size, capability checked before the size field, whole struct written) with MSR, SRR0, SRR1, DEC, PI cause and mask, pending bits and taken counters; no host injection API and no new `gc_stop` value; it is kept only with named consumers (native tests and the installed `--irq` route).
 - [x] **API-02**: One `intr_reset()` serves reset and load: failed operations leave the private state hash identical, successful load equals reset, pads are kept, allocation counts after create are unchanged and four-profile (now five) allocation-failure coverage passes under normal and actual ASan/UBSan.
 
 ### Oracle and ISR guest
 
 - [x] **ORACLE-01**: `tools/irq_reference.py` (stdlib-only, no shared code) is authored from the manual tables and the guest-source comment algorithm, not from the research reports, simulates DEC per time-base tick, derives lines per event, carries hand-computed DEC literals and labels every project-defined rule; its commit strictly precedes the first implementation commit.
-- [ ] **GUEST-01**: An original ISR guest (admitted with source, recipe, producer, product and independent ancestry) acknowledges SI with a PI-mask store and VI with exact constant DI stores, owns the XFB flip, uses a DEC timeout in place of the busy-wait limit, and reproduces the v0.6 pixel and rumble literals; it is labeled an integration smoke, not proof of delivery semantics.
+- [x] **GUEST-01**: An original ISR guest (admitted with source, recipe, producer, product and independent ancestry) acknowledges SI with a PI-mask store and VI with exact constant DI stores, owns the XFB flip, uses a DEC timeout in place of the busy-wait limit, and reproduces the v0.6 pixel and rumble literals; it is labeled an integration smoke, not proof of delivery semantics.
 - [ ] **GUEST-02**: Hand-assembled unit controls (at least 15) and planted mutants (ee_gate, vector_offset, srr0_off4, srr1_restore, rfi_no_msr, mask_polarity, edge_vs_level, dec_reload, prio_swap and others, each with a named primary case enforced per mutant inside the campaign, an unmutated control and no timeout counted as detection) carry the exception semantics, including a starved-ISR hang guard and wrong-profile refusal with unchanged state.
 
 ### Packaging and qualification
 
-- [ ] **PKG-01**: The same two installed/relocated consumer builds gain an `--irq` route replaying the same tape under ISR delivery with three partitions plus a wrong-split control, receipts carrying `irq_output` and cross-guest equality with the v0.6 guest, a per-counter negative control for consumer-reported counters, and no third build.
+- [x] **PKG-01**: The same two installed/relocated consumer builds gain an `--irq` route replaying the same tape under ISR delivery with three partitions plus a wrong-split control, receipts carrying `irq_output` and cross-guest equality with the v0.6 guest, a per-counter negative control for consumer-reported counters, and no third build.
 - [ ] **PKG-02**: Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, a seeded interrupt-state fuzz with controls and split-invariance properties; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
 - [ ] **PKG-03**: Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init`/`SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
@@ -86,10 +86,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PI-01 | Phase 20 | Complete |
 | PI-02 | Phase 20 | Complete |
 | VI-01 | Phase 20 | Complete |
-| API-01 | Phase 20 | Partial (native tests done in Phase 20; installed --irq route closes with PKG-01 in Phase 21) |
-| GUEST-01 | Phase 21 | Pending |
+| API-01 | Phase 20 | Complete (native tests in Phase 20; installed --irq route reads the inspector in the initial and relocated builds, receipt shows initial_irq and relocated_irq, Phase 21 plan 21-05) |
+| GUEST-01 | Phase 21 | Complete (stage 21g marker landed; plan 21-05) |
 | GUEST-02 | Phase 21 | Pending |
-| PKG-01 | Phase 21 | Pending |
+| PKG-01 | Phase 21 | Complete (receipt irq_output equal to the v0.6 digests, twelve irq names, two builds; plan 21-05) |
 | PKG-02 | Phase 21 | Pending |
 | PKG-03 | Phase 21 | Pending |
 
