@@ -182,7 +182,7 @@ controller, timing, rumble-motor or compatibility result.
 
 A fifth profile, `homebrew-int-1`, is the only profile that delivers interrupts; the four profiles above stay
 interrupt-free and refuse its forms. It is documented in [its own profile document](docs/homebrew-int-profile.md).
-On top of `homebrew-si-1` it adds a machine status register with the `mtmsr` and `rfi` forms, the decrementer and
+On top of `homebrew-si-1` it adds a processor status register with the `mtmsr` and `rfi` forms, the decrementer and
 external exceptions, and a processor-interface cause and mask pair that passes the video-interface display
 interrupts and the serial-interface status lines. Its capability value is 15927 (the interrupt bit 8192 added to
 7735); the other four values are unchanged. `gc_read_interrupt_state` is a read-only 56-byte inspector: there is no
