@@ -35,6 +35,15 @@ installed surface-output route and one installed raw-video route:
   a project rule; no SI interrupt is delivered on this profile; controller calibration and mapping are host policy. Details
   and the scratch-copy mutation tables (non-canonical, outside ctest) are in
   [the profile document](homebrew-si-profile.md).
+- `homebrew-int-1` (capability 15927): the interrupt profile, with external and decrementer exceptions, a
+  processor-interface cause and mask pair and a read-only 56-byte state inspector, has native evidence from
+  the interrupt test programs against an independent oracle, unit controls with planted mutants, and an original
+  compiled interrupt-service guest (3,728 bytes) that reproduces the pad guest's literal tape, pixels and rumble
+  records under interrupt delivery. The installed `--irq <file> <partition>` consumer route replays that guest in
+  both canonical lanes and records a hashed `irq_output` receipt. It is spec-derived and hardware-unverified:
+  agreement shows rule-following, not hardware accuracy, and no libogc or retail compatibility is claimed. The
+  guest never writes SICOMCSR, so SI interrupt delivery is covered by the native line tests, not by the guest
+  (see [the profile document](homebrew-int-profile.md) and Interrupt inventories and cost).
 
 The project-assembled homebrew reaches an ordinary idle loop after32steps; a 64-instruction caller budget
 retires 64 and reports exhaustion, not console/OS exit. Flat 24 MiB startup, zero
@@ -57,7 +66,7 @@ consumer and install trees. Actual copied hashes match admitted generated produc
 before each positive prefix run, and inputs are excluded from installation. The
 demonstration reader accepts at most512bytes for legacy modes and1024bytes for
 `--compiled path`. The separate `--surface` route requires exactly1080 bytes and the
-`--vi` route exactly 2128 bytes; these limits differ from the core's32 MiB input cap. The original no-argument synthetic
+`--vi` route exactly 2128 bytes and the `--irq` route exactly 3728 bytes; these limits differ from the core's32 MiB input cap. The original no-argument synthetic
 consumer mode also remains checked.
 
 ## Reproduction
@@ -321,8 +330,9 @@ Where the project had to choose, the choice and its label are on [the deviations
 - No interrupt delivery of any kind on `homebrew-si-1` or earlier profiles: the SI, PI and decrementer paths do not
   exist there, and that guest polls status bits. Interrupt delivery exists only on `homebrew-int-1`
   ([its document](homebrew-int-profile.md)), where an original interrupt-service guest reproduces the same tape,
-  pixels and rumble records; that guest never writes SICOMCSR, so it never raises an SI interrupt, and SI delivery
-  is proven there by hand-assembled controls and planted mutants only (see
+  pixels and rumble records; that guest never writes SICOMCSR, so it never raises an SI interrupt. SI line derivation
+  and delivery are covered there by the native line tests (`int_lines_api` and `int_api`), not by the guest or by
+  the planted mutants, which cover delivery, return and priority rules but not the SI line derivation (see
   [the deviations page](si-deviations.md#interrupt-re-run-in-v07)).
 - No audio, DSP or ARAM, no GX or EFB (the guest draws into the external frame buffer and the frame API reads a
   field-end snapshot), no PAL, no hardware timing, no transfer latency and a transfer-start bit that is never
@@ -361,6 +371,7 @@ Where the project had to choose, the choice and its label are on [the deviations
 | Memory/UB | Actual ASan/UBSan compile/link/run of both normal and private actual-source variants and all native executables |
 | Harness and oracles | Exact active reports; wrong words/maps/results, insufficient work, missing output, contradictory admission, missing/skipped/duplicate/zero-check and malformed evidence refuse |
 | Installed adoption | Initial and relocated consumers for four legacy routes plus the exact surface route and the exact VI route (all 2,457,600 field bytes against a literal specification, a hashed `vi_output` receipt, reader bounds, a wrong-container refusal, a first-palette-byte mutation and an identity mutation); actual archive/compiled-header/caller-file identities, complete PGM oracle, conflict/wrong-prefix/path checks and specific input/output controls |
+| Interrupt profile (`homebrew-int-1`) | the interrupt stage inventories and the installed `--irq` route (exactly 3,728 bytes; nominal, fine and mixed partitions; wrong-partition, raw-flip and starved-handler failure controls; a hashed `irq_output` receipt in both builds). The case-to-stage mapping, the property table and the cost bound are in Interrupt inventories and cost, and the limits are in [the profile document](homebrew-int-profile.md) |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
 | CI preparation | Existing single-job canonical commands, local actionlint; hosted execution/timing unavailable |
@@ -579,7 +590,7 @@ average 3 to 8), not hardware cycles, not a hosted estimate and not emulator thr
 - Cold lane totals, the first run after a comment-only edit of `CMakeLists.txt`: 95.70 s (sanitizer lane), inside
   its registered budget of 100.89 s, and 99.99 s (normal lane, 97.13 s on a repeat), over its registered budget
   of 82.17 s by 17.82 s. The normal-lane cold budget is therefore missed and is reported as a miss; the
-  budget has not been changed.
+  budget has not been changed. The owner waived this miss; the registered budget literal is left unedited.
 - Mutant campaign: the cold campaign (empty cache) took 31.45 s against a registered target of 450 s, the warm
   run is a cache hit (0.0002 s), and the 900 s hook timeout remains the only hard cap. The campaign is
   compile-only and serial; each mutant costs about 2 s.

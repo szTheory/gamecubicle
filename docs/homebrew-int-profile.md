@@ -28,9 +28,12 @@ rule-following, not hardware accuracy, which is all it shows. What is not claime
 The interrupt-service guest that exercises this profile (an original freestanding C program, admitted as a
 compiled product and replayed through the installed package) never writes SICOMCSR, so it never raises an SI
 interrupt. It acknowledges the SI source with a store to the PI mask, and the SI status bits that the earlier pad
-guest polled are still polled. SI interrupt delivery is therefore proven by hand-assembled controls and planted
-mutants only, not by the guest. The guest does reproduce the earlier pad guest's literal tape, pixels and rumble
-records under interrupt delivery, driven by the video-interface display interrupts and the PI mask; the
+guest polled are still polled. SI interrupt delivery is therefore not exercised by the guest. The SI line derivation and its delivery are covered
+by the native line tests (`int_lines_api`, scenarios `lines_si_tc`, `lines_si_tc_nomask`, `lines_si_poll` and
+`lines_si_poll_nomask`, and the `int_si_line_tracer` case of `int_api`). The unit controls (`irq_unit_api`) cover
+delivery of the external interrupt by level, mask and priority with no SI source, and the planted mutants cover the
+delivery, return and priority rules; none of them touches the SI line derivation. The guest does reproduce the
+earlier pad guest's literal tape, pixels and rumble records under interrupt delivery, driven by the video-interface display interrupts and the PI mask; the
 decrementer is armed far beyond the run and never fires in it.
 
 Version v0.8 is planned as AI audio without DSP execution and reuses the PI line substrate described here; none of

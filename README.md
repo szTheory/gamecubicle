@@ -101,11 +101,13 @@ build-consumer/gamecubicle_consumer --compiled fixtures/compiled/fixture.elf
 build-consumer/gamecubicle_consumer --surface fixtures/surface/fixture.elf build/surface.pgm
 build-consumer/gamecubicle_consumer --vi fixtures/vi/fixture.elf
 build-consumer/gamecubicle_consumer --pad fixtures/si/fixture.elf nominal
+build-consumer/gamecubicle_consumer --irq fixtures/irq/fixture.elf nominal
 ```
 
 The demonstration reader caps legacy files at 512 bytes, compiled-mode files at
 1024 bytes, the exact surface ELF route at 1080 bytes, the exact VI ELF route at
-2128 bytes and the exact pad ELF route at 2556 bytes; the core byte-span cap
+2128 bytes, the exact pad ELF route at 2556 bytes and the exact interrupt (`--irq`) ELF route at
+3728 bytes; the core byte-span cap
 is 32 MiB. Each route has its own reader and invocation.
 No-argument consumer invocation retains the original synthetic mode. Canonical checks
 perform the stronger independent source/input copying and relocation proof automatically.
@@ -189,8 +191,10 @@ interrupts and the serial-interface status lines. Its capability value is 15927 
 function that raises, drops or sets an interrupt line from the host. An original interrupt-service guest reproduces
 the pad-and-video behavior of the guest above under interrupt delivery; the installed consumer replays it through
 `--irq <file> <partition>` and compares its own counters against literals, so the counters it prints are that
-consumer's own report. That guest never writes the serial-interface communication register, so serial interrupt
-delivery is proven by hand-assembled controls and planted mutants only. Every rule is spec-derived and
+consumer's own report. That guest never writes the serial-interface communication register, so it never raises a serial interrupt. Serial
+line derivation and delivery are covered by the native line tests (`int_lines_api` and `int_api`); the unit controls
+cover delivery of the external interrupt by level, mask and priority, and the planted mutants cover delivery, return
+and priority rules but none touches the serial line derivation. Every rule is spec-derived and
 hardware-unverified: passing tests show rule-following against an independent oracle, not hardware accuracy, and
 no libogc or retail compatibility is claimed.
 

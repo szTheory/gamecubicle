@@ -117,8 +117,10 @@ The admitted guest of `homebrew-si-1` polls status bits with ordinary loads. Ver
 same guest behavior on it. What ran: the same literal tape and the same expected pixels and rumble records are
 reproduced by that guest under interrupt delivery, driven by the video-interface display interrupts (the
 decrementer is armed beyond the window and never fires). What did not run: the guest never writes SICOMCSR, so it never raises an SI interrupt and SI delivery is
-not exercised by the guest. It is proven by hand-assembled controls and planted mutants only, and the SI status bits
-that the earlier guest polled are still polled there. The result is rule-following against an independent oracle,
+not exercised by the guest. The SI line derivation and delivery are covered by the native line tests (`int_lines_api`
+and the `int_si_line_tracer` case of `int_api`); the unit controls (`irq_unit_api`) cover delivery of the external
+interrupt by level, mask and priority with no SI source, and the planted mutants cover delivery, return and priority
+rules but none touches the SI line derivation. The SI status bits that the earlier guest polled are still polled there. The result is rule-following against an independent oracle,
 not hardware accuracy, and no result here says anything about interrupt-driven pad input of a real library. The
 phrase "no SI interrupt delivery on homebrew-si-1 or earlier profiles" stays true of every claim about those
 profiles on this page.
@@ -126,7 +128,8 @@ profiles on this page.
 ## Gate scope notes
 
 - The canonical gate compares the landed SI stage set with the pin file `fixtures/si-stages.txt` in the working tree.
-  A stage marker deleted together with its pin line is not caught by the gate; only review of the pin and git history
-  catches it. This is a known limitation deferred to a future reviewed admission (v0.7).
+  The closed stage prefix covers only the six stages of version 0.6; a version 0.7 stage marker deleted together with
+  its pin line would still pass the gate, and only review of the pin and git history catches it. This is a known,
+  open limitation that is not scheduled and has no closing admission yet.
 - The planted-mutant campaign does not mutate the three new interpreter forms; their evidence is the independent form
   vectors.
