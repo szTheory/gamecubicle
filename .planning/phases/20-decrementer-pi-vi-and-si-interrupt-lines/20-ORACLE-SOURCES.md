@@ -58,3 +58,4 @@ plan06 start commit: 201974c
 plan06 start cases: 93
 plan06 start labels vi_si: 7
 plan06 start labels prefixed: 13
+plan06 task2 start labels prefixed: 19
