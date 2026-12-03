@@ -23,3 +23,18 @@ replay_product_sha256: e1dfb90558a5c07715f885d0ef0470f562c18472f4ae46cb491b99d2b
 replay_producer_invocations: 1
 replay_archive_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 replay_status: passed
+
+## Revised guest, first run (plan 21-03.1, task 1)
+
+Owner decision R-01 (2026-12-03) revised the guest once: the flip table is indexed by the frame word. The sections above are the first revision as executed and are superseded by this plan. The revised probe product (sha256 be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896, 3728 bytes) is run on profile homebrew-int-1 with the v0.6 literal tape applied at its exact guest-time ticks (nominal partition, calls of at most 4096 instructions) for the 19-field window, comparing every field's pixels and every port's rumble record with the application's literal expectation. The control runs the same driver on the product of the preceding commit (the first revision). The driver is a throwaway program kept outside the repository; its source is not committed. The lines below are pasted from the driver output.
+
+rev1_pixel_fnv1a64: 015c5382976e4725
+rev1_rumble_fnv1a64: 1c7eb80bd0d93265
+rev1_fields_equal: 19
+rev1_control_old_product_first_mismatch_field: 19
+rev1_host: Darwin arm64
+
+Planning cross-check of the regenerated product and link script (observed in planning by a scratch compile with the same pinned producer; not a gate):
+
+rev1_planning_crosscheck_product: equal
+rev1_planning_crosscheck_linkld: equal

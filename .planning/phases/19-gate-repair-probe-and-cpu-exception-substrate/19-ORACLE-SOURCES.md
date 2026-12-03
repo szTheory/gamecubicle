@@ -22,6 +22,8 @@ equality targets of the rebuilt masks, never as their source).
 | D | public project profile documents `docs/homebrew-vi-profile.md` and `docs/homebrew-si-profile.md` | this repository | 2026-12-02 | 3 ticks per retired instruction, time base is ticks over 12, a time-base read sees the value before the reading instruction, capability sums 7, 1543, 7719 and 7735 |
 | E | REQUIREMENTS CPU-02 to CPU-04 and the phase CONTEXT (locked literals 0x87C0FFFF, 0x4EF36, 0xFF73; GC_CAP_INTERRUPT 8192, sum 15927) | this repository | 2026-12-02 | equality targets of the rebuilt masks and capability tags only; not a derivation source |
 
+Superseded for the guest revision (owner decision R-01, plan 21-03.1): the file digest prefix quoted in row C above is superseded by the comment edit of the revised guest source; the current digests are in fixtures/irq-probe/gate-decision.json.
+
 ## Per-fact table
 
 | Fact | Value | Source count | Sources | Label |

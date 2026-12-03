@@ -37,6 +37,8 @@ nothing here claims hardware accuracy.
 link.ld `7020272e...1858`, product `e1dfb905...1900`, report `ea6bec00...8bf` (full digests above and in
 the JSON).
 
+Superseded for the guest revision: the statement above that compile 1 is the only compile no longer holds (see the owner decision R-01 and amendment A-08 in the Phase 21 CONTEXT; compiles_used 2 in fixtures/irq-probe/gate-decision.json, the digests above kept there as the one earlier variant).
+
 **Margin:** semantic=2, total=3, declared-assembly semantic=1, emergent semantic=5 (headroom against the
 semantic cap, since the cut has no separate emergent bound; the emergent count is 0).
 
