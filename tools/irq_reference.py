@@ -149,6 +149,18 @@ def vi_line(status, enable):
     return any(s and e for s, e in zip(status, enable))
 
 
+def si_line(rdstint, rdst_mask, tcint, tc_mask):
+    """SI line: (RDSTINT and the read-status mask bit) or (TCINT and the transfer-complete mask bit)."""
+    return bool((rdstint and rdst_mask) or (tcint and tc_mask))
+
+
+def si_tcint_first_fetch(store_index):
+    """First fetch index that sees TCINT set after a manual transfer started by the SICOMCSR store of retired index
+    `store_index`: the profile document completes the transfer synchronously inside the store, so TCINT reads 1 after the
+    storing instruction and the first fetch after it observes the line."""
+    return store_index + 1
+
+
 def ext_line(test_line, cause, mask):
     """External line: the private test line, or (cause and mask) not zero."""
     return bool(test_line) or (cause & mask) != 0
@@ -329,6 +341,14 @@ ROWS = {
     "int_vi_main": ["lis r7,0xCC00", "li r3,0x100", "stw r3,0x3004(r7)", "li r4,1", "sth r4,0x2032(r7)", "li r4,0x1002",
                     "sth r4,0x2030(r7)", "lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "b 0"],
     "int_vi_handler": ["lwz r8,0x3000(r7)", "li r9,0x1002", "sth r9,0x2030(r7)", "rfi"],
+    # plan 20-04, SI: r7 is the hardware base, the PI mask is the SI bit, r3 is the SICOMCSR word 0x40030801 (transfer-complete
+    # mask bit 30, out length 3, in length 8, channel 0, TSTART) and EE is set at index 7; the store at index 8 starts the
+    # transfer on a port with no pad, which completes inside the store and sets TCINT; the first fetch after it enters. The
+    # handler reads the PI cause, acknowledges at the source by storing the word 0xC0000000 (TCINT write-1-clear, the mask kept,
+    # no TSTART) and returns to the spin at word 9.
+    "int_si_main": ["lis r7,0xCC00", "li r3,8", "stw r3,0x3004(r7)", "lis r3,0x4003", "ori r3,r3,0x0801", "lis r4,0",
+                    "ori r4,r4,0x8000", "mtmsr r4", "stw r3,0x6434(r7)", "b 0"],
+    "int_si_handler": ["lwz r8,0x3000(r7)", "lis r9,0xC000", "stw r9,0x6434(r7)", "rfi"],
     "int_rfi_only": ["rfi"],
     "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
     # stage 19d programs: the first three words set EE (see the delivery-rule scenarios)
@@ -588,6 +608,19 @@ SCENARIOS["vi_tracer"] = {"budget": VI_TR_BUDGET, "source": (1, 0), "events": (
     [("jump", n, VI_TR_SPIN) for n in range(VI_TR_ACK + 1, VI_TR_BUDGET)])}
 
 
+# Plan 20-04, si_tracer (program int_si_main, handler int_si_handler): EE is stored at index 7 and the SICOMCSR store of index
+# 8 starts and completes the transfer, so the line rises at the first fetch after it (index 9). The handler's load of the
+# cause is index 9, the acknowledging store index 11 and its rfi index 12; the line falls at the fetch after the store; the rfi
+# restores EE and returns to the spin at word 9 (nothing re-enters).
+SI_TR_RAISE = si_tcint_first_fetch(8)
+SI_TR_ACK = SI_TR_RAISE + 3
+SI_TR_BUDGET = SI_TR_ACK + 5
+SI_TR_SPIN = PC0 + 36
+SCENARIOS["si_tracer"] = {"budget": SI_TR_BUDGET, "source": (0, 1), "events": (
+    [("mtmsr", 7, EE), ("line", SI_TR_RAISE, 1), ("line", SI_TR_ACK, 0), ("rfi", SI_TR_ACK)] +
+    [("jump", n, SI_TR_SPIN) for n in range(SI_TR_ACK + 1, SI_TR_BUDGET)])}
+
+
 def evaluate(p, scenario, pc0=PC0):
     events = scenario["events"]
     lines = {}
@@ -772,7 +805,10 @@ REQUIRED = {
                   "pi_cause_addr", "pi_mask_addr", "pi_vi_bit", "pi_bit16", "pi_mask_width", "pi_mask_reset",
                   "sc_vi_tracer_d0_before", "sc_vi_tracer_d0_vec", "sc_vi_tracer_d0_srr0", "sc_vi_tracer_d0_srr1",
                   "sc_vi_tracer_d0_msr", "sc_vi_tracer_cause", "sc_vi_tracer_ext", "sc_vi_tracer_retired",
-                  "sc_vi_tracer_pc", "sc_vi_tracer_msr", "sc_vi_tracer_ticks"),
+                  "sc_vi_tracer_pc", "sc_vi_tracer_msr", "sc_vi_tracer_ticks",
+                  "pi_si_bit", "pi_mask_store_all_ones", "sc_si_tracer_d0_before", "sc_si_tracer_d0_vec",
+                  "sc_si_tracer_d0_srr0", "sc_si_tracer_d0_srr1", "sc_si_tracer_d0_msr", "sc_si_tracer_cause",
+                  "sc_si_tracer_ext", "sc_si_tracer_retired", "sc_si_tracer_pc", "sc_si_tracer_msr", "sc_si_tracer_ticks"),
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
     "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
@@ -916,6 +952,12 @@ LABELS = (
     ("vi_line_formula", "single-source", 1, "the VI line is the OR over DI0 to DI3 of (INT status and the DI high enable bit) and the cause bit 8 mirrors it; S6 only, "
      "consistent with libogc behavior; the DI enable bit, which gated nothing in the VI profile document, gates the line on this profile"),
     ("vi_di_target_width", "project-defined", 0, "VCT and HCT keep 10 bits each in the register file, S6 declares 11; unobservable at the four targets; hardware-unverified"),
+    ("si_line_formula", "single-source", 1, "the SI line is (RDSTINT and the read-status mask bit) or (TCINT and the transfer-complete mask bit) and cause bit 3 mirrors it; "
+     "S6 only; a level recomputed from the stored SI state, never stored as a line"),
+    ("si_line_tcint_at_store", "project-defined", 1, "a manual transfer completes inside the SICOMCSR store (profile document), so the line is visible at the first fetch "
+     "after that store; the microsecond transfer latency of hardware is not modeled; hardware-unverified"),
+    ("int_state_pi_mask_in_hash", "project-defined", 0, "the stored PI mask is hashed after the decrementer fields and carried in snapshot slot 13, so a stale mask "
+     "cannot survive a reset or load unseen"),
     ("no_delivery_at_budget_end", "project-defined", 0, "a call that exhausts its budget delivers at the first fetch of the next call"),
 )
 
@@ -1099,6 +1141,15 @@ def hand_cases(p):
          and not ext_line(0, 0x10000, 0x3FFF) and not ext_line(0, 0x10100, 0))
     case("vi_first_fetch_known", (vi_di_first_fetch(2, 1), vi_di_first_fetch(3, 430), vi_di_first_fetch(4, 430),
                                    vi_di_first_fetch(5, 1)) == (10296, 25740, 36036, 41184))
+    case("si_line_formula", si_line(1, 1, 0, 0) and si_line(0, 0, 1, 1) and not si_line(1, 0, 0, 0) and not si_line(0, 1, 0, 1)
+         and not si_line(0, 0, 0, 0) and si_line(1, 1, 1, 0))
+    case("si_first_fetch_known", si_tcint_first_fetch(8) == 9)
+    case("enc_si_rows", assemble_row("int_si_main")[8] == 0x90676434 and assemble_row("int_si_main")[3] == 0x3C604003
+         and assemble_row("int_si_handler")[1] == 0x3D20C000 and assemble_row("int_si_main")[4] == 0x60630801)
+    t = evaluate(p, SCENARIOS["si_tracer"])
+    case("scn_si_tracer", [(d["vec"], d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]]
+         == [(0x80000500, 9, 0x80003124, 0x8000, 0)] and t["ext"] == 1 and t["retired"] == 17
+         and t["pc"] == 0x80003124 and t["msr"] == 0x8000 and t["ticks"] == 51 and t["cause"] == 0x10008)
     t = evaluate(p, SCENARIOS["vi_tracer"])
     case("scn_vi_tracer", [(d["vec"], d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]]
          == [(0x80000500, 10296, 0x80003128, 0x8000, 0)] and t["ext"] == 1 and t["retired"] == 10304
@@ -1200,6 +1251,20 @@ def known_answers(p):
           and len(t["deliveries"]) == 1)
     known("vi_tracer_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X ext=%d" % (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]),
           (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]) == (10304, 0x80003128, 30912, 0x8000, 1))
+    # Plan 20-04, SI line. The profile document completes a manual transfer synchronously inside the SICOMCSR store, so TCINT reads
+    # 1 after the storing instruction and the first fetch after it sees the line: the store is retired index 8 (words 0 to 7
+    # are lis, li, stw, lis, ori, lis, ori, mtmsr), so the first fetch is index 9. The spin is word 9, address 0x80003100 + 36 =
+    # 0x80003124; entry before fetch 9 with SRR0 at the spin, SRR1 0x8000, MSR after 0; the handler's load is index 9, lis 10,
+    # the acknowledging store 11 and rfi 12; five instructions after the rfi (13 to 16) are the spin, so 17 retired, 51 ticks,
+    # cause 0x8 plus 0x10000 = 0x10008.
+    t = evaluate(p, SCENARIOS["si_tracer"])
+    d0 = t["deliveries"][0]
+    known("si_tracer_entry", "vec=0x%08X before=%d srr0=0x%08X srr1=0x%08X msr_after=0x%08X cause=0x%05X" % (
+        d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"], t["cause"]),
+          (d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"], t["cause"]) == (0x80000500, 9, 0x80003124, 0x8000, 0, 0x10008)
+          and len(t["deliveries"]) == 1)
+    known("si_tracer_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X ext=%d" % (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]),
+          (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]) == (17, 0x80003124, 51, 0x8000, 1))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
