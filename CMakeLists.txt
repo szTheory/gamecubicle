@@ -313,6 +313,41 @@ if(BUILD_TESTING)
   # at load average 8 to 35; one macOS arm64 machine, 2026-12-02); the timeout is max(10 s, ceil(4 x the largest measured
   # sanitizer runtime of 3.40 s)) = 14 s.
   set_tests_properties(si_guest_api PROPERTIES TIMEOUT 14)
+  # irq_guest_api (stage 21g): the revised ISR guest against the v0.6 literals; an integration smoke, not delivery proof.
+  # The block is active only when the stage marker fixtures/irq/admission.json exists (the canonical lanes then build and run
+  # it) or, for local proof before the marker, when GC_IRQ_SCRATCH_DIR names a directory holding irq.elf and irq_fixture.h from
+  # build_irq.py --scratch (no ctest entry is created on that route). Every dependency path carries the source-directory prefix
+  # because the canonical preflight reads the whole CMake text, guards or not, and needs each unprefixed path to exist.
+  set(GC_IRQ_SCRATCH_DIR "" CACHE PATH "Scratch directory with irq.elf and irq_fixture.h for local proof before the stage marker")
+  set(IRQ_MARKER "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/admission.json")
+  if(EXISTS "${IRQ_MARKER}")
+    add_custom_command(OUTPUT "${GUEST_DIR}/irq.elf" "${GUEST_DIR}/irq_fixture.h"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_irq.py"
+        --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate
+      DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_irq.py ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/fixture.elf
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/admission.json ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/guest.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/start.s ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/link.ld
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/recipe.json ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/oracle.json VERBATIM)
+    set(IRQ_GUEST_HEADER "${GUEST_DIR}/irq_fixture.h")
+    set(IRQ_GUEST_INCLUDE "${GUEST_DIR}")
+  elseif(GC_IRQ_SCRATCH_DIR AND EXISTS "${GC_IRQ_SCRATCH_DIR}/irq_fixture.h")
+    set(IRQ_GUEST_HEADER "${GC_IRQ_SCRATCH_DIR}/irq_fixture.h")
+    set(IRQ_GUEST_INCLUDE "${GC_IRQ_SCRATCH_DIR}")
+  endif()
+  if(IRQ_GUEST_HEADER)
+    add_executable(irq_guest_api tests/irq_guest_api.c "${IRQ_GUEST_HEADER}" "${GUEST_DIR}/si_fixture.h")
+    target_include_directories(irq_guest_api PRIVATE "${IRQ_GUEST_INCLUDE}" "${GUEST_DIR}")
+    target_link_libraries(irq_guest_api PRIVATE GameCubicle::gamecubicle)
+    set_target_properties(irq_guest_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    target_compile_options(irq_guest_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    if(EXISTS "${IRQ_MARKER}")
+      add_test(NAME irq_guest_api COMMAND irq_guest_api)
+      # About 1.7 s normally and 9.8 s under ASan/UBSan in the Release configuration of the canonical lanes (one macOS arm64
+      # machine, 2026-12-03; the guest is run seven times in one process, the one-instruction partition included); the timeout
+      # is max(10 s, ceil(4 x the measured sanitizer runtime of 9.83 s)) = 40 s.
+      set_tests_properties(irq_guest_api PROPERTIES TIMEOUT 40)
+    endif()
+  endif()
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)
   add_test(NAME harness_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_controls.py")
@@ -345,5 +380,9 @@ if(BUILD_TESTING)
     target_link_options(int_lines_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_state_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(irq_unit_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    if(TARGET irq_guest_api)
+      target_compile_options(irq_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      target_link_options(irq_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    endif()
   endif()
 endif()
