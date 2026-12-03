@@ -27,7 +27,7 @@ from fractions import Fraction
 from pathlib import Path
 
 # Frozen constants (19-BASELINE.md, section "Pre-registered decision rule"; baseline revision line).
-BASELINE_REVISION = '783b47cb9993fdd755d23b0e6269b851381b9f32'
+BASELINE_REVISION = '77b5ef8f11c3fe7ce03c8fb4599a21db60d01ffe'
 BASELINE_TREE = 'rev ' + BASELINE_REVISION[:12]  # the form tools/bench.py writes into trees.A
 CANDIDATE_TREE = 'working tree'
 RULE1_SURFACE = Fraction('1.15')        # surface: B over A at most
