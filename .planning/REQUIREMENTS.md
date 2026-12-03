@@ -39,7 +39,7 @@
 
 - [x] **ORACLE-01**: `tools/irq_reference.py` (stdlib-only, no shared code) is authored from the manual tables and the guest-source comment algorithm, not from the research reports, simulates DEC per time-base tick, derives lines per event, carries hand-computed DEC literals and labels every project-defined rule; its commit strictly precedes the first implementation commit.
 - [x] **GUEST-01**: An original ISR guest (admitted with source, recipe, producer, product and independent ancestry) acknowledges SI with a PI-mask store and VI with exact constant DI stores, owns the XFB flip, uses a DEC timeout in place of the busy-wait limit, and reproduces the v0.6 pixel and rumble literals; it is labeled an integration smoke, not proof of delivery semantics.
-- [ ] **GUEST-02**: Hand-assembled unit controls (at least 15) and planted mutants (ee_gate, vector_offset, srr0_off4, srr1_restore, rfi_no_msr, mask_polarity, edge_vs_level, dec_reload, prio_swap and others, each with a named primary case enforced per mutant inside the campaign, an unmutated control and no timeout counted as detection) carry the exception semantics, including a starved-ISR hang guard and wrong-profile refusal with unchanged state.
+- [x] **GUEST-02**: Hand-assembled unit controls (at least 15) and planted mutants (ee_gate, vector_offset, srr0_off4, srr1_restore, rfi_no_msr, mask_polarity, edge_vs_level, dec_reload, prio_swap and others, each with a named primary case enforced per mutant inside the campaign, an unmutated control and no timeout counted as detection) carry the exception semantics, including a starved-ISR hang guard and wrong-profile refusal with unchanged state.
 
 ### Packaging and qualification
 
@@ -88,7 +88,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | VI-01 | Phase 20 | Complete |
 | API-01 | Phase 20 | Complete (native tests in Phase 20; installed --irq route reads the inspector in the initial and relocated builds, receipt shows initial_irq and relocated_irq, Phase 21 plan 21-05) |
 | GUEST-01 | Phase 21 | Complete (stage 21g marker landed; plan 21-05) |
-| GUEST-02 | Phase 21 | Pending |
+| GUEST-02 | Phase 21 | Complete (stage 21u unit controls plus stage 21m campaign: 14 planted mutants each detected by its named primary case, unmutated control passed; plan 21-06) |
 | PKG-01 | Phase 21 | Complete (receipt irq_output equal to the v0.6 digests, twelve irq names, two builds; plan 21-05) |
 | PKG-02 | Phase 21 | Pending |
 | PKG-03 | Phase 21 | Pending |
