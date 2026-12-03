@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -33,8 +34,12 @@ MIN_SAMPLES = 9
 WORKLOADS = ('surface', 'store_loop', 'si_guest', 'int_ee0', 'int_isr', 'int_guest')
 LEGACY_WORKLOADS = ('surface', 'store_loop', 'si_guest')  # every tree can run these
 INT_WORKLOADS = ('int_ee0', 'int_isr', 'int_guest')  # only a tree whose public header defines the int profile macro;
-# int_guest is candidate-side only and non-gating: the frozen verdict tool reads no row of that name
+# int_guest is non-gating (the frozen verdict tool reads no row of that name) and runs only on a tree that has the
+# physical RAM alias rule its guest depends on; any other tree reports it as not_applicable (never a drift)
 INT_PROFILE_MACRO = 'GC_HOMEBREW_INT_PROFILE'
+ALIAS_RULE_LABEL = 'mem_phys_alias_data_words'  # named in src/machine.c by the tree that implements the alias rule
+GUEST_WORKLOAD = 'int_guest'
+NOT_APPLICABLE = 'not_applicable'
 DEFAULT_SI_FIXTURE = ROOT / 'fixtures/si/fixture.elf'
 SI_FIXTURE_CAP = 4096
 DEFAULT_IRQ_FIXTURE = ROOT / 'fixtures/irq/fixture.elf'
@@ -173,23 +178,40 @@ def tree_has_int_profile(tree):
     return ('#define ' + INT_PROFILE_MACRO) in header.read_text()
 
 
+def tree_has_alias_rule(tree):
+    machine = Path(tree) / 'src/machine.c'
+    return machine.is_file() and ALIAS_RULE_LABEL in machine.read_text(errors='replace')
+
+
 def tree_workloads(tree):
     """The workload set this tree can run; the others are reported n/a, which is not a failure."""
-    return LEGACY_WORKLOADS + (INT_WORKLOADS if tree_has_int_profile(tree) else ())
+    if not tree_has_int_profile(tree):
+        return LEGACY_WORKLOADS
+    return LEGACY_WORKLOADS + tuple(w for w in INT_WORKLOADS if w != GUEST_WORKLOAD or tree_has_alias_rule(tree))
 
 
-def build_tree(tree, binary, seam=False):
+def tree_not_applicable(tree):
+    """Workloads of an int-profile tree that are skipped with the explicit not_applicable outcome."""
+    if tree_has_int_profile(tree) and not tree_has_alias_rule(tree):
+        return (GUEST_WORKLOAD,)
+    return ()
+
+
+def build_tree(tree, binary, seam=False, skip_int_guest=False):
     """Compile the driver against the tree's own sources and header.
 
     seam=True builds the separate int_isr binary: the same sources with the allocation-test macro
     (which is what carries the private test seams) and the tree's private src directory on the
     include path. It is built only for a tree that defines the int profile macro.
+    skip_int_guest=True compiles the driver without the int_guest workload (a tree lacking the alias rule).
     """
     tree = Path(tree)
     sources = sorted((tree / 'src').glob('*.c'))
     if not (tree / 'include/gamecubicle/gamecubicle.h').is_file() or not sources:
         fail('tree lacks include/gamecubicle/gamecubicle.h or src/*.c')
     extra = ['-DBENCH_ISR_ONLY', '-DGC_TEST_ALLOCATIONS=1', '-I' + str(tree / 'src')] if seam else []
+    if skip_int_guest:
+        extra.append('-DBENCH_NO_INT_GUEST')
     result = command(['cc'] + FLAGS + extra + ['-I' + str(tree / 'include')] + sources + [DRIVER, '-o', binary],
                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if result.returncode:
@@ -235,6 +257,7 @@ def describe_host():
 def benchmark(trees, fixture, si_fixture, irq_fixture, rounds, samples, work):
     binaries = []  # per tree: list of (binary, expected workload set)
     descriptions = []
+    skipped = []  # per tree: workloads reported with the not_applicable outcome
     for index, (kind, value) in enumerate(trees):
         label = 'AB'[index]
         if kind == 'rev':
@@ -248,7 +271,9 @@ def benchmark(trees, fixture, si_fixture, irq_fixture, rounds, samples, work):
             descriptions.append('working tree')
         expected = tree_workloads(tree)
         binary = work / ('bench-' + label)
-        build_tree(tree, binary)
+        not_applicable = tree_not_applicable(tree)
+        build_tree(tree, binary, skip_int_guest=bool(not_applicable))
+        skipped.append(not_applicable)
         runs = [(binary, tuple(w for w in expected if w != 'int_isr'))]
         if 'int_isr' in expected:
             seam_binary = work / ('bench-seam-' + label)
@@ -266,6 +291,9 @@ def benchmark(trees, fixture, si_fixture, irq_fixture, rounds, samples, work):
                         fail('driver identity changed between rounds')
                     slot.update(clock=row['clock'], retired=row['retired_per_sample'])
                     slot['ns'].extend(row['ns'])
+    for index, names in enumerate(skipped):
+        for name in names:
+            pooled[index][name] = {'outcome': NOT_APPLICABLE}
     return descriptions, pooled
 
 
@@ -292,6 +320,7 @@ def report(descriptions, pooled, rounds, samples):
         print('%s: %s' % ('AB'[index], text))
     print('tree workload    min_ns   median_ns  ns/instr(min)  ns/instr(median)  samples  clock')
     summary = {}
+    not_applicable = {}  # machine-readable outcome per side; the result row stays None, which the verdict tool skips
     for index, slots in enumerate(pooled):
         label = 'AB'[index]
         summary[label] = {}
@@ -300,13 +329,19 @@ def report(descriptions, pooled, rounds, samples):
                 summary[label][name] = None
                 print('%s %s %8s' % (label, name.ljust(10), 'n/a'))
                 continue
+            if slots[name].get('outcome') == NOT_APPLICABLE:
+                summary[label][name] = None
+                not_applicable.setdefault(label, {})[name] = NOT_APPLICABLE
+                print('%s %s %8s %s' % (label, name.ljust(10), 'n/a', NOT_APPLICABLE))
+                continue
             row = summarize(slots[name])
             summary[label][name] = row
             print('%s %s %8d %11.1f %14.3f %17.3f %8d  %s' % (label, name.ljust(10), row['min_ns'],
                   row['median_ns'], row['ns_per_instruction_min'], row['ns_per_instruction_median'],
                   row['samples'], row['clock']))
     return {'host': host, 'compiler': compiler, 'flags': FLAGS, 'rounds': rounds, 'samples_per_round': samples,
-            'trees': {'AB'[i]: text for i, text in enumerate(descriptions)}, 'results': summary}
+            'trees': {'AB'[i]: text for i, text in enumerate(descriptions)}, 'results': summary,
+            'outcomes': not_applicable}
 
 
 class TreeAction(argparse.Action):
@@ -430,7 +465,12 @@ def self_test():
         (bare / 'gamecubicle.h').write_text('#define GC_PROFILE "synthetic-integer-1"\n')
         require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS, 'bare tree workload set')
         (bare / 'gamecubicle.h').write_text('#define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"\n')
-        require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS + INT_WORKLOADS, 'int tree workload set')
+        require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS + ('int_ee0', 'int_isr') and
+                tree_not_applicable(bare.parent.parent) == (GUEST_WORKLOAD,), 'int tree without alias rule workload set')
+        (bare.parent.parent / 'src').mkdir()
+        (bare.parent.parent / 'src/machine.c').write_text('/* label ' + ALIAS_RULE_LABEL + ' */\n')
+        require(tree_workloads(bare.parent.parent) == LEGACY_WORKLOADS + INT_WORKLOADS and
+                tree_not_applicable(bare.parent.parent) == (), 'int tree with alias rule workload set')
         live = command([binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE, '--irq-fixture', DEFAULT_IRQ_FIXTURE],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         expected = tree_workloads(ROOT)
@@ -531,7 +571,7 @@ def self_test():
         retired = {'surface': 1629, 'store_loop': 819200, 'si_guest': 262144, 'int_ee0': 262144, 'int_isr': 262144,
                    'int_guest': 51351300}
 
-        def candidate_docs(extra):
+        def candidate_docs_text(index, extra=False):
             def build(i):
                 a = {'surface': 100000 + 7 * i, 'store_loop': 1000000 + 7 * i, 'si_guest': 100000 + 7 * i,
                      'int_ee0': None, 'int_isr': None}
@@ -541,20 +581,65 @@ def self_test():
                     b['int_guest'] = 900000000 + i
                 return bench_verdict.synth({'A': bench_verdict.BASELINE_TREE, 'B': bench_verdict.CANDIDATE_TREE}, a, b,
                                            retired=retired)
-            return bench_verdict.files(build)
+            return build(index)
+
+        def candidate_docs(extra):
+            return bench_verdict.files(lambda i: candidate_docs_text(i, extra))
 
         verdicts = []
-        for extra in (False, True):
+        for extra in (False, True, 'not_applicable'):
             buffer = io.StringIO()
             constants = bench_verdict.frozen()
-            decision, details = bench_verdict.judge(bench_verdict.aa_docs(), candidate_docs(extra), constants)
+            candidates = candidate_docs(extra is True)
+            if extra == 'not_applicable':
+                texts = []
+                for index in range(6):
+                    doc = json.loads(candidate_docs_text(index))
+                    doc['results']['A']['int_guest'] = None
+                    doc['outcomes'] = {'A': {'int_guest': 'not_applicable'}}
+                    texts.append(json.dumps(doc))
+                candidates = bench_verdict.files(lambda i: texts[i])
+            decision, details = bench_verdict.judge(bench_verdict.aa_docs(), candidates, constants)
             with contextlib.redirect_stdout(buffer):
                 bench_verdict.report(decision, details, constants)
             verdicts.append((decision, buffer.getvalue()))
-        require(verdicts[0][0] == 'proceed' and verdicts[0] == verdicts[1],
-                'the verdict differs with an extra int_guest row')
+        require(verdicts[0][0] == 'proceed' and verdicts[0] == verdicts[1] == verdicts[2],
+                'the verdict differs with an extra int_guest row or a not_applicable record')
         cases += 1
-        print('BENCH_CASE verdict ignores extra row (identical report with and without int_guest)', file=sys.stderr)
+        print('BENCH_CASE verdict ignores extra row (identical report with and without int_guest, and with a '
+              'not_applicable record)', file=sys.stderr)
+
+        # 13. Baseline-side skip: a tree that has the int macro but not the physical RAM alias rule (a copy of this
+        #     tree with the rule's label renamed stands for an older rev) must not run int_guest. The driver is built
+        #     without the workload, the run succeeds (no drift, exit 0), the other rows are present, and the summary
+        #     records the explicit not_applicable outcome while the result row stays None for the verdict tool.
+        old = work / 'old-tree'
+        shutil.copytree(ROOT / 'include', old / 'include')
+        shutil.copytree(ROOT / 'src', old / 'src')
+        machine_text = (old / 'src/machine.c').read_text()
+        require(ALIAS_RULE_LABEL in machine_text, 'alias rule label missing from src/machine.c')
+        (old / 'src/machine.c').write_text(machine_text.replace(ALIAS_RULE_LABEL, 'mem_phys_alias_renamed'))
+        require(tree_has_int_profile(old) and not tree_has_alias_rule(old) and
+                tree_not_applicable(old) == (GUEST_WORKLOAD,) and GUEST_WORKLOAD not in tree_workloads(old),
+                'old tree is not classified as lacking the alias rule')
+        old_out = work / 'old-out.json'
+        result = invoke('--tree', old, '--tree', ROOT, '--rounds', '1', '--json-out', old_out)
+        require(result.returncode == 0 and 'BENCH_DRIFT' not in result.stderr,
+                'baseline-side skip failed: status %d %s' % (result.returncode, result.stderr))
+        summary = json.loads(old_out.read_text())
+        require(summary['results']['A']['int_guest'] is None and
+                summary['outcomes'] == {'A': {'int_guest': NOT_APPLICABLE}} and
+                summary['results']['B']['int_guest'] is not None and
+                all(summary['results']['A'][w] is not None for w in ('surface', 'store_loop', 'si_guest', 'int_ee0', 'int_isr')),
+                'baseline-side int_guest was not reported not_applicable')
+        require('A int_guest' in result.stdout and NOT_APPLICABLE in result.stdout, 'not_applicable row not printed')
+        skip_binary = work / 'bench-selftest-skip'
+        build_tree(old, skip_binary, skip_int_guest=True)
+        run = command([skip_binary, DEFAULT_FIXTURE, '--samples', MIN_SAMPLES, '--si-fixture', DEFAULT_SI_FIXTURE,
+                       '--irq-fixture', DEFAULT_IRQ_FIXTURE], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        require(run.returncode == 0 and 'int_guest' not in run.stdout, 'the skip binary ran int_guest')
+        cases += 1
+        print('BENCH_CASE baseline-side int_guest skip (not_applicable, no drift)', file=sys.stderr)
     print('BENCH_SELFTEST_PASS cases=%d' % cases)
 
 

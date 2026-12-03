@@ -25,6 +25,9 @@
  * test seam). It is a candidate-side-only, non-gating row; the frozen verdict tool ignores it. After every sample
  * the taken external and decrementer counters read through gc_read_interrupt_state must equal the oracle counters
  * of python3 -I tools/irq_reference.py --guest-counters (ext_entries 19, dec_entries 0), else BENCH_DRIFT int_guest.
+ * The guest depends on the physical RAM alias rule of the tree under test, so bench.py compiles this driver with
+ * -DBENCH_NO_INT_GUEST for a tree that lacks that rule: the workload is then not built or run and bench.py reports
+ * it as not_applicable instead of a drift.
  *
  * int_isr is built only into the separate seam binary (BENCH_ISR_ONLY, compiled by bench.py with
  * GC_TEST_ALLOCATIONS=1 and the tree's private src directory on the include path, only for trees
@@ -473,6 +476,7 @@ int main(int argc, char **argv) {
         gc_destroy(machine);
         if (failed) { fputs("BENCH_ERROR int_ee0 run\n", stderr); return 1; }
     }
+#ifndef BENCH_NO_INT_GUEST
     {
         const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_INT, GC_CONTENT_ELF};
         machine = NULL;
@@ -483,6 +487,7 @@ int main(int argc, char **argv) {
         gc_destroy(machine);
         if (failed) { fputs("BENCH_ERROR int_guest run\n", stderr); return 1; }
     }
+#endif
 #endif
     return 0;
 #endif
