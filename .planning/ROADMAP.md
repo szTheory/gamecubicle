@@ -35,7 +35,7 @@ provisioning and physical testing retain their separate authority gates.
 
 - [x] **Phase 19: Gate repair, probe and CPU exception substrate** - Red canonical gate repaired first, one batched check admission, real-guest probe and fallback gate, independent interrupt oracle committed before implementation, additive `homebrew-int-1` profile with MSR/SRR/rfi, pre-fetch 0x500 delivery and reset/load lifecycle (the decrementer moved to Phase 20 by the 19-10 bench fallback) (completed 2026-12-02)
 - [x] **Phase 20: Decrementer, PI, VI and SI interrupt lines** - decrementer exception (0x900, closed-form anchor, latch, SPR 22 forms, rebase seam), PI cause/mask registers, VI display-interrupt and SI level lines computed from device state, the VI 0x6C stored register and the read-only interrupt inspector, split-invariant under device-raised delivery (completed 2026-12-02)
-- [ ] **Phase 20.1: Physical RAM alias for data accesses on the interrupt profile (Phase 20 defect fix: the probed ISR guest faults at its first handler instruction)**
+- [x] **Phase 20.1: Physical RAM alias for data accesses on the interrupt profile (Phase 20 defect fix: the probed ISR guest faults at its first handler instruction)** (completed 2026-12-02)
 - [ ] **Phase 21: ISR guest, controls and installed evidence** - Original compiled ISR guest reproducing the v0.6 pixels and rumble, hand-assembled controls and planted mutants carrying delivery semantics, the `--irq` route in the two existing installed consumers, canonical inventories and public limits
 
 <details>
@@ -138,7 +138,7 @@ Plans:
   2. The rule is project-defined and hardware-unverified: it is labeled, covered by a hand-assembled test whose expected values come from the oracle (a `model amendment` commit first), with negative controls, and the probed guest runs to completion with no stop and no storm.
   3. The frozen hot-loop verdict rule is re-run after the `src/` change and passes (or the phase stops with a checkpoint); both canonical lanes are green; `tools/check.py` and `fixtures/original-sum.json` are unchanged.
   4. The phase records the Phase 21 handoff facts: the probed guest never raises an SI interrupt (it never writes SICOMCSR), so SI delivery stays proven by hand controls only; the scratch feasibility evidence is recorded as planning evidence, not oracle input.
-**Plans:** 3/3 plans executed
+**Plans:** 3/3 plans complete
 
 Plans:
 - [x] 20.1-01-PLAN.md — Oracle model amendment (alias rule, rows, tags, label `mem_phys_alias_data_words`, rejected mutants) first, then four alias cases in `tests/int_api.c` recorded red against the unpatched source, and the rule record for Phase 21
