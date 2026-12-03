@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
-current_plan: 7
+current_plan: 8
 status: executing
-stopped_at: Completed 21-04-PLAN.md
-last_updated: "2026-12-03T17:20:46.784Z"
+stopped_at: Completed 21-05-PLAN.md
+last_updated: "2026-12-03T17:35:14.897Z"
 last_activity: 2026-12-03
 last_activity_desc: Phase 20.1 complete, transitioned to Phase 21
-state_head: 107722700994684db0220cd54fb426101639a425
+state_head: c26b7e11c73c75c85d5d481245aea33656b84462
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 35
-  completed_plans: 31
+  completed_plans: 32
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -31,7 +31,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 21 — ISR guest, controls and installed evidence
-Current Plan: 7
+Current Plan: 8
 Total Plans in Phase: 9
 Status: Ready to execute
 Last activity: 2026-12-03 — Plan 21-01 executed (oracle amendments, floor map, bench pre-registration)
@@ -137,8 +137,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T17:20:46.453Z
-**Stopped at:** Completed 21-04-PLAN.md
+**Last session:** 2026-12-03T17:35:14.471Z
+**Stopped at:** Completed 21-05-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -220,6 +220,7 @@ No user action is needed.
 | Phase 21 P03 | 70min | 3 tasks | 10 files |
 | Phase 21 P03.1 | 1 session | 3 tasks | 13 files |
 | Phase 21 P04 | 1h | 3 tasks | 3 files |
+| Phase 21 P05 | 75 min | 3 tasks | 8 files |
 
 ## Decisions
 
@@ -327,6 +328,8 @@ No user action is needed.
 - [Phase 21]: 21-03: fixture source keeps the name guest.c (amendment A-07); rebuild and admit validate pinned inputs, not an admission
 - [Phase 21]: R-01 executed (plan 21-03.1): flip table indexed by the frame word, sixteen sets, re-probed within the cut, compiles_used 2, no gate file touched
 - [Phase 21]: 21-04: --irq route reused after re-verification; guest counters checked as relations; irq_guest_api guarded by marker or GC_IRQ_SCRATCH_DIR, TIMEOUT 40 s from 9.83 s sanitizer maximum
+- [Phase 21]: 21-05: starved-ISR control patches the display-interrupt acknowledgement immediate of a temporary product copy, offset found by ELF parse; counter controls change each of 18 fields alone
+- [Phase 21]: 21-05: stage 21g marker landed last with pin and CMake; API-01, GUEST-01, PKG-01 Complete on the installed irq receipt
 
 ## Operator Next Steps
 
