@@ -120,6 +120,52 @@ VI_FIRST_BOUNDARY_RETIRED = -(-VI_FIRST_BOUNDARY_TICKS // TICKS_PER_RETIRED)
 DEC_RESET_VALUE = 0xFFFFFFFF             # project-defined (B says all zeros)
 DEC_SIGN_BIT = 0x80000000
 
+# Processor-interface rows and the device lines (plan 20-04). Registers and bits follow the public profile documents
+# and the research labels; the cause write rule, the bit-16 constant, the mask width and the reset are project-defined
+# and hardware-unverified (see --labels, prefixes pi_, vi_, si_line_ and int_state_).
+PI_CAUSE_ADDR = 0xCC003000
+PI_MASK_ADDR = 0xCC003004
+PI_SI_BIT = 0x8                          # cause bit 3
+PI_VI_BIT = 0x100                        # cause bit 8
+PI_BIT16 = 0x10000                       # project constant 1, never maskable
+PI_MASK_WIDTH = 0x3FFF                   # the mask stores bits 0 to 13
+PI_MASK_RESET = 0
+DI_ENABLE_BIT = 0x1000                   # enable, bit 12 of a DI high half
+VI_SAMPLE_TICKS_PER_SAMPLE = 36          # source D: 486 MHz over 13.5 MHz
+VI_NOMINAL_HLW = 429
+
+
+def pi_cause(vi, si):
+    """Cause as read: the VI and SI bits mirror the lines, bit 16 is the project constant."""
+    return PI_BIT16 | (PI_VI_BIT if vi else 0) | (PI_SI_BIT if si else 0)
+
+
+def pi_mask_store(value):
+    return value & PI_MASK_WIDTH
+
+
+def vi_line(status, enable):
+    """VI line: the OR over DI0 to DI3 of (INT status bit k and the enable bit of DIk high)."""
+    return any(s and e for s, e in zip(status, enable))
+
+
+def ext_line(test_line, cause, mask):
+    """External line: the private test line, or (cause and mask) not zero."""
+    return bool(test_line) or (cause & mask) != 0
+
+
+def vi_di_first_fetch(vct, hct, hlw=VI_NOMINAL_HLW, ticks_per_retired=TICKS_PER_RETIRED):
+    """First fetch index at whose start the DI status is set, for a program that is in place before the beam enters the
+    target. Profile document: the status is set when the beam enters frame half-line 2 x (VCT - 1) plus one when HCT is
+    above the latched half-line width; a half-line is 36 x width ticks; a fetch observes the device as of the ticks before
+    it, so it is the first index whose start tick (3 per retired instruction) reached the boundary."""
+    require(vct >= 1, "VCT below 1 first fires at the frame wrap")
+    half_line = 2 * (vct - 1) + (1 if hct > hlw else 0)
+    require(half_line >= 1, "target half-line 0 is not evaluated at tick 0")
+    tick = half_line * VI_SAMPLE_TICKS_PER_SAMPLE * hlw
+    return -(-tick // ticks_per_retired)
+
+
 SPR = {"lr": 8, "ctr": 9, "dec": 22, "srr0": 26, "srr1": 27}   # A Table 2-48, B Table 8-? SPR list
 
 
@@ -177,6 +223,7 @@ def b_form(offset, lk=0):
 
 # Primary opcodes and extended opcodes read from the opcode-sorted listing (A Table A-2).
 OP_ADDI, OP_ADDIS, OP_ORI, OP_ORIS, OP_LWZ, OP_STW, OP_STWU = 14, 15, 24, 25, 32, 36, 37
+OP_STH = 44                              # halfword store (A Table A-2, B instruction page: primary opcode 44)
 XO_MFMSR, XO_MTMSR, XO_MFSPR, XO_MTSPR, XO_RFI, XO_ISYNC, XO_BCLR, XO_SYNC = 83, 146, 339, 467, 50, 150, 16, 598
 
 
@@ -217,9 +264,9 @@ def asm(line):
         return d_form(OP_ADDI if mnem == "addi" else OP_ADDIS, reg(ops[0]), reg(ops[1]), number(ops[2]))
     if mnem in ("ori", "oris") and n == 3:
         return d_form(OP_ORI if mnem == "ori" else OP_ORIS, reg(ops[1]), reg(ops[0]), number(ops[2]))
-    if mnem in ("lwz", "stw", "stwu") and n == 2:
+    if mnem in ("lwz", "stw", "stwu", "sth") and n == 2:
         d, ra = disp(ops[1])
-        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU}[mnem], reg(ops[0]), ra, d)
+        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU, "sth": OP_STH}[mnem], reg(ops[0]), ra, d)
     if mnem in ("b", "bl") and n == 1:
         return b_form(number(ops[0]), 1 if mnem == "bl" else 0)
     if mnem == "bdnz" and n == 1:
@@ -276,6 +323,12 @@ ROWS = {
                            "nop", "nop"],
     # the sign bit set: the write at index 2 is refused
     "int_dec_sign_main": ["lis r3,0x8000", "ori r3,r3,0", "mtdec r3", "nop", "nop", "nop"],
+    # plan 20-04: register r7 holds the hardware base, the PI mask is set to the VI bit, DI0 is programmed (HCT 1 then enable and
+    # VCT 2: half-line 2, tick 30,888), EE is set at index 9 and the main program spins at word 10; the handler reads the PI
+    # cause, acknowledges at the source by storing DI0 high with the status bit clear and the enable kept, and returns.
+    "int_vi_main": ["lis r7,0xCC00", "li r3,0x100", "stw r3,0x3004(r7)", "li r4,1", "sth r4,0x2032(r7)", "li r4,0x1002",
+                    "sth r4,0x2030(r7)", "lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "b 0"],
+    "int_vi_handler": ["lwz r8,0x3000(r7)", "li r9,0x1002", "sth r9,0x2030(r7)", "rfi"],
     "int_rfi_only": ["rfi"],
     "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
     # stage 19d programs: the first three words set EE (see the delivery-rule scenarios)
@@ -521,6 +574,20 @@ SCENARIOS["split_boundary"] = {"budget": SPLIT_BUDGET, "events": (
 SCENARIOS["split_storm"] = {"budget": 8192, "events": [("mtmsr", 2, EE), ("line", 0, 1)] + span("rfi", 3, 8191)}
 
 
+# Plan 20-04, vi_tracer (program int_vi_main, handler int_vi_handler): EE is stored at index 9, then the main program spins
+# (a taken branch to word 10). The DI0 status is set at tick 30,888, so the line rises at the fetch index derived from the
+# profile document; the handler is a load of the PI cause (index RAISE), li, the acknowledging store (index RAISE + 2) and
+# rfi (index RAISE + 3). The line falls at the fetch after the store, the rfi restores EE and nothing re-enters.
+VI_TR_RAISE = vi_di_first_fetch(2, 1)
+VI_TR_ACK = VI_TR_RAISE + 3
+VI_TR_BUDGET = VI_TR_ACK + 5
+VI_TR_SPIN = PC0 + 40
+SCENARIOS["vi_tracer"] = {"budget": VI_TR_BUDGET, "source": (1, 0), "events": (
+    [("mtmsr", 9, EE)] + [("jump", n, VI_TR_SPIN) for n in range(10, VI_TR_RAISE)] +
+    [("line", VI_TR_RAISE, 1), ("line", VI_TR_ACK, 0), ("rfi", VI_TR_ACK)] +
+    [("jump", n, VI_TR_SPIN) for n in range(VI_TR_ACK + 1, VI_TR_BUDGET)])}
+
+
 def evaluate(p, scenario, pc0=PC0):
     events = scenario["events"]
     lines = {}
@@ -590,6 +657,7 @@ def evaluate(p, scenario, pc0=PC0):
         else:
             raise ValueError("unknown event " + event[0])
         n += 1
+    out["cause"] = pi_cause(*scenario.get("source", (0, 0)))
     out.update({"retired": n, "ticks": n * TICKS_PER_RETIRED + 0 * ENTRY_TICKS, "tb": tb_at(n), "msr": msr,
                 "srr0": srr0, "srr1": srr1, "pc": pc, "pending": pending})
     return out
@@ -604,6 +672,7 @@ def scenario_field(p, name, field):
     simple = {"ext": result["ext"], "dec": result["dec"], "retired": result["retired"], "ticks": result["ticks"],
               "tb": result["tb"], "msr": result["msr"], "srr0": result["srr0"], "srr1": result["srr1"],
               "pc": result["pc"], "deliveries": len(result["deliveries"]), "pending": result["pending"],
+              "cause": result["cause"],
               "refused": 0 if result["refused"] is None else 1,
               "refused_at": M32 if result["refused"] is None else result["refused"][0]}
     return simple.get(field)
@@ -629,6 +698,9 @@ def static_tags(p):
             "split_raise": SPLIT_RAISE, "split_drop": SPLIT_DROP,
             "ticks_per_retired": TICKS_PER_RETIRED, "ticks_per_tb": TICKS_PER_TB, "entry_ticks": ENTRY_TICKS,
             "dec_reset_value": DEC_RESET_VALUE, "dec_sign_bit": DEC_SIGN_BIT,
+            "pi_cause_addr": PI_CAUSE_ADDR, "pi_mask_addr": PI_MASK_ADDR, "pi_si_bit": PI_SI_BIT, "pi_vi_bit": PI_VI_BIT,
+            "pi_bit16": PI_BIT16, "pi_mask_width": PI_MASK_WIDTH, "pi_mask_reset": PI_MASK_RESET,
+            "di_enable_bit": DI_ENABLE_BIT, "pi_mask_store_all_ones": pi_mask_store(M32),
             # guest header constants (source C)
             "pi_mask_on": (1 << 8) | (1 << 3), "pi_ack_si_mask": 1 << 8, "dec_arm_guest": 0x00F00000,
             "di0_high": 0x1001, "di1_high": 0x1107, "si_poll_guest": 0x00F602F0, "xfb_a": 0x80100000,
@@ -696,7 +768,11 @@ def resolve(identifier, p=MODEL):
 REQUIRED = {
     "int_api.c": ("caps_synthetic", "caps_flat", "caps_vi", "caps_si", "caps_int", "cap_interrupt", "msr_entry_clear",
                   "srr1_entry_mask", "rfi_restore_mask", "vec_ext", "sc_tracer_d0_srr1", "sc_tracer_d0_msr",
-                  "sc_dec_tracer_d0_vec", "sc_dec_tracer_d0_before", "sc_dec_tracer_d0_srr0"),
+                  "sc_dec_tracer_d0_vec", "sc_dec_tracer_d0_before", "sc_dec_tracer_d0_srr0",
+                  "pi_cause_addr", "pi_mask_addr", "pi_vi_bit", "pi_bit16", "pi_mask_width", "pi_mask_reset",
+                  "sc_vi_tracer_d0_before", "sc_vi_tracer_d0_vec", "sc_vi_tracer_d0_srr0", "sc_vi_tracer_d0_srr1",
+                  "sc_vi_tracer_d0_msr", "sc_vi_tracer_cause", "sc_vi_tracer_ext", "sc_vi_tracer_retired",
+                  "sc_vi_tracer_pc", "sc_vi_tracer_msr", "sc_vi_tracer_ticks"),
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
     "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
@@ -831,6 +907,15 @@ LABELS = (
     ("capability_bits", "project-defined", 1, "D profile documents (sums 7, 1543, 7719, 7735, 15927)"),
     ("guest_constants", "project-defined", 1, "C header comment of the probe guest"),
     ("test_seam_line", "project-defined", 0, "the external line is reachable only through a private test seam"),
+    ("pi_cause_write_ignored", "project-defined", 0, "a 32-bit store to the PI cause changes nothing; S6 clears written one-bits (write-1-clear), S3 labels it read-only; "
+     "no source fixes hardware; hardware-unverified"),
+    ("pi_bit16_constant", "project-defined", 0, "cause bit 16 reads 1 and never enters the mask intersection; S3 says 1 when pressed, S6 says 1 is unpressed; "
+     "hardware-unverified"),
+    ("pi_mask_width_3fff", "project-defined", 1, "the mask stores bits 0 to 13 only (S3 lists those); bits without a device behind them are stored and never fire; hardware-unverified"),
+    ("pi_mask_reset_zero", "project-defined", 1, "the mask resets to 0 (S6 initializes it to 0; S3 gives no reset); with it nothing can fire before the guest unmasks"),
+    ("vi_line_formula", "single-source", 1, "the VI line is the OR over DI0 to DI3 of (INT status and the DI high enable bit) and the cause bit 8 mirrors it; S6 only, "
+     "consistent with libogc behavior; the DI enable bit, which gated nothing in the VI profile document, gates the line on this profile"),
+    ("vi_di_target_width", "project-defined", 0, "VCT and HCT keep 10 bits each in the register file, S6 declares 11; unobservable at the four targets; hardware-unverified"),
     ("no_delivery_at_budget_end", "project-defined", 0, "a call that exhausts its budget delivers at the first fetch of the next call"),
 )
 
@@ -1001,6 +1086,25 @@ def hand_cases(p):
     case("scn_dec_write_does_not_cancel", evaluate(p, {"budget": 7, "events": [("mtdec", 0, 0), ("mtdec", 5, 1000)]})["pending"] == 1)  # latched at fetch 4, write at 5
     case("registry_resolves_scenario_and_word_ids", resolve("sc_storm_ext", p) == 63 and resolve("w_mtmsr_r3", p) == 0x7C600124
          and resolve("dec_deadline_w10_i0", p) == 44 and resolve("no_such_id", p) is None)
+    # Plan 20-04: PI constants, the line formulas and the VI scenario against literals derived by hand.
+    case("enc_sth_stw_pi", asm("sth r4,0x2030(r7)") == 0xB0872030 and asm("stw r3,0x3004(r7)") == 0x90673004
+         and asm("lis r7,0xCC00") == 0x3CE0CC00 and asm("lwz r8,0x3000(r7)") == 0x81073000)
+    case("pi_constants", (PI_CAUSE_ADDR, PI_MASK_ADDR, PI_SI_BIT, PI_VI_BIT, PI_BIT16, PI_MASK_WIDTH, PI_MASK_RESET, DI_ENABLE_BIT)
+         == (0xCC003000, 0xCC003004, 8, 256, 65536, 16383, 0, 4096))
+    case("pi_cause_values", (pi_cause(0, 0), pi_cause(1, 0), pi_cause(0, 1), pi_cause(1, 1)) == (0x10000, 0x10100, 0x10008, 0x10108))
+    case("pi_mask_store_width", pi_mask_store(0xFFFFFFFF) == 0x3FFF and pi_mask_store(0x4000) == 0 and pi_mask_store(0x2000) == 0x2000)
+    case("vi_line_formula", vi_line((1, 0, 0, 0), (1, 0, 0, 0)) and not vi_line((1, 0, 0, 0), (0, 1, 1, 1))
+         and not vi_line((0, 0, 0, 0), (1, 1, 1, 1)) and vi_line((0, 0, 1, 0), (0, 0, 1, 0)))
+    case("ext_line_formula", ext_line(1, 0, 0) and ext_line(0, 0x10108, 0x100) and not ext_line(0, 0x10100, 0x8)
+         and not ext_line(0, 0x10000, 0x3FFF) and not ext_line(0, 0x10100, 0))
+    case("vi_first_fetch_known", (vi_di_first_fetch(2, 1), vi_di_first_fetch(3, 430), vi_di_first_fetch(4, 430),
+                                   vi_di_first_fetch(5, 1)) == (10296, 25740, 36036, 41184))
+    t = evaluate(p, SCENARIOS["vi_tracer"])
+    case("scn_vi_tracer", [(d["vec"], d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]]
+         == [(0x80000500, 10296, 0x80003128, 0x8000, 0)] and t["ext"] == 1 and t["retired"] == 10304
+         and t["pc"] == 0x80003128 and t["msr"] == 0x8000 and t["ticks"] == 30912 and t["cause"] == 0x10100)
+    case("row_vi_words", len(ROWS["int_vi_main"]) == 11 and len(ROWS["int_vi_handler"]) == 4
+         and assemble_row("int_vi_main")[10] == 0x48000000 and assemble_row("int_vi_handler")[3] == 0x4C000064)
     return cases
 
 
@@ -1075,6 +1179,27 @@ def known_answers(p):
     t = evaluate(p, SCENARIOS["dec_sign_refused"])
     known("dec_sign_refused_at", "refused_at=%d retired=%d pc=0x%08X ticks=%d" % (t["refused"][0], t["retired"], t["pc"], t["ticks"]),
           t["refused"] == (2, "mtdec") and (t["retired"], t["pc"], t["ticks"], t["msr"], t["pending"]) == (2, 0x80003108, 6, 0, 0))
+    # Plan 20-04, VI line. The profile document sets the DI status when the beam enters frame half-line 2 x (VCT - 1) plus
+    # one when HCT is above the width 429; a half-line is 429 x 36 = 15,444 ticks and the first fetch whose start tick
+    # (3 per instruction) reached it is the quotient. VCT 2, HCT 1: half-line 2, tick 30,888, fetch 10,296 (the profile
+    # document's worked poll leaves after 10,299 = 10,296 + 3). VCT 3, HCT 430: half-line 5, tick 77,220, fetch 25,740.
+    # VCT 4, HCT 430: half-line 7, tick 108,108, fetch 36,036. VCT 5, HCT 1: half-line 8, tick 123,552, fetch 41,184.
+    known("vi_first_fetch", "vct=2 hct=1 fetch=%d; vct=3 hct=430 fetch=%d; vct=4 hct=430 fetch=%d; vct=5 hct=1 fetch=%d" % (
+        vi_di_first_fetch(2, 1), vi_di_first_fetch(3, 430), vi_di_first_fetch(4, 430), vi_di_first_fetch(5, 1)),
+          (vi_di_first_fetch(2, 1), vi_di_first_fetch(3, 430), vi_di_first_fetch(4, 430), vi_di_first_fetch(5, 1))
+          == (10296, 25740, 36036, 41184))
+    # vi_tracer (hand-derived): the main spin is word 10, address 0x80003100 + 40 = 0x80003128; entry before fetch 10,296 with SRR0
+    # at the spin, SRR1 0x8000 (EE), MSR after 0; the handler's load is index 10,296, li 10,297, the acknowledging store
+    # 10,298 and rfi 10,299 (the line falls at 10,299 and the rfi restores EE); 5 more spin instructions make 10,304
+    # retired, 30,912 ticks, pc back at the spin; the cause the load reads is the VI bit 0x100 plus the constant 0x10000.
+    t = evaluate(p, SCENARIOS["vi_tracer"])
+    d0 = t["deliveries"][0]
+    known("vi_tracer_entry", "vec=0x%08X before=%d srr0=0x%08X srr1=0x%08X msr_after=0x%08X cause=0x%05X" % (
+        d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"], t["cause"]),
+          (d0["vec"], d0["before"], d0["srr0"], d0["srr1"], d0["msr"], t["cause"]) == (0x80000500, 10296, 0x80003128, 0x8000, 0, 0x10100)
+          and len(t["deliveries"]) == 1)
+    known("vi_tracer_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X ext=%d" % (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]),
+          (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]) == (10304, 0x80003128, 30912, 0x8000, 1))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
