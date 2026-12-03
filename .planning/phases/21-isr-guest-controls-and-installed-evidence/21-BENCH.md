@@ -167,3 +167,9 @@ Host `uname -sm`: `Darwin arm64`. Local evidence from one host, not hardware cyc
 The first sanitizer run after the comment-only header edit read 126 s of wall time and is cold (the header change invalidates the compiled inputs and the campaign cache digest); it is not a warm figure and not the budgeted build-file-edit case.
 
 Against the registered literals: warm bound normal 36.98 s (final warm minimum about 32 s to 33.48 s, holds) and sanitizer 45.41 s (31.60 s, holds). The registered cold normal-lane budget of 82.17 s stays missed as recorded by plan 21-07 (99.99 s and 97.13 s) and is unchanged; no budget or frozen file was edited. Both lanes are loaded-host figures and upper bounds on quiet cost.
+
+## Owner disposition (2026-12-03)
+
+The owner waived the normal-lane cold budget miss (99.99 s and 97.13 s against the registered 82.17 s). The registered literal is left unedited. Basis: the budget was derived from an atypically fast 27.39 s start-of-phase warm round; the measured cost is warm about 32 s and cold about 97 to 100 s. No gate depends on the cold figure.
+
+The owner also confirmed the narrowed Phase 21 success criterion 1 (SI delivery is exercised by controls and mutants, the guest never writes SICOMCSR) and the Goal sentence was aligned to it.

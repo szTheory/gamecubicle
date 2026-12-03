@@ -147,7 +147,7 @@ Plans:
 
 ### Phase 21: ISR guest, controls and installed evidence
 
-**Goal**: A consumer holding only the installed header and archive can replay the v0.6 pad tape into an original compiled ISR guest that owns the XFB flip and acknowledges SI and VI by interrupt, and read back the same pixels and rumble, while hand-assembled controls and planted mutants, not the guest, carry the proof of delivery semantics and every project-defined interrupt item and limit is stated exactly.
+**Goal**: A consumer holding only the installed header and archive can replay the v0.6 pad tape into an original compiled ISR guest that owns the XFB flip and acknowledges VI by interrupt (it clears the SI source bit by a PI-mask store but never writes SICOMCSR, so SI delivery is exercised by controls and mutants), and read back the same pixels and rumble, while hand-assembled controls and planted mutants, not the guest, carry the proof of delivery semantics and every project-defined interrupt item and limit is stated exactly.
 **Depends on**: Phase 20
 **Requirements**: GUEST-01, GUEST-02, PKG-01, PKG-02, PKG-03
 **Success Criteria** (what must be TRUE):
