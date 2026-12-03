@@ -253,6 +253,21 @@ if(BUILD_TESTING)
   target_compile_options(int_lifecycle_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_lifecycle_api COMMAND int_lifecycle_api)
   set_tests_properties(int_lifecycle_api PROPERTIES TIMEOUT 10)
+  # int_lines_api (stage 20l): PI cause and mask, the VI and SI lines, level re-entry, the VI 0x6C register, device-line split
+  # invariance at nominal and reprogrammed timing (about 2.7 million guest instructions in the reprogrammed scenario, run again for
+  # the one-instruction, 17, 4096, 4095, 1000 and seeded random partitions), the wrong-split control and the label table. The marker
+  # file tests/int_lines_api.c turns on stage 20l of the canonical gate.
+  # About 0.18 s normally and 0.95 to 0.96 s under ASan/UBSan, three runs each, taken after the cold rebuild that this CMake edit
+  # forced (one macOS arm64 machine, 2026-12-02, load average about 6.4 while measuring); the timeout is max(10 s, ceil(4 x the
+  # largest measured sanitizer runtime of 0.96 s)) = 10 s, the floor. The one-instruction partition of the reprogrammed scenario
+  # (about 2.7 million calls with an inspector read each) is the dominant cost and is not reduced: coverage is kept whole.
+  add_executable(int_lines_api tests/int_lines_api.c)
+  target_include_directories(int_lines_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(int_lines_api PRIVATE gamecubicle_alloc_test)
+  set_target_properties(int_lines_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(int_lines_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME int_lines_api COMMAND int_lines_api)
+  set_tests_properties(int_lines_api PROPERTIES TIMEOUT 10)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   # si_guest_api (stage 18g): the admitted compiled SI guest against the literal tape.
   # The product and its header are generated offline from fixtures/si by build_si.py; the test links the public library only.
@@ -281,7 +296,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -302,5 +317,6 @@ if(BUILD_TESTING)
     target_link_options(int_split_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_dec_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_lifecycle_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(int_lines_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
   endif()
 endif()
