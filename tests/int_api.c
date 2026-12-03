@@ -985,12 +985,34 @@ static int int_wrong_profile_refusal(void) {
 #define ALIAS_DR_R6 UINT32_C(0x00000010) /* ref:alias_dr_r6 */
 #define ALIAS_DR_MEM_A20 UINT32_C(0x5A5AA5A5) /* ref:alias_dr_mem_x00000a20 */
 #define ALIAS_FETCH_FAULTS UINT32_C(1) /* ref:alias_fault_fetch_e00000a00 */
+/* Review fix: the indexed and update forms share the word accessors, so the rule covers them; EA 0 is the first alias word. */
+#define ALIAS_CACHED_0 UINT32_C(0x80000000) /* ref:alias_cached_x00000000 */
+#define ALIAS_CACHED_B00 UINT32_C(0x80000B00) /* ref:alias_cached_x00000b00 */
+#define ALIAS_CACHED_C00 UINT32_C(0x80000C00) /* ref:alias_cached_x00000c00 */
+#define ALIAS_IDX_R4 UINT32_C(0x12345678) /* ref:alias_idx_r4 */
+#define ALIAS_IDX_R6 UINT32_C(0x12345678) /* ref:alias_idx_r6 */
+#define ALIAS_IDX_R9 UINT32_C(0x00000B00) /* ref:alias_idx_r9 */
+#define ALIAS_IDX_R11 UINT32_C(0x00000C00) /* ref:alias_idx_r11 */
+#define ALIAS_IDX_R13 UINT32_C(0x017FFFFC) /* ref:alias_idx_r13 */
+#define ALIAS_IDX_MEM_B00 UINT32_C(0x12345678) /* ref:alias_idx_mem_x00000b00 */
+#define ALIAS_IDX_MEM_C00 UINT32_C(0x12345678) /* ref:alias_idx_mem_x00000c00 */
+#define ALIAS_IDX_MEM_LAST UINT32_C(0x12345678) /* ref:alias_idx_mem_x017ffffc */
+#define ALIAS_ZERO_R4 UINT32_C(0x12345678) /* ref:alias_zero_r4 */
+#define ALIAS_ZERO_MEM_0 UINT32_C(0x12345678) /* ref:alias_zero_mem_x00000000 */
 
 static const struct { const char *name; uint32_t words[14]; } alias_main_row =
     {"int_alias_main", {UINT32_C(0x3C601234), UINT32_C(0x60635678), UINT32_C(0x90600A00), UINT32_C(0x80800A00),
                         UINT32_C(0x3CA08000), UINT32_C(0x80C50A00), UINT32_C(0x3CE0CAFE), UINT32_C(0x60E7F00D),
                         UINT32_C(0x90E50A10), UINT32_C(0x81000A10), UINT32_C(0x3D200180), UINT32_C(0x9069FFFC),
                         UINT32_C(0x8149FFFC), UINT32_C(0x60000000)}};
+static const struct { const char *name; uint32_t words[13]; } alias_idx_row =
+    {"int_alias_idx_main", {UINT32_C(0x3C601234), UINT32_C(0x60635678), UINT32_C(0x38A00A00), UINT32_C(0x39200100),
+                            UINT32_C(0x7C69296E), UINT32_C(0x7C80482E), UINT32_C(0x39600A00), UINT32_C(0x39800100),
+                            UINT32_C(0x7CCB606E), UINT32_C(0x946B0100), UINT32_C(0x3DA00180), UINT32_C(0x946DFFFC),
+                            UINT32_C(0x60000000)}};
+static const struct { const char *name; uint32_t words[5]; } alias_zero_row =
+    {"int_alias_zero", {UINT32_C(0x3C601234), UINT32_C(0x60635678), UINT32_C(0x90600000), UINT32_C(0x80800000),
+                        UINT32_C(0x60000000)}};
 static const struct { const char *name; uint32_t words[8]; } alias_dr_row =
     {"int_alias_dr", {UINT32_C(0x38600010), UINT32_C(0x7C600124), UINT32_C(0x3C805A5A), UINT32_C(0x6084A5A5),
                       UINT32_C(0x90800A20), UINT32_C(0x80A00A20), UINT32_C(0x7CC000A6), UINT32_C(0x60000000)}};
@@ -998,23 +1020,34 @@ static const struct { const char *name; uint32_t words[7]; } alias_fetch_row =
     {"int_alias_f_fetch", {UINT32_C(0x3CC08000), UINT32_C(0x3CA06000), UINT32_C(0x90A60A00), UINT32_C(0x38600A00),
                            UINT32_C(0x7C6803A6), UINT32_C(0x4E800020), UINT32_C(0x60000000)}};
 
-/* An access program: the words, the index of the access word and whether the oracle says it faults (tagged). */
-typedef struct { const char *name; uint32_t words[4]; uint32_t count; uint32_t access; uint32_t faults; } alias_fault_case;
+/* An access program: the words, the index of the access word and whether the oracle says it faults (tagged). For an update
+ * form, ra is the register index and ra_value the oracle's value, which must survive the fault (RA is written only after success). */
+typedef struct { const char *name; uint32_t words[4]; uint32_t count; uint32_t access; uint32_t faults; uint32_t ra; uint32_t ra_value; } alias_fault_case;
 static const alias_fault_case alias_fault_cases[] = {
-    {"int_alias_f_lwz_odd", {UINT32_C(0x81000A02), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_lwz_e00000a02 */},
-    {"int_alias_f_lhz", {UINT32_C(0xA1000A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_lhz_e00000a00 */},
-    {"int_alias_f_sth", {UINT32_C(0xB0600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_sth_e00000a00 */},
-    {"int_alias_f_stb", {UINT32_C(0x98600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_stb_e00000a00 */},
+    {"int_alias_f_lwz_odd", {UINT32_C(0x81000A02), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_lwz_e00000a02 */, 0u, 0u},
+    {"int_alias_f_lhz", {UINT32_C(0xA1000A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_lhz_e00000a00 */, 0u, 0u},
+    {"int_alias_f_sth", {UINT32_C(0xB0600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_sth_e00000a00 */, 0u, 0u},
+    {"int_alias_f_stb", {UINT32_C(0x98600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_stb_e00000a00 */, 0u, 0u},
     {"int_alias_f_lwz_end", {UINT32_C(0x3D200180), UINT32_C(0x81090000), UINT32_C(0x60000000)}, 3u, 1u,
-     UINT32_C(1) /* ref:alias_fault_lwz_e01800000 */},
+     UINT32_C(1) /* ref:alias_fault_lwz_e01800000 */, 0u, 0u},
     {"int_alias_f_stw_end", {UINT32_C(0x3D200180), UINT32_C(0x90690000), UINT32_C(0x60000000)}, 3u, 1u,
-     UINT32_C(1) /* ref:alias_fault_stw_e01800000 */},
+     UINT32_C(1) /* ref:alias_fault_stw_e01800000 */, 0u, 0u},
     {"int_alias_f_lwz_endodd", {UINT32_C(0x3D200180), UINT32_C(0x8109FFFE), UINT32_C(0x60000000)}, 3u, 1u,
-     UINT32_C(1) /* ref:alias_fault_lwz_e017ffffe */},
+     UINT32_C(1) /* ref:alias_fault_lwz_e017ffffe */, 0u, 0u},
+    {"int_alias_f_lwzx_end", {UINT32_C(0x3D200180), UINT32_C(0x7D00482E), UINT32_C(0x60000000)}, 3u, 1u,
+     UINT32_C(1) /* ref:alias_fault_lwzx_e01800000 */, 0u, 0u},
+    {"int_alias_f_lwzux_end", {UINT32_C(0x3D200100), UINT32_C(0x3D400080), UINT32_C(0x7D09506E), UINT32_C(0x60000000)}, 4u, 2u,
+     UINT32_C(1) /* ref:alias_fault_lwzux_e01800000 */, 9u, UINT32_C(0x01000000) /* ref:alias_fault_lwzux_ra */},
+    {"int_alias_f_stwux_end", {UINT32_C(0x3D200100), UINT32_C(0x3D400080), UINT32_C(0x7C69516E), UINT32_C(0x60000000)}, 4u, 2u,
+     UINT32_C(1) /* ref:alias_fault_stwux_e01800000 */, 9u, UINT32_C(0x01000000) /* ref:alias_fault_stwux_ra */},
+    {"int_alias_f_stwu_end", {UINT32_C(0x3D200180), UINT32_C(0x3929FFFC), UINT32_C(0x94690004), UINT32_C(0x60000000)}, 4u, 2u,
+     UINT32_C(1) /* ref:alias_fault_stwu_e01800000 */, 9u, UINT32_C(0x017FFFFC) /* ref:alias_fault_stwu_ra */},
+    {"int_alias_f_lwz_top", {UINT32_C(0x3D208000), UINT32_C(0x8109FFFC), UINT32_C(0x60000000)}, 3u, 1u,
+     UINT32_C(1) /* ref:alias_fault_lwz_e7ffffffc */, 0u, 0u},
 };
 static const alias_fault_case alias_legacy_cases[] = {
-    {"int_alias_legacy_lwz", {UINT32_C(0x81000A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_legacy_lwz_e00000a00 */},
-    {"int_alias_legacy_stw", {UINT32_C(0x90600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_legacy_stw_e00000a00 */},
+    {"int_alias_legacy_lwz", {UINT32_C(0x81000A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_legacy_lwz_e00000a00 */, 0u, 0u},
+    {"int_alias_legacy_stw", {UINT32_C(0x90600A00), UINT32_C(0x60000000)}, 2u, 0u, UINT32_C(1) /* ref:alias_fault_legacy_stw_e00000a00 */, 0u, 0u},
 };
 
 /* Run to the access word, then one more instruction must stop with a memory fault at that word: nothing retired, the
@@ -1030,6 +1063,7 @@ static int alias_access_faults(gc_profile_id profile, const alias_fault_case *c)
     CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_MEMORY_FAULT && pr.retired == 0 && pr.instruction == c->words[c->access]);
     CHECK(gc_read_registers(m, &after) == GC_OK && memcmp(&before, &after, sizeof(before)) == 0 && pr.pc == before.pc);
     CHECK(gc_test_int_state_hash(m) == hash_int && gc_test_si_state_hash(m) == hash_si);
+    if (c->ra) CHECK(after.gpr[c->ra] == c->ra_value);
     if (profile != GC_PROFILE_HOMEBREW_INT) CHECK(hash_int == 0);
     if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t1) == 0 && t1 == t0);
     gc_destroy(m);
@@ -1050,6 +1084,8 @@ static int alias_observe(gc_machine *m, gc_registers *regs, uint32_t mem[4]) {
     CHECK(alias_read_word(m, ALIAS_CACHED_A10, &mem[2]) == 0 && alias_read_word(m, ALIAS_CACHED_LAST, &mem[3]) == 0);
     return 0;
 }
+
+static int alias_idx_forms(void);
 
 /* Tracer path: a store through the low alias and a load through it, the cached view of the same bytes, a cached store seen
  * through the alias and the last RAM word. The alias adds no time, touches no interrupt state and does not depend on how the
@@ -1075,6 +1111,41 @@ static int int_alias_words(void) {
     CHECK(gc_advance(m5, 4, &pr) == GC_OK && pr.retired == 4 && pr.stop == GC_BUDGET_EXHAUSTED);
     CHECK(alias_observe(m5, &regs5, mem5) == 0 && memcmp(&regs, &regs5, sizeof(regs)) == 0 && memcmp(mem, mem5, sizeof(mem)) == 0);
     gc_destroy(m); gc_destroy(m1); gc_destroy(m5);
+    return alias_idx_forms();
+}
+
+/* The indexed and update forms (stwux, lwzx, lwzux, stwu) reach the alias like the D-form pair: in-bound success, the cached view
+ * of the same bytes, the update registers set to the effective address, and the last RAM word through stwu. The same program
+ * run one instruction at a time ends identically. */
+static int alias_idx_forms(void) {
+    gc_machine *m = NULL, *m1 = NULL; gc_progress pr; gc_registers regs, regs1; uint32_t b00, c00, last, b001, c001, last1;
+    CHECK(sizeof(alias_idx_row.words) / 4 == 13);
+    CHECK(build(alias_idx_row.words, 13, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, 13, &pr) == GC_OK && pr.retired == 13 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK);
+    CHECK(regs.gpr[3] == ALIAS_A && regs.gpr[4] == ALIAS_IDX_R4 && regs.gpr[6] == ALIAS_IDX_R6 && regs.gpr[9] == ALIAS_IDX_R9);
+    CHECK(regs.gpr[11] == ALIAS_IDX_R11 && regs.gpr[13] == ALIAS_IDX_R13);
+    CHECK(alias_read_word(m, ALIAS_CACHED_B00, &b00) == 0 && alias_read_word(m, ALIAS_CACHED_C00, &c00) == 0);
+    CHECK(alias_read_word(m, ALIAS_CACHED_LAST, &last) == 0);
+    CHECK(b00 == ALIAS_IDX_MEM_B00 && c00 == ALIAS_IDX_MEM_C00 && last == ALIAS_IDX_MEM_LAST);
+    CHECK(build(alias_idx_row.words, 13, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m1));
+    for (unsigned i = 0; i < 13; ++i) CHECK(gc_advance(m1, 1, &pr) == GC_OK && pr.retired == 1 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m1, &regs1) == GC_OK && memcmp(&regs, &regs1, sizeof(regs)) == 0);
+    CHECK(alias_read_word(m1, ALIAS_CACHED_B00, &b001) == 0 && alias_read_word(m1, ALIAS_CACHED_C00, &c001) == 0);
+    CHECK(alias_read_word(m1, ALIAS_CACHED_LAST, &last1) == 0 && b001 == b00 && c001 == c00 && last1 == last);
+    gc_destroy(m); gc_destroy(m1);
+    return 0;
+}
+
+/* EA 0 is the first alias word: a store and a load there succeed, and the cached 0x80000000 shows the stored word. */
+static int alias_zero_word(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t cached;
+    CHECK(sizeof(alias_zero_row.words) / 4 == 5);
+    CHECK(build(alias_zero_row.words, 5, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_advance(m, 5, &pr) == GC_OK && pr.retired == 5 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[4] == ALIAS_ZERO_R4);
+    CHECK(alias_read_word(m, ALIAS_CACHED_0, &cached) == 0 && cached == ALIAS_ZERO_MEM_0);
+    gc_destroy(m);
     return 0;
 }
 
@@ -1083,6 +1154,7 @@ static int int_alias_words(void) {
 static int int_alias_bounds(void) {
     gc_machine *m = NULL; gc_progress pr; uint32_t cached;
     for (size_t i = 0; i < COUNT(alias_fault_cases); ++i) CHECK(alias_access_faults(GC_PROFILE_HOMEBREW_INT, &alias_fault_cases[i]) == 0);
+    CHECK(alias_zero_word() == 0);
     /* A word stored at cached 0x80000A00, then a branch through LR to 0x00000A00: the fetch faults although the alias holds a nop. */
     CHECK(sizeof(alias_fetch_row.words) / 4 == 7 && ALIAS_FETCH_FAULTS == 1u);
     CHECK(build(alias_fetch_row.words, 7, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
