@@ -188,6 +188,24 @@ VI_6C_RESET = 0                          # libogc says 0, Dolphin says 1; the pr
 VI_6E_HOLE = 0x6E                        # the next halfword stays a hole, so every 32-bit access at 0x6C faults
 
 
+# The public inspector (plan 20-05): gc_read_interrupt_state fills one 56-byte struct. The layout is a project-defined interface contract with
+# no hardware counterpart (label int_state_layout_contract); the pending bits are project words, derived here from the delivery rule.
+INT_STATE_SIZE = 56
+INT_STATE_OFFSETS = (("struct_size", 0), ("flags", 4), ("msr", 8), ("srr0", 12), ("srr1", 16), ("dec", 20), ("intsr", 24),
+                     ("intmr", 28), ("pending", 32), ("reserved", 36), ("taken_ext", 40), ("taken_dec", 48))
+INT_PENDING_EXTERNAL = 1                 # the external line is asserted, whatever EE says
+INT_PENDING_DECREMENTER = 2              # the latched decrementer request, as of now
+INT_PENDING_DELIVERABLE = 4              # EE is set and a source is present: the next fetch vectors
+
+
+def int_pending_bits(msr, line, dec_pending):
+    """The pending word of the inspector from the machine status, the external line and the latched decrementer request."""
+    bits = (INT_PENDING_EXTERNAL if line else 0) | (INT_PENDING_DECREMENTER if dec_pending else 0)
+    if msr & EE and (line or dec_pending):
+        bits |= INT_PENDING_DELIVERABLE
+    return bits
+
+
 def vi_6c_store(value):
     """The register keeps bit 0 of a 16-bit store; a load returns the stored value."""
     return (value & 0xFFFF) & VI_6C_MASK
@@ -555,12 +573,14 @@ SCENARIOS = {
                                                  ("rfi", 4), ("line", 5, 0), ("rfi", 5)]},
     # Guest-realistic: EE stored at index 2, DEC written with zero at index 4 (the mtspr is word 4 of int_dec_main,
     # because r3 must be loaded first), handler addi at 8 and its rfi at 9, then the main program resumes.
-    "dec_tracer": {"budget": 11, "events": [("mtmsr", 2, 0x8000), ("mtdec", 4, 0), ("rfi", 9)]},
+    "dec_tracer": {"budget": 11, "events": [("mtmsr", 2, 0x8000), ("mtdec", 4, 0), ("rfi", 9)], "probes": (11,)},
     "dec_cut": {"budget": 5, "events": [("mtmsr", 0, 0x8000), ("mtdec", 2, 0)]},
     # Plan 20-03, guest level. dec_latch: DEC zero written at 2 latches at fetch 4 with EE clear, a large positive write
     # at 8 does not cancel it, EE is set at 11, the one request enters before fetch 12, the handler's addi is index 12 and
     # its rfi index 13, the rfi restores EE and nothing re-enters.
-    "dec_latch": {"budget": 16, "events": [("mtdec", 2, 0), ("mtdec", 8, 0x7FFFFFFF), ("mtmsr", 11, 0x8000), ("rfi", 13)]},
+    # Probes after 6 retired (latched with EE clear) and after 12 retired (EE set, the entry not yet taken).
+    "dec_latch": {"budget": 16, "events": [("mtdec", 2, 0), ("mtdec", 8, 0x7FFFFFFF), ("mtmsr", 11, 0x8000), ("rfi", 13)],
+                  "probes": (6, 12)},
     # dec_prio_guest: the dec_tracer program (EE at 2, DEC zero at 4, deadline fetch 8) with the external line raised at
     # fetch 8 (external first, DEC stays latched), dropped at 9, the rfi at 9 restores EE; the line is raised again at 10
     # (external goes first again), dropped at 11, the rfi at 11 restores EE and the held request enters before fetch 12.
@@ -623,7 +643,10 @@ VI_TR_RAISE = vi_di_first_fetch(2, 1)
 VI_TR_ACK = VI_TR_RAISE + 3
 VI_TR_BUDGET = VI_TR_ACK + 5
 VI_TR_SPIN = PC0 + 40
-SCENARIOS["vi_tracer"] = {"budget": VI_TR_BUDGET, "source": (1, 0), "events": (
+# Probes: at the entry point (line asserted, EE set), inside the handler after its load of the cause (line asserted, EE clear
+# from the entry) and at the end. The PI mask the guest stored at index 2 is the VI bit.
+SCENARIOS["vi_tracer"] = {"budget": VI_TR_BUDGET, "source": (1, 0), "mask": PI_VI_BIT,
+                          "probes": (VI_TR_RAISE, VI_TR_RAISE + 1, VI_TR_BUDGET), "events": (
     [("mtmsr", 9, EE)] + [("jump", n, VI_TR_SPIN) for n in range(10, VI_TR_RAISE)] +
     [("line", VI_TR_RAISE, 1), ("line", VI_TR_ACK, 0), ("rfi", VI_TR_ACK)] +
     [("jump", n, VI_TR_SPIN) for n in range(VI_TR_ACK + 1, VI_TR_BUDGET)])}
@@ -658,7 +681,8 @@ def evaluate(p, scenario, pc0=PC0):
     pending = 0
     cross = DEC_RESET_VALUE + p.dec_cross_offset      # anchored at time base 0 by the reset value
     n, pc = 0, pc0
-    out = {"deliveries": [], "ext": 0, "dec": 0, "refused": None}
+    dec_w_value, dec_w_tb = DEC_RESET_VALUE, 0         # the last decrementer write (the reset value anchored at time base 0)
+    out = {"deliveries": [], "ext": 0, "dec": 0, "refused": None, "probes": []}
     while True:
         for level in lines.get(n, ()):
             line = level
@@ -666,6 +690,14 @@ def evaluate(p, scenario, pc0=PC0):
         while cross <= tb:
             pending = 1
             cross += 1 << 32
+        if n in scenario.get("probes", ()):
+            # the inspector as of now: after n retired instructions, before the delivery check of fetch n
+            source = scenario.get("source", (0, 0))
+            out["probes"].append({"n": n, "msr": msr, "srr0": srr0, "srr1": srr1,
+                                  "dec": (dec_w_value - (tb - dec_w_tb)) & M32,
+                                  "intsr": pi_cause(source[0] and line, source[1] and line),
+                                  "intmr": scenario.get("mask", 0), "pending": int_pending_bits(msr, line, pending),
+                                  "ext": out["ext"], "dec_taken": out["dec"]})
         if n >= scenario["budget"]:
             break
         offset = delivery(p, msr, line, pending)
@@ -693,6 +725,7 @@ def evaluate(p, scenario, pc0=PC0):
                 out["refused"] = (n, "mtdec")
                 break
             cross = tb_at(n) + event[2] + p.dec_cross_offset      # a write never clears the latched request
+            dec_w_value, dec_w_tb = event[2], tb_at(n)
             pc = (pc + 4) & M32
         elif event[0] in ("mtsrr0", "mtsrr1"):
             if event[0] == "mtsrr0":
@@ -723,6 +756,11 @@ def scenario_field(p, name, field):
     if match:
         k = int(match[1])
         return result["deliveries"][k][match[2]] if k < len(result["deliveries"]) else None
+    match = re.fullmatch(r"p([0-9]+)_(msr|srr0|srr1|dec|intsr|intmr|pending|ext|dectaken)", field)
+    if match:
+        k = int(match[1])
+        key = "dec_taken" if match[2] == "dectaken" else match[2]
+        return result["probes"][k][key] if k < len(result["probes"]) else None
     simple = {"ext": result["ext"], "dec": result["dec"], "retired": result["retired"], "ticks": result["ticks"],
               "tb": result["tb"], "msr": result["msr"], "srr0": result["srr0"], "srr1": result["srr1"],
               "pc": result["pc"], "deliveries": len(result["deliveries"]), "pending": result["pending"],
@@ -755,6 +793,8 @@ def static_tags(p):
             "pi_cause_addr": PI_CAUSE_ADDR, "pi_mask_addr": PI_MASK_ADDR, "pi_si_bit": PI_SI_BIT, "pi_vi_bit": PI_VI_BIT,
             "pi_bit16": PI_BIT16, "pi_mask_width": PI_MASK_WIDTH, "pi_mask_reset": PI_MASK_RESET,
             "di_enable_bit": DI_ENABLE_BIT, "pi_mask_store_all_ones": pi_mask_store(M32),
+            "int_state_size": INT_STATE_SIZE, "int_pending_external": INT_PENDING_EXTERNAL,
+            "int_pending_decrementer": INT_PENDING_DECREMENTER, "int_pending_deliverable": INT_PENDING_DELIVERABLE,
             "vi_6c_offset": VI_6C_OFFSET, "vi_6c_addr": VI_6C_ADDR, "vi_6c_mask": VI_6C_MASK, "vi_6c_reset": VI_6C_RESET,
             "vi_6e_hole": VI_6E_HOLE, "vi_6c_readback_1": vi_6c_store(1), "vi_6c_readback_2": vi_6c_store(0xFFFE),
             "vi_6c_readback_3": vi_6c_store(0xFFFF),
@@ -766,6 +806,8 @@ def static_tags(p):
     for name, number_ in (("lr", 8), ("ctr", 9), ("dec", 22), ("srr0", 26), ("srr1", 27), ("tbl", 268), ("tbu", 269),
                           ("sprg0", 272), ("sprg1", 273), ("sprg2", 274), ("sprg3", 275)):
         tags["spr_" + name] = number_
+    for name, offset_ in INT_STATE_OFFSETS:
+        tags["int_state_off_" + name] = offset_
     for name, _ in MSR_BITS:
         tags["msr_" + name.lower()] = MSR_VALUE[name]
     return tags
@@ -834,7 +876,22 @@ REQUIRED = {
                   "sc_si_tracer_d0_srr0", "sc_si_tracer_d0_srr1", "sc_si_tracer_d0_msr", "sc_si_tracer_cause",
                   "sc_si_tracer_ext", "sc_si_tracer_retired", "sc_si_tracer_pc", "sc_si_tracer_msr", "sc_si_tracer_ticks",
                   "vi_6c_offset", "vi_6c_addr", "vi_6c_mask", "vi_6c_reset", "vi_6e_hole", "vi_6c_readback_1",
-                  "vi_6c_readback_2", "vi_6c_readback_3"),
+                  "vi_6c_readback_2", "vi_6c_readback_3",
+                  "int_state_size", "int_pending_external", "int_pending_decrementer", "int_pending_deliverable",
+                  "int_state_off_struct_size", "int_state_off_flags", "int_state_off_msr", "int_state_off_srr0",
+                  "int_state_off_srr1", "int_state_off_dec", "int_state_off_intsr", "int_state_off_intmr",
+                  "int_state_off_pending", "int_state_off_reserved", "int_state_off_taken_ext", "int_state_off_taken_dec",
+                  "sc_vi_tracer_p0_msr", "sc_vi_tracer_p0_srr0", "sc_vi_tracer_p0_srr1", "sc_vi_tracer_p0_dec",
+                  "sc_vi_tracer_p0_intsr", "sc_vi_tracer_p0_intmr", "sc_vi_tracer_p0_pending", "sc_vi_tracer_p0_ext",
+                  "sc_vi_tracer_p1_msr", "sc_vi_tracer_p1_srr0", "sc_vi_tracer_p1_srr1", "sc_vi_tracer_p1_dec",
+                  "sc_vi_tracer_p1_intsr", "sc_vi_tracer_p1_intmr", "sc_vi_tracer_p1_pending", "sc_vi_tracer_p1_ext",
+                  "sc_vi_tracer_p2_msr", "sc_vi_tracer_p2_srr0", "sc_vi_tracer_p2_srr1", "sc_vi_tracer_p2_dec",
+                  "sc_vi_tracer_p2_intsr", "sc_vi_tracer_p2_intmr", "sc_vi_tracer_p2_pending", "sc_vi_tracer_p2_ext",
+                  "sc_dec_tracer_p0_msr", "sc_dec_tracer_p0_srr0", "sc_dec_tracer_p0_srr1", "sc_dec_tracer_p0_dec",
+                  "sc_dec_tracer_p0_intsr", "sc_dec_tracer_p0_intmr", "sc_dec_tracer_p0_pending", "sc_dec_tracer_p0_ext",
+                  "sc_dec_tracer_p0_dectaken", "sc_dec_latch_p0_msr", "sc_dec_latch_p0_dec", "sc_dec_latch_p0_pending",
+                  "sc_dec_latch_p0_dectaken", "sc_dec_latch_p1_msr", "sc_dec_latch_p1_dec", "sc_dec_latch_p1_pending",
+                  "sc_dec_latch_p1_dectaken"),
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
     "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
@@ -991,6 +1048,8 @@ LABELS = (
      "hardware-unverified"),
     ("vi_reg_6c_reset_source_conflict", "project-defined", 2, "hardware-unverified, source conflict: Dolphin resets the register to 1 and libogc to 0; the project picks 0 so a "
      "guest that stores nothing reads 0; no source fixes the console value"),
+    ("int_state_layout_contract", "project-defined", 0, "gc_read_interrupt_state is a 56-byte read-only struct (u32 at 0 4 8 12 16 20 24 28 32 36, u64 at 40 and 48) with pending bits 1, 2 and 4; "
+     "an interface contract with no hardware counterpart, frozen once published, hardware-unverified"),
     ("no_delivery_at_budget_end", "project-defined", 0, "a call that exhausts its budget delivers at the first fetch of the next call"),
 )
 
@@ -1189,6 +1248,11 @@ def hand_cases(p):
          and t["pc"] == 0x80003128 and t["msr"] == 0x8000 and t["ticks"] == 30912 and t["cause"] == 0x10100)
     case("row_vi_words", len(ROWS["int_vi_main"]) == 11 and len(ROWS["int_vi_handler"]) == 4
          and assemble_row("int_vi_main")[10] == 0x48000000 and assemble_row("int_vi_handler")[3] == 0x4C000064)
+    case("int_pending_bits_rule", [int_pending_bits(m, l, d) for m in (0, EE) for l in (0, 1) for d in (0, 1)] == [0, 2, 1, 3, 0, 6, 5, 7]
+         and (INT_PENDING_EXTERNAL, INT_PENDING_DECREMENTER, INT_PENDING_DELIVERABLE) == (1, 2, 4))
+    case("int_state_layout_rule", [o for _, o in INT_STATE_OFFSETS] == [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48]
+         and INT_STATE_SIZE == 10 * 4 + 2 * 8 and all(o % 4 == 0 for _, o in INT_STATE_OFFSETS[:10])
+         and all(o % 8 == 0 for _, o in INT_STATE_OFFSETS[10:]) and INT_STATE_OFFSETS[-1][1] + 8 == INT_STATE_SIZE)
     case("vi_6c_store_rule", (vi_6c_store(1), vi_6c_store(0xFFFE), vi_6c_store(0xFFFF), vi_6c_store(0x10001), vi_6c_store(0)) == (1, 0, 1, 1, 0)
          and VI_6C_RESET == 0 and VI_6C_ADDR == 0xCC00206C and VI_6E_HOLE == VI_6C_OFFSET + 2)
     case("enc_vi6c_rows", assemble_row("int_vi6c_main") == [0x3CE0CC00, 0x38600001, 0xB067206C, 0xA107206C, 0x3860FFFE, 0xB067206C,
@@ -1313,6 +1377,40 @@ def known_answers(p):
         assemble_row("int_vi6c_main")[2], assemble_row("int_vi6c_main")[3], assemble_row("int_vi6c_main")[9], VI_6C_ADDR),
           (assemble_row("int_vi6c_main")[2], assemble_row("int_vi6c_main")[3], assemble_row("int_vi6c_main")[9], VI_6C_ADDR)
           == (0xB067206C, 0xA107206C, 0xA147206C, 0xCC00206C))
+    # Plan 20-05, the inspector. Pending bits by hand: external 1, decrementer 2, deliverable 4 (EE and a source). EE clear with the line:
+    # 1 (the line is reported regardless of EE); EE set with the line: 1 + 4 = 5; the latched request with EE clear: 2; with EE set:
+    # 2 + 4 = 6. The layout is 10 words of 4 bytes (40) plus two 8-byte counters at 40 and 48: 56.
+    known("int_pending_bits", "ee0_line=%d ee1_line=%d ee0_dec=%d ee1_dec=%d none=%d both_ee1=%d" % (
+        int_pending_bits(0, 1, 0), int_pending_bits(EE, 1, 0), int_pending_bits(0, 0, 1), int_pending_bits(EE, 0, 1),
+        int_pending_bits(EE, 0, 0), int_pending_bits(EE, 1, 1)),
+          (int_pending_bits(0, 1, 0), int_pending_bits(EE, 1, 0), int_pending_bits(0, 0, 1), int_pending_bits(EE, 0, 1),
+           int_pending_bits(EE, 0, 0), int_pending_bits(EE, 1, 1)) == (1, 5, 2, 6, 0, 7))
+    known("int_state_layout", "size=%d offsets=%s" % (INT_STATE_SIZE, ",".join(str(o) for _, o in INT_STATE_OFFSETS)),
+          INT_STATE_SIZE == 56 and [o for _, o in INT_STATE_OFFSETS] == [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48])
+    # vi_tracer probes (hand-derived). Entry point, after 10,296 retired: tick 30,888 is time base 2,574, the register never written reads
+    # 0xFFFFFFFF - 2,574 = 0xFFFFF5F1; the line is asserted and EE is set, so pending 5; the cause is 0x10100, the mask 0x100 the guest
+    # stored, MSR 0x8000, nothing saved or taken yet. Inside the handler after its load (10,297 retired, still time base 2,574): the entry
+    # cleared EE, SRR0 is the spin 0x80003128, SRR1 0x8000, the line is still asserted so pending 1 (deliverable clear), one external
+    # entry taken. At the end (10,304 retired, tick 30,912, time base 2,576): 0xFFFFFFFF - 2,576 = 0xFFFFF5EF, the acknowledge dropped
+    # the line (cause 0x10000), the rfi restored EE, pending 0.
+    known("inspector_vi_probes", "entry: pending=%d dec=0x%08X intsr=0x%X; handler: pending=%d msr=0x%X ext=%d; end: pending=%d dec=0x%08X intsr=0x%X" % (
+        scenario_field(p, "vi_tracer", "p0_pending"), scenario_field(p, "vi_tracer", "p0_dec"), scenario_field(p, "vi_tracer", "p0_intsr"),
+        scenario_field(p, "vi_tracer", "p1_pending"), scenario_field(p, "vi_tracer", "p1_msr"), scenario_field(p, "vi_tracer", "p1_ext"),
+        scenario_field(p, "vi_tracer", "p2_pending"), scenario_field(p, "vi_tracer", "p2_dec"), scenario_field(p, "vi_tracer", "p2_intsr")),
+          [scenario_field(p, "vi_tracer", f) for f in ("p0_pending", "p0_dec", "p0_intsr", "p0_msr", "p0_ext", "p1_pending", "p1_msr", "p1_srr0",
+                                                       "p1_srr1", "p1_ext", "p2_pending", "p2_dec", "p2_intsr", "p2_msr")]
+          == [5, 0xFFFFF5F1, 0x10100, 0x8000, 0, 1, 0, 0x80003128, 0x8000, 1, 0, 0xFFFFF5EF, 0x10000, 0x8000])
+    # dec_tracer end (11 retired, tick 33, time base 2): the zero written at time base 1 reads 0 - 1 = 0xFFFFFFFF; one decrementer entry
+    # taken, nothing pending, EE restored. dec_latch: after 6 retired (time base 1) the zero written at time base 0 reads 0xFFFFFFFF and the
+    # latched request is reported with EE clear (pending 2); after 12 retired (time base 3) EE is set, the write of 0x7FFFFFFF at time base 2
+    # reads 0x7FFFFFFE and pending is 2 + 4 = 6.
+    known("inspector_dec_probes", "dec_tracer end dec=0x%08X pending=%d dectaken=%d; dec_latch n6 pending=%d dec=0x%08X; n12 pending=%d dec=0x%08X" % (
+        scenario_field(p, "dec_tracer", "p0_dec"), scenario_field(p, "dec_tracer", "p0_pending"), scenario_field(p, "dec_tracer", "p0_dectaken"),
+        scenario_field(p, "dec_latch", "p0_pending"), scenario_field(p, "dec_latch", "p0_dec"),
+        scenario_field(p, "dec_latch", "p1_pending"), scenario_field(p, "dec_latch", "p1_dec")),
+          [scenario_field(p, "dec_tracer", f) for f in ("p0_dec", "p0_pending", "p0_dectaken", "p0_msr")]
+          + [scenario_field(p, "dec_latch", f) for f in ("p0_pending", "p0_dec", "p0_msr", "p1_pending", "p1_dec", "p1_msr")]
+          == [0xFFFFFFFF, 0, 1, 0x8000, 2, 0xFFFFFFFF, 0, 6, 0x7FFFFFFE, 0x8000])
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
