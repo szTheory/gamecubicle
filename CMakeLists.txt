@@ -281,6 +281,18 @@ if(BUILD_TESTING)
   target_compile_options(int_state_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_state_api COMMAND int_state_api)
   set_tests_properties(int_state_api PROPERTIES TIMEOUT 10)
+  # irq_unit_api (stage 21u): seventeen hand-assembled unit controls for the exception semantics (EE gating, vectors, SRR0 and SRR1,
+  # rfi alignment, level re-entry, the decrementer edge, the PI mask, priority, reset state, split invariance, two retire-budget hang
+  # guards and the legacy-profile refusal), every expected value an oracle-tagged literal. The marker file tests/irq_unit_api.c turns
+  # on stage 21u of the canonical gate. The timeout is a safety net only (the guards stop at the retire budget); it is the 10 s floor,
+  # well above the measured runtimes recorded in the plan summary.
+  add_executable(irq_unit_api tests/irq_unit_api.c)
+  target_include_directories(irq_unit_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(irq_unit_api PRIVATE gamecubicle_alloc_test)
+  set_target_properties(irq_unit_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(irq_unit_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME irq_unit_api COMMAND irq_unit_api)
+  set_tests_properties(irq_unit_api PROPERTIES TIMEOUT 10)
   set_tests_properties(native_api PROPERTIES TIMEOUT 10)
   # si_guest_api (stage 18g): the admitted compiled SI guest against the literal tape.
   # The product and its header are generated offline from fixtures/si by build_si.py; the test links the public library only.
@@ -309,7 +321,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -332,5 +344,6 @@ if(BUILD_TESTING)
     target_link_options(int_lifecycle_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_lines_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_state_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(irq_unit_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
   endif()
 endif()
