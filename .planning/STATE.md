@@ -3,18 +3,18 @@ gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
-current_plan: 3
+current_plan: 4
 status: executing
-stopped_at: Completed 21-01-PLAN.md
-last_updated: "2026-12-03T15:29:40.289Z"
+stopped_at: Completed 21-02-PLAN.md
+last_updated: "2026-12-03T15:41:25.941Z"
 last_activity: 2026-12-03
 last_activity_desc: Phase 20.1 complete, transitioned to Phase 21
-state_head: fd9b9304ff1f0e68ec769ed15dae828f73badb4c
+state_head: 70d25cf0a954211adbcf393d3481c46243b1d0d5
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 34
-  completed_plans: 27
+  completed_plans: 28
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -31,7 +31,7 @@ machine with reproducible behavior and integration evidence.
 ## Current Position
 
 Phase: 21 — ISR guest, controls and installed evidence
-Current Plan: 3
+Current Plan: 4
 Total Plans in Phase: 9
 Status: Ready to execute
 Last activity: 2026-12-03 — Plan 21-01 executed (oracle amendments, floor map, bench pre-registration)
@@ -137,8 +137,8 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 
 ## Session Continuity
 
-**Last session:** 2026-12-03T15:29:29.818Z
-**Stopped at:** Completed 21-01-PLAN.md
+**Last session:** 2026-12-03T15:41:25.622Z
+**Stopped at:** Completed 21-02-PLAN.md
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
@@ -216,6 +216,7 @@ No user action is needed.
 | Phase 20.1 P03 | 25m | 2 tasks | 2 files |
 | Phase 21 P00 | 25min | 3 tasks | 4 files |
 | Phase 21 P01 | 95min | 3 tasks | 4 files |
+| Phase 21 P02 | 55min | 2 tasks | 3 files |
 
 ## Decisions
 
@@ -319,6 +320,7 @@ No user action is needed.
 - [Phase 20.1]: Alias branch sits after the windows/alignment guard, has_intr tested first, bound EA <= ram_size - 4 unsigned
 - [Phase 21]: 21-00: one-word stage phrases damaged by last character; IRQ tape-digest oracle strict once 21g lands (G-01)
 - [Phase 21]: 21-01: guest counters have one observation point per key (mailbox at done for five, inspector at window end for ext_entries 19); SI entries derived as 0 because the guest never writes SICOMCSR
+- [Phase 21]: 21-02: wrong-profile floor compares registers and guest time (legacy state hash is the constant 0) and reads the oracle MSR and delivery count from an interrupt-profile twin; rfi alignment guest gets a nop tail section at the aligned target
 
 ## Operator Next Steps
 
