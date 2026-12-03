@@ -10,8 +10,10 @@
  * the two manuals behind the oracle describe the 750 family, not the console processor, and this
  * proves rule-following, not hardware accuracy.
  *
- * The only external source is the private test line (src/test_int.h); no device raises it (devices arrive in a
- * later plan). The decrementer is the one time-driven source: a closed form of the time base (below). */
+ * The external line is the private test line (src/test_int.h) or, when the stored PI mask is nonzero, a device line
+ * of the interrupt profile masked by that register: src/machine.c derives the VI and SI levels from the existing device
+ * state at the delivery check and the access, never stored and never queued (the only latched request is the
+ * decrementer). The decrementer is the one time-driven source: a closed form of the time base (below). */
 
 /* MSR bit numbers follow the manual's table: IBM numbering, bit 0 is the most significant. */
 #define GC_MSR_BIT(n) (UINT32_C(1) << (31u - (n)))
@@ -51,6 +53,16 @@
 #define GC_INT_VECTOR_BASE UINT32_C(0x80000000)
 #define GC_INT_OFFSET_EXT UINT32_C(0x500)
 #define GC_INT_OFFSET_DEC UINT32_C(0x900)
+/* Processor-interface rows (project-defined where the research labels say so; see tools/irq_reference.py): the cause
+ * register at the block base and the mask register four bytes on, both reached by aligned 32-bit accesses only. The
+ * cause reads the SI bit (bit 3) and the VI bit (bit 8) derived from device state plus a project constant bit 16 and
+ * ignores stores; the mask stores bits 0 to 13. Bit 16 is outside the mask width, so it never enters the intersection. */
+#define GC_PI_BASE UINT32_C(0xCC003000)
+#define GC_PI_SPAN 8u
+#define GC_PI_CAUSE_SI UINT32_C(0x8)
+#define GC_PI_CAUSE_VI UINT32_C(0x100)
+#define GC_PI_CAUSE_BIT16 UINT32_C(0x10000)
+#define GC_PI_MASK_WIDTH UINT32_C(0x3FFF)
 /* SPR number of the decrementer and its reset and refusal constants (project-defined; B says all zeros at reset). */
 #define GC_SPR_DEC 22u
 #define GC_DEC_RESET UINT32_C(0xFFFFFFFF)
@@ -74,10 +86,11 @@ typedef struct gc_intr {
     uint32_t dec_value;
     uint64_t dec_anchor;
     uint8_t dec_pending, dec_armed;
+    uint32_t pi_mask;              /* the stored PI mask, bits 0 to 13; reset 0 (so no device line can vector before the guest unmasks) */
 } gc_intr;
 
 /* Reset value: MSR zero (EE clear, project-defined), the decrementer all ones anchored at time base 0 (project-
- * defined, hardware-unverified), everything else zero. A whole-struct assignment. */
+ * defined, hardware-unverified), the PI mask zero, everything else zero. A whole-struct assignment. */
 static inline void intr_reset(gc_intr *s) { *s = (gc_intr){0}; s->dec_value = GC_DEC_RESET; }
 
 /* Decrementer crossing: the time base at which the register passes from 0 to all ones (bit 0 changing from 0 to
@@ -130,18 +143,23 @@ static inline uint32_t intr_enter(gc_intr *s, uint32_t pc, uint32_t vector) {
 }
 
 /* Pending-vector selection: the one place the priority order is written. The caller has already tested the
- * interrupt-capable flag (the first of the locked order: capability, EE, then sources in priority order), so
- * this tests EE, then the external line, then the decrementer. Returns the vector address of the exception
- * to take before the next fetch, or 0 when none is deliverable. `tb` is the time base before the next fetch.
- * The decrementer is settled only after the EE test, so a legacy profile and an EE-clear loop add nothing. The
- * external line is first (the manual's priority order); a held decrementer request stays latched and is taken
- * after the next rfi that restores EE unless the line is asserted again. */
-static inline uint32_t intr_pending(gc_intr *s, uint64_t tb) {
-    if (!(s->msr & GC_MSR_EE)) return 0;
-    if (s->line) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;
+ * interrupt-capable flag (the first of the locked order: capability, EE, then sources in priority order). The
+ * external level is passed in as computed by the caller (the private test line, or the PI mask applied to the device
+ * lines, evaluated only after the EE test); this selects the external vector first, then the decrementer. Returns the
+ * vector address of the exception to take before the next fetch, or 0 when none is deliverable. `tb` is the time base
+ * before the next fetch. The decrementer is settled only after the external test, so a legacy profile and an EE-clear
+ * loop add nothing. The external line is first (the manual's priority order); a held decrementer request stays latched
+ * and is taken after the next rfi that restores EE unless the line is asserted again. */
+static inline uint32_t intr_select(gc_intr *s, uint64_t tb, int external) {
+    if (external) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;
     intr_dec_settle(s, tb);
     if (s->dec_pending) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC;
     return 0;
+}
+/* The same with the test line alone as the external level (no device lines): EE test, then the selection. */
+static inline uint32_t intr_pending(gc_intr *s, uint64_t tb) {
+    if (!(s->msr & GC_MSR_EE)) return 0;
+    return intr_select(s, tb, s->line);
 }
 
 /* rfi: refused (returns 0, nothing changed) when SRR1 names any refused bit; otherwise the restore bits of
@@ -171,6 +189,7 @@ static inline uint64_t intr_hash(const gc_intr *s) {
     h = intr_hash_value(h, s->dec_anchor, 8);
     h = intr_hash_value(h, s->dec_pending, 1);
     h = intr_hash_value(h, s->dec_armed, 1);
+    h = intr_hash_value(h, s->pi_mask, 4);
     return h;
 }
 #endif

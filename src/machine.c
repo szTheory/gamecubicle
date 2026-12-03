@@ -156,11 +156,12 @@ static int alias_offset(uint32_t ea, uint32_t size, uint32_t *off) {
 /* Region table of the hardware window (32-bit accesses only). A row maps an address span to one
  * device's read32/write32 handlers, which receive the offset from the row base; there are no 16-bit
  * handlers, the 16-bit slow paths below stay VI-only. A row with needs_input set is skipped unless
- * the machine's input flag is set. An address no enabled row covers faults with no state change.
+ * the machine's input flag is set, and a row with needs_intr set is skipped unless the interrupt flag is set. An
+ * address no enabled row covers faults with no state change.
  * A new device needs one row here. */
 typedef struct gc_region {
     uint32_t base, span;
-    uint8_t needs_input;
+    uint8_t needs_input, needs_intr;
     int (*read32)(gc_machine *m, uint32_t off, uint32_t *out);
     int (*write32)(gc_machine *m, uint32_t off, uint32_t value);
 } gc_region;
@@ -187,15 +188,41 @@ static int si_region_r32(gc_machine *m, uint32_t off, uint32_t *out) {
 static int si_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
     return si_write32(&m->si, &m->si_host, off, value, m->ticks); /* the storing instruction's own tick */
 }
+/* Device lines of the interrupt profile, derived from the existing device state at the call (never stored, never
+ * queued: an acknowledge at the source clears the line at once). The VI line is the OR over DI0 to DI3 of (the INT
+ * status bit and the enable bit 12 of that register's high half); src/vi.h is not involved beyond its fields. */
+static uint32_t vi_line_level(const gc_vi *v) {
+    uint32_t enabled = 0;
+    for (unsigned k = 0; k < 4u; ++k) enabled |= (uint32_t)((v->r[(0x30u + 4u * k) >> 1] >> 12) & 1u) << k;
+    return (v->int_status & enabled) != 0;
+}
+/* The PI cause as a guest reads it: the device bits derived at the access plus the project constant bit 16. */
+static uint32_t pi_device_bits(const gc_machine *m) {
+    return vi_line_level(&m->vi) ? GC_PI_CAUSE_VI : 0u;
+}
+/* The PI rows (32-bit, aligned; offset 0 the cause, 4 the mask; the span covers exactly these two). A cause store is
+ * ignored (project-defined), a mask store keeps bits 0 to 13. */
+static int pi_region_r32(gc_machine *m, uint32_t off, uint32_t *out) {
+    if (off == 0u) *out = GC_PI_CAUSE_BIT16 | pi_device_bits(m);
+    else if (off == 4u) *out = m->intr.pi_mask;
+    else return 1;
+    return 0;
+}
+static int pi_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
+    if (off == 4u) m->intr.pi_mask = value & GC_PI_MASK_WIDTH;
+    else if (off != 0u) return 1;
+    return 0;
+}
 static const gc_region regions[] = {
-    {GC_VI_BASE, GC_VI_SPAN, 0, vi_region_r32, vi_region_w32},
-    {GC_SI_BASE, GC_SI_SPAN, 1, si_region_r32, si_region_w32},
+    {GC_VI_BASE, GC_VI_SPAN, 0, 0, vi_region_r32, vi_region_w32},
+    {GC_SI_BASE, GC_SI_SPAN, 1, 0, si_region_r32, si_region_w32},
+    {GC_PI_BASE, GC_PI_SPAN, 0, 1, pi_region_r32, pi_region_w32},
 };
 /* The enabled row covering ea, or NULL. Linear search over the rows. */
 static const gc_region *region_find(const gc_machine *m, uint32_t ea) {
     for (size_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {
         const gc_region *r = &regions[i];
-        if (ea - r->base < r->span && (!r->needs_input || m->input)) return r;
+        if (ea - r->base < r->span && (!r->needs_input || m->input) && (!r->needs_intr || m->has_intr)) return r;
     }
     return NULL;
 }
@@ -402,7 +429,7 @@ int gc_test_int_snapshot(const gc_machine *m, uint32_t out[16]) {
     const gc_intr *s = &settled;
     const uint32_t v[16] = {s->msr, s->srr0, s->srr1, s->line,
         (uint32_t)s->taken_ext, (uint32_t)(s->taken_ext >> 32), (uint32_t)s->taken_dec, (uint32_t)(s->taken_dec >> 32),
-        s->dec_value, (uint32_t)s->dec_anchor, (uint32_t)(s->dec_anchor >> 32), s->dec_pending, s->dec_armed, 0, 0, 0};
+        s->dec_value, (uint32_t)s->dec_anchor, (uint32_t)(s->dec_anchor >> 32), s->dec_pending, s->dec_armed, s->pi_mask, 0, 0};
     memcpy(out, v, sizeof(v));
     return 1;
 }
@@ -827,6 +854,16 @@ static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector) {
     m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);
     m->ticks += GC_INT_ENTRY_TICKS;
 }
+/* The delivery check of the interrupt instantiation, in the locked order after the capability: EE; then the external
+ * level, which is the private test line first and only when the stored PI mask is nonzero the device lines
+ * intersected with it (a zero mask, the reset state, costs one test); then the decrementer inside intr_select. */
+static GC_ALWAYS_INLINE uint32_t pending_vector(gc_machine *m) {
+    gc_intr *s = &m->intr;
+    if (!(s->msr & GC_MSR_EE)) return 0;
+    int external = s->line;
+    if (!external && s->pi_mask) external = (pi_device_bits(m) & s->pi_mask) != 0;
+    return intr_select(s, m->ticks / GC_TICKS_PER_TIMEBASE, external);
+}
 /* The per-instruction slice loop, specialized on the interrupt capability. It is an always-inline body that
  * gc_advance instantiates twice with a constant `intr`, selected once per call from the machine's capability
  * byte: the legacy instantiation (intr == 0) has no delivery test in front of the fetch and no interrupt-only
@@ -840,7 +877,7 @@ static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uin
     while (progress->retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
         if (intr) {
-            const uint32_t vector = intr_pending(&m->intr, m->ticks / GC_TICKS_PER_TIMEBASE);
+            const uint32_t vector = pending_vector(m);
             if (vector) deliver_exception(m, vector);
         }
         uint32_t pc = m->registers.pc;

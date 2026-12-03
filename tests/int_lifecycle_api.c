@@ -213,7 +213,7 @@ static int obs_same(const obs *a, const obs *b) {
 
 /* Independent FNV-1a-64 over the snapshot slots: MSR, SRR0, SRR1 (four bytes each), the line (one byte), the external-
  * and decrementer-taken counters (eight bytes each, low word first in the snapshot), the decrementer value (four), anchor
- * (eight), pending and armed (one each), every value little endian. */
+ * (eight), pending and armed (one each), then the stored PI mask (four), every value little endian. */
 static uint64_t fnv_put(uint64_t h, uint64_t value, unsigned bytes) {
     for (unsigned i = 0; i < bytes; ++i) h = (h ^ ((value >> (8u * i)) & 0xFFu)) * UINT64_C(0x100000001B3);
     return h;
@@ -226,19 +226,20 @@ static uint64_t fnv_snapshot(const uint32_t s[16]) {
     h = fnv_put(h, s[8], 4);
     h = fnv_put(h, (uint64_t)s[9] | ((uint64_t)s[10] << 32), 8);
     h = fnv_put(h, s[11], 1); h = fnv_put(h, s[12], 1);
+    h = fnv_put(h, s[13], 4);
     return h;
 }
 static uint64_t ext_taken(const uint32_t s[16]) { return (uint64_t)s[4] | ((uint64_t)s[5] << 32); }
 
 /* The invariants checked after every call of the fuzz (and by the violation control on corrupted copies): the MSR holds
  * only stored bits (no refused bit, no reserved bit), the line is a level, the request slot is a bit, the reserved armed
- * slot and the three spare words are zero, the external counter never decreased, and the state hash is the hash of the
+ * slot and the two spare words are zero, the PI mask slot never exceeds bits 0 to 13, the external counter never decreased, and the state hash is the hash of the
  * slots. Returns 1 when all hold. */
 static int snapshot_valid(const uint32_t s[16], uint64_t hash, uint64_t prev_ext) {
     if (s[0] & ~MSR_STORABLE) return 0;
     if (s[0] & MSR_REFUSED) return 0;
     if (s[3] > 1u) return 0;
-    if (s[11] > 1u || s[12] || s[13] || s[14] || s[15]) return 0;
+    if (s[11] > 1u || s[12] || s[13] > UINT32_C(0x3FFF) || s[14] || s[15]) return 0;
     if (ext_taken(s) < prev_ext) return 0;
     return fnv_snapshot(s) == hash;
 }
@@ -279,7 +280,7 @@ static int dirty(gc_machine *m) {
     CHECK(ext_taken(snap) == 1u);
     CHECK(snap[6] == 0 && snap[7] == 0); /* no decrementer entry in this program */
     CHECK(snap[8] == DEC_RESET && snap[9] == 0 && snap[10] == 0 && snap[11] == 0 && snap[12] == 0); /* DEC never written: reset values */
-    for (unsigned i = 13; i < 16; ++i) CHECK(snap[i] == 0); /* the three spare words */
+    for (unsigned i = 13; i < 16; ++i) CHECK(snap[i] == 0); /* the PI mask (never written by this program) and the two spare words */
     return 0;
 }
 

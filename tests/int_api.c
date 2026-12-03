@@ -379,6 +379,105 @@ static int int_dec_settle(void) {
     return 0;
 }
 
+/* Scenario facts of the VI line tracer (oracle scenario vi_tracer, program int_vi_main with handler int_vi_handler): the
+ * guest sets r7 to the hardware base, stores the VI bit into the PI mask, programs DI0 for VCT 2 and HCT 1 with the
+ * enable bit, stores EE at index 9 and spins at word 10. The DI0 status is set at tick 30,888 (half-line 2), the line
+ * is (status and enable), the mask passes it, and the external vector is entered before fetch 10,296 with the SRR0 of
+ * the spin. The handler reads the PI cause (the VI bit plus the project constant), acknowledges at the source by
+ * storing DI0 high with the status bit clear and the enable kept, and returns; nothing enters again. */
+#define PI_CAUSE_ADDR UINT32_C(0xCC003000) /* ref:pi_cause_addr */
+#define PI_MASK_ADDR UINT32_C(0xCC003004) /* ref:pi_mask_addr */
+#define PI_VI_BIT UINT32_C(0x00000100) /* ref:pi_vi_bit */
+#define PI_BIT16 UINT32_C(0x00010000) /* ref:pi_bit16 */
+#define PI_MASK_WIDTH UINT32_C(0x00003FFF) /* ref:pi_mask_width */
+#define PI_MASK_RESET 0u /* ref:pi_mask_reset */
+#define VI_BEFORE 10296u /* ref:sc_vi_tracer_d0_before */
+#define VI_VEC UINT32_C(0x80000500) /* ref:sc_vi_tracer_d0_vec */
+#define VI_SRR0 UINT32_C(0x80003128) /* ref:sc_vi_tracer_d0_srr0 */
+#define VI_SRR1 UINT32_C(0x00008000) /* ref:sc_vi_tracer_d0_srr1 */
+#define VI_ENTRY_MSR UINT32_C(0x00000000) /* ref:sc_vi_tracer_d0_msr */
+#define VI_CAUSE UINT32_C(0x00010100) /* ref:sc_vi_tracer_cause */
+#define VI_TAKEN 1u /* ref:sc_vi_tracer_ext */
+#define VI_RETIRED 10304u /* ref:sc_vi_tracer_retired */
+#define VI_END_PC UINT32_C(0x80003128) /* ref:sc_vi_tracer_pc */
+#define VI_END_MSR UINT32_C(0x00008000) /* ref:sc_vi_tracer_msr */
+#define VI_END_TICKS 30912u /* ref:sc_vi_tracer_ticks */
+static const struct { const char *name; uint32_t words[11]; } vi_main_row =
+    {"int_vi_main", {UINT32_C(0x3CE0CC00), UINT32_C(0x38600100), UINT32_C(0x90673004), UINT32_C(0x38800001),
+                     UINT32_C(0xB0872032), UINT32_C(0x38801002), UINT32_C(0xB0872030), UINT32_C(0x3C600000),
+                     UINT32_C(0x60638000), UINT32_C(0x7C600124), UINT32_C(0x48000000)}};
+static const struct { const char *name; uint32_t words[4]; } vi_handler_row =
+    {"int_vi_handler", {UINT32_C(0x81073000), UINT32_C(0x39201002), UINT32_C(0xB1272030), UINT32_C(0x4C000064)}};
+
+/* Retire `count` instructions in calls of at most 4096 (the budget cap); returns 1 on success. */
+static int run_instructions(gc_machine *m, uint32_t count, uint64_t *retired) {
+    gc_progress pr;
+    while (count) {
+        const uint32_t step = count > 4096u ? 4096u : count;
+        CHECK(gc_advance(m, step, &pr) == GC_OK && pr.retired == step && pr.stop == GC_BUDGET_EXHAUSTED);
+        *retired += step; count -= step;
+    }
+    return 1;
+}
+
+/* Negative controls of the line: the same program with a wrong value in one register of the chain never enters
+ * (a mask that does not name the VI bit, then a DI0 with the enable bit clear). Both leave the status set or the line
+ * unmasked, so only the formula (status and enable and mask) can separate them from the tracer. */
+static int vi_variant_never_enters(uint32_t mask_word, uint32_t high_word, uint32_t expected_mask) {
+    uint32_t words[11]; gc_machine *m = NULL; uint64_t retired = 0; uint32_t snap[16];
+    memcpy(words, vi_main_row.words, sizeof(words));
+    words[1] = mask_word; words[5] = high_word;
+    CHECK(build_at(words, 11, vi_handler_row.words, 4, VI_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(run_instructions(m, VI_BEFORE + 64u, &retired));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0 && snap[5] == 0 && snap[0] == MSR_EE && snap[13] == expected_mask);
+    gc_destroy(m);
+    return 0;
+}
+
+/* One VI source to one external entry at the oracle's index through the real loop: the display interrupt of DI0, the PI
+ * mask and the enable bit pass the level, the handler reads the cause and acknowledges at the source, the line falls
+ * and nothing re-enters. */
+static int int_lines_tracer(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t snap[16]; uint64_t ticks, retired = 0;
+    CHECK(sizeof(vi_main_row.words) / 4 == 11 && sizeof(vi_handler_row.words) / 4 == 4 && VI_END_PC == VI_SRR0);
+    CHECK(PI_MASK_ADDR == PI_CAUSE_ADDR + 4u && VI_CAUSE == (PI_BIT16 | PI_VI_BIT) && PI_MASK_RESET == 0u);
+    CHECK(build_at(vi_main_row.words, 11, vi_handler_row.words, 4, VI_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[13] == PI_MASK_RESET && snap[14] == 0 && snap[15] == 0);
+    /* One instruction short of the entry index: nothing taken, the mask holds the VI bit, EE is set. */
+    CHECK(run_instructions(m, VI_BEFORE - 1u, &retired));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0 && snap[0] == MSR_EE && snap[13] == PI_VI_BIT && snap[13] <= PI_MASK_WIDTH);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.pc == VI_SRR0 && regs.gpr[7] == UINT32_C(0xCC000000));
+    CHECK(regs.gpr[7] + 0x3000u == PI_CAUSE_ADDR);
+    /* The instruction before the boundary tick retires and the entry is not early (the call starting at fetch 10,295 still
+     * runs the spin). */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == VI_SRR0);
+    retired += 1;
+    CHECK(retired == VI_BEFORE && gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0);
+    /* The next call enters before its first fetch (index 10,296) and retires the handler's load of the cause. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == VI_VEC + 4u);
+    retired += 1;
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[8] == VI_CAUSE && regs.pc == VI_VEC + 4u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1);
+    CHECK(snap[1] == VI_SRR0 && snap[2] == VI_SRR1 && snap[0] == VI_ENTRY_MSR && snap[4] == VI_TAKEN && snap[5] == 0 && snap[6] == 0);
+    /* li, then the acknowledging store: the line falls at the source. */
+    CHECK(gc_advance(m, 2, &pr) == GC_OK && pr.retired == 2 && pr.pc == VI_VEC + 12u);
+    retired += 2;
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == VI_TAKEN && snap[0] == VI_ENTRY_MSR);
+    /* The rfi restores EE and returns to the spin; the line is down, so nothing enters again. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == VI_SRR0);
+    retired += 1;
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[0] == VI_END_MSR && snap[4] == VI_TAKEN);
+    CHECK(run_instructions(m, VI_RETIRED - (uint32_t)retired, &retired) && retired == VI_RETIRED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.pc == VI_END_PC && regs.gpr[8] == VI_CAUSE);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == VI_TAKEN && snap[0] == VI_END_MSR && snap[13] == PI_VI_BIT);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == VI_END_TICKS && ticks == (uint64_t)K_TICKS * VI_RETIRED);
+    gc_destroy(m);
+    /* Controls: a mask naming only the SI bit (li r3,8), and DI0 with the enable bit clear (li r4,2), never enter. */
+    CHECK(vi_variant_never_enters(UINT32_C(0x38600008), vi_main_row.words[5], 0x8u) == 0);
+    CHECK(vi_variant_never_enters(vi_main_row.words[1], UINT32_C(0x38800002), PI_VI_BIT) == 0);
+    return 0;
+}
+
 /* mtmsr and rfi are refused on every legacy profile: GC_UNSUPPORTED, nothing retired, pc, registers, time and
  * the SI hash unchanged, and no interrupt state exists to hash. */
 static int int_wrong_profile_refusal(void) {
@@ -439,6 +538,7 @@ int main(int argc, char **argv) {
         {"int_dec_priority", int_dec_priority},
         {"int_dec_seam", int_dec_seam},
         {"int_dec_settle", int_dec_settle},
+        {"int_lines_tracer", int_lines_tracer},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
