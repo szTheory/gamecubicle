@@ -153,3 +153,17 @@ campaign_cold_target_check: pass
 Reading. The warm bounds hold in both lanes (normal 30.89 s against 36.98 s, sanitizer 29.20 s against 45.41 s). The cold budget of the sanitizer lane holds (95.70 s against 100.89 s, 5.19 s under; the repeat 96.03 s). The cold budget of the normal lane is MISSED: 99.99 s against 82.17 s, over by 17.82 s (the repeat read 97.13 s, over by 14.96 s). The miss is reproduced and is not a load effect (the load was lower in the repeat). The registered budget, the literals and the frozen files are not changed to make it pass; the miss is reported for an owner decision. The budget text defined the cold case as at most 3 times the start-of-phase warm minimum of the same lane; the start-of-phase normal minimum (27.39 s) was a low single round, and the same lane's warm minimum now reads 30.89 s, 1.13 times it (inside the 1.35 times warm bound). The observed cause of the cold excess is the native controls stage (74.62 s and 72.83 s against 5.4 s warm), which reruns the mutant campaigns after the build-file edit; this is an observation, not an isolated cause. The first sanitizer lane run with the campaign cold (106.11 s) and the normal lane first run (69.71 s) reported by `21-MUTANTS.md` were not build-file edits and are not the budgeted case.
 
 Scope: one host, minima over three warm rounds at the recorded load, local evidence and not hardware cycles or a hosted estimate. Plan 21-08 owns the final minima of the phase.
+
+### Final lane minima (plan 21-08, 2026-12-03)
+
+Host `uname -sm`: `Darwin arm64`. Local evidence from one host, not hardware cycles. Lane receipts after stage 21d landed, tree at the plan's own commits (`src/` equals `2e68a2d`; `include/` differs by comments only). Warm rounds, load read just before each run:
+
+| Lane | Load (1 min) | total_seconds | Reading |
+|---|---|---|---|
+| normal | 4.72 | about 32 (wall, integer seconds) | warm, the 21d landing run |
+| normal | 11.90 | 33.48 | warm, the close-record run |
+| sanitizer | 8.70 | 31.60 | warm, the close-record run |
+
+The first sanitizer run after the comment-only header edit read 126 s of wall time and is cold (the header change invalidates the compiled inputs and the campaign cache digest); it is not a warm figure and not the budgeted build-file-edit case.
+
+Against the registered literals: warm bound normal 36.98 s (final warm minimum about 32 s to 33.48 s, holds) and sanitizer 45.41 s (31.60 s, holds). The registered cold normal-lane budget of 82.17 s stays missed as recorded by plan 21-07 (99.99 s and 97.13 s) and is unchanged; no budget or frozen file was edited. Both lanes are loaded-host figures and upper bounds on quiet cost.
