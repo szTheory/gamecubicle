@@ -38,3 +38,21 @@ Planning cross-check of the regenerated product and link script (observed in pla
 
 rev1_planning_crosscheck_product: equal
 rev1_planning_crosscheck_linkld: equal
+
+## Revised guest, admitted-copy path (plan 21-03.1, task 3)
+
+The revised guest is run from the scratch output of `tools/build_irq.py --scratch` (the admitted-copy path) on profile homebrew-int-1 with the v0.6 literal tape applied at its exact guest-time ticks, under the three partitions nominal (calls of at most 4096 instructions), fine (17) and mixed (seeded random budgets), each comparing all 19 fields and every port's rumble record with the application's literal expectation. The counters line is the nominal run's: the guest's handler counters from mailbox words 20 to 25 and the inspector's taken external count for ext_entries. The agreement line is computed by `tools/build_irq.py --compare-counters`. The driver is a throwaway program outside the repository and is not committed. The explicit compile replay is `tools/build_irq.py --rebuild` with the pinned cached producer archive (identified by its pinned digest only), compared byte for byte with `fixtures/irq/fixture.elf`; the two replay values are the product_sha256 and guest_producer_invocations members of its JSON. These sections supersede the first-revision sections above.
+
+rev_oracle_counters: {"dec_entries": 0, "ext_entries": 19, "frame_word": 9, "si_entries": 0, "spurious_entries": 0, "vi_entries": 18}
+rev_inspector_counters: {"vi_entries": 18, "si_entries": 0, "dec_entries": 0, "spurious_entries": 0, "ext_entries": 19, "frame_word": 9}
+rev_tracer_agreement: equal
+rev_pixel_fnv1a64: 015c5382976e4725
+rev_rumble_fnv1a64: 1c7eb80bd0d93265
+rev_partitions_equal: 3
+rev_retired: 51351300
+rev_final_stop: GC_BUDGET_EXHAUSTED
+rev_replay_product_sha256: be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896
+rev_replay_producer_invocations: 1
+rev_replay_archive_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+rev_replay_status: passed
+rev_host: Darwin arm64
