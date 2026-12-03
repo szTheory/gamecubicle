@@ -36,7 +36,7 @@ provisioning and physical testing retain their separate authority gates.
 - [x] **Phase 19: Gate repair, probe and CPU exception substrate** - Red canonical gate repaired first, one batched check admission, real-guest probe and fallback gate, independent interrupt oracle committed before implementation, additive `homebrew-int-1` profile with MSR/SRR/rfi, pre-fetch 0x500 delivery and reset/load lifecycle (the decrementer moved to Phase 20 by the 19-10 bench fallback) (completed 2026-12-02)
 - [x] **Phase 20: Decrementer, PI, VI and SI interrupt lines** - decrementer exception (0x900, closed-form anchor, latch, SPR 22 forms, rebase seam), PI cause/mask registers, VI display-interrupt and SI level lines computed from device state, the VI 0x6C stored register and the read-only interrupt inspector, split-invariant under device-raised delivery (completed 2026-12-02)
 - [x] **Phase 20.1: Physical RAM alias for data accesses on the interrupt profile (Phase 20 defect fix: the probed ISR guest faults at its first handler instruction)** (completed 2026-12-02)
-- [ ] **Phase 21: ISR guest, controls and installed evidence** - Original compiled ISR guest reproducing the v0.6 pixels and rumble, hand-assembled controls and planted mutants carrying delivery semantics, the `--irq` route in the two existing installed consumers, canonical inventories and public limits
+- [x] **Phase 21: ISR guest, controls and installed evidence** - Original compiled ISR guest reproducing the v0.6 pixels and rumble, hand-assembled controls and planted mutants carrying delivery semantics, the `--irq` route in the two existing installed consumers, canonical inventories and public limits (completed 2026-12-03)
 
 <details>
 <summary>✅ v0.1 — v0.5 (Phases 1–15) — SHIPPED locally</summary>
@@ -157,7 +157,7 @@ Plans:
   4. Canonical offline normal and actual ASan/UBSan checks include named interrupt inventories, five-profile allocation-failure coverage, one seeded interrupt-state fuzz with controls and split-invariance properties without rebuilding the guest; the cost bound is stated as warm minima plus an explicit gated cold budget, with compile-only mutant parallelism and no new cache, dependency or matrix cell.
   5. Public documents add `docs/homebrew-int-profile.md` and scoped narrowing of the "no interrupts" lines in the VI/SI/deviation docs (phrase gates updated in the same plan as the behavior), label every single-source or conflicting hardware item, record a corrected libogc first-contact list (no `PAD_Init` or `SYS_Init` claim; SPRG and BAT/MMU still missing), refresh the LibFuturo gaps and state that v0.8 is AI audio.
 
-**Plans**: 10/10 plans executed
+**Plans**: 10/10 plans complete
 
 Plans:
 - [x] 21-00-PLAN.md — The one owner-authorized `tools/check.py` admission (decision G-01): the documentation phrase-damage control damages a one-word stage phrase for real so stage 21d can land green, and the Phase 19 WR-01 tape-digest cross-check raises on any nonzero oracle exit except the precise unknown-flag outcome before stage 21g; negative controls and three planted mutations, one commit with the `source_sha256` admission, tables and pin unchanged, the admission commit recorded for every later guard
@@ -184,7 +184,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
 | 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
-| 21. ISR guest, controls and installed evidence | 10/10 | In Progress | - |
+| 21. ISR guest, controls and installed evidence | 10/10 | Complete    | 2026-12-03 |
 
 ## Rolling Horizons
 

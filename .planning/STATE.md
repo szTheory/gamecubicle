@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v0.7
 current_phase: 21
-current_phase_name: ISR guest, controls and installed evidence
-current_plan: 9
-status: verifying
-stopped_at: Completed 21-08-PLAN.md
-last_updated: "2026-12-03T18:28:56.010Z"
+current_plan: Not started
+status: completed
+stopped_at: Phase 21 complete — all phases complete
+last_updated: "2026-12-03T19:24:17.544Z"
 last_activity: 2026-12-03
-last_activity_desc: Phase 20.1 complete, transitioned to Phase 21
-state_head: b9de54bf133a8ae81330d2144f5d20b6930116dd
+last_activity_desc: Phase 21 complete
+state_head: c8caac12f88a31106ff4d406159e1c134e694983
 progress:
   total_phases: 4
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 35
   completed_plans: 35
+  percent: 75
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -30,13 +30,13 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 21 — ISR guest, controls and installed evidence
-Current Plan: 9
+Phase: 21
+Current Plan: Not started
 Total Plans in Phase: 9
-Status: Phase complete — ready for verification
-Last activity: 2026-12-03 — Plan 21-01 executed (oracle amendments, floor map, bench pre-registration)
+Status: All phases complete
+Last activity: 2026-12-03 — Phase 21 complete
 
-Progress: [█████░░░░░] 50% (0 of 3 phases)
+Progress: [████████░░] 75% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -138,7 +138,7 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 ## Session Continuity
 
 **Last session:** 2026-12-03T18:28:55.614Z
-**Stopped at:** Completed 21-08-PLAN.md
+**Stopped at:** Phase 21 complete — all phases complete
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).
