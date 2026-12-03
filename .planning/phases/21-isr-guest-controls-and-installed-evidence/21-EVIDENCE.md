@@ -56,3 +56,16 @@ rev_replay_producer_invocations: 1
 rev_replay_archive_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 rev_replay_status: passed
 rev_host: Darwin arm64
+
+## Frozen validator and the package flow (plan 21-05, task 1)
+
+The frozen `check.validate_package_receipt` was run in a scratch process with every stage listed as landed (the stage table passed as the landed list, the required-name set, the stage requirements and the fixture identity map replaced in that process only, no file touched) over a synthetic receipt carrying exactly the twelve names of `IRQ_PACKAGE` and an `irq_output` equal to the pad derivation. It accepted the receipt, and it rejected the same receipt with a changed `irq_output` digest (message: irq output receipt malformed or not equal to the independent derivation).
+
+frozen_validator_accepts_irq_names: true
+frozen_validator_rejects_changed_irq_output: true
+irq_counter_controls_per_line: 18
+irq_scratch_starved_line: CONSUMER_IRQ_FAIL reason=starved margin=8 fields=19
+irq_scratch_raw_flip_line: CONSUMER_IRQ_RESULT_FAIL reason=raw field=3 port=0 offset=3 observed=161 expected=160
+irq_host: Darwin arm64
+
+The 18 controls are the single-field changes of the 18 reported fields other than the partition word; each was rejected by the comparator with a message naming the field. The starved line comes from a temporary byte-patched copy of the product (the immediate of the display-interrupt acknowledgement constant, found by parsing the ELF text segment), the raw line from a one-byte palette flip of a temporary copy. The package flow is inert until the stage marker lands.

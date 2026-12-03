@@ -53,6 +53,90 @@ PAD_REFUSALS = 11
 PAD_WRONG_FAILURE = "CONSUMER_PAD_RESULT_FAIL reason=rumble field=15 port=2 offset=0 observed=0 expected=2"
 PAD_RAW_FAILURE = "CONSUMER_PAD_RESULT_FAIL reason=raw field=3 port=0 offset=3 observed=161 expected=160"
 
+# The --irq route (phase 21). Every IRQ_STAGE_RUNS entry runs in the initial AND the relocated installed build; the
+# IRQ_INITIAL_ONLY controls exercise the consumer's own argument parser and reader and the verifier's caller-fixture check.
+IRQ_SIZE = 3728
+IRQ_STAGE_RUNS = ("nominal", "fine", "mixed", "wrong", "palette", "starved")
+IRQ_INITIAL_ONLY = ("argument", "open", "size", "load", "reader_bounds", "fixture_identity")
+IRQ_WRONG_FAILURE = "CONSUMER_IRQ_RESULT_FAIL reason=rumble field=15 port=2 offset=0 observed=0 expected=2"
+IRQ_RAW_FAILURE = "CONSUMER_IRQ_RESULT_FAIL reason=raw field=3 port=0 offset=3 observed=161 expected=160"
+IRQ_STARVED_FAILURE = "CONSUMER_IRQ_FAIL reason=starved margin=8 fields=19"
+
+
+def irq_parse_line(line):
+    """Parse the pass line of the consumer's --irq route into ordered fields (pure, standard library only)."""
+    import re
+    decimal, hex16, hex8 = "[0-9]+", "[0-9a-f]{16}", "[0-9a-f]{8}"
+    layout = (("partition", "[a-z]+"), ("fields", decimal), ("bytes", decimal), ("fnv1a64", hex16),
+              ("rumble_fnv1a64", hex16), ("ext_taken", decimal), ("dec_taken", decimal), ("vi_isr", decimal),
+              ("si_isr", decimal), ("dec_isr", decimal), ("spurious", decimal), ("frame", decimal),
+              ("pending", decimal), ("msr", hex8), ("srr0", hex8), ("srr1", hex8), ("dec_value", hex8),
+              ("sets", decimal), ("guest_time_reads", decimal))
+    pattern = ("CONSUMER_PASS route=IRQ profile=homebrew-int-1 " +
+               " ".join("%s=(%s)" % item for item in layout) +
+               " reset_read=ok size_refusal=invalid null_refusal=invalid wrong_profile=capability\n")
+    match = re.fullmatch(pattern, line if line.endswith("\n") else line + "\n")
+    if match is None:
+        raise ValueError("irq pass line missing or changed: " + repr(line))
+    fields = {}
+    for (name, shape), value in zip(layout, match.groups()):
+        fields[name] = int(value) if shape == decimal else value
+    return fields
+
+
+def irq_counter_controls(line, expected=None, reference=None, literals=None):
+    """Compare a real pass line field by field, then change each field alone and require a rejection naming it.
+
+    expected: the oracle counters of `tools/irq_reference.py --guest-counters` (run here with -I when absent).
+    reference: the parsed fields of another real run; the inspector fields (pending, msr, srr0, srr1, dec_value) and the
+    set and read counts must equal it (the line's own fields when absent). literals: independent values for fields,
+    bytes, fnv1a64 and rumble_fnv1a64. The counters are the consumer's own report: they prove the installed consumer
+    printed them, not that an outside observer saw each internal event (as for the v0.6 counters). Returns the number
+    of single-field controls that were rejected."""
+    import json
+    import subprocess
+    import sys
+    if expected is None:
+        out = subprocess.run([sys.executable, "-I", "tools/irq_reference.py", "--guest-counters"], text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True)
+        expected = json.loads(out.stdout)
+    fields = irq_parse_line(line)
+    base = dict(reference) if reference is not None else dict(fields)
+    oracle = {"vi_isr": expected["vi_entries"], "si_isr": expected["si_entries"], "dec_isr": expected["dec_entries"],
+              "spurious": expected["spurious_entries"], "frame": expected["frame_word"],
+              "ext_taken": expected["ext_entries"], "dec_taken": expected["dec_entries"]}
+    oracle.update(literals or {})
+
+    def compare(candidate):
+        for name in candidate:
+            if name == "partition":
+                continue
+            want = oracle[name] if name in oracle else base[name]
+            if candidate[name] != want:
+                raise ValueError("irq counter %s differs: observed %r expected %r" % (name, candidate[name], want))
+        if not 1 <= candidate["sets"] <= candidate["guest_time_reads"]:
+            raise ValueError("irq counter guest_time_reads below sets: %r" % (candidate["guest_time_reads"],))
+
+    compare(fields)
+    controls = 0
+    for name, value in fields.items():
+        if name == "partition":
+            continue
+        changed = dict(fields)
+        if isinstance(value, int):
+            changed[name] = value + 1
+        else:
+            changed[name] = ("%0" + str(len(value)) + "x") % (int(value, 16) ^ 1)
+        try:
+            compare(changed)
+        except ValueError as error:
+            if name not in str(error):
+                raise ValueError("irq counter control rejected without naming " + name)
+            controls += 1
+            continue
+        raise ValueError("irq counter control accepted a changed " + name)
+    return controls
+
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -159,6 +243,24 @@ def package_proof(build):
         }), "si offline generation evidence missing or stale")
         build_si.generation(build)
         note("pad_offline_generation")
+    # The irq evidence is inert until the landed gate requires it (stage 21g): a helper adds a name only then.
+    irq_on = "initial_irq" in REQUIRED
+    require(not irq_on or pad_on, "irq cross-guest evidence needs the pad route")
+    if irq_on:
+        import build_irq  # lazy and guarded: only a landed 21g needs the interrupt-guest admission module
+        check.validate_report(check.strict_json(next(c for c in cases if c.get("name") == "irq_guest_api").findtext("system-out", "")),
+                              check.si_requirements()["inventories"]["irq_guest_api"])
+        note("irq_native_inventory")
+        irq_offline = check.strict_json((build / "irq-proof.json").read_text())
+        require(check.same_value(irq_offline, {
+            "status": "passed", "mode": "check", "product_sha256": build_irq.PRODUCT_SHA,
+            "guest_producer_invocations": 0, "generated_outputs_checked": True, "irq_enrolled": True,
+        }) and check.strict_json((ROOT / "fixtures/irq/admission.json").read_text())["product"]["sha256"] == build_irq.PRODUCT_SHA,
+                "irq offline generation evidence missing or stale")
+        build_irq.generation(build)
+        note("irq_offline_generation")
+        irq_oracle = check.strict_json(run([sys.executable, "-I", ROOT / "tools/irq_reference.py", "--guest-counters"],
+                                           clean_environment()))
     check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
@@ -174,6 +276,10 @@ def package_proof(build):
     vi_digests = {}
     pad_digests = {}
     pad_counts = {}
+    irq_digests = {}
+    irq_counts = {}
+    irq_proven = {}  # stage -> evidence names whose own assertion actually ran and passed in that stage
+    irq_reference = {}  # the first real run's parsed fields: inspector fields and counts must equal it in every run
     pad_proven = {}  # stage -> evidence names whose own assertion actually ran and passed in that stage
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
@@ -192,6 +298,10 @@ def package_proof(build):
         if pad_on:
             fixture_names += ("si.elf",)
             guest_outputs |= {"si.elf", "si_fixture.h"}
+        require(("irq.elf" in expected_fixtures) == irq_on, "irq fixture product and irq evidence must land together")
+        if irq_on:
+            fixture_names += ("irq.elf",)
+            guest_outputs |= {"irq.elf", "irq_fixture.h"}
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
         for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
         forbidden = [ROOT,build,source,prefix,work/"relocated",work/"conflicting",work/"consumer-initial",work/"consumer-relocated",work/"consumer-wrong"]
@@ -203,6 +313,7 @@ def package_proof(build):
             evidence.add("surface_fixture_identity")
             evidence.add("vi_fixture_identity")
             if pad_on: note("pad_fixture_identity")
+            if irq_on: note("irq_fixture_identity")
             return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
@@ -582,6 +693,110 @@ def package_proof(build):
                         else:
                             pad_failure(["--pad", pad_bounded, "nominal"], 2, "CONSUMER_INPUT_FAIL route=PAD reason=size")
                     note("pad_reader_bounds")
+
+            if irq_on:
+                irq_input = caller/"irq.elf"
+                irq_bytes = irq_input.read_bytes()
+                require(len(irq_bytes) == IRQ_SIZE and hashlib.sha256(irq_bytes).hexdigest() == expected_fixtures["irq.elf"],
+                        "irq fixture identity changed before the irq controls")
+                irq_literals = dict(check.irq_output_expected())
+
+                def irq_failure(args, code, marker):
+                    probe = command([executable, *args], env, separate_stderr=True)
+                    require(probe.returncode == code and not probe.stdout and probe.stderr == marker+"\n",
+                            "irq consumer control failed: expected status=%d stdout='' stderr=%r; got status=%d stdout=%r stderr=%r" %
+                            (code, marker+"\n", probe.returncode, probe.stdout, probe.stderr))
+
+                def irq_pass(path, partition):
+                    fixture_identities(); installed_identity()
+                    probe = command([executable, "--irq", path, partition], env, separate_stderr=True)
+                    require(probe.returncode == 0 and not probe.stderr, "irq consumer run failed: %s\n%s" % (partition, probe.stderr))
+                    fields = irq_parse_line(probe.stdout)
+                    require(fields["partition"] == partition, "irq consumer partition word changed")
+                    irq_reference.setdefault("fields", fields)
+                    controls = irq_counter_controls(probe.stdout, irq_oracle, irq_reference["fields"], irq_literals)
+                    require(controls >= 12, "irq per-counter controls missing")
+                    irq_proven.setdefault(stage, set()).update(("irq_counter_control", "irq_wrong_profile_refused"))
+                    return {"fields": fields["fields"], "bytes": fields["bytes"], "fnv1a64": fields["fnv1a64"],
+                            "rumble_fnv1a64": fields["rumble_fnv1a64"]}
+
+                def pt_load_offset(data, address, offset_in_segment=0):
+                    phoff = int.from_bytes(data[28:32], "big")
+                    require(int.from_bytes(data[42:44], "big") == 32, "irq ELF program-header width changed")
+                    for index in range(int.from_bytes(data[44:46], "big")):
+                        p_type, p_offset, p_vaddr, _pa, p_filesz, _ms, p_flags, _al = struct.unpack_from(">8I", data, phoff+index*32)
+                        if p_type == 1 and p_vaddr == address: return p_offset
+                    raise ValueError("irq segment missing")
+
+                def isr_ack_offset(data):
+                    # The ISR's display-interrupt acknowledgement is `li r12,0x1001` then `sth r12,0x2030(r11)` inside the
+                    # executable segment at 0x80003100; the offset is found by parsing the ELF and searching that segment.
+                    phoff = int.from_bytes(data[28:32], "big")
+                    for index in range(int.from_bytes(data[44:46], "big")):
+                        p_type, p_offset, p_vaddr, _pa, p_filesz, _ms, p_flags, _al = struct.unpack_from(">8I", data, phoff+index*32)
+                        if p_type == 1 and p_flags & 1 and p_vaddr == 0x80003100:
+                            text = data[p_offset:p_offset+p_filesz]
+                            pair = bytes.fromhex("39801001b18b2030")
+                            require(text.count(pair) == 1, "irq acknowledgement store identity changed")
+                            return p_offset + text.index(pair)
+                    raise ValueError("irq text segment missing")
+
+                stage_runs = {}
+                for run_name in IRQ_STAGE_RUNS:
+                    fixture_identities(); installed_identity()
+                    if run_name == "wrong":
+                        irq_failure(["--irq", irq_input, "wrong"], 1, IRQ_WRONG_FAILURE)
+                        irq_proven.setdefault(stage, set()).add("irq_wrong_split_refused")
+                    elif run_name == "palette":
+                        flipped = bytearray(irq_bytes)
+                        flipped[pt_load_offset(irq_bytes, 0x80004000)+3] ^= 1
+                        flipped_path = work/(stage+"-irq-palette.elf"); flipped_path.write_bytes(flipped)
+                        irq_failure(["--irq", flipped_path, "nominal"], 1, IRQ_RAW_FAILURE)
+                        irq_proven.setdefault(stage, set()).add("irq_raw_flip_refused")
+                    elif run_name == "starved":
+                        patched = bytearray(irq_bytes)
+                        patched[isr_ack_offset(irq_bytes)+2] = 0x90  # li r12,0x9001: the status bit is written back set
+                        patched_path = work/(stage+"-irq-starved.elf"); patched_path.write_bytes(patched)
+                        irq_failure(["--irq", patched_path, "nominal"], 1, IRQ_STARVED_FAILURE)
+                        irq_proven.setdefault(stage, set()).add("irq_starved_isr_guarded")
+                    else:
+                        stage_runs[run_name] = irq_pass(irq_input, run_name)
+                    irq_counts.setdefault(stage, []).append(run_name)
+                require(irq_counts[stage] == list(IRQ_STAGE_RUNS), "irq stage run inventory changed")
+                require(len({tuple(sorted(v.items())) for v in stage_runs.values()}) == 1,
+                        "irq partitions disagree in the " + stage + " build")
+                irq_proven.setdefault(stage, set()).add("irq_partition_replay")
+                irq_digests[stage] = stage_runs["nominal"]
+                note("initial_irq" if stage == "initial" else "relocated_irq")
+
+                if stage == "initial":
+                    for args in (["--irq"], ["--irq", irq_input], ["--irq", irq_input, "bogus"],
+                                 ["--irq", irq_input, "nominal", "extra"]):
+                        irq_failure(args, 2, "CONSUMER_INPUT_FAIL route=IRQ reason=argument")
+                    irq_failure(["--irq", work/"missing-irq.elf", "nominal"], 2, "CONSUMER_INPUT_FAIL route=IRQ reason=open")
+                    broken = bytearray(irq_bytes); broken[0] ^= 0xFF
+                    broken_path = work/"irq-wrong-container.elf"; broken_path.write_bytes(broken)
+                    irq_failure(["--irq", broken_path, "nominal"], 2, "CONSUMER_INPUT_FAIL route=IRQ reason=load")
+
+                    irq_id_mutation = bytearray(irq_bytes); irq_id_mutation[-1] ^= 1
+                    irq_input.write_bytes(irq_id_mutation)
+                    refused = False
+                    try:
+                        fixture_identities()
+                    except ValueError as error:
+                        refused = str(error) == "copied fixture identity mismatch"
+                    finally:
+                        irq_input.write_bytes(irq_bytes)
+                    require(refused, "irq fixture identity mutation was not specifically refused")
+
+                    irq_bounded = work/"irq-reader-control.elf"
+                    for length in (0, IRQ_SIZE-1, IRQ_SIZE, IRQ_SIZE+1):
+                        irq_bounded.write_bytes((irq_bytes+bytes(IRQ_SIZE+1))[:length])
+                        if length == IRQ_SIZE:
+                            require(irq_pass(irq_bounded, "nominal") == stage_runs["nominal"],
+                                    "irq exact reader cap did not accept the admitted size")
+                        else:
+                            irq_failure(["--irq", irq_bounded, "nominal"], 2, "CONSUMER_INPUT_FAIL route=IRQ reason=size")
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
@@ -617,6 +832,24 @@ def package_proof(build):
                 require(all(name in pad_proven.get(st, ()) for st in ("initial", "relocated")),
                         "pad evidence %s was not established in both stages" % name)
                 note(name)
+        if irq_on:
+            require(set(irq_digests) == {"initial", "relocated"} and irq_digests["initial"] == irq_digests["relocated"] and
+                    irq_digests["initial"] == check.irq_output_expected(),
+                    "initial/relocated irq output differs from the independent derivation")
+            note("irq_output_identity")
+            require(irq_digests["initial"] == pad_digests["initial"] and irq_digests["relocated"] == pad_digests["relocated"],
+                    "irq digests differ from the pad digests of the same run")
+            note("irq_cross_guest_equal")
+            # Each name below is noted only when its own assertion ran in BOTH stages (irq_proven): the wrong split, the
+            # raw flip and the byte-patched starved-ISR copy failed with their exact lines; the wrong-profile refusal and
+            # the reset-read and size/NULL refusals are tokens of the real pass line (irq_parse_line); every counter of
+            # every pass line equalled its oracle or cross-run value and a changed single field was rejected by name.
+            # The counters are the consumer's own report (as for the v0.6 counters), not an outside observation.
+            for name in ("irq_partition_replay", "irq_wrong_split_refused", "irq_raw_flip_refused",
+                         "irq_wrong_profile_refused", "irq_starved_isr_guarded", "irq_counter_control"):
+                require(all(name in irq_proven.get(st, ()) for st in ("initial", "relocated")),
+                        "irq evidence %s was not established in both stages" % name)
+                note(name)
         require(evidence == REQUIRED, "package evidence inventory incomplete")
         require(consumer_builds==2,"consumer build inventory changed")
     retained=build/"installed-surface.pgm"
@@ -631,6 +864,8 @@ def package_proof(build):
                    "vi_output":{"fields":8,"bytes":2457600,"fnv1a64":vi_digests["initial"]}}
         if "pad_output" in check.si_requirements()["receipt_keys"]:
             receipt["pad_output"] = dict(pad_digests["initial"])
+        if "irq_output" in check.si_requirements()["receipt_keys"]:
+            receipt["irq_output"] = dict(irq_digests["initial"])
         check.validate_package_receipt(receipt,build)
         (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
     except Exception:
