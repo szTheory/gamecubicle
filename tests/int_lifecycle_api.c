@@ -2,8 +2,7 @@
  * operations, host pads, allocation counts, five-profile allocation-failure injection, a seeded interrupt-state fuzz and
  * the absence of the private seams where they do not belong.
  *
- * Scope of this stage in the Phase 19 close: the decrementer did not land in this phase (the gate decision of 19-10 moved
- * it to Phase 20), so the reserved decrementer slots of the interrupt state are asserted to stay zero and no decrementer
+ * Scope of this stage: the decrementer is not exercised here (it is covered by the decrementer test program), so the reserved decrementer slots of the interrupt state are asserted to stay zero and no decrementer
  * field is exercised beyond that. The programs are hand-assembled words wrapped in an in-test DOL image; no producer,
  * generated header or fixture is needed.
  *
@@ -51,8 +50,8 @@ int gc_test_vi_consistent(const gc_machine *machine);
 static unsigned checks;
 static const char *active = "int_life";
 
-/* Class masks, the reset value and the decrementer reset value (tagged; the decrementer value is the one Phase 20 will
- * expect and is NOT exercised here: the reserved slots stay zero in this phase). */
+/* Class masks, the reset value and the decrementer reset value (tagged; the decrementer value is the one the decrementer
+ * test program expects and is NOT exercised here: the reserved slots stay zero in this file). */
 #define MSR_STORABLE UINT32_C(0x0000B936) /* ref:msr_storable_mask */
 #define MSR_REFUSED UINT32_C(0x00054641) /* ref:msr_refused_mask */
 #define MSR_RESET UINT32_C(0) /* ref:msr_reset_value */

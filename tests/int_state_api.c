@@ -25,7 +25,7 @@
  *
  * Probes: the oracle's probe k is the inspector read after n retired instructions, before the delivery check of fetch n.
  * Consumers of record for API-01: classify_run, watch_refusal and compare_partitions below. The installed --irq route is the
- * inspector's second named consumer and belongs to Phase 21.
+ * inspector's second named consumer; it is exercised by the installed package flow, not by this file.
  */
 #include "gamecubicle/gamecubicle.h"
 #include "test_int.h"
