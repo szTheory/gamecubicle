@@ -76,3 +76,33 @@ Cold rounds are labeled cold and never enter a warm minimum. A `CMakeLists.txt` 
 ## Results
 
 None yet. Plan 21-07 appends the sitting for the `int_guest` bound and plan 21-08 appends the final lane minima against the literals above, each below a dated heading, without editing anything above.
+
+### Sitting for the int_guest bound (plan 21-07, 2026-12-03)
+
+Host `uname -sm`: `Darwin arm64`. Local evidence from one host, not hardware cycles. The workload is the admitted ISR guest on `homebrew-int-1`, 51,351,300 retired instructions per sample, v0.6 pad tape applied between calls, run in the normal binary (no private seam); its driver-side check after every sample requires the taken external count to equal the oracle's `ext_entries` (19) and the taken decrementer count to equal `dec_entries` (0). The frozen verdict tool is byte-for-byte the registered one (sha256 `a7f794196b59480ac2efd1caade12bce2af897e83856d4a509ff10f924036970`, `git diff --quiet 2e68a2d -- tools/bench_verdict.py` exits 0).
+
+Procedure as registered: `nice -n 10 python3 -I tools/bench.py --rev 783b47cb9993fdd755d23b0e6269b851381b9f32 --rev 783b47cb9993fdd755d23b0e6269b851381b9f32 --rounds 1 --samples 15 --json-out build/bench-21-07-s2-aa<k>.json` and the candidate form with `--rev 783b47cb9993fdd755d23b0e6269b851381b9f32 --tree .`, six pairs interleaved (aa1, c1, ..., aa6, c6). The raw JSON files stay in the build directory (`build/bench-21-07-s2-*.json`, not committed).
+
+Sitting 1 (files `build/bench-21-07-s1-*.json`) was invalid and is not judged: the A/A ratio of `surface` was 1.121 against the noise bound 1.10 (store_loop 1.013, si_guest 0.977; the verdict tool exited 4, `invalid-noise`, load 6.7 to 7.6). Its pooled `int_guest` over `int_ee0` ratio (1.49) is quoted for completeness only and is not used for any decision. The sitting was repeated as the registration requires; sitting 2 is the one recorded below.
+
+Load (one-minute figure read just before each invocation, coarse resolution): 7.31 (aa1), 7.29 (c1, aa2), 7.11 (c2), 7.10 (aa3, c3), 6.85 (aa4, c4), 6.70 (aa5, c5), 6.96 (aa6, c6); the machine had other work running, so these are upper bounds on quiet cost.
+
+```
+rounds: 6
+samples_per_round: 15
+aa_spread: 0.076
+entry_check: all samples equal
+int_guest_ns_per_retired: 3.439
+int_ee0_ns_per_retired: 2.575
+int_guest_decision: within_bound
+```
+
+Reading. `aa_spread` is the largest absolute deviation from 1.000 of the pooled A/A ratios of minima (surface 0.965, store_loop 0.924, si_guest 1.021); the sitting is valid. `entry_check` is the driver's per-sample check described above: every one of the 16 samples per invocation (one untimed warm-up and 15 timed) of the six candidate invocations passed, since a mismatch ends the invocation with exit 3 and `BENCH_DRIFT int_guest`, and no invocation failed. The decision line is computed from the two figures above and the registered bound (`int_guest` at most 1.5 times `int_ee0`): the pooled ratio is 1.336, and the A/A spread of this sitting places the bound edge at between 1.386 and 1.614, so the ratio is outside the spread of the bound and the outcome is conclusive. The per-invocation ratios of the invocation minima ranged 1.31 to 1.49 (1.38, 1.49, 1.43, 1.31, 1.35, 1.40), which is wider than the A/A spread; the pooled minimum is the registered figure and the per-invocation range is quoted so that the margin to the bound is not overstated. Pooled minima per sample: `int_guest` 176582875 ns, `int_ee0` 674916 ns.
+
+Frozen verdict over the same six pairs, unchanged (the extra row is ignored): rule1 surface B/A 1.000, rule2 store_loop B/A 1.092, rule3 si_guest B/A 1.003, rule4 `int_ee0` 1.121 times `si_guest`, rule5 `int_isr` 0.826 times `int_ee0`, noise valid.
+
+```
+BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid decision=proceed
+```
+
+Scope: one host, warm minima at the recorded load, local regression evidence and not hardware cycles; each invocation builds fresh trees, so the first sample of an invocation is the untimed warm-up. The result is a measurement of the per-fetch device-line derivation of the real guest with EE set and a nonzero PI mask against the same tree's EE-never-set guest. It moves no frozen threshold.
