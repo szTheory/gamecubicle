@@ -435,6 +435,8 @@ def surface_output_receipt_controls(build):
         }
         if "pad_output" in check.si_requirements()["receipt_keys"]:
             receipt["pad_output"] = check.si_pad_output_expected()
+        if "irq_output" in check.si_requirements()["receipt_keys"]:
+            receipt["irq_output"] = check.irq_output_expected()
         check.validate_package_receipt(receipt, isolated)
         cases = 1
 

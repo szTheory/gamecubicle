@@ -314,9 +314,10 @@ if(BUILD_TESTING)
   # sanitizer runtime of 3.40 s)) = 14 s.
   set_tests_properties(si_guest_api PROPERTIES TIMEOUT 14)
   # irq_guest_api (stage 21g): the revised ISR guest against the v0.6 literals; an integration smoke, not delivery proof.
-  # The block is active only when the stage marker fixtures/irq/admission.json exists (the canonical lanes then build and run
-  # it) or, for local proof before the marker, when GC_IRQ_SCRATCH_DIR names a directory holding irq.elf and irq_fixture.h from
-  # build_irq.py --scratch (no ctest entry is created on that route). Every dependency path carries the source-directory prefix
+  # The stage marker fixtures/irq/admission.json has landed with the pin line 21g: the canonical lanes build and run this block
+  # and the ctest entry below is active. The scratch route remains for local proof of a changed guest
+  # before a new admission: GC_IRQ_SCRATCH_DIR names a directory holding irq.elf and irq_fixture.h from build_irq.py --scratch
+  # (it is consulted only while the marker is absent, and no ctest entry is created on that route). Every dependency path carries the source-directory prefix
   # because the canonical preflight reads the whole CMake text, guards or not, and needs each unprefixed path to exist.
   set(GC_IRQ_SCRATCH_DIR "" CACHE PATH "Scratch directory with irq.elf and irq_fixture.h for local proof before the stage marker")
   set(IRQ_MARKER "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/irq/admission.json")

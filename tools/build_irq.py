@@ -895,7 +895,7 @@ def main():
         return 0
     mode = next(name for name in ('check', 'prepare', 'generate', 'generate-outputs') if getattr(
         args, name.replace('-', '_')))
-    print('IRQ_PROOF_PASS ' + json.dumps(offline(build, mode), sort_keys=True))
+    print('IRQ_PROOF_PASS ' + json.dumps(offline(build, mode, args.fixture_dir.resolve()), sort_keys=True))
     return 0
 
 

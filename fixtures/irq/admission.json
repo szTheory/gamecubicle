@@ -1,0 +1,193 @@
+{
+  "schema": 1,
+  "profile": "homebrew-int-1",
+  "source_sha256": {
+    "guest.c": "5f5a28962aa20217b09b143854b9dc9fc23ac74282d25ec24c615bbe6ece5320",
+    "start.s": "60f944283ae327d248ba8bc383645a1cfc46c82fc8ca89337b17f9c04bfe57d7",
+    "link.ld": "877f9883f24e9f48356ddb5ac32d0b152bca2d028420796e27e09fb27bded4d5"
+  },
+  "recipe_sha256": "714326b515ba3f06276470add833c6eec7de0a86c09b14c1b691eec4b2b901ef",
+  "oracle_sha256": "6cef2af4329a36eb6bf0c18eb5e47459b8687dc7881fae8fcb1037364430b12c",
+  "toolchain": {
+    "release": "0.17.1",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "archive_size": 54001240,
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+  },
+  "recipe": {
+    "schema": 1,
+    "argv": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "irq.elf",
+      "start.s",
+      "guest.c"
+    ],
+    "environment": {
+      "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+      "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+    },
+    "libraries": []
+  },
+  "rights": {
+    "source": "Original project-authored freestanding C source; local validation only.",
+    "source_header_comment": "The guest header comment still reads \"Draft ... not admitted\" because the source is kept byte-identical to the deciding revised draft of the re-decided gate (compiles_used 2); editing it would void the pinned digest.",
+    "startup_linker": "Original project-authored startup and linker script; no SDK, CRT or third-party homebrew library.",
+    "producer": "Official Zig 0.17.1 development tool only; Zig MIT and bundled LLVM/Clang/LLD Apache-2.0 WITH LLVM-exception; no tool redistribution.",
+    "producer_authentication": "Historical evidence: official published key; archive BLAKE2b-512 primary Ed25519 signature and trusted-comment signature verified with OpenSSL 3.6.3; tampered digest rejected; reference minisign CLI unavailable.",
+    "linked_inputs": "Only start.s and guest.c; no runtime, libraries, external assets or undefined symbols.",
+    "generated_output": "Exact compiler output admitted for local checks; not a license or redistribution grant.",
+    "oracle": "Literal independent tables and expectations; not generated from emulator execution or compiler output.",
+    "assets": "No external assets are linked or embedded.",
+    "redistribution": "No project license, publication or redistribution permission is selected."
+  },
+  "probe": {
+    "report_sha256": "d9b64858e025de8da5b2f8478cc49fd9f64d1aee3288b2b7d4053472b5bc23d5",
+    "elf_sha256": "be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896",
+    "deciding_sources_sha256": {
+      "guest.c": "5f5a28962aa20217b09b143854b9dc9fc23ac74282d25ec24c615bbe6ece5320",
+      "start.s": "60f944283ae327d248ba8bc383645a1cfc46c82fc8ca89337b17f9c04bfe57d7",
+      "link.ld": "877f9883f24e9f48356ddb5ac32d0b152bca2d028420796e27e09fb27bded4d5"
+    }
+  },
+  "gate": {
+    "compiles_used": 2,
+    "counting_rule_sha256": "2cc0b9142cef314384dc3e4542bb4522770e2f3979ce07b6c6b92829d694c812",
+    "date": "2026-12-03",
+    "deciding_sources_sha256": {
+      "guest.c": "5f5a28962aa20217b09b143854b9dc9fc23ac74282d25ec24c615bbe6ece5320",
+      "link.ld": "877f9883f24e9f48356ddb5ac32d0b152bca2d028420796e27e09fb27bded4d5",
+      "start.s": "60f944283ae327d248ba8bc383645a1cfc46c82fc8ca89337b17f9c04bfe57d7"
+    },
+    "earlier_variants": [
+      {
+        "initial_elf_sha256": "e1dfb90558a5c07715f885d0ef0470f562c18472f4ae46cb491b99d2bfcb1900",
+        "initial_report_sha256": "ea6bec00a38b4a64861e6aaa97bf54d9e7536a2ffc767acc1233ba2b8afba8bf",
+        "initial_sources_sha256": {
+          "guest.c": "f09b93f21e17fe2e168515881287403de33536edf99487f36d86d80be37ce15f",
+          "link.ld": "7020272eb6c39d647bb014e9c7827187ea78959dbde614c13bea88b758511858",
+          "start.s": "1ca48f475dca3283e154c17fcc655538d9481c6d3159b3bbc8c157eb7eb6194a"
+        }
+      }
+    ],
+    "freezing_commit": "2d08c9a64dab1808552b24544b37cc55f863914f",
+    "gate": "PROBE-01",
+    "margin": {
+      "declared_asm_semantic": 1,
+      "emergent_semantic": 5,
+      "semantic": 2,
+      "total": 3
+    },
+    "outcome": "within-cut",
+    "phase": 19,
+    "probe_elf_sha256": "be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896",
+    "probe_report_sha256": "d9b64858e025de8da5b2f8478cc49fd9f64d1aee3288b2b7d4053472b5bc23d5",
+    "producer": "zig 0.17.1 aarch64-macos",
+    "schema": 1
+  },
+  "product": {
+    "name": "irq.elf",
+    "size": 3728,
+    "sha256": "be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896",
+    "entry": 2147496192,
+    "segments": [
+      [
+        1,
+        276,
+        2147484928,
+        2147484928,
+        4,
+        4,
+        5,
+        4
+      ],
+      [
+        1,
+        280,
+        2147485952,
+        2147485952,
+        4,
+        4,
+        5,
+        4
+      ],
+      [
+        1,
+        284,
+        2147486208,
+        2147486208,
+        0,
+        32,
+        6,
+        4
+      ],
+      [
+        1,
+        284,
+        2147486464,
+        2147486464,
+        256,
+        256,
+        6,
+        4
+      ],
+      [
+        1,
+        540,
+        2147496192,
+        2147496192,
+        1772,
+        1772,
+        5,
+        4
+      ],
+      [
+        1,
+        2312,
+        2147500032,
+        2147500032,
+        260,
+        260,
+        6,
+        4
+      ],
+      [
+        1,
+        2572,
+        2147516416,
+        2147516416,
+        0,
+        112,
+        6,
+        4
+      ]
+    ],
+    "equals_probe_elf": true
+  }
+}

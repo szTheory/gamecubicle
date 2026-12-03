@@ -69,3 +69,28 @@ irq_scratch_raw_flip_line: CONSUMER_IRQ_RESULT_FAIL reason=raw field=3 port=0 of
 irq_host: Darwin arm64
 
 The 18 controls are the single-field changes of the 18 reported fields other than the partition word; each was rejected by the comparator with a message naming the field. The starved line comes from a temporary byte-patched copy of the product (the immediate of the display-interrupt acknowledgement constant, found by parsing the ELF text segment), the raw line from a one-byte palette flip of a temporary copy. The package flow is inert until the stage marker lands.
+
+## Marker landing and installed evidence (plan 21-05, task 2)
+
+The stage marker `fixtures/irq/admission.json` was written last by `tools/build_irq.py --admit` from the cached pinned producer archive (identified by its pinned digest only): one compile, product sha256 be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896, 3728 bytes, equal to the committed `fixtures/irq/fixture.elf` and the probe product. It is committed together with the pin line 21g, the final CMake block and a fix of the synthetic receipt of `tests/surface_controls.py` (the receipt there now carries `irq_output` once 21g is landed). Offline: `--check`, `--prepare` and `--self-test` (60 cases) passed with `guest_producer_invocations` 0.
+
+admit_product_sha256: be23c3246b958c0780c377083d34b5c838eb78bbf9cf022d400c5c31c66cc896
+irq_receipt_irq_output: {"fields": 19, "bytes": 5836800, "fnv1a64": "015c5382976e4725", "rumble_fnv1a64": "1c7eb80bd0d93265"}
+irq_receipt_evidence_irq_names: initial_irq irq_counter_control irq_cross_guest_equal irq_fixture_identity irq_native_inventory irq_offline_generation irq_output_identity irq_partition_replay irq_starved_isr_guarded irq_wrong_profile_refused irq_wrong_split_refused relocated_irq
+irq_receipt_consumer_builds: 2
+irq_receipt_irq_output_equals_pad_output: true
+legacy_capability_cases: int_profile_caps passed (23 checks), int_legacy_sums passed (18 checks)
+
+Each pass line of the installed consumer (nominal, fine and mixed, in the initial and the relocated build) carries the oracle counters vi 18, si 0, dec 0, spurious 0, frame 9, taken external 19 and taken decrementer 0; the inspector fields, set count and read count equal across partitions and builds; the byte-patched starved-ISR copy ended with the exact starved line, the wrong split and the raw flip with their exact lines, in both builds. The legacy capability sums (7, 1543, 7719, 7735 and 15927) are asserted by the passing int_api cases above and are unchanged.
+
+Lanes (macOS arm64, `uname -sm` only; load is the one-minute average at start):
+
+| Lane | Run | Exit | Wall | Load |
+| --- | --- | --- | --- | --- |
+| `python3 tools/check.py --build-dir build` | cold (first full pass after the CMake edit) | 0 | 72.0 s | 8.3 |
+| `python3 tools/check.py --build-dir build-sanitizers --sanitizers` | cold (first after the edit) | 0 | 72.6 s | 5.7 |
+| `python3 tools/check.py --build-dir build` | warm | 0 | 30.2 s | 4.5 |
+| `python3 tools/check.py --build-dir build` | final, after the build_irq.py fix | 0 | 70.1 s | 3.6 |
+| `python3 tools/check.py --build-dir build-sanitizers --sanitizers` | final | 0 | 68.6 s | 3.4 |
+
+Two things found while landing, both fixed in the marker commit: the stale `build/package-proof.json` of the pre-21g lane was removed first (the lane deletes it itself at start, and the first attempt failed at `surface_controls` because its synthetic receipt lacked `irq_output`); and `tools/build_irq.py` accepted `--fixture-dir` but ignored it in the offline modes, so the planned tampered-copy control could not fail; the directory is now passed through, and a tampered product byte in a scratch copy ends with `IRQ_PROOF_FAIL: irq product digest`.
