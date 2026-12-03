@@ -514,7 +514,11 @@ SPR = {"lr": 8, "ctr": 9, "dec": 22, "srr0": 26, "srr1": 27}   # A Table 2-48, B
 # 0x01800000), reaches the RAM at byte offset EA: the same bytes the cached address 0x80000000 + EA shows.
 # Every other access at those addresses faults as before: halfword and byte forms, misaligned words, EA + 4
 # above the RAM size, instruction fetch, the dcbf probe, and every access on the four legacy profiles. MSR.DR
-# and MSR.IR are stored inert and are not consulted. The rule exists because entry runs with address
+# and MSR.IR are stored inert and are not consulted. The rule is about the access, not the instruction form: it
+# covers every 32-bit data-access form that reaches memory through the shared word accessors, which in the
+# interrupt profile's subset are lwz, lwzx, lwzux (loads) and stw, stwu, stwux (stores); the update forms write
+# RA only after the access succeeds, so a fault leaves RA unchanged. stwx and the other update loads are not in
+# the subset (refused as unsupported), so no row covers them. The rule exists because entry runs with address
 # translation off in the probed guest's own words (source C, the header comment of fixtures/irq-probe/start.s)
 # and that guest addresses its state block through rA = 0 forms; whether the console behaves so is
 # hardware-unverified. The only inputs are this statement, the public 24 MiB RAM size of the profile documents
@@ -529,16 +533,29 @@ ALIAS_WIDTH = {"lwz": 4, "stw": 4, "lhz": 2, "sth": 2, "stb": 1, "fetch": 4}
 class AliasRule:
     """The alias rule as parameters: replaceable by a mutant in the self-test."""
 
-    def __init__(self, ram_size=ALIAS_RAM_SIZE, widths=(4,), fetch=False, interrupt_only=True):
+    def __init__(self, ram_size=ALIAS_RAM_SIZE, widths=(4,), fetch=False, interrupt_only=True, aligned=True,
+                 indexed=True, update=True, needs_dr=False):
         self.ram_size = ram_size
         self.widths = widths
         self.fetch = fetch
         self.interrupt_only = interrupt_only
+        self.aligned = aligned        # a mutant drops the natural-alignment requirement
+        self.indexed = indexed        # a mutant restricts the alias to the D-form lwz and stw
+        self.update = update          # a mutant excludes the update forms
+        self.needs_dr = needs_dr      # a mutant consults MSR.DR (the rule does not)
 
 
-def alias_reaches(rule, kind, ea, interrupt_profile=True):
-    """True when an access of `kind` (lwz, stw, lhz, sth, stb or fetch) at EA reaches RAM through the alias."""
+def alias_reaches(rule, kind, ea, interrupt_profile=True, form="d", dr=False):
+    """True when an access of `kind` (lwz, stw, lhz, sth, stb or fetch) at EA reaches RAM through the alias.
+    `form` is d (D-form), x (indexed), ux (indexed update) or u (D-form update); `dr` is MSR.DR, which the rule ignores."""
     require(kind in ALIAS_WIDTH, "unknown access kind: " + kind)
+    require(form in ("d", "x", "ux", "u"), "unknown access form: " + form)
+    if form in ("x", "ux") and not rule.indexed:
+        return False
+    if form in ("ux", "u") and not rule.update:
+        return False
+    if rule.needs_dr and not dr:
+        return False
     if kind == "fetch" and not rule.fetch:
         return False
     if rule.interrupt_only and not interrupt_profile:
@@ -546,7 +563,7 @@ def alias_reaches(rule, kind, ea, interrupt_profile=True):
     width = ALIAS_WIDTH[kind]
     if width not in rule.widths and kind != "fetch":
         return False
-    if ea >= ALIAS_CACHED_BASE or ea % width != 0:
+    if ea >= ALIAS_CACHED_BASE or (rule.aligned and ea % width != 0):
         return False
     return ea + width <= rule.ram_size
 
@@ -567,9 +584,26 @@ ALIAS_ROWS = {
     "int_alias_f_fetch": ["lis r6,0x8000", "lis r5,0x6000", "stw r5,0x0A00(r6)", "li r3,0x0A00", "mtlr r3", "blr", "nop"],
     "int_alias_legacy_lwz": ["lwz r8,0x0A00(r0)", "nop"],
     "int_alias_legacy_stw": ["stw r3,0x0A00(r0)", "nop"],
+    # Phase 20.1 review fix (WR-01): the indexed and update forms that share the word accessors. r9 and r11 end as the
+    # update-form EAs (0x0B00 and 0x0C00), r13 as the last RAM word's address.
+    "int_alias_idx_main": ["lis r3,0x1234", "ori r3,r3,0x5678", "li r5,0x0A00", "li r9,0x0100", "stwux r3,r9,r5",
+                           "lwzx r4,r0,r9", "li r11,0x0A00", "li r12,0x0100", "lwzux r6,r11,r12", "stwu r3,0x0100(r11)",
+                           "lis r13,0x0180", "stwu r3,-4(r13)", "nop"],
+    # EA 0 is the first alias word: a store and a load there succeed (IN-03).
+    "int_alias_zero": ["lis r3,0x1234", "ori r3,r3,0x5678", "stw r3,0(r0)", "lwz r4,0(r0)", "nop"],
+    # Faults for the same forms at EA 0x01800000, with RA different from EA so an update would show; and EA 0x7FFFFFFC, the
+    # last word below the cached window, which is above the RAM size and faults.
+    "int_alias_f_lwzx_end": ["lis r9,0x0180", "lwzx r8,r0,r9", "nop"],
+    "int_alias_f_lwzux_end": ["lis r9,0x0100", "lis r10,0x0080", "lwzux r8,r9,r10", "nop"],
+    "int_alias_f_stwux_end": ["lis r9,0x0100", "lis r10,0x0080", "stwux r3,r9,r10", "nop"],
+    "int_alias_f_stwu_end": ["lis r9,0x0180", "addi r9,r9,-4", "stwu r3,4(r9)", "nop"],
+    "int_alias_f_lwz_top": ["lis r9,0x8000", "lwz r8,-4(r9)", "nop"],
 }
+REQUIRED_ROWS = {"int_api.c": tuple(ALIAS_ROWS)}   # every alias row must appear in the test file, not only match when present
 ALIAS_FAULT_ROWS = ("int_alias_f_lwz_odd", "int_alias_f_lhz", "int_alias_f_sth", "int_alias_f_stb", "int_alias_f_lwz_end",
                     "int_alias_f_stw_end", "int_alias_f_lwz_endodd")
+ALIAS_FORM_FAULT_ROWS = ("int_alias_f_lwzx_end", "int_alias_f_lwzux_end", "int_alias_f_stwux_end", "int_alias_f_stwu_end",
+                         "int_alias_f_lwz_top")
 ALIAS_IDS = (
     "alias_ram_size", "alias_pattern_a", "alias_pattern_b", "alias_pattern_c", "alias_cached_x00000a00",
     "alias_cached_x00000a04", "alias_cached_x00000a10", "alias_cached_x00000a20", "alias_cached_x017ffffc",
@@ -577,20 +611,28 @@ ALIAS_IDS = (
     "alias_main_mem_x00000a04", "alias_main_mem_x00000a10", "alias_main_mem_x017ffffc", "alias_dr_r5", "alias_dr_r6",
     "alias_dr_mem_x00000a20", "alias_fault_lwz_e00000a02", "alias_fault_lhz_e00000a00", "alias_fault_sth_e00000a00",
     "alias_fault_stb_e00000a00", "alias_fault_lwz_e01800000", "alias_fault_stw_e01800000", "alias_fault_lwz_e017ffffe",
-    "alias_fault_fetch_e00000a00", "alias_fault_legacy_lwz_e00000a00", "alias_fault_legacy_stw_e00000a00")
+    "alias_fault_fetch_e00000a00", "alias_fault_legacy_lwz_e00000a00", "alias_fault_legacy_stw_e00000a00",
+    "alias_idx_r4", "alias_idx_r6", "alias_idx_r9", "alias_idx_r11", "alias_idx_r13", "alias_idx_mem_x00000b00",
+    "alias_idx_mem_x00000c00", "alias_idx_mem_x017ffffc", "alias_cached_x00000b00", "alias_cached_x00000c00",
+    "alias_zero_r4", "alias_zero_mem_x00000000", "alias_cached_x00000000", "alias_fault_lwzx_e01800000",
+    "alias_fault_lwzux_e01800000", "alias_fault_stwux_e01800000", "alias_fault_stwu_e01800000", "alias_fault_lwz_e7ffffffc",
+    "alias_fault_lwzux_ra", "alias_fault_stwux_ra", "alias_fault_stwu_ra")
 
 
 def alias_evaluate(p, row_name, interrupt_profile=True):
     """Run a row of the alias section under the rule: registers, byte memory by physical offset, MSR and the
-    index of the first faulting word (None when no word faults). Supports only the forms the rows use."""
+    index of the first faulting word (None when no word faults). Supports only the forms the rows use. An update
+    form writes RA only after its access succeeded."""
     regs = [0] * 32
     mem = {}
     msr = MSR_RESET_VALUE
-    ops = {32: "lwz", 36: "stw", 40: "lhz", 44: "sth", 38: "stb"}
+    ops = {32: ("lwz", "d"), 36: ("stw", "d"), 37: ("stw", "u"), 40: ("lhz", "d"), 44: ("sth", "d"), 38: ("stb", "d")}
+    indexed = {XO_LWZX: ("lwz", "x"), XO_LWZUX: ("lwz", "ux"), XO_STWUX: ("stw", "ux")}
     for index, word in enumerate(assemble_row(row_name)):
         op, rt, ra, imm = word >> 26, (word >> 21) & 31, (word >> 16) & 31, word & 0xFFFF
         simm = imm - 0x10000 if imm & 0x8000 else imm
         base = regs[ra] if ra else 0
+        access = None
         if op == 14:
             regs[rt] = (base + simm) & M32
         elif op == 15:
@@ -602,25 +644,35 @@ def alias_evaluate(p, row_name, interrupt_profile=True):
             msr = mtmsr_store(regs[rt])
         elif op == 31 and (word >> 1) & 0x3FF == XO_MFMSR:
             regs[rt] = msr
+        elif op == 31 and (word >> 1) & 0x3FF in indexed:
+            kind, form = indexed[(word >> 1) & 0x3FF]
+            require(form == "x" or ra != 0, "evaluator: update form with RA = 0")
+            access = (kind, form, (base + regs[(word >> 11) & 31]) & M32)
         elif op in ops:
-            kind = ops[op]
-            width = ALIAS_WIDTH[kind]
-            ea = (base + simm) & M32
-            if ea < ALIAS_CACHED_BASE:
-                if not alias_reaches(p.alias, kind, ea, interrupt_profile):
-                    return {"regs": regs, "mem": mem, "msr": msr, "fault": index}
-                phys = ea
-            else:
-                phys = ea - ALIAS_CACHED_BASE
-                if phys % width or phys + width > ALIAS_RAM_SIZE:
-                    return {"regs": regs, "mem": mem, "msr": msr, "fault": index}
-            if kind.startswith("l"):
-                regs[rt] = int.from_bytes(bytes(mem.get(phys + k, 0) for k in range(width)), "big")
-            else:
-                for k, byte in enumerate((regs[rt] & ((1 << (8 * width)) - 1)).to_bytes(width, "big")):
-                    mem[phys + k] = byte
+            kind, form = ops[op]
+            require(form == "d" or ra != 0, "evaluator: update form with RA = 0")
+            access = (kind, form, (base + simm) & M32)
         else:
             raise ValueError("evaluator: unsupported word 0x%08X" % word)
+        if access is None:
+            continue
+        kind, form, ea = access
+        width = ALIAS_WIDTH[kind]
+        if ea < ALIAS_CACHED_BASE:
+            if not alias_reaches(p.alias, kind, ea, interrupt_profile, form, bool(msr & MSR_VALUE["DR"])):
+                return {"regs": regs, "mem": mem, "msr": msr, "fault": index}
+            phys = ea
+        else:
+            phys = ea - ALIAS_CACHED_BASE
+            if phys % width or phys + width > ALIAS_RAM_SIZE:
+                return {"regs": regs, "mem": mem, "msr": msr, "fault": index}
+        if kind.startswith("l"):
+            regs[rt] = int.from_bytes(bytes(mem.get(phys + k, 0) for k in range(width)), "big")
+        else:
+            for k, byte in enumerate((regs[rt] & ((1 << (8 * width)) - 1)).to_bytes(width, "big")):
+                mem[phys + k] = byte
+        if form in ("ux", "u"):
+            regs[ra] = ea
     return {"regs": regs, "mem": mem, "msr": msr, "fault": None}
 
 
@@ -649,9 +701,20 @@ def alias_tag(identifier, p):
     match = re.fullmatch(r"alias_dr_mem_x([0-9a-f]{8})", identifier)
     if match:
         return alias_mem_word(alias_evaluate(p, "int_alias_dr"), int(match[1], 16))
-    match = re.fullmatch(r"alias_fault_(legacy_)?(lwz|stw|lhz|sth|stb|fetch)_e([0-9a-f]{8})", identifier)
+    rows = {"idx": "int_alias_idx_main", "zero": "int_alias_zero"}
+    match = re.fullmatch(r"alias_(idx|zero)_r(4|6|9|11|13)", identifier)
     if match:
-        return 0 if alias_reaches(p.alias, match[2], int(match[3], 16), interrupt_profile=match[1] is None) else 1
+        return alias_evaluate(p, rows[match[1]])["regs"][int(match[2])]
+    match = re.fullmatch(r"alias_(idx|zero)_mem_x([0-9a-f]{8})", identifier)
+    if match:
+        return alias_mem_word(alias_evaluate(p, rows[match[1]]), int(match[2], 16))
+    match = re.fullmatch(r"alias_fault_(lwzux|stwux|stwu)_ra", identifier)
+    if match:
+        return alias_evaluate(p, "int_alias_f_%s_end" % match[1])["regs"][9]
+    match = re.fullmatch(r"alias_fault_(legacy_)?(lwz|stw|lhz|sth|stb|fetch)(ux|x|u)?_e([0-9a-f]{8})", identifier)
+    if match:
+        return 0 if alias_reaches(p.alias, match[2], int(match[4], 16), interrupt_profile=match[1] is None,
+                                  form=match[3] or "d") else 1
     return None
 
 
@@ -714,6 +777,7 @@ OP_LHZ = 40                              # halfword load and zero (A Table A-2, 
 OP_STB = 38                              # byte store (A Table A-2, B instruction page: primary opcode 38)
 OP_STH = 44                              # halfword store (A Table A-2, B instruction page: primary opcode 44)
 XO_MFMSR, XO_MTMSR, XO_MFSPR, XO_MTSPR, XO_RFI, XO_ISYNC, XO_BCLR, XO_SYNC = 83, 146, 339, 467, 50, 150, 16, 598
+XO_LWZX, XO_LWZUX, XO_STWUX = 23, 55, 183   # indexed word forms (A Table A-2: opcode 31 extended opcodes 23, 55, 183)
 
 
 def reg(text):
@@ -756,6 +820,8 @@ def asm(line):
     if mnem in ("lwz", "stw", "stwu", "sth", "lhz", "stb") and n == 2:
         d, ra = disp(ops[1])
         return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU, "sth": OP_STH, "lhz": OP_LHZ, "stb": OP_STB}[mnem], reg(ops[0]), ra, d)
+    if mnem in ("lwzx", "lwzux", "stwux") and n == 3:
+        return x_form(31, reg(ops[0]), reg(ops[1]), reg(ops[2]), {"lwzx": XO_LWZX, "lwzux": XO_LWZUX, "stwux": XO_STWUX}[mnem])
     if mnem in ("b", "bl") and n == 1:
         return b_form(number(ops[0]), 1 if mnem == "bl" else 0)
     if mnem == "bdnz" and n == 1:
@@ -1858,6 +1924,9 @@ def check_text(text, group, p=MODEL):
         elif len(rows[name]) != 1 or rows[name][0] != assemble_row(name):
             problems.append("IRQ_REF_MISMATCH row:%s expected_words=%d found_words=%s" % (
                 name, len(ROWS[name]), [len(r) for r in rows[name]]))
+    for name in REQUIRED_ROWS.get(group, ()):
+        if name not in rows:
+            problems.append("IRQ_REF_MISSING row:" + name)
     if not rows:
         problems.append("IRQ_REF_MISSING no_rows")
     return problems, len(rows), len(found)
@@ -1978,7 +2047,8 @@ LABELS = (
     ("mem_phys_alias_data_words", "project-defined", 0, "hardware-unverified: on the interrupt profile only, a 32-bit data load or store at a "
      "naturally aligned effective address below 0x80000000 with EA + 4 not above the 24 MiB RAM size reaches RAM byte offset EA (the bytes the cached address "
      "0x80000000 + EA shows); halfword and byte forms, dcbf, instruction fetch, the inspector and the four legacy profiles fault as before; MSR.DR and MSR.IR are "
-     "not consulted; the id uses the new registry prefix mem_ outside the four Phase 20 prefixes (pi_, vi_, si_line_, int_state_); the guest's own header comment "
+     "not consulted; the rule covers every 32-bit data-access form that shares the word accessors (lwz, lwzx, lwzux, stw, stwu, stwux), and update forms "
+     "write RA only after success; the id uses the new registry prefix mem_ outside the four Phase 20 prefixes (pi_, vi_, si_line_, int_state_); the guest's own header comment "
      "is the only support (entry runs with translation off)"),
 )
 
@@ -2269,8 +2339,14 @@ def hand_cases(p):
                                               "alias_fault_lwz_e017ffffe")))
     case("alias_legacy_tags", resolve("alias_fault_legacy_lwz_e00000a00", p) == 1 and resolve("alias_fault_legacy_stw_e00000a00", p) == 1
          and alias_evaluate(p, "int_alias_legacy_lwz", False)["fault"] == 0 and alias_evaluate(p, "int_alias_legacy_stw", False)["fault"] == 0)
-    case("alias_rows_shape", len([n for n in ROWS if n.startswith("int_alias_")]) == 12 and len(ROWS["int_alias_main"]) == 14
-         and len(ROWS["int_alias_dr"]) == 8 and len(ALIAS_IDS) == 30 and all(resolve(i, p) is not None for i in ALIAS_IDS))
+    case("alias_rows_shape", len([n for n in ROWS if n.startswith("int_alias_")]) == 19 and len(ROWS["int_alias_main"]) == 14
+         and len(ROWS["int_alias_dr"]) == 8 and len(ALIAS_IDS) == 51 and all(resolve(i, p) is not None for i in ALIAS_IDS))
+    case("alias_enc_indexed_forms", (asm("lwzx r4,r0,r9"), asm("lwzux r6,r11,r12"), asm("stwux r3,r9,r5"), asm("stwu r3,0x0100(r11)"),
+                                     asm("stwu r3,-4(r13)")) == (0x7C80482E, 0x7CCB606E, 0x7C69296E, 0x946B0100, 0x946DFFFC))
+    case("alias_form_rule_shape", all(alias_reaches(p.alias, k, 0xB00, form=f) for k, f in (("lwz", "x"), ("lwz", "ux"), ("stw", "ux"), ("stw", "u")))
+         and not any(alias_reaches(p.alias, k, 0x01800000, form=f) for k, f in (("lwz", "x"), ("lwz", "ux"), ("stw", "ux"), ("stw", "u")))
+         and alias_reaches(p.alias, "lwz", 0) and alias_reaches(p.alias, "stw", 0) and not alias_reaches(p.alias, "lwz", 0x7FFFFFFC)
+         and not alias_reaches(p.alias, "lwz", 0x01800000) and alias_reaches(p.alias, "lwz", 0xA00, dr=False))
     return cases
 
 
@@ -2672,6 +2748,27 @@ def known_answers(p):
     fidx = [alias_evaluate(p, n)["fault"] for n in ALIAS_FAULT_ROWS]
     lidx = [alias_evaluate(p, n, False)["fault"] for n in ("int_alias_legacy_lwz", "int_alias_legacy_stw")]
     known("alias_fault_rows", "data=%s legacy=%s" % (fidx, lidx), fidx == [0, 0, 0, 0, 1, 1, 1] and lidx == [0, 0])
+    # Indexed and update forms by hand. int_alias_idx_main: r3 = 0x12345678; r5 = 0xA00, r9 = 0x100; stwux EA = r9 + r5 = 0xB00 stores r3
+    # there and sets r9 = 0xB00; lwzx r4,r0,r9 loads EA = r9 = 0xB00 = 0x12345678; r11 = 0xA00, r12 = 0x100, lwzux EA = 0xB00 loads r6 =
+    # 0x12345678 and sets r11 = 0xB00; stwu r3,0x100(r11) EA = 0xC00 stores r3 there and sets r11 = 0xC00; r13 = 0x01800000, stwu r3,-4(r13)
+    # EA = 0x017FFFFC stores r3 and sets r13 = 0x017FFFFC. int_alias_zero: the store and load at EA 0 give r4 = 0x12345678.
+    r = alias_evaluate(p, "int_alias_idx_main")
+    known("alias_idx_run", "r4=0x%08X r6=0x%08X r9=0x%08X r11=0x%08X r13=0x%08X b00=0x%08X c00=0x%08X last=0x%08X" % (
+        r["regs"][4], r["regs"][6], r["regs"][9], r["regs"][11], r["regs"][13], alias_mem_word(r, 0xB00), alias_mem_word(r, 0xC00),
+        alias_mem_word(r, 0x017FFFFC)),
+          r["fault"] is None and (r["regs"][4], r["regs"][6], r["regs"][9], r["regs"][11], r["regs"][13])
+          == (0x12345678, 0x12345678, 0xB00, 0xC00, 0x017FFFFC)
+          and (alias_mem_word(r, 0xB00), alias_mem_word(r, 0xC00), alias_mem_word(r, 0x017FFFFC)) == (0x12345678, 0x12345678, 0x12345678))
+    r = alias_evaluate(p, "int_alias_zero")
+    known("alias_zero_run", "r4=0x%08X mem0=0x%08X" % (r["regs"][4], alias_mem_word(r, 0)),
+          r["fault"] is None and r["regs"][4] == 0x12345678 and alias_mem_word(r, 0) == 0x12345678)
+    # Form fault rows by hand: lwzx EA = 0x01800000 (lis r9 at word 0) faults at word 1; lwzux and stwux EA = 0x01000000 + 0x00800000 =
+    # 0x01800000 fault at word 2 with r9 still 0x01000000; stwu r9 = 0x01800000 - 4 = 0x017FFFFC, EA = r9 + 4 = 0x01800000 faults at word 2 with r9
+    # still 0x017FFFFC; lis r9,0x8000 then lwz at -4 is EA 0x7FFFFFFC, above the RAM size, and faults at word 1.
+    fidx = [alias_evaluate(p, n)["fault"] for n in ALIAS_FORM_FAULT_ROWS]
+    ras = [alias_evaluate(p, n)["regs"][9] for n in ("int_alias_f_lwzux_end", "int_alias_f_stwux_end", "int_alias_f_stwu_end")]
+    known("alias_form_fault_rows", "faults=%s ra=%s" % (fidx, ["0x%08X" % v for v in ras]),
+          fidx == [1, 2, 2, 2, 1] and ras == [0x01000000, 0x01000000, 0x017FFFFC])
     return out
 
 
@@ -2689,7 +2786,12 @@ def self_test():
                ("alias_halfword", Params(alias=AliasRule(widths=(2, 4)))),
                ("alias_fetch", Params(alias=AliasRule(fetch=True))),
                ("alias_bound", Params(alias=AliasRule(ram_size=ALIAS_RAM_SIZE + 4))),
-               ("alias_legacy", Params(alias=AliasRule(interrupt_only=False))))
+               ("alias_legacy", Params(alias=AliasRule(interrupt_only=False))),
+               ("alias_bound_tight", Params(alias=AliasRule(ram_size=ALIAS_RAM_SIZE - 4))),
+               ("alias_unaligned", Params(alias=AliasRule(aligned=False))),
+               ("alias_dr_gate", Params(alias=AliasRule(needs_dr=True))),
+               ("alias_dform_only", Params(alias=AliasRule(indexed=False))),
+               ("alias_no_update", Params(alias=AliasRule(update=False))))
     mutant_lines = []
     for name, mutant in mutants:
         caught = any(not ok for _, ok in hand_cases(mutant)) or any(not ok for _, _, ok in known_answers(mutant))
