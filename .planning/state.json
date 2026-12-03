@@ -1,28 +1,33 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v0.6",
+  "milestone": "v0.7",
   "phases": [
     {
-      "number": "16",
-      "name": "Probe, device seam and SI register file",
+      "number": "19",
+      "name": "Gate repair, probe and CPU exception substrate",
       "status": "complete"
     },
     {
-      "number": "17",
-      "name": "VI-clocked polling, host pad API and lifecycle",
+      "number": "20",
+      "name": "PI, VI and SI interrupt lines",
       "status": "complete"
     },
     {
-      "number": "18",
-      "name": "Input-driven compiled guest and installed evidence",
-      "status": "in_progress"
+      "number": "20.1",
+      "name": "Physical RAM alias for data accesses on the interrupt profile",
+      "status": "complete"
+    },
+    {
+      "number": "21",
+      "name": "ISR guest, controls and installed evidence",
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "/gsd-verify-work",
-    "label": "Re-verify work",
-    "reason": "Recent verification failed — re-verify or debug"
+    "command": "/gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-12-02T05:22:19.180Z"
+  "updated_at": "2026-12-03T20:05:49.012Z"
 }
