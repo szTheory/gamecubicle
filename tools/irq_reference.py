@@ -2349,6 +2349,42 @@ def guest_layout_line():
     return json.dumps(guest_layout(), sort_keys=True)
 
 
+GUEST_WAIT_PC = GUEST_TEXT_BASE + 4 * (GUEST_START_WORDS - 1)   # the last _start word is the branch-to-self the guest ends in
+
+
+def guest_end_state(p=MODEL, fields=GUEST_FIELDS, dec_value=0x00F00000):
+    """The inspector state at the end of the 19-field window, derived from the DI schedule and the entry and rfi rules.
+
+    The guest finishes (frame word reached, finishing stores done) long before the last DI raise, then spins on the
+    branch-to-self at GUEST_WAIT_PC with EE set (MSR 0x8000). The last raise is taken there: SRR0 is the spin address and
+    SRR1 is the entry mask of MSR 0x8000. The external handler is straight line code of GUEST_ISR_EXT_WORDS words (one
+    vector branch more), so it has acknowledged the source and returned by the rfi well inside the window: MSR is
+    restored from SRR1 and nothing is pending (no raise follows the last one, the decrementer is armed beyond the window).
+    The decrementer read is the armed value minus the time base elapsed since the arming instruction; that instruction
+    is within the first GUEST_SETUP_RETIRED_MAX retired instructions, so the value lies between the two reads below.
+    Returns the exact fields and the inclusive dec_value bounds; set and read counts are the v0.6 tape length and are
+    not modeled here."""
+    end = guest_end_retired(fields)
+    last = 0
+    for vct, hct in GUEST_DI:
+        for fetch in vi_di_raise_fetches(vct, hct, VI_NOMINAL, 4 * fields):
+            if fetch < end:
+                last = max(last, fetch)
+    require(end - last > GUEST_ISR_EXT_WORDS + 1, "the last raise is too close to the window end for the handler to return")
+    require(last > GUEST_SETUP_RETIRED_MAX + 2 * GUEST_FINISH_RETIRED_MAX, "the guest has not reached its final spin")
+    require(dec_closed_first_pending(p, dec_value, 0, 1 << 62) > end, "the decrementer fires inside the window")
+    taken = entry(p, EE, GUEST_WAIT_PC, OFFSET_EXT)
+    back = rfi(p, taken["msr"], taken["srr0"], taken["srr1"])
+    require(back["pc"] == GUEST_WAIT_PC, "the rfi does not return to the spin")
+    return {"pending": 0, "msr": back["msr"], "srr0": taken["srr0"], "srr1": taken["srr1"],
+            "dec_value_min": dec_closed_read(dec_value, 0, end),
+            "dec_value_max": dec_closed_read(dec_value, GUEST_SETUP_RETIRED_MAX, end)}
+
+
+def guest_end_state_line():
+    return json.dumps(guest_end_state(), sort_keys=True)
+
+
 def guest_tags():
     counters = guest_counters()
     return {"guest_" + name: value for name, value in counters.items()}
@@ -3127,6 +3163,17 @@ def known_answers(p):
         c["vi_entries"], c["si_entries"], c["dec_entries"], c["spurious_entries"], c["ext_entries"], c["frame_word"]),
           c == {"vi_entries": 9 + 9, "si_entries": 0, "dec_entries": 0, "spurious_entries": 0, "ext_entries": 9 + 10, "frame_word": 9}
           and 4 * (0x00F00000 + 1) == 62914564 > 51351300 and 2697552 + 8 * 5405400 == 45940752 < 48648600)
+    #   End state of the window, by hand. The last raise is DI1 at 51346152, 5148 before the end; the handler is 66 straight
+    #   words plus the vector branch, so it has returned. The spin is the fourth _start word, 0x80003100 + 3 x 4 = 0x8000310C.
+    #   Entry with MSR 0x8000: SRR0 0x8000310C, SRR1 0x8000 & 0x87C0FFFF = 0x8000, MSR cleared; the rfi restores 0x8000.
+    #   DEC: the window end is 154053900 ticks = time base 12837825; armed at index 0 the read is 15728640 - 12837825 =
+    #   2890815 = 0x2C1C3F, armed at index 100000 (time base 25000) it is 2915815 = 0x2C7DE7.
+    e = guest_end_state(p)
+    known("guest_end_state", "pending=%d msr=0x%08X srr0=0x%08X srr1=0x%08X dec=[0x%08X, 0x%08X]" % (
+        e["pending"], e["msr"], e["srr0"], e["srr1"], e["dec_value_min"], e["dec_value_max"]),
+          e == {"pending": 0, "msr": 0x8000, "srr0": 0x8000310C, "srr1": 0x8000, "dec_value_min": 0x2C1C3F, "dec_value_max": 0x2C7DE7}
+          and 154053900 // 12 == 12837825 and 0x00F00000 - 12837825 == 2890815 == 0x2C1C3F and 2890815 + 25000 == 0x2C7DE7
+          and 0x80003100 + 3 * 4 == 0x8000310C and 51351300 - 51346152 == 5148)
     # Phase 21 unit-control gaps, by hand (the scenario arithmetic is in the comments beside each scenario).
     #   rfi_align handler words: lis r4,0x8000 = 0x3C000000 | 4 << 21 | 0x8000 = 0x3C808000; ori r4,r4,0x3143 = 0x60000000 | 4 << 21 | 4 << 16
     #   | 0x3143 = 0x60843143; mtsrr0 r4 = 0x7C000000 | 4 << 21 | (SPR 26 as 26 << 5) << 11 | 467 << 1 = 0x7C9A03A6; rfi = 0x4C000064.
@@ -3237,6 +3284,7 @@ def main(argv):
     parser.add_argument("--tape-digest", action="store_true", help="print the v0.6 pixel and rumble digest line the ISR guest must reproduce")
     parser.add_argument("--guest-counters", action="store_true", help="print the ISR guest handler counters of the 19-field window")
     parser.add_argument("--guest-layout", action="store_true", help="print the ISR guest vector words and flip-table words")
+    parser.add_argument("--guest-end-state", action="store_true", help="print the inspector state the ISR guest window ends in")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -3248,6 +3296,9 @@ def main(argv):
         return 0
     if args.guest_layout:
         print(guest_layout_line())
+        return 0
+    if args.guest_end_state:
+        print(guest_end_state_line())
         return 0
     if args.check:
         return check_file(args.check)
