@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "ancestry": "Hand-authored from the guest header comment and the link script contract (fixtures/irq-probe/guest.c and link.ld, the Phase 19 deciding sources). The input tables (arm word, palette words, row offsets) are the v0.6 literals of fixtures/si/oracle.json; the two vector words and the eight flip-table words are printed by the project oracle tools/irq_reference.py --guest-layout (its own assembler and VI base-register rules); the counters are printed by tools/irq_reference.py --guest-counters; never from a guest run, a guest binary or emulator bytes. Every word the comment algorithm cannot fix is project-defined, spec-derived, hardware-unverified.",
+  "entry": 2147496192,
+  "arm_word": 4195072,
+  "palette_words": [
+    811610272,
+    1616928928,
+    2422247584,
+    3227566240,
+    1080049824,
+    1885368480,
+    2690687136,
+    3496005792,
+    815804512,
+    1621123168,
+    2426441824,
+    3231760480,
+    1084244064,
+    1889562720,
+    2694881376,
+    3500200032,
+    810561616,
+    1615880272,
+    2421198928,
+    3226517584,
+    1079001168,
+    1884319824,
+    2689638480,
+    3494957136,
+    816853168,
+    1622171824,
+    2427490480,
+    3232809136,
+    1085292720,
+    1890611376,
+    2695930032,
+    3501248688
+  ],
+  "row_offsets": [
+    0,
+    2560,
+    5120,
+    7680,
+    10240,
+    12800,
+    15360,
+    17920,
+    20480,
+    23040,
+    25600,
+    28160,
+    30720,
+    33280,
+    35840,
+    38400,
+    40960,
+    43520,
+    46080,
+    48640,
+    51200,
+    53760,
+    56320,
+    58880,
+    61440,
+    64000,
+    66560,
+    69120,
+    71680,
+    74240,
+    76800,
+    79360
+  ],
+  "input_bytes": 260,
+  "vector_words": {
+    "dec": 1207970112,
+    "ext": 1207970872
+  },
+  "flip_table_words": [
+    16,
+    0,
+    16,
+    1280,
+    4104,
+    0,
+    4104,
+    40
+  ],
+  "segments": [
+    {
+      "name": "vec_ext",
+      "address": 2147484928,
+      "flags": 5,
+      "filesz": 4,
+      "memsz": 4
+    },
+    {
+      "name": "vec_dec",
+      "address": 2147485952,
+      "flags": 5,
+      "filesz": 4,
+      "memsz": 4
+    },
+    {
+      "name": "isr_state",
+      "address": 2147486208,
+      "flags": 6,
+      "filesz": 0,
+      "memsz": 32
+    },
+    {
+      "name": "isr_tab",
+      "address": 2147486464,
+      "flags": 6,
+      "filesz": 32,
+      "memsz": 32
+    },
+    {
+      "name": "text",
+      "address": 2147496192,
+      "flags": 5,
+      "filesz": null,
+      "memsz": null
+    },
+    {
+      "name": "input",
+      "address": 2147500032,
+      "flags": 6,
+      "filesz": 260,
+      "memsz": 260
+    },
+    {
+      "name": "mailbox",
+      "address": 2147516416,
+      "flags": 6,
+      "filesz": 0,
+      "memsz": 112
+    }
+  ],
+  "segment_notes": "A null size is a text segment: filesz equals memsz and both are positive.",
+  "counters": {
+    "dec_entries": 0,
+    "ext_entries": 19,
+    "frame_word": 9,
+    "si_entries": 0,
+    "spurious_entries": 0,
+    "vi_entries": 18
+  }
+}
