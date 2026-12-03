@@ -33,6 +33,7 @@ requires must be present.
 import argparse
 import bisect
 import functools
+import json
 import re
 import subprocess
 import sys
@@ -1705,6 +1706,7 @@ def static_tags(p):
             "pi_mask_on": (1 << 8) | (1 << 3), "pi_ack_si_mask": 1 << 8, "dec_arm_guest": 0x00F00000,
             "di0_high": 0x1001, "di1_high": 0x1107, "si_poll_guest": 0x00F602F0, "xfb_a": 0x80100000,
             "xfb_b": 0x81000000, "isr_state_base": 0x80000A00, "pc_entry": PC0}
+    tags.update(guest_tags())
     # SPR numbers (A Table 2-48): the project's moves and the neighbours that stay refused.
     for name, number_ in (("lr", 8), ("ctr", 9), ("dec", 22), ("srr0", 26), ("srr1", 27), ("tbl", 268), ("tbu", 269),
                           ("sprg0", 272), ("sprg1", 273), ("sprg2", 274), ("sprg3", 275)):
@@ -1864,7 +1866,8 @@ REQUIRED = {
                         "sc_lines_split_nominal_p0_pending", "sc_lines_split_reprogrammed_p0_pending", "sc_dec_tracer_p0_dectaken",
                         "sc_dec_latch_p1_pending"),
     "irq_unit_api.c": ("vec_ext", "vec_dec"),
-    "irq_guest_api.c": ("pi_mask_on", "pi_ack_si_mask", "dec_arm_guest"),
+    "irq_guest_api.c": ("pi_mask_on", "pi_ack_si_mask", "dec_arm_guest", "guest_vi_entries", "guest_si_entries", "guest_dec_entries",
+                        "guest_spurious_entries", "guest_ext_entries", "guest_frame_word"),
 }
 
 
@@ -2095,6 +2098,119 @@ def check_history(since):
             return 1
     print("IRQ_REF_HISTORY_PASS oracle=%s first_impl=%s" % (oracle[:12], first[:12] if first else "none"))
     return 0
+
+
+# --- Phase 21: the guest tape digest and the ISR guest handler counters (model amendment) ------------------------
+# Authoring source C (the algorithm comment of fixtures/irq-probe/guest.c) and the closed forms above. Nothing here reads a
+# build output, a guest binary, a run of the guest, src/ or any test, and nothing imports another oracle.
+#
+# Tape digest. The guest replays the v0.6 literal pad tape and must draw the same pixels and drive the same rumble as the v0.6
+# guest, so the digest line is the v0.6 literal: 19 fields, each 640 samples x 2 bytes (the guest header: ROW_WORDS 320 words of
+# 4 bytes) by 240 rows (a 480-row interlaced picture shows 240 rows per field), and the two 64-bit FNV-1a values below. The two
+# hash literals are copied from the published v0.6 tape derivation (tools/si_reference.py --tape-digest, run once by the
+# author when this amendment was written); the canonical gate (tools/check.py irq_output_expected) compares this line with that
+# live derivation on every run, so a stale literal here cannot pass.
+GUEST_FIELDS = 19
+GUEST_ROW_BYTES = 320 * 4
+GUEST_FIELD_ROWS = 480 // 2
+TAPE_FNV1A64 = 0x015C5382976E4725
+TAPE_RUMBLE_FNV1A64 = 0x1C7EB80BD0D93265
+
+
+def tape_digest(fields=GUEST_FIELDS, pixels=TAPE_FNV1A64, rumble=TAPE_RUMBLE_FNV1A64):
+    return {"bytes": fields * GUEST_ROW_BYTES * GUEST_FIELD_ROWS, "fields": fields, "fnv1a64": "%016x" % pixels,
+            "rumble_fnv1a64": "%016x" % rumble}
+
+
+def tape_digest_line():
+    return json.dumps(tape_digest(), sort_keys=True)
+
+
+def tape_digest_matches(text):
+    """True when `text` is exactly the oracle's digest line (the self-test mutation control feeds it changed lines)."""
+    try:
+        return json.loads(text) == tape_digest()
+    except ValueError:
+        return False
+
+
+# Handler counters. The guest runs the window of GUEST_FIELDS fields, END_RETIRED retired instructions of the nominal timing
+# regime (the field length in half-lines, 36 ticks per sample, 429 samples per half-line, 3 ticks per retired instruction).
+# Observation points, stated once (the consumers that compare a number say which point they read):
+#   vi_entries, si_entries, dec_entries, spurious_entries, frame_word: the values the guest publishes into mailbox words 20 to 25
+#       when it reaches its done label, which is right after the handler return that brought the frame word to the target (9);
+#   ext_entries: the taken external-entry counter of the inspector at the end of the window (every entry of the whole window,
+#       including those after the guest published and went idle with EE set).
+# Derivation (each rule is quoted from the guest header comment, source C):
+#   * DI0 is programmed with target line 1 and DI1 with target line 0x107 (263), both with HCT 1 under the nominal 429 width, so
+#     the VI schedule closed form gives their raise fetches; each raise is one external entry because the handler acknowledges
+#     all four DI registers by exact constants and the next raise of either is millions of instructions later;
+#   * the frame word adds the DI0 interrupt status bit at each entry, so it counts DI0 raises; the guest finishes when it reaches
+#     FRAMES + 1 = 9, so done is the entry of the ninth DI0 raise and the mailbox counts everything raised up to and including it;
+#   * the decrementer is armed with dec_arm_guest, the handler re-arms nothing, and a later arming only moves the deadline later,
+#     so arming at index 0 is the earliest case: no entry if even that deadline is beyond the window;
+#   * the SI line is (RDSTINT and the read-status mask) or (TCINT and the transfer-complete mask) and both masks live in SICOMCSR
+#     (SI document, Transfers and register file); the guest never stores SICOMCSR (its SI stores are OUTBUF, the poll word, the
+#     status/copy request and, in the handler, the PI mask), the masks stay at their reset value 0, so the line is 0 even with
+#     RDSTINT and TCINT both set and SI entries are 0 by this rule, not by a typed literal;
+#   * spurious entries are those whose PI cause shows neither the VI nor the SI bit; every entry here is raised by a DI status
+#     whose line is the VI cause bit until the acknowledge, so the count is 0.
+# Declared bounds (not measured from any guest run): setup before the first possible raise, one frame body, and the finishing
+# stores. They only have to be far below the quantities they are compared with.
+GUEST_PAIRS = 4
+GUEST_FRAMES = 2 * GUEST_PAIRS
+GUEST_DI = ((1, 1), (263, 1))               # (VCT, HCT) of DI0 and DI1 as the guest programs them (header, setup)
+GUEST_SETUP_RETIRED_MAX = 100_000
+GUEST_BODY_RETIRED_MAX = 100_000
+GUEST_FINISH_RETIRED_MAX = 10_000
+SICOMCSR_MASK_RESET = (0, 0)                # (read-status mask, transfer-complete mask) after reset; only a SICOMCSR store changes them
+
+
+def guest_end_retired(fields=GUEST_FIELDS):
+    width, length = vi_field_plan(VI_NOMINAL, 0)
+    ticks = fields * length * VI_SAMPLE_TICKS_PER_SAMPLE * width
+    require(ticks % TICKS_PER_RETIRED == 0, "the window is a whole number of retired instructions")
+    return ticks // TICKS_PER_RETIRED
+
+
+def guest_counters(p=MODEL, fields=GUEST_FIELDS, di=GUEST_DI, si_masks=SICOMCSR_MASK_RESET, dec_value=0x00F00000,
+                   frame_target=GUEST_FRAMES + 1):
+    end = guest_end_retired(fields)
+    raises = []
+    for kind, (vct, hct) in zip(("di0", "di1"), di):
+        for fetch in vi_di_raise_fetches(vct, hct, VI_NOMINAL, 4 * fields):
+            if fetch < end:
+                raises.append((fetch, kind))
+    raises.sort()
+    dis0 = [fetch for fetch, kind in raises if kind == "di0"]
+    # The reset-enabled DI schedules (L-05) never raise: the guest replaces all four DI programs before any of them can.
+    for k in range(4):
+        reset = vi_di_raise_fetches(VI_DI_RESET_VCT[k], VI_DI_RESET_HCT[k], VI_NOMINAL, 1) if VI_DI_RESET_ENABLE[k] else []
+        require(not reset or reset[0] > GUEST_SETUP_RETIRED_MAX, "a reset-enabled DI would fire during the guest setup")
+    require(raises and raises[0][0] > GUEST_SETUP_RETIRED_MAX, "the first raise precedes the end of the guest setup")
+    gaps = [b[0] - a[0] for a, b in zip(raises, raises[1:])]
+    require(all(g > GUEST_BODY_RETIRED_MAX for g in gaps), "two raises are close enough to share an entry")
+    require(len(dis0) >= frame_target, "the window never reaches the frame word target")
+    done = dis0[frame_target - 1]
+    require(not any(done < f <= done + GUEST_FINISH_RETIRED_MAX for f, _ in raises), "a raise falls inside the finishing stores")
+    published = [r for r in raises if r[0] <= done]
+    dec_first = dec_closed_first_pending(p, dec_value, 0, 1 << 62)
+    dec_published = 1 if dec_first is not None and dec_first <= done else 0
+    si_line_state = si_line(1, si_masks[0], 1, si_masks[1])      # the most favorable flags: both source flags set
+    si_entries = sum(1 for _ in published if si_line_state)
+    vi_bit = 1                                                   # an entry raised by a DI status shows the VI cause bit
+    spurious = sum(1 - (vi_bit | int(si_line_state)) for _ in published)
+    return {"vi_entries": len(published), "si_entries": si_entries, "dec_entries": dec_published,
+            "spurious_entries": spurious, "ext_entries": len(raises), "frame_word": frame_target}
+
+
+def guest_counters_line():
+    return json.dumps(guest_counters(), sort_keys=True)
+
+
+def guest_tags():
+    counters = guest_counters()
+    return {"guest_" + name: value for name, value in counters.items()}
 
 
 # --- self-test -----------------------------------------------------------------------------------------------
@@ -2347,6 +2463,36 @@ def hand_cases(p):
          and not any(alias_reaches(p.alias, k, 0x01800000, form=f) for k, f in (("lwz", "x"), ("lwz", "ux"), ("stw", "ux"), ("stw", "u")))
          and alias_reaches(p.alias, "lwz", 0) and alias_reaches(p.alias, "stw", 0) and not alias_reaches(p.alias, "lwz", 0x7FFFFFFC)
          and not alias_reaches(p.alias, "lwz", 0x01800000) and alias_reaches(p.alias, "lwz", 0xA00, dr=False))
+    # Phase 21: the tape digest line and the guest counters (control cases; the hand derivations are in known_answers).
+    line = tape_digest_line()
+    flipped = lambda text, key: text.replace(tape_digest()[key], "%016x" % (int(tape_digest()[key], 16) ^ 1))
+    case("tape_digest_bytes_closed_form", tape_digest()["bytes"] == GUEST_FIELDS * GUEST_ROW_BYTES * GUEST_FIELD_ROWS == 5836800
+         and GUEST_ROW_BYTES * GUEST_FIELD_ROWS == 307200)
+    case("tape_digest_line_literal", line == '{"bytes": 5836800, "fields": 19, "fnv1a64": "015c5382976e4725", '
+         '"rumble_fnv1a64": "1c7eb80bd0d93265"}' and tape_digest_matches(line))
+    case("tape_digest_rejects_changed_hash", not tape_digest_matches(flipped(line, "fnv1a64"))
+         and not tape_digest_matches(flipped(line, "rumble_fnv1a64")) and not tape_digest_matches(line.replace("19", "18"))
+         and not tape_digest_matches("{") and not tape_digest_matches(line.replace("bytes", "byte")))
+    base = guest_counters(p)
+    case("guest_counters_keys", sorted(base) == ["dec_entries", "ext_entries", "frame_word", "si_entries", "spurious_entries", "vi_entries"]
+         and json.loads(guest_counters_line()) == base)
+    case("guest_counters_si_is_zero_by_rule", base["si_entries"] == 0 and not si_line(1, SICOMCSR_MASK_RESET[0], 1, SICOMCSR_MASK_RESET[1])
+         and guest_counters(p, si_masks=(1, 0))["si_entries"] == base["vi_entries"]
+         and guest_counters(p, si_masks=(0, 1))["si_entries"] == base["vi_entries"])
+    case("guest_counters_reject_changed_inputs", all(guest_counters(p, **change) != base for change in (
+        {"fields": 21}, {"dec_value": 0x00A00000}, {"fields": 21, "frame_target": 10}, {"si_masks": (1, 0)}, {"di": ((1, 1), (1000, 1))})))
+    case("guest_counters_spurious_needs_no_vi", base["spurious_entries"] == 0 and base["vi_entries"] == len(
+        [f for f in vi_di_raise_fetches(1, 1, VI_NOMINAL, 40) if f <= vi_di_raise_fetches(1, 1, VI_NOMINAL, 40)[8]])
+         + len([f for f in vi_di_raise_fetches(263, 1, VI_NOMINAL, 40) if f < vi_di_raise_fetches(1, 1, VI_NOMINAL, 40)[8]]))
+    try:
+        guest_counters(p, frame_target=10)
+        refused = False
+    except ValueError:
+        refused = True
+    case("guest_counters_refuse_unreached_target", refused)
+    case("guest_counters_tags_resolve", all(resolve("guest_" + name, p) == value for name, value in base.items()))
+    case("guest_dec_deadline_beyond_window", dec_closed_first_pending(p, 0x00F00000, 0, 1 << 62) > guest_end_retired()
+         and dec_closed_first_pending(p, 0x00A00000, 0, 1 << 62) < guest_end_retired())
     return cases
 
 
@@ -2769,6 +2915,32 @@ def known_answers(p):
     ras = [alias_evaluate(p, n)["regs"][9] for n in ("int_alias_f_lwzux_end", "int_alias_f_stwux_end", "int_alias_f_stwu_end")]
     known("alias_form_fault_rows", "faults=%s ra=%s" % (fidx, ["0x%08X" % v for v in ras]),
           fidx == [1, 2, 2, 2, 1] and ras == [0x01000000, 0x01000000, 0x017FFFFC])
+    # Phase 21 tape digest and guest counters, by hand.
+    #   Bytes: 19 fields x (640 samples x 2 bytes = 1280 bytes per row) x 240 rows = 19 x 307200 = 5836800.
+    #   Window: a field is 525 half-lines x 429 samples x 36 ticks = 8108100 ticks; 19 fields = 154053900 ticks = 51351300 retired.
+    known("tape_digest_bytes", "bytes=%d fields=%d field_ticks=%d end_retired=%d" % (
+        tape_digest()["bytes"], GUEST_FIELDS, 525 * 429 * 36, guest_end_retired()),
+          tape_digest()["bytes"] == 19 * 1280 * 240 == 5836800 and 525 * 429 * 36 == 8108100
+          and 19 * 8108100 == 154053900 and 154053900 // 3 == 51351300 == guest_end_retired())
+    #   DI0 (line 1, HCT 1) is not evaluated at tick 0, so it rises at each frame wrap: 2 x 8108100 / 3 = 5405400 x k retired,
+    #   k = 1..9 (9 x 5405400 = 48648600 is inside the window, 10 x 5405400 = 54054000 is not).
+    #   DI1 (line 0x107 = 263, HCT 1) is half-line 2 x 262 = 524 of an even field: 524 x 36 x 429 = 8092656 ticks = 2697552
+    #   retired, plus 5405400 k for k = 0..9 (the last, 2697552 + 48648600 = 51346152, is 5148 before the window end).
+    di0 = [f for f in vi_di_raise_fetches(1, 1, VI_NOMINAL, 40) if f < guest_end_retired()]
+    di1 = [f for f in vi_di_raise_fetches(263, 1, VI_NOMINAL, 40) if f < guest_end_retired()]
+    known("guest_di_raises", "di0=%d first=%d last=%d di1=%d first=%d last=%d" % (len(di0), di0[0], di0[-1], len(di1), di1[0], di1[-1]),
+          di0 == [5405400 * k for k in range(1, 10)] and 524 * 36 * 429 == 8092656 and 8092656 // 3 == 2697552
+          and di1 == [2697552 + 5405400 * k for k in range(10)] and di1[-1] == 51346152 and 51351300 - 51346152 == 5148)
+    #   Done is the entry of the ninth DI0 raise (frame word 9, retired 48648600). The mailbox then holds 9 DI0 entries and the
+    #   DI1 entries before it (k = 0..8: 2697552 + 8 x 5405400 = 45940752 < 48648600 < 51346152), 18 in all; the inspector at the
+    #   window end holds 9 + 10 = 19. SI is 0 (no SICOMCSR store, both masks 0), spurious 0 (every entry shows the VI bit), DEC 0:
+    #   armed at index 0 with 0x00F00000 the crossing is time base 0 + 15728640 + 1, the first fetch is 4 x 15728641 = 62914564,
+    #   beyond 51351300.
+    c = guest_counters(p)
+    known("guest_counters", "vi=%d si=%d dec=%d spurious=%d ext=%d frame=%d" % (
+        c["vi_entries"], c["si_entries"], c["dec_entries"], c["spurious_entries"], c["ext_entries"], c["frame_word"]),
+          c == {"vi_entries": 9 + 9, "si_entries": 0, "dec_entries": 0, "spurious_entries": 0, "ext_entries": 9 + 10, "frame_word": 9}
+          and 4 * (0x00F00000 + 1) == 62914564 > 51351300 and 2697552 + 8 * 5405400 == 45940752 < 48648600)
     return out
 
 
@@ -2821,9 +2993,17 @@ def main(argv):
     parser.add_argument("--labels", action="store_true")
     parser.add_argument("--check-history", action="store_true")
     parser.add_argument("--since", metavar="REV")
+    parser.add_argument("--tape-digest", action="store_true", help="print the v0.6 pixel and rumble digest line the ISR guest must reproduce")
+    parser.add_argument("--guest-counters", action="store_true", help="print the ISR guest handler counters of the 19-field window")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
+    if args.tape_digest:
+        print(tape_digest_line())
+        return 0
+    if args.guest_counters:
+        print(guest_counters_line())
+        return 0
     if args.check:
         return check_file(args.check)
     if args.tags:
