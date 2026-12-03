@@ -13,6 +13,7 @@ evidence; the manuals describe the 750 family, not the console processor.
 |------|----------------|----------------|
 | 20-02 | model amendment: guest-level decrementer rows and dec_tracer scenario | rows `int_dec_main`, `int_dec_handler`; scenario `dec_tracer`; three known answers; two hand cases |
 | 20-03 | model amendment: guest-level decrementer scenarios and rows for stage 19c | rows `int_dec_latch_main`, `int_dec_sign_main`; scenarios `dec_latch`, `dec_prio_guest`, `dec_sign_refused`; five known answers; REQUIRED tags of `int_dec_api.c` |
+| 20-04 | model amendment: PI constants, VI line scenario and labels | PI tags (cause and mask addresses, SI bit 0x8, VI bit 0x100, bit 16, mask width 0x3FFF, reset 0), `sth` encoder, `vi_di_first_fetch`, rows `int_vi_main` and `int_vi_handler`, scenario `vi_tracer`, two known answers plus the first-fetch answers, six labels, REQUIRED tags of `int_api.c` |
 
 ## Per-fact table
 
@@ -26,3 +27,10 @@ evidence; the manuals describe the 750 family, not the console processor.
 | Latch survives a write (guest level) | zero written at index 2 latches at fetch 4 with EE clear; a write of 0x7FFFFFFF at index 8 leaves it; EE set at index 11 enters once before fetch 12 (SRR0 0x80003130), no re-entry after the rfi | 1 | B 6.5.9 (one request while pending); the no-cancel rule is project-defined | architecture-fact (one request), no-cancel project-defined, hardware-unverified |
 | External first, request held, taken after the rfi | both present at fetch 8: external first, DEC stays latched across the entry; after the rfi that restores EE the line asserted again goes first again; with the line low the held request enters before fetch 12 | 2 | A Table 4-2 and B Table 6-4 (priority order) | architecture-fact (priority), hold behavior project-defined |
 | Sign-bit refusal at the writing instruction | write of 0x80000000 at index 2: 2 retired, pc 0x80003108 (the refused mtspr), 6 ticks, nothing mutated | 0 | none | project-defined, hardware-unverified |
+| PI cause write | a 32-bit store to 0xCC003000 is ignored | 2 (conflict) | research S3 (read-only label) against S6 (write-1-clear); no source fixes hardware | project-defined, hardware-unverified (`pi_cause_write_ignored`) |
+| PI cause bit 16 | reads 1, never in the mask intersection (the mask holds bits 0 to 13) | 2 (conflict) | S3 (1 when pressed) against S6 (1 is unpressed) | project-defined, hardware-unverified (`pi_bit16_constant`) |
+| PI mask width and reset | stores bits 0 to 13 only (0x3FFF); resets to 0 | 1 | S3 lists bits 0 to 13; S6 initializes the mask to 0 | project-defined, hardware-unverified (`pi_mask_width_3fff`, `pi_mask_reset_zero`) |
+| VI line | OR over DI0 to DI3 of (INT status and the enable bit 12 of the DI high half); cause bit 8 mirrors it | 1 | S6 only, consistent with libogc behavior | single-source (`vi_line_formula`) |
+| DI target width | VCT and HCT keep 10 bits in the register file; S6 declares 11 | 2 (conflict) | profile document against S6 | project-defined, hardware-unverified (`vi_di_target_width`) |
+| First status fetch of a DI program | frame half-line 2 x (VCT - 1) plus one when HCT is above the width 429; 15,444 ticks per half-line; the first fetch whose start tick (3 per instruction) reached the boundary; VCT 2, HCT 1 gives half-line 2, tick 30,888, fetch 10,296 | 1 | D (profile document, DI0 to DI3 rule and the worked poll that leaves after 10,299 = 10,296 + 3) | project-defined clock rule, hardware-unverified |
+| `sth` encoding | primary opcode 44, D-form | 2 | A Table A-2, B instruction page | architecture-fact |
