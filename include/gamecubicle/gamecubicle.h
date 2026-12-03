@@ -315,6 +315,38 @@ typedef struct gc_pad_output {
 gc_status gc_set_pad_port(gc_machine *machine, uint32_t port, const gc_pad_port *pad);
 gc_status gc_read_pad_output(const gc_machine *machine, uint32_t port, gc_pad_output *out);
 
+/* gc_read_interrupt_state reports the interrupt state of a machine with GC_CAP_INTERRUPT (homebrew-int-1) in one 56-byte struct. It
+ * is const and read-only: it never changes the machine, executes no guest access, clears nothing, is idempotent, and is legal
+ * before any run and after a sticky stop. There is no function that raises, drops or sets an interrupt line from the host, and
+ * no stop value was added for interrupts: a guest that waits for an interrupt runs out its budget like any spin, and a vector
+ * with no handler ends in the usual unsupported stop with the save registers telling the story here.
+ * Fields: flags is written 0; msr, srr0 and srr1 are the machine status register and the two save registers; dec is the value
+ * a decrementer read by the guest would return now (it changes as model time passes); pi_intsr is the processor-interface
+ * cause value a guest load would read now, including the constant bit (derived from the device lines, so acknowledging at the
+ * source changes it); pi_intmr is the stored mask; reserved is written 0; taken_external and taken_decrementer count the
+ * exceptions taken since create, reset or a successful replacement. pending is a combination of the three bits below.
+ * Layout, fixed and frozen: struct_size u32 at 0, flags u32 at 4, msr at 8, srr0 at 12, srr1 at 16, dec at 20, pi_intsr at
+ * 24, pi_intmr at 28, pending at 32, reserved u32 at 36, taken_external u64 at 40, taken_decrementer u64 at 48; the size is 56.
+ * Refusal order: NULL machine or out returns GC_INVALID_ARGUMENT; an absent GC_CAP_INTERRUPT returns GC_UNSUPPORTED_CAPABILITY
+ * before out->struct_size is read; then GC_INVALID_ARGUMENT for a struct_size other than sizeof(gc_interrupt_state). The size is
+ * exact (growth is a new struct or function). Every refusal leaves *out untouched. On success the whole struct is written. */
+#define GC_INT_EXTERNAL_PENDING UINT32_C(1)    /* the external line is asserted, whatever the enable bit says */
+#define GC_INT_DECREMENTER_PENDING UINT32_C(2) /* the decrementer request is latched as of now */
+#define GC_INT_DELIVERABLE UINT32_C(4)         /* the external enable bit is set and a source is present: the next fetch vectors */
+typedef struct gc_interrupt_state {
+    uint32_t struct_size;      /* set by the caller to sizeof(gc_interrupt_state), 56 */
+    uint32_t flags;            /* written as 0 */
+    uint32_t msr, srr0, srr1;
+    uint32_t dec;              /* as a guest read of the decrementer returns now */
+    uint32_t pi_intsr;         /* the cause value a guest load returns now */
+    uint32_t pi_intmr;         /* the stored mask */
+    uint32_t pending;          /* GC_INT_* bits */
+    uint32_t reserved;         /* written as 0 */
+    uint64_t taken_external;
+    uint64_t taken_decrementer;
+} gc_interrupt_state;
+gc_status gc_read_interrupt_state(const gc_machine *machine, gc_interrupt_state *out);
+
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 
 #ifdef __cplusplus

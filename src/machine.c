@@ -79,6 +79,15 @@ _Static_assert(sizeof(gc_pad_port) == 24 && offsetof(gc_pad_port, device) == 8 &
 _Static_assert(sizeof(gc_pad_output) == 24 && offsetof(gc_pad_output, motor) == 4 &&
                offsetof(gc_pad_output, generation) == 8 && offsetof(gc_pad_output, reserved) == 12 &&
                offsetof(gc_pad_output, change_tick) == 16, "public gc_pad_output layout changed");
+_Static_assert(sizeof(gc_interrupt_state) == 56 && offsetof(gc_interrupt_state, flags) == 4 &&
+               offsetof(gc_interrupt_state, msr) == 8 && offsetof(gc_interrupt_state, srr0) == 12 &&
+               offsetof(gc_interrupt_state, srr1) == 16 && offsetof(gc_interrupt_state, dec) == 20 &&
+               offsetof(gc_interrupt_state, pi_intsr) == 24 && offsetof(gc_interrupt_state, pi_intmr) == 28 &&
+               offsetof(gc_interrupt_state, pending) == 32 && offsetof(gc_interrupt_state, reserved) == 36 &&
+               offsetof(gc_interrupt_state, taken_external) == 40 && offsetof(gc_interrupt_state, taken_decrementer) == 48,
+               "public gc_interrupt_state layout changed");
+_Static_assert(GC_INT_EXTERNAL_PENDING == 1u && GC_INT_DECREMENTER_PENDING == 2u && GC_INT_DELIVERABLE == 4u,
+               "public interrupt pending bits changed");
 _Static_assert(GC_PAD_PORTS == GC_SI_PORTS && GC_PAD_NONE == 0 && GC_PAD_STANDARD == 1 && GC_PAD_MOTOR_STOP == 0 &&
                GC_PAD_MOTOR_RUMBLE == 1 && GC_PAD_MOTOR_BRAKE == 2 && GC_PAD_BUTTON_MASK == GC_SI_HOST_BUTTON_MASK,
                "public pad constants changed");
@@ -867,12 +876,15 @@ static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector) {
 /* The delivery check of the interrupt instantiation, in the locked order after the capability: EE; then the external
  * level, which is the private test line first and only when the stored PI mask is nonzero the device lines
  * intersected with it (a zero mask, the reset state, costs one test); then the decrementer inside intr_select. */
+static GC_ALWAYS_INLINE int external_level(const gc_machine *m) {
+    int external = m->intr.line;
+    if (!external && m->intr.pi_mask) external = (pi_device_bits(m) & m->intr.pi_mask) != 0;
+    return external;
+}
 static GC_ALWAYS_INLINE uint32_t pending_vector(gc_machine *m) {
     gc_intr *s = &m->intr;
     if (!(s->msr & GC_MSR_EE)) return 0;
-    int external = s->line;
-    if (!external && s->pi_mask) external = (pi_device_bits(m) & s->pi_mask) != 0;
-    return intr_select(s, m->ticks / GC_TICKS_PER_TIMEBASE, external);
+    return intr_select(s, m->ticks / GC_TICKS_PER_TIMEBASE, external_level(m));
 }
 /* The per-instruction slice loop, specialized on the interrupt capability. It is an always-inline body that
  * gc_advance instantiates twice with a constant `intr`, selected once per call from the machine's capability
@@ -1017,6 +1029,24 @@ gc_status gc_read_pad_output(const gc_machine *m, uint32_t port, gc_pad_output *
     if (status!=GC_OK) return status;
     if (out->struct_size!=sizeof(gc_pad_output) || port>=GC_PAD_PORTS) return GC_INVALID_ARGUMENT;
     *out=(gc_pad_output){(uint32_t)sizeof(gc_pad_output),m->si.motor[port],m->si.generation[port],0,m->si.change_tick[port]};
+    return GC_OK;
+}
+/* Refusal order: NULL arguments, the capability (before out->struct_size is read, so an uninitialised output is never inspected),
+ * then the exact size. Const: the decrementer is read through a settled copy at the current time base, so nothing is latched or
+ * moved in the machine; the cause is derived from the device state and the external level is the one the delivery check uses. */
+gc_status gc_read_interrupt_state(const gc_machine *m, gc_interrupt_state *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_INTERRUPT);
+    if (status!=GC_OK) return status;
+    if (out->struct_size!=sizeof(gc_interrupt_state)) return GC_INVALID_ARGUMENT;
+    const uint64_t tb = m->ticks / GC_TICKS_PER_TIMEBASE;
+    const gc_intr settled = intr_dec_settled(&m->intr, tb);
+    const int external = external_level(m);
+    uint32_t pending = (external ? GC_INT_EXTERNAL_PENDING : 0u) | (settled.dec_pending ? GC_INT_DECREMENTER_PENDING : 0u);
+    if ((settled.msr & GC_MSR_EE) && pending) pending |= GC_INT_DELIVERABLE;
+    *out=(gc_interrupt_state){(uint32_t)sizeof(gc_interrupt_state),0,settled.msr,settled.srr0,settled.srr1,
+        intr_dec_read(&settled,tb),GC_PI_CAUSE_BIT16 | pi_device_bits(m),settled.pi_mask,pending,0,
+        settled.taken_ext,settled.taken_dec};
     return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {

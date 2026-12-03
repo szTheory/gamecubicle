@@ -722,6 +722,209 @@ static int int_pi_legacy_faults_tracer(void) {
     return 0;
 }
 
+/* The public inspector (oracle scenario probes, rows int_vi_main with int_vi_handler, int_dec_main with int_dec_handler and
+ * int_dec_latch_main): the state is read after n retired instructions, before the delivery check of fetch n. The layout is a
+ * project-defined interface contract (size 56, the twelve offsets and the three pending bits are tagged and the library asserts
+ * them), the machine is not changed by a read (interrupt hash and registers equal before and after), a refusal leaves the caller's
+ * struct untouched and a success writes every byte (the struct is poisoned first, so zero flags and reserved words are proof). */
+#define INT_STATE_SIZE 56u /* ref:int_state_size */
+#define OFF_STRUCT_SIZE 0u /* ref:int_state_off_struct_size */
+#define OFF_FLAGS 4u /* ref:int_state_off_flags */
+#define OFF_MSR 8u /* ref:int_state_off_msr */
+#define OFF_SRR0 12u /* ref:int_state_off_srr0 */
+#define OFF_SRR1 16u /* ref:int_state_off_srr1 */
+#define OFF_DEC 20u /* ref:int_state_off_dec */
+#define OFF_INTSR 24u /* ref:int_state_off_intsr */
+#define OFF_INTMR 28u /* ref:int_state_off_intmr */
+#define OFF_PENDING 32u /* ref:int_state_off_pending */
+#define OFF_RESERVED 36u /* ref:int_state_off_reserved */
+#define OFF_TAKEN_EXT 40u /* ref:int_state_off_taken_ext */
+#define OFF_TAKEN_DEC 48u /* ref:int_state_off_taken_dec */
+#define BIT_EXTERNAL UINT32_C(1) /* ref:int_pending_external */
+#define BIT_DECREMENTER UINT32_C(2) /* ref:int_pending_decrementer */
+#define BIT_DELIVERABLE UINT32_C(4) /* ref:int_pending_deliverable */
+typedef struct { uint32_t msr, srr0, srr1, dec, intsr, intmr, pending; uint64_t taken_ext, taken_dec; } int_expect;
+
+static const int_expect E_VI_ENTRY = {
+    UINT32_C(0x00008000) /* ref:sc_vi_tracer_p0_msr */,
+    UINT32_C(0x00000000) /* ref:sc_vi_tracer_p0_srr0 */,
+    UINT32_C(0x00000000) /* ref:sc_vi_tracer_p0_srr1 */,
+    UINT32_C(0xFFFFF5F1) /* ref:sc_vi_tracer_p0_dec */,
+    UINT32_C(0x00010100) /* ref:sc_vi_tracer_p0_intsr */,
+    UINT32_C(0x00000100) /* ref:sc_vi_tracer_p0_intmr */,
+    UINT32_C(0x00000005) /* ref:sc_vi_tracer_p0_pending */,
+    0u /* ref:sc_vi_tracer_p0_ext */,
+    0u /* ref:sc_vi_tracer_p0_dectaken */};
+
+static const int_expect E_VI_HANDLER = {
+    UINT32_C(0x00000000) /* ref:sc_vi_tracer_p1_msr */,
+    UINT32_C(0x80003128) /* ref:sc_vi_tracer_p1_srr0 */,
+    UINT32_C(0x00008000) /* ref:sc_vi_tracer_p1_srr1 */,
+    UINT32_C(0xFFFFF5F1) /* ref:sc_vi_tracer_p1_dec */,
+    UINT32_C(0x00010100) /* ref:sc_vi_tracer_p1_intsr */,
+    UINT32_C(0x00000100) /* ref:sc_vi_tracer_p1_intmr */,
+    UINT32_C(0x00000001) /* ref:sc_vi_tracer_p1_pending */,
+    1u /* ref:sc_vi_tracer_p1_ext */,
+    0u /* ref:sc_vi_tracer_p1_dectaken */};
+
+static const int_expect E_VI_END = {
+    UINT32_C(0x00008000) /* ref:sc_vi_tracer_p2_msr */,
+    UINT32_C(0x80003128) /* ref:sc_vi_tracer_p2_srr0 */,
+    UINT32_C(0x00008000) /* ref:sc_vi_tracer_p2_srr1 */,
+    UINT32_C(0xFFFFF5EF) /* ref:sc_vi_tracer_p2_dec */,
+    UINT32_C(0x00010000) /* ref:sc_vi_tracer_p2_intsr */,
+    UINT32_C(0x00000100) /* ref:sc_vi_tracer_p2_intmr */,
+    UINT32_C(0x00000000) /* ref:sc_vi_tracer_p2_pending */,
+    1u /* ref:sc_vi_tracer_p2_ext */,
+    0u /* ref:sc_vi_tracer_p2_dectaken */};
+
+static const int_expect E_DEC_END = {
+    UINT32_C(0x00008000) /* ref:sc_dec_tracer_p0_msr */,
+    UINT32_C(0x80003120) /* ref:sc_dec_tracer_p0_srr0 */,
+    UINT32_C(0x00008000) /* ref:sc_dec_tracer_p0_srr1 */,
+    UINT32_C(0xFFFFFFFF) /* ref:sc_dec_tracer_p0_dec */,
+    UINT32_C(0x00010000) /* ref:sc_dec_tracer_p0_intsr */,
+    UINT32_C(0x00000000) /* ref:sc_dec_tracer_p0_intmr */,
+    UINT32_C(0x00000000) /* ref:sc_dec_tracer_p0_pending */,
+    0u /* ref:sc_dec_tracer_p0_ext */,
+    1u /* ref:sc_dec_tracer_p0_dectaken */};
+
+
+static const int_expect E_LATCH_HELD = {
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p0_msr */,
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p0_srr0 */,
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p0_srr1 */,
+    UINT32_C(0xFFFFFFFF) /* ref:sc_dec_latch_p0_dec */,
+    UINT32_C(0x00010000) /* ref:sc_dec_latch_p0_intsr */,
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p0_intmr */,
+    UINT32_C(0x00000002) /* ref:sc_dec_latch_p0_pending */,
+    0u /* ref:sc_dec_latch_p0_ext */,
+    0u /* ref:sc_dec_latch_p0_dectaken */};
+
+static const int_expect E_LATCH_DELIVERABLE = {
+    UINT32_C(0x00008000) /* ref:sc_dec_latch_p1_msr */,
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p1_srr0 */,
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p1_srr1 */,
+    UINT32_C(0x7FFFFFFE) /* ref:sc_dec_latch_p1_dec */,
+    UINT32_C(0x00010000) /* ref:sc_dec_latch_p1_intsr */,
+    UINT32_C(0x00000000) /* ref:sc_dec_latch_p1_intmr */,
+    UINT32_C(0x00000006) /* ref:sc_dec_latch_p1_pending */,
+    0u /* ref:sc_dec_latch_p1_ext */,
+    0u /* ref:sc_dec_latch_p1_dectaken */};
+
+
+static const struct { const char *name; uint32_t words[16]; } dec_latch_row =
+    {"int_dec_latch_main", {UINT32_C(0x3C600000), UINT32_C(0x60630000), UINT32_C(0x7C7603A6), UINT32_C(0x60000000),
+                            UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x3C607FFF), UINT32_C(0x6063FFFF),
+                            UINT32_C(0x7C7603A6), UINT32_C(0x3C600000), UINT32_C(0x60638000), UINT32_C(0x7C600124),
+                            UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000), UINT32_C(0x60000000)}};
+
+static void poison(gc_interrupt_state *s) { memset(s, 0xA5, sizeof(*s)); }
+
+/* Read the inspector (poisoned first, the size set) and compare every field with the oracle's probe, checking that the read left
+ * the interrupt hash and the registers as they were and that a second read returns the same bytes. */
+static int check_state(gc_machine *m, const int_expect *e) {
+    gc_interrupt_state s, again; gc_registers before, after; const uint64_t hash = gc_test_int_state_hash(m);
+    CHECK(gc_read_registers(m, &before) == GC_OK);
+    poison(&s); s.struct_size = (uint32_t)sizeof(s);
+    CHECK(gc_read_interrupt_state(m, &s) == GC_OK);
+    CHECK(s.struct_size == INT_STATE_SIZE && s.flags == 0 && s.reserved == 0);
+    CHECK(s.msr == e->msr && s.srr0 == e->srr0 && s.srr1 == e->srr1 && s.dec == e->dec);
+    CHECK(s.pi_intsr == e->intsr && s.pi_intmr == e->intmr && s.pending == e->pending);
+    CHECK(s.taken_external == e->taken_ext && s.taken_decrementer == e->taken_dec);
+    poison(&again); again.struct_size = (uint32_t)sizeof(again);
+    CHECK(gc_read_interrupt_state(m, &again) == GC_OK && memcmp(&s, &again, sizeof(s)) == 0);
+    CHECK(gc_test_int_state_hash(m) == hash && gc_read_registers(m, &after) == GC_OK && memcmp(&before, &after, sizeof(before)) == 0);
+    return 0;
+}
+
+/* Refusal order and untouched output: NULL machine or out; a profile without the capability with a poisoned size field (the size is not
+ * read first, so the capability status wins); every size other than 56 on the interrupt profile. */
+static int int_state_refusals(void) {
+    const uint32_t program[] = {UINT32_C(0x60000000)};
+    gc_machine *m = NULL; gc_interrupt_state s, ref;
+    CHECK(build(program, 1, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    poison(&s); s.struct_size = (uint32_t)sizeof(s); ref = s;
+    CHECK(gc_read_interrupt_state(NULL, &s) == GC_INVALID_ARGUMENT && memcmp(&s, &ref, sizeof(s)) == 0);
+    CHECK(gc_read_interrupt_state(m, NULL) == GC_INVALID_ARGUMENT);
+    CHECK(gc_read_interrupt_state(NULL, NULL) == GC_INVALID_ARGUMENT);
+    for (uint32_t size = 0; size < 2u * INT_STATE_SIZE; size += (size == 0 ? 1u : size == 1 ? 53u : 1u)) {
+        if (size == INT_STATE_SIZE) continue;
+        poison(&s); s.struct_size = size; ref = s;
+        CHECK(gc_read_interrupt_state(m, &s) == GC_INVALID_ARGUMENT && memcmp(&s, &ref, sizeof(s)) == 0);
+    }
+    poison(&s); s.struct_size = UINT32_MAX; ref = s;
+    CHECK(gc_read_interrupt_state(m, &s) == GC_INVALID_ARGUMENT && memcmp(&s, &ref, sizeof(s)) == 0);
+    gc_destroy(m); m = NULL;
+    for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
+        CHECK(build(program, 1, NULL, 0, legacy_profiles[i], &m));
+        poison(&s); ref = s; /* the size field is garbage: the capability answer comes first */
+        CHECK(gc_read_interrupt_state(m, &s) == GC_UNSUPPORTED_CAPABILITY && memcmp(&s, &ref, sizeof(s)) == 0);
+        poison(&s); s.struct_size = (uint32_t)sizeof(s); ref = s;
+        CHECK(gc_read_interrupt_state(m, &s) == GC_UNSUPPORTED_CAPABILITY && memcmp(&s, &ref, sizeof(s)) == 0);
+        gc_destroy(m); m = NULL;
+    }
+    return 0;
+}
+
+static int int_state_tracer(void) {
+    gc_machine *m = NULL; uint64_t retired = 0;
+    CHECK(sizeof(gc_interrupt_state) == INT_STATE_SIZE && offsetof(gc_interrupt_state, struct_size) == OFF_STRUCT_SIZE);
+    CHECK(offsetof(gc_interrupt_state, flags) == OFF_FLAGS && offsetof(gc_interrupt_state, msr) == OFF_MSR);
+    CHECK(offsetof(gc_interrupt_state, srr0) == OFF_SRR0 && offsetof(gc_interrupt_state, srr1) == OFF_SRR1);
+    CHECK(offsetof(gc_interrupt_state, dec) == OFF_DEC && offsetof(gc_interrupt_state, pi_intsr) == OFF_INTSR);
+    CHECK(offsetof(gc_interrupt_state, pi_intmr) == OFF_INTMR && offsetof(gc_interrupt_state, pending) == OFF_PENDING);
+    CHECK(offsetof(gc_interrupt_state, reserved) == OFF_RESERVED && offsetof(gc_interrupt_state, taken_external) == OFF_TAKEN_EXT);
+    CHECK(offsetof(gc_interrupt_state, taken_decrementer) == OFF_TAKEN_DEC);
+    CHECK(GC_INT_EXTERNAL_PENDING == BIT_EXTERNAL && GC_INT_DECREMENTER_PENDING == BIT_DECREMENTER && GC_INT_DELIVERABLE == BIT_DELIVERABLE);
+    CHECK(sizeof(E_VI_ENTRY) == sizeof(int_expect));
+    /* The VI line: at the entry point the line is asserted with EE set (external and deliverable); inside the handler after its load
+     * the entry has cleared EE, so the line is reported and nothing is deliverable; after the acknowledge and the rfi nothing is
+     * pending and the counters hold the one external entry. */
+    CHECK(build_at(vi_main_row.words, 11, vi_handler_row.words, 4, VI_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(run_instructions(m, VI_BEFORE, &retired) && retired == VI_BEFORE);
+    CHECK(check_state(m, &E_VI_ENTRY) == 0);
+    {
+        gc_progress pr;
+        CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == VI_VEC + 4u);
+        retired += 1;
+    }
+    CHECK(check_state(m, &E_VI_HANDLER) == 0);
+    CHECK(run_instructions(m, VI_RETIRED - (uint32_t)retired, &retired) && retired == VI_RETIRED);
+    CHECK(check_state(m, &E_VI_END) == 0);
+    gc_destroy(m); m = NULL;
+    /* The decrementer: at the end of the guest-written round trip the register reads its closed form and one decrementer entry was taken. */
+    {
+        gc_progress pr;
+        CHECK(build_at(dec_main_row.words, 11, dec_handler_row.words, 2, DEC_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+        CHECK(gc_advance(m, DEC_RETIRED, &pr) == GC_OK && pr.retired == DEC_RETIRED);
+        CHECK(check_state(m, &E_DEC_END) == 0);
+        gc_destroy(m); m = NULL;
+    }
+    /* A request latched with EE clear is reported (and is not deliverable); with EE set it is deliverable before it is taken. */
+    {
+        gc_progress pr; uint64_t hash;
+        CHECK(build_at(dec_latch_row.words, 16, dec_handler_row.words, 2, DEC_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+        CHECK(gc_advance(m, 6, &pr) == GC_OK && pr.retired == 6);
+        CHECK(check_state(m, &E_LATCH_HELD) == 0);
+        CHECK(gc_advance(m, 6, &pr) == GC_OK && pr.retired == 6);
+        hash = gc_test_int_state_hash(m);
+        CHECK(check_state(m, &E_LATCH_DELIVERABLE) == 0 && gc_test_int_state_hash(m) == hash);
+        gc_destroy(m); m = NULL;
+    }
+    /* The reset machine reports the reset state: all zero but the decrementer, the constant cause bit and no counters. */
+    {
+        const uint32_t program[] = {UINT32_C(0x60000000)};
+        gc_interrupt_state s;
+        CHECK(build(program, 1, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+        poison(&s); s.struct_size = (uint32_t)sizeof(s);
+        CHECK(gc_read_interrupt_state(m, &s) == GC_OK && s.msr == 0 && s.srr0 == 0 && s.srr1 == 0 && s.pi_intmr == 0 && s.pending == 0);
+        CHECK(s.pi_intsr == PI_BIT16 && s.dec == UINT32_C(0xFFFFFFFF) && s.taken_external == 0 && s.taken_decrementer == 0);
+        gc_destroy(m); m = NULL;
+    }
+    return int_state_refusals();
+}
+
 /* mtmsr and rfi are refused on every legacy profile: GC_UNSUPPORTED, nothing retired, pc, registers, time and
  * the SI hash unchanged, and no interrupt state exists to hash. */
 static int int_wrong_profile_refusal(void) {
@@ -786,6 +989,7 @@ int main(int argc, char **argv) {
         {"int_si_line_tracer", int_si_line_tracer},
         {"int_pi_legacy_faults_tracer", int_pi_legacy_faults_tracer},
         {"int_vi_6c_tracer", int_vi_6c_tracer},
+        {"int_state_tracer", int_state_tracer},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();
