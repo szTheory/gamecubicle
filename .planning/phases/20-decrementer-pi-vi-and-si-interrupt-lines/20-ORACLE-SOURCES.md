@@ -19,6 +19,8 @@ evidence; the manuals describe the 750 family, not the console processor.
 | 20-06 | model amendment: VI and SI schedule closed forms with brute-force cross-check | timing regimes, DI raise closed form and half-line brute force with one clock jump, SI poll schedule and transfer completion with brute forces, grids wired into the self-test (with an off-by-one control), seven hand-computed known answers, six labels (`vi_clock_jump_reanchor`, `vi_timing_latch_field_start`, `vi_field_start_compare_width`, `vi_di_compare_half_line_granularity`, `si_line_poll_set_rule`, `si_line_rdstint_or_of_rdst`) |
 | 20-06 | model amendment: evaluator clock events, spin runs and device-derived lines | event kinds `clock`, `spin` and the `dev_*` device events (DI set and store, PI mask store, SICOMCSR store, INBUFH read, RDST set); the external line derived through `vi_line`, `si_line`, `pi_cause` and `ext_line`; an evaluation cache; no existing output changed |
 | 20-06 | model amendment: device-line and split scenarios, labels and REQUIRED sets for 20l and 20n | scenarios `lines_di0` to `lines_di3`, `lines_or`, `lines_disabled`, `lines_mask_zero`, `lines_ee_gate`, `lines_reentry_noack`, `lines_reentry_ack`, `lines_6c_access`, `lines_6c_noop`, `lines_si_tc`, `lines_si_tc_nomask`, `lines_si_poll`, `lines_si_poll_nomask`, `lines_split_nominal`, `lines_split_reprogrammed`, `lines_idle`; guest rows `int_lines_*`; tag patterns `di_fetch_v.._h.._w.._n..`, `di_tick_...`, `si_poll_fetch_x.._w.._n..`, `si_poll_tick_...`; jump tags; REQUIRED sets of `int_lines_api.c` (68 tags) and `int_state_api.c` (32 tags); four labels; twelve known answers |
+| 20-07 | model amendment: probe retired-count tag | tag `sc_<scenario>_p<k>_n` (the retired count at which probe k reads the inspector), so stage 20l takes each probe index from the oracle; no rule or output changed |
+| 20-07 | model amendment: reset-enabled DI0 and DI1 registers (2026-12-02) | the device evaluator starts with DI0 and DI1 enabled (reset table of the VI profile document) and the read-status scenarios carry the DI0 status rise at tick 8,108,100 before the poll; label `vi_di_reset_enables`; the `lines_si` known answer now has the VI bit in the poll entry cause (0x10108) and in the final cause (0x10100); found when the first run of stage 20l showed the VI bit in the cause at the SI poll entry |
 
 ## Per-fact table
 
@@ -58,6 +60,7 @@ evidence; the manuals describe the 750 family, not the console processor.
 | Level re-entry | an unacknowledged asserted line re-enters at the fetch after every rfi, bounded by the retire budget: with a three-instruction handler from fetch 10,296 and budget 10,326 the entries are 10,296 + 3 j for j = 0 to 9 | 0 | none (follows from external_request_not_cancelled_by_entry and the level formula) | project-defined (`vi_level_reentry_without_ack`) |
 | PI mask zero | the line stays low whatever the cause holds; the cause bit still mirrors the device line | 0 | none | project-defined (`pi_mask_zero_blocks_line`) |
 | Split scenarios | nominal: raises at 10,296 and (after the jump of 10,400 to tick 40,000) 20,696; reprogrammed (VTR 0x0046, HTR0 low 342): raises at 2,706,804 and (after the jump of 2,706,900 to tick 8,200,000) 2,715,108; ticks, time base and retired counts include the jump skew | 1 | the oracle's own timing model and the schedule closed forms (brute-force checked) | project-defined (`vi_clock_jump_reanchor`) |
+| Reset state of the DI registers | DI0 enabled with line 263 and column 430, DI1 enabled with line 1 and column 1, DI2 and DI3 clear; a guest that does not program them sees the DI0 status at tick 8,108,100 (fetch 2,702,700) and the DI1 status at the frame wrap (tick 16,216,200, fetch 5,405,400); the VI cause bit mirrors a set status whatever the PI mask says, and a DI1 status nobody acknowledges makes the line storm from the first wrap | 2 | D (VI document, register table: DI0 high 0x1107 low 0x01AE, DI1 high 0x1001 low 0x0001) | project-defined (`vi_di_reset_enables`) |
 
 ## Plan 06 start counters
 
@@ -66,3 +69,8 @@ plan06 start cases: 93
 plan06 start labels vi_si: 7
 plan06 start labels prefixed: 13
 plan06 task2 start labels prefixed: 19
+
+## Plan 07 notes
+
+- Stage 20l is the first test file whose report the frozen gate validates strictly (case keys exactly name, checks and status), so the label table cannot ride in the default report as the plan text says. `build/int_lines_api --labels` prints the same report with the label ids and kinds added to the labels case; the registry comparison runs on that output. Recorded as a REVISION note, not a gate edit (`tools/check.py` is frozen).
+- The oracle's `si_poll_fetch_x246_w342_n0` tag has no machine counterpart: a guest cannot start a run at the reprogrammed width (it applies from field 1), so the test only uses it to show that the closed form depends on the width.
