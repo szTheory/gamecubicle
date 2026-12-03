@@ -540,30 +540,59 @@ static int int_dec_priority_external_first(void) {
  * a stall across whole 2^32 time-base epochs is proved on the pure functions of src/interrupt.h, which the machine calls
  * unchanged: a jump over one, two or three epochs leaves exactly one pending bit, one entry clears it with none before
  * the next crossing, and the re-anchored crossing is the closed form of the next epoch. */
+typedef struct { uint64_t tb, anchor; uint32_t pending; uint64_t crossing; uint32_t read; } stall_fact;
+/* Expected settled state after a stall to time base tb from the reset (all ones anchored at 0), every value an output of
+ * the oracle's epoch walk (python big integers, one crossing at a time, cross-checked against a per-tick simulation).
+ * The first six rows sit five counts after, and exactly on, the crossing of epoch k; the last two are the count before the
+ * first crossing, where nothing has latched, and before the second. Only the tb column is an input of the case. */
+static const stall_fact STALL[] = {
+    {UINT64_C(0x100000005) /* tb = 1 x 2^32 + 5 */, UINT64_C(0x100000000) /* ref:dec_stall_e1_d5_anchor */, 1 /* ref:dec_stall_e1_d5_pending */,
+     UINT64_C(0x200000000) /* ref:dec_stall_e1_d5_crossing */, UINT32_C(0xFFFFFFFA) /* ref:dec_stall_e1_d5_read */},
+    {UINT64_C(0x200000005) /* tb = 2 x 2^32 + 5 */, UINT64_C(0x200000000) /* ref:dec_stall_e2_d5_anchor */, 1 /* ref:dec_stall_e2_d5_pending */,
+     UINT64_C(0x300000000) /* ref:dec_stall_e2_d5_crossing */, UINT32_C(0xFFFFFFFA) /* ref:dec_stall_e2_d5_read */},
+    {UINT64_C(0x300000005) /* tb = 3 x 2^32 + 5 */, UINT64_C(0x300000000) /* ref:dec_stall_e3_d5_anchor */, 1 /* ref:dec_stall_e3_d5_pending */,
+     UINT64_C(0x400000000) /* ref:dec_stall_e3_d5_crossing */, UINT32_C(0xFFFFFFFA) /* ref:dec_stall_e3_d5_read */},
+    {UINT64_C(0x100000000) /* tb = 1 x 2^32 + 0 */, UINT64_C(0x100000000) /* ref:dec_stall_e1_d0_anchor */, 1 /* ref:dec_stall_e1_d0_pending */,
+     UINT64_C(0x200000000) /* ref:dec_stall_e1_d0_crossing */, UINT32_C(0xFFFFFFFF) /* ref:dec_stall_e1_d0_read */},
+    {UINT64_C(0x200000000) /* tb = 2 x 2^32 + 0 */, UINT64_C(0x200000000) /* ref:dec_stall_e2_d0_anchor */, 1 /* ref:dec_stall_e2_d0_pending */,
+     UINT64_C(0x300000000) /* ref:dec_stall_e2_d0_crossing */, UINT32_C(0xFFFFFFFF) /* ref:dec_stall_e2_d0_read */},
+    {UINT64_C(0x300000000) /* tb = 3 x 2^32 + 0 */, UINT64_C(0x300000000) /* ref:dec_stall_e3_d0_anchor */, 1 /* ref:dec_stall_e3_d0_pending */,
+     UINT64_C(0x400000000) /* ref:dec_stall_e3_d0_crossing */, UINT32_C(0xFFFFFFFF) /* ref:dec_stall_e3_d0_read */},
+    {UINT64_C(0xFFFFFFFF) /* tb = 2^32 - 1 */, UINT64_C(0x0) /* ref:dec_stall_e1_m1_anchor */, 0 /* ref:dec_stall_e1_m1_pending */,
+     UINT64_C(0x100000000) /* ref:dec_stall_e1_m1_crossing */, UINT32_C(0x00000000) /* ref:dec_stall_e1_m1_read */},
+    {UINT64_C(0x1FFFFFFFF) /* tb = 2 x 2^32 - 1 */, UINT64_C(0x100000000) /* ref:dec_stall_e2_m1_anchor */, 1 /* ref:dec_stall_e2_m1_pending */,
+     UINT64_C(0x200000000) /* ref:dec_stall_e2_m1_crossing */, UINT32_C(0x00000000) /* ref:dec_stall_e2_m1_read */},
+};
+
 static int int_dec_stall_one_request(void) {
-    const uint64_t epoch = (uint64_t)DEC_RESET + 1u; /* the reset value crosses after 2^32 time-base counts */
-    CHECK(epoch == UINT64_C(1) << 32);
-    for (uint64_t k = 1; k <= 3; ++k) {
-        gc_intr s, a;
-        const uint64_t tb = k * epoch + 5u; /* five counts after the crossing of epoch k */
+    for (size_t i = 0; i < sizeof(STALL) / sizeof(STALL[0]); ++i) {
+        const stall_fact *f = &STALL[i];
+        gc_intr s, a, settled;
         intr_reset(&s);
-        CHECK(intr_dec_crossing(&s) == epoch);
-        CHECK(intr_dec_settled(&s, tb).dec_pending == 1);
+        settled = intr_dec_settled(&s, f->tb);
+        CHECK(settled.dec_pending == f->pending && settled.dec_anchor == f->anchor);
+        CHECK(intr_dec_crossing(&settled) == f->crossing && intr_dec_read(&settled, f->tb) == f->read);
+        CHECK(intr_dec_settled(&settled, f->tb).dec_anchor == f->anchor); /* idempotent at one time base */
+        if (!f->pending) {
+            a = s;
+            a.msr = GC_MSR_EE;
+            CHECK(intr_pending(&a, f->tb) == 0 && a.dec_pending == 0);
+            continue;
+        }
         a = s;
-        CHECK(intr_pending(&a, tb) == 0); /* EE clear: gated, nothing changes the latch rule */
+        CHECK(intr_pending(&a, f->tb) == 0); /* EE clear: gated, nothing changes the latch rule */
         a.msr = GC_MSR_EE;
-        CHECK(intr_pending(&a, tb) == VEC_DEC && a.dec_pending == 1 && a.dec_anchor == k * epoch);
-        CHECK(a.dec_value == DEC_RESET && intr_dec_read(&a, tb) == DEC_RESET - 5u);
-        CHECK(intr_dec_crossing(&a) == (k + 1u) * epoch);
+        CHECK(intr_pending(&a, f->tb) == VEC_DEC && a.dec_pending == f->pending && a.dec_anchor == f->anchor);
+        CHECK(a.dec_value == DEC_RESET && intr_dec_crossing(&a) == f->crossing);
         CHECK(intr_enter(&a, 0x80003120u, VEC_DEC) == VEC_DEC && a.dec_pending == 0 && a.taken_dec == 1 && a.taken_ext == 0);
         a.msr = GC_MSR_EE;
         /* no second request at the same time base or any time base before the next crossing */
-        CHECK(intr_pending(&a, tb) == 0 && intr_pending(&a, (k + 1u) * epoch - 1u) == 0 && a.dec_pending == 0);
-        /* and exactly one at the next crossing */
-        CHECK(intr_pending(&a, (k + 1u) * epoch) == VEC_DEC && a.dec_pending == 1 && a.dec_anchor == (k + 1u) * epoch);
+        CHECK(intr_pending(&a, f->tb) == 0 && intr_pending(&a, f->crossing - 1u) == 0 && a.dec_pending == 0);
+        /* and exactly one at the next crossing, the oracle's */
+        CHECK(intr_pending(&a, f->crossing) == VEC_DEC && a.dec_pending == 1 && a.dec_anchor == f->crossing);
         /* settling late equals settling early: the same hash */
-        gc_intr early = intr_dec_settled(&s, epoch), late = intr_dec_settled(&s, tb);
-        early = intr_dec_settled(&early, tb);
+        gc_intr early = intr_dec_settled(&s, UINT64_C(1) << 32), late = intr_dec_settled(&s, f->tb);
+        early = intr_dec_settled(&early, f->tb);
         CHECK(intr_hash(&early) == intr_hash(&late));
     }
     return 0;
