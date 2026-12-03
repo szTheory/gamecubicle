@@ -34,7 +34,7 @@ provisioning and physical testing retain their separate authority gates.
 ## Phases
 
 - [x] **Phase 19: Gate repair, probe and CPU exception substrate** - Red canonical gate repaired first, one batched check admission, real-guest probe and fallback gate, independent interrupt oracle committed before implementation, additive `homebrew-int-1` profile with MSR/SRR/rfi, pre-fetch 0x500 delivery and reset/load lifecycle (the decrementer moved to Phase 20 by the 19-10 bench fallback) (completed 2026-12-02)
-- [ ] **Phase 20: Decrementer, PI, VI and SI interrupt lines** - decrementer exception (0x900, closed-form anchor, latch, SPR 22 forms, rebase seam), PI cause/mask registers, VI display-interrupt and SI level lines computed from device state, the VI 0x6C stored register and the read-only interrupt inspector, split-invariant under device-raised delivery
+- [x] **Phase 20: Decrementer, PI, VI and SI interrupt lines** - decrementer exception (0x900, closed-form anchor, latch, SPR 22 forms, rebase seam), PI cause/mask registers, VI display-interrupt and SI level lines computed from device state, the VI 0x6C stored register and the read-only interrupt inspector, split-invariant under device-raised delivery (completed 2026-12-02)
 - [ ] **Phase 21: ISR guest, controls and installed evidence** - Original compiled ISR guest reproducing the v0.6 pixels and rumble, hand-assembled controls and planted mutants carrying delivery semantics, the `--irq` route in the two existing installed consumers, canonical inventories and public limits
 
 <details>
@@ -109,7 +109,7 @@ Plans:
   5. Device-raised delivery matches `tools/irq_reference.py` and is identical across partitions 1/17/4096/random at nominal and reprogrammed (HLW 342, short field) timing, with the one-boundary-per-call static assertion intact, a wrong-split control failing, and every single-source or conflicting item (cause write semantics, bit 16, DI target width) labeled project-defined or hardware-unverified.
   6. The decrementer obligations moved from Phase 19 hold: DEC reads and writes through mtspr/mfspr (SPR 22), a DEC expiry enters 0x900 before the next fetch with external first, one latched request that a DEC write does not cancel, no second slicing deadline, delivery identical across partitions that cut at the DEC-deadline instruction, `int_dec_api` stage row 19c passing, and the DEC half of the `tools/irq_reference.py` scenarios matched.
 
-**Plans**: 8/8 plans executed
+**Plans**: 8/8 plans complete
 
 Plans:
 - [x] 20-01-PLAN.md — Hot-loop overhead: committed verdict tool for the frozen rule, exact int_isr drift check, reproduction of the 1.377, diagnosis and capability-split fix (at most two attempts), `overhead_decision` line
@@ -151,7 +151,7 @@ Plans:
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 19. Gate repair, probe and CPU exception substrate | 14/14 | Complete    | 2026-12-02 |
-| 20. PI, VI and SI interrupt lines | 8/8 | In Progress | - |
+| 20. PI, VI and SI interrupt lines | 8/8 | Complete    | 2026-12-02 |
 | 21. ISR guest, controls and installed evidence | 0/TBD | Not started | - |
 
 ## Rolling Horizons

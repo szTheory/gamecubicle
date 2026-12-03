@@ -1,19 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.7
-current_phase: 20
-current_phase_name: Decrementer, PI, VI and SI interrupt lines
-status: verifying
-stopped_at: Completed 20-08-PLAN.md
-last_updated: "2026-12-03T01:31:17.465Z"
+current_phase: 21
+current_phase_name: ISR guest, controls and installed evidence
+status: planning
+stopped_at: Phase 20 complete, ready to plan Phase 21
+last_updated: "2026-12-03T01:45:22.272Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 20 execution started
-state_head: e4b3914cd8294890ac9e94c74ff3f2ccf0a2442f
+last_activity_desc: Phase 20 complete, transitioned to Phase 21
+state_head: f8cb86fb6af62c57c7339d955799dc58da8de8bf
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 22
   completed_plans: 22
+  percent: 67
 milestone_name: Interrupt/exception substrate
 ---
 
@@ -29,12 +30,12 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 20 (Decrementer, PI, VI and SI interrupt lines) — EXECUTING
-Plan: 8 of 8
-Status: Phase complete — ready for verification
-Last activity: 2026-12-02 — Phase 20 execution started
+Phase: 21 — ISR guest, controls and installed evidence
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-02 — Phase 20 complete, transitioned to Phase 21
 
-Progress: [███░░░░░░░] 33% (0 of 3 phases)
+Progress: [███████░░░] 67% (0 of 3 phases)
 
 
 ## Accumulated Context
@@ -132,7 +133,7 @@ candidates (interrupts v0.7, AI audio v0.8, GX v0.9, libogc boot target v0.10).
 ## Session Continuity
 
 **Last session:** 2026-12-03T01:31:17.357Z
-**Stopped at:** Completed 20-08-PLAN.md
+**Stopped at:** Phase 20 complete, ready to plan Phase 21
 **Resume file:** None
 
 Milestone v0.7 started 2026-12-02; roadmap written with phases 19-21 (v0.6 phases 16-18 complete locally).

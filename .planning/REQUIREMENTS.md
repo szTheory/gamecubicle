@@ -32,7 +32,7 @@
 
 ### Public surface and lifecycle
 
-- [x] **API-01**: `gc_read_interrupt_state` returns a frozen 56-byte read-only struct (exact size, capability checked before the size field, whole struct written) with MSR, SRR0, SRR1, DEC, PI cause and mask, pending bits and taken counters; no host injection API and no new `gc_stop` value; it is kept only with named consumers (native tests and the installed `--irq` route).
+- [ ] **API-01**: `gc_read_interrupt_state` returns a frozen 56-byte read-only struct (exact size, capability checked before the size field, whole struct written) with MSR, SRR0, SRR1, DEC, PI cause and mask, pending bits and taken counters; no host injection API and no new `gc_stop` value; it is kept only with named consumers (native tests and the installed `--irq` route).
 - [x] **API-02**: One `intr_reset()` serves reset and load: failed operations leave the private state hash identical, successful load equals reset, pads are kept, allocation counts after create are unchanged and four-profile (now five) allocation-failure coverage passes under normal and actual ASan/UBSan.
 
 ### Oracle and ISR guest
@@ -86,7 +86,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PI-01 | Phase 20 | Complete |
 | PI-02 | Phase 20 | Complete |
 | VI-01 | Phase 20 | Complete |
-| API-01 | Phase 20 | Complete |
+| API-01 | Phase 20 | Partial (native tests done in Phase 20; installed --irq route closes with PKG-01 in Phase 21) |
 | GUEST-01 | Phase 21 | Pending |
 | GUEST-02 | Phase 21 | Pending |
 | PKG-01 | Phase 21 | Pending |
