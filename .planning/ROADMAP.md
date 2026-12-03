@@ -35,6 +35,7 @@ provisioning and physical testing retain their separate authority gates.
 
 - [x] **Phase 19: Gate repair, probe and CPU exception substrate** - Red canonical gate repaired first, one batched check admission, real-guest probe and fallback gate, independent interrupt oracle committed before implementation, additive `homebrew-int-1` profile with MSR/SRR/rfi, pre-fetch 0x500 delivery and reset/load lifecycle (the decrementer moved to Phase 20 by the 19-10 bench fallback) (completed 2026-12-02)
 - [x] **Phase 20: Decrementer, PI, VI and SI interrupt lines** - decrementer exception (0x900, closed-form anchor, latch, SPR 22 forms, rebase seam), PI cause/mask registers, VI display-interrupt and SI level lines computed from device state, the VI 0x6C stored register and the read-only interrupt inspector, split-invariant under device-raised delivery (completed 2026-12-02)
+- [ ] **Phase 20.1: Physical RAM alias for data accesses on the interrupt profile (Phase 20 defect fix: the probed ISR guest faults at its first handler instruction)**
 - [ ] **Phase 21: ISR guest, controls and installed evidence** - Original compiled ISR guest reproducing the v0.6 pixels and rumble, hand-assembled controls and planted mutants carrying delivery semantics, the `--irq` route in the two existing installed consumers, canonical inventories and public limits
 
 <details>
@@ -126,6 +127,21 @@ Plans:
   - The first plan of this phase is the decrementer (CPU-04 and the DEC halves of CPU-02, CPU-03, CPU-05), carried over from Phase 19 by the 19-10 bench fallback; it keeps the pre-registered cost evidence in `19-BASELINE.md` as its starting point and must re-measure the hot loop after landing.
   - Lines are recomputed from device state at the delivery check; the decrementer is the only latched request. PI cause/mask registers are derived mirrors, not stored copies.
   - New write paths (PI, 0x6C, the inspector) extend the existing private state-hash, allocation-failure and fuzz seams from Phase 19 rather than adding new ones.
+
+### Phase 20.1: Physical RAM alias for data accesses on the interrupt profile (Phase 20 defect fix: the probed ISR guest faults at its first handler instruction) (INSERTED)
+
+**Goal**: The probed ISR guest (`fixtures/irq-probe/probe.elf`, byte-identical) runs to completion on `homebrew-int-1` instead of memory-faulting at its first handler instruction. Exception entry runs with address translation off, so the guest's `rA=0` low-address scratch saves and state block (0x80000A00 physical alias) must reach RAM; the machine currently decodes only the cached 0x80000000, uncached 0xC0000000 and hardware 0xCC000000 windows. Defect found while planning Phase 21; no Phase 19 or 20 test ran the real guest.
+**Requirements**: none new (defect fix to the Phase 19/20 substrate; no requirement closes here)
+**Depends on:** Phase 20
+**Success criteria** (what must be TRUE):
+  1. A physical RAM alias for data accesses below RAM size exists on the interrupt profile only, inside the existing cold slow paths; the fast path, every legacy capability sum (7, 1543, 7719, 7735) and the 15927 sum are unchanged, and legacy profiles fault at low addresses exactly as before.
+  2. The rule is project-defined and hardware-unverified: it is labeled, covered by a hand-assembled test whose expected values come from the oracle (a `model amendment` commit first), with negative controls, and the probed guest runs to completion with no stop and no storm.
+  3. The frozen hot-loop verdict rule is re-run after the `src/` change and passes (or the phase stops with a checkpoint); both canonical lanes are green; `tools/check.py` and `fixtures/original-sum.json` are unchanged.
+  4. The phase records the Phase 21 handoff facts: the probed guest never raises an SI interrupt (it never writes SICOMCSR), so SI delivery stays proven by hand controls only; the scratch feasibility evidence is recorded as planning evidence, not oracle input.
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd-plan-phase 20.1 to break down)
 
 ### Phase 21: ISR guest, controls and installed evidence
 

@@ -5,12 +5,12 @@ current_phase: 21
 current_phase_name: ISR guest, controls and installed evidence
 status: planning
 stopped_at: Phase 21 context gathered
-last_updated: "2026-12-03T01:49:35.283Z"
+last_updated: "2026-12-03T01:59:04.389Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 20 complete, transitioned to Phase 21
-state_head: f30fcb185c37650d1caaf3e939fff0c0dcd97662
+state_head: 3399545ab0f83f8de2c98e4c2b7866da847b2c5b
 progress:
-  total_phases: 3
+  total_phases: 4
   completed_phases: 2
   total_plans: 22
   completed_plans: 22
@@ -103,6 +103,10 @@ hand-assembled controls and planted mutants, the `--irq` route in the two existi
 inventories and public documents. If the probe fails the cut, a hand-assembled double ships and the compiled guest and
 consumer route move to v0.8; if the bench fails, DEC moves to Phase 20. Hardware facts rest on 750-family manuals ("Gekko
 equals 750" is inference); single-source or conflicting items are project-defined and hardware-unverified.
+
+### Roadmap Evolution
+
+- Phase 20.1 inserted after Phase 20: Physical RAM alias on the interrupt profile: the probed ISR guest faults at its first handler instruction (found while planning Phase 21) (URGENT)
 
 ## Blockers and Limits
 
