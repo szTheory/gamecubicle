@@ -14,3 +14,12 @@ tracer_final_stop: GC_BUDGET_EXHAUSTED
 tracer_host: Darwin arm64
 
 The counters other than ext_entries are the guest's handler counters read from its mailbox words 20 to 25; ext_entries is the inspector's taken_external count at the window end (the guest's own mailbox copy of it is 18 at the done label).
+
+## Replay (plan 21-03, task 3)
+
+The explicit compile replay of `tools/build_irq.py --rebuild` with the pinned, cached producer archive, in an isolated temporary directory, compared byte for byte with `fixtures/irq/fixture.elf`. The two values below are the product_sha256 and guest_producer_invocations members of the JSON the command printed. The archive is identified by its pinned digest only.
+
+replay_product_sha256: e1dfb90558a5c07715f885d0ef0470f562c18472f4ae46cb491b99d2bfcb1900
+replay_producer_invocations: 1
+replay_archive_sha256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+replay_status: passed
