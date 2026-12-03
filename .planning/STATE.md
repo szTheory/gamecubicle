@@ -1,21 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.7
-current_phase: 21
-current_plan: Not started
-status: completed
+status: Awaiting next milestone
 stopped_at: Phase 21 complete — all phases complete
-last_updated: "2026-12-03T19:24:17.544Z"
+last_updated: "2026-12-03T20:05:49.002Z"
 last_activity: 2026-12-03
-last_activity_desc: Phase 21 complete
-state_head: c8caac12f88a31106ff4d406159e1c134e694983
+last_activity_desc: Milestone v0.7 completed and archived
+state_head: da77a05abb60b94ea98a8273d7b6011b81f89807
 progress:
   total_phases: 4
   completed_phases: 4
   total_plans: 35
   completed_plans: 35
-  percent: 100
 milestone_name: Interrupt/exception substrate
+current_phase: 21
 ---
 
 # Project State
@@ -30,13 +28,10 @@ machine with reproducible behavior and integration evidence.
 
 ## Current Position
 
-Phase: 21
-Current Plan: Not started
-Total Plans in Phase: 9
-Status: All phases complete
-Last activity: 2026-12-03 — Phase 21 complete
-
-Progress: [██████████] 100% (4 of 4 phases, 35 of 35 plans)
+Phase: Milestone v0.7 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-03 — Milestone v0.7 completed and archived
 
 
 ## Accumulated Context
@@ -353,7 +348,9 @@ No user action is needed.
 ## Operator Next Steps
 
 
-- Complete milestone v0.7 with /gsd-complete-milestone (audit: v0.7-MILESTONE-AUDIT.md)
+
+- Start the next milestone with /gsd-new-milestone
+
 
 ### Blockers
 

@@ -316,15 +316,76 @@ and public limits and deviations.
   54.96 s; serial 30.83 s and 49.08 s. Host load 5 to 9.
 - Notable: no new dependency, no third consumer build, zero recurring producer invocations.
 
+## v0.7 — Interrupt/exception substrate
+
+**Shipped:** 2026-12-03 (local checkpoint, not a release)
+**Phases:** 4 (19, 20, 20.1, 21) | **Plans:** 35 | **Requirements:** 20 of 20 | **Audit:** `tech_debt`, no blockers
+
+### What Was Built
+The additive `homebrew-int-1` profile (capability 15927): MSR/SRR0/SRR1, external 0x500 and
+decrementer 0x900 delivery before each fetch, a closed-form decrementer, PI cause/mask registers,
+VI and SI level lines, a stored VI 0x6C register, a project-defined physical RAM alias for
+aligned 32-bit data accesses and the read-only `gc_read_interrupt_state` inspector. An independent
+interrupt oracle, an original compiled ISR guest and a `--irq` route in the same two installed
+consumers, 17 hand-assembled unit controls, 14 planted mutants, an `int_guest` non-gating bench
+and a documented profile, behind a gate extended to stages 19p through 21d.
+
+### What Worked
+- Oracle-first again: 26 `model amendment` commits touched only the oracle, and its history was
+  checked against the first implementation commit.
+- Probing the real guest before the gate decision found the Phase 20 first-handler fault early
+  enough to insert Phase 20.1 instead of discovering it at Phase 21 close.
+- One owner-authorized gate edit (G-01) fixed a control that could never fail, instead of
+  weakening the control or the gate.
+- Executors stopped at defect checkpoints (field 19 on the wrong buffer, a cost budget miss)
+  rather than patching the oracle, the digest or the budget.
+
+### What Was Inefficient
+- The admitted guest could not reproduce the v0.6 digest at its last field; the handler flipped
+  by frame-word parity and the ninth display interrupt falls on the field-18 boundary. It
+  surfaced at plan 21-04 execution, after three plans were built on the first revision, and cost a
+  re-probe (compile 2 of 3), an inserted plan and a replan.
+- The registered cold normal-lane budget was derived from one unusually fast warm round and was
+  missed reproducibly (99.99 s and 97.13 s against 82.17 s); the owner waived it.
+- Plan-check loops again spent rounds on verify-command wording (shell portability, recorded
+  baselines, empty-substitution greps).
+- A public claim ("SI delivery proven by controls and mutants") was broader than the evidence and
+  was caught only by the milestone integration audit.
+- Every phase verification read `stale` at close, so the close is recorded as an override.
+
+### Patterns Established
+- Derive the guest's observable output from the oracle's schedule (including boundary events)
+  before pinning the guest bytes, not only its compile output.
+- Register cost budgets from the median of several quiet rounds, never a single round.
+- Scope each public claim to the test that carries it; have the audit check wording against code.
+
+### Key Lessons
+1. A "same output" claim needs the boundary tick checked: an interrupt that lands exactly on a
+   latch edge changes the last sample.
+2. A control that cannot fail is a gate defect; fix it with an explicit authorization, not a
+   weaker control.
+3. State which evidence carries each public statement, and re-read it at audit time.
+
+### Cost Observations
+- Model mix: sonnet executors, reviewers and verifiers; planner and checker roles on the
+  `adaptive` profile; no exact split recorded.
+- Local lane minima: warm 30.89 s normal and 29.20 s sanitizer; cold about 97 to 100 s normal and
+  about 96 s sanitizer; mutant campaign cold about 31 s. Host load 3 to 13.
+- Notable: no new dependency, no third consumer build, one producer invocation per admission.
+
 ## Cross-milestone trends
 
-All six milestones benefited from early executable tracers, independent semantic oracles,
+All seven milestones benefited from early executable tracers, independent semantic oracles,
 actual installed consumption, exact negative controls and local cost receipts. They
 exposed archive-summary parsing and path-fingerprint bookkeeping limits: verify and
 reconcile rather than trusting generated counts. No broad quality/speed trend or hosted
-savings is established from six local milestones. Hardware correctness remains distinct
+savings is established from seven local milestones. Hardware correctness remains distinct
 from deterministic execution and agreement between implementations.
 
 Across v0.5 and v0.6, stale verification fingerprints and late-learned cost (cold cache,
 serial lanes) recurred: fix wording and bookkeeping before final verification, and measure
 every cost reading before the landing that makes it expensive.
+
+Across v0.6 and v0.7, every phase verification read `stale` at close and the close was recorded as an
+override; cost budgets and claim wording were the late-found defects. Register budgets from repeated
+quiet rounds and check public wording against the carrying test before the final verification.

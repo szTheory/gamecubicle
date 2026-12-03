@@ -1,5 +1,24 @@
 # GameCubicle milestones
 
+## v0.7 Interrupt/exception substrate (Shipped: 2026-12-03)
+
+**Phases completed:** 4 phases (19, 20, 20.1, 21), 35 plans
+
+**Key accomplishments:**
+- The red canonical gate was repaired and one batched admission landed; an independent interrupt oracle (stdlib-only, committed before any implementation, 75 known answers) and a real-guest probe fixed every expected interrupt value first.
+- Additive profile `homebrew-int-1` (id 4, capability sum 15927) delivers external 0x500 and decrementer 0x900 exceptions with MSR/SRR0/SRR1 and rfi; legacy profiles are byte-for-byte unchanged.
+- A closed-form decrementer, PI cause/mask registers and VI/SI interrupt lines derived from device state, plus the public `gc_read_interrupt_state` inspector.
+- A project-defined physical RAM alias for aligned 32-bit data accesses (hardware-unverified) fixed the probed guest's first-handler fault.
+- An original compiled ISR guest reproduces the v0.6 pad pixels and rumble (fnv1a64 015c5382976e4725, 19 fields) from an installed `--irq` consumer route in both builds; the guest was revised once (flip table indexed by the frame word) after the first run showed field 19 on the wrong buffer.
+- 17 hand-assembled unit controls, 6 guest floors, 14 planted mutants each caught by a named primary case, a non-gating `int_guest` bench within its bound, and a documented interrupt profile with the gate extended to stages 19p through 21d.
+
+**Scope:** 20 of 20 requirements satisfied.
+**Closeout:** override_closeout. The audit status is `tech_debt` (no blockers). All four VERIFICATION.md files read `passed`, but `phase.complete` reports every verification `stale` (later phases and the final docs pass changed covered files); the owner chose to close on the evidence that both canonical lanes exit 0 at HEAD and the integration audit ran at HEAD.
+**Owner dispositions:** one authorized gate edit (tools/check.py plus fixtures/original-sum.json, admission count 3); the cold normal-lane CI budget miss (99.99 s and 97.13 s against 82.17 s) was waived with the registered literal unedited; the Phase 21 SI-by-controls narrowing was confirmed.
+**Known debt carried forward:** listed under Deferred Items in STATE.md (v0.6 SI mutant-harness items, SI-line mutant, closed-prefix pin-deletion limitation, open review items, DEC timeout path never exercised in an installed run).
+
+---
+
 ## v0.6 SI standard-pad input and rumble (Shipped: 2026-12-02)
 
 **Phases completed:** 3 phases, 26 plans, 17 tasks

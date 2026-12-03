@@ -10,7 +10,7 @@ compatibility remain the product direction beyond early diagnostic milestones.
 
 ## Current State
 
-Six milestones are complete locally through v0.6. The portable C17 machine runs its synthetic
+Seven milestones are complete locally through v0.7. The portable C17 machine runs its synthetic
 integer route, original DOL/static ELF assembly, the admitted compiled caller/callee, an
 original compiler-built software surface through `homebrew-flat-mem1-1`, the additive
 `homebrew-vi-1` profile (model clock of 3 ticks per retired instruction, cached/uncached/hardware
@@ -30,9 +30,20 @@ actual ASan/UBSan checks, four-profile allocation-failure coverage, a seeded SI 
 fuzz, a planted-mutant campaign and split-invariance properties pass with 51 of 51 phase
 threats closed and no open finding or human UAT.
 
+v0.7 added the additive `homebrew-int-1` profile (id 4, capability sum 15927; the legacy sums are
+unchanged): MSR/SRR0/SRR1, external 0x500 and decrementer 0x900 delivery before each fetch with a
+zero-tick entry, a closed-form decrementer, PI cause/mask registers, VI and SI level lines derived
+from device state, a stored VI 0x6C register, a project-defined physical RAM alias for aligned
+32-bit data accesses, and the public read-only `gc_read_interrupt_state` inspector. An original
+compiled ISR guest owns the XFB flip and replays the v0.6 pad tape through the new `--irq` route of
+the same two installed/relocated consumers, matching the v0.6 pixel and rumble digests; 17
+hand-assembled unit controls, six guest floors and 14 planted mutants carry the delivery semantics.
+The guest never writes SICOMCSR, so SI line behavior is covered by the native line tests. The gate
+now lands stages 19p through 21d.
+
 This establishes a replayable host-input and rumble path, not hardware behavior: the poll
 schedule, INBUF/RDST details and every SI item beyond cited sources are project-defined and
-labeled hardware-unverified. No interrupts, audio, GX/EFB, PAL, libogc `PAD_Init`, calibrated
+labeled hardware-unverified. Interrupts exist only on `homebrew-int-1` (project-defined, hardware-unverified); no audio, GX/EFB, PAL, libogc `PAD_Init`, calibrated
 color, retail boot, cycle accuracy, other hosts or hosted CI are established. LibFuturo (read
 read-only 2026-11-25, refreshed in v0.6) has no analog axes, four-port identity, rumble output or
 YUYV format, so adoption stays unqualified. The v0.6 cost bound (+8 s over the pre-change
@@ -40,19 +51,8 @@ baseline) is met on warm-cache minima, which the owner accepted on 2026-12-02; s
 runs exceed it. No license, visibility, release or publication is selected. GSD milestone labels
 are local planning checkpoints.
 
-Next: v0.7 interrupt/exception substrate (selected 2026-12-02; see research/v0.7-SYNTHESIS.md).
-
-## Current Milestone: v0.7 Interrupt/exception substrate
-
-**Goal:** A new additive `homebrew-int-1` profile delivers external (0x500) and decrementer (0x900)
-exceptions from PI/VI/SI lines, proven by hand-assembled controls and an original ISR guest that owns
-the XFB flip and replays the v0.6 pad tape in the same two installed consumers.
-
-**Target features:**
-- Reviewed `tools/check.py` admission: repoint the archived gate path, close the v0.6 gate debt
-- MSR/SRR0/SRR1/DEC, mtmsr/mfmsr/rfi/mtspr/mfspr, delivery before each fetch, zero-tick entry
-- PI cause/mask, VI DI and SI level lines, VI 0x6C stored register, read-only inspector
-- ISR guest, `--irq` consumer route, new profile document and scoped doc narrowing
+Next: no milestone is active. Candidates (v0.8 AI DMA audio, v0.9 GX clear and EFB copy, v0.10 libogc
+boot target) are listed in ROADMAP.md Rolling Horizons; v0.7 carry-forward debt is in STATE.md.
 
 ## Core Value
 
@@ -62,6 +62,8 @@ whose behavior and integration claims are supported by reproducible evidence.
 ## Requirements
 
 ### Validated
+
+- Verified additive `homebrew-int-1` interrupt/exception substrate (MSR/SRR0/SRR1, 0x500/0x900 delivery, closed-form DEC, PI/VI/SI lines, physical RAM alias, `gc_read_interrupt_state`), an independent interrupt oracle committed before implementation, an original compiled ISR guest matching the v0.6 digests through the installed `--irq` route, hand-assembled controls, 14 planted mutants, and a documented profile — v0.7 Phases 19, 20, 20.1 and 21.
 
 - Verified region-table MMIO seam with unchanged legacy evidence, additive `homebrew-si-1` (7735), SI register file and standard-pad transfers against an independent source-tagged oracle, VI-clocked polls with one sampling rule, public `gc_set_pad_port`/`gc_read_pad_output` with reset/load pad retention, an original compiled input-driven guest matched to a literal tape, installed/relocated `--pad` consumer proof, canonical SI inventories and planted mutants, bounded parallel canonical ctest, and public limits/deviations with the v0.5 debt folded in — v0.6 Phases 16-18 (21 of 21 requirements).
 
@@ -96,7 +98,7 @@ whose behavior and integration claims are supported by reproducible evidence.
 
 ### Active
 
-- [ ] v0.7 interrupt/exception substrate (see Current Milestone and `.planning/REQUIREMENTS.md`).
+- [ ] Next milestone to be selected through the saved fan-out protocol (see ROADMAP.md Rolling Horizons).
   Publication, license and physical qualification retain their separate gates.
 
 ### Out of Scope
@@ -181,7 +183,7 @@ described as console boot, cycle accuracy, GX emulation or game compatibility.
 | Compiled input-driven guest plus `--pad <file> <partition>` route in the two existing installed consumers | Installed-consumer proof without a third build | Good — 19 fields byte-matched to a literal tape in both builds |
 | Stage-gated enrollment of SI inventories with a pinned stage list and exactly two reviewed `tools/check.py` admissions | One batched admission bounds gate churn; the pin catches a shortened stage list | Good — residual gaps (marker deleted with its pin line and others) deferred to a third reviewed admission in v0.7 |
 | Cost bound read on warm-cache minima (accepted by the owner 2026-12-02) | Cold-cache mutant campaign and serial lanes exceed +8 s; digest cache makes warm cost negligible | Accepted — serial and cold overruns documented, not gated |
-| v0.7 additive `homebrew-int-1` profile, pre-fetch delivery with zero-tick entry, 0x500/0x900 only, compiled guest as integration smoke with hand-assembled controls carrying semantics | Legacy sums/evidence stay byte-identical; "same pixels" alone cannot prove delivery | Pending |
+| v0.7 additive `homebrew-int-1` profile, pre-fetch delivery with zero-tick entry, 0x500/0x900 only, compiled guest as integration smoke with hand-assembled controls carrying semantics | Legacy sums/evidence stay byte-identical; "same pixels" alone cannot prove delivery | Good — shipped; the guest was revised once (frame-word-indexed flip table) and SI line behavior rests on native line tests |
 | LibFuturo adoption | Requires current contract fit and installed consumer evidence | Pending; no dependency selected |
 | License, visibility and first publication | Material owner decisions; local work can proceed separately | Open |
 
@@ -194,4 +196,4 @@ sections, the core value and exclusions, keeping future playable software and
 compatibility visible. Follow AUTONOMY.md for subsequent milestone research.
 
 ---
-*Last updated: 2026-12-02 after v0.7 milestone start.*
+*Last updated: 2026-12-03 after v0.7 milestone.*
