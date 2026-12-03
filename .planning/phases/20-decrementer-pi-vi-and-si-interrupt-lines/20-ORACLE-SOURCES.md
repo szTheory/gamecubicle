@@ -42,3 +42,10 @@ evidence; the manuals describe the 750 family, not the console processor.
 | Inspector layout | `gc_read_interrupt_state`: 56 bytes, u32 fields at 0, 4, 8, 12, 16, 20, 24, 28, 32 and 36, u64 counters at 40 and 48 | 0 | the frozen contract of the API research (v0.7-API-LIFECYCLE-SECURITY) and CONTEXT | project-defined interface contract (`int_state_layout_contract`) |
 | Pending bits | external 1 (line asserted, regardless of EE), decrementer 2 (latched request as of now), deliverable 4 (EE set and a source present) | 0 | the same contract | project-defined |
 | Probe values | state after n retired instructions before the delivery check of fetch n; the DEC reading is the closed form (value minus the time base elapsed since the write, mod 2^32), the cause is the VI bit while the line is asserted plus bit 16, the mask is what the guest stored | 2 | A and B (DEC behavior), the project clock rule | architecture-fact (DEC closed form), clock rule project-defined |
+
+## Plan 06 start counters
+
+plan06 start commit: 201974c
+plan06 start cases: 93
+plan06 start labels vi_si: 7
+plan06 start labels prefixed: 13
