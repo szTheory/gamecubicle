@@ -590,3 +590,26 @@ Observations of this repository, not general laws.
   derivation with EE set and a nonzero PI mask is unmeasured. State what a measurement does not reach in the close claims.
 - A `CMakeLists.txt` edit, even a comment, forces the next lane run to rebuild (about 72 s against 29 s warm in this phase), so
   the measured timeout figures and the warm gate minima must be taken after, and a round that follows an edit is labeled cold.
+
+## Phase 20.1 lessons: physical RAM alias
+
+Observations of this repository, not general laws.
+
+- The admitted real guest was never run in the phases that made it loadable, so a missing address window (data accesses below
+  0x80000000) surfaced only when the next phase planned its consumer. One throwaway run of the real admitted guest at the seam
+  where it first becomes loadable would have found it two phases earlier; the pre-fix control (stop 4 at pc 0x80003138 after
+  2697553 instructions) is the evidence that the defect was real and not a driver artefact.
+- A negative-control case is worth its name only after it is shown passing on the unpatched source in the same plan that
+  records the red cases: the legacy, bounds and DR controls passed before the patch and the two alias cases failed, so each
+  case says which side it guards.
+- Extending an admitted test binary whose frozen stage inventory is a floor avoids a gate edit; a new binary would have broken
+  the frozen CTest equality. The four alias cases went into `int_api` and `tools/check.py` stayed untouched.
+- A scratch mutant for a loosened memory bound must be written so it cannot read outside the allocation: mutants were made on
+  copies of `src/`, never on the tree, and every one of eight was rejected by a named case.
+- The oracle amendment goes first and alone: one `model amendment` commit touching only `tools/irq_reference.py`, before the
+  red tests and the fix, keeps the expected values from being derived from the implementation, and the history check enforces it.
+- A hot-loop verdict for a cold-path change still needs the frozen rule: no frozen workload takes the alias branch, so the
+  result measures a guard compare and layout only, and the close says so instead of claiming the alias path is cheap
+  (surface 1.012, store_loop 0.998, si_guest 0.983, int_ee0 1.126 x si_guest against a 1.200 bound).
+- The int_ee0 over si_guest ratio moves with host load between sittings (1.074 to 1.126 here and in Phase 20); it is the rule
+  nearest its bound, so a future sitting on a busier host can fail it without any code change.
