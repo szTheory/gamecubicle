@@ -2267,8 +2267,8 @@ def guest_counters_line():
 
 
 # Phase 21 ISR guest layout, authored from the guest startup design (the routine order and instruction counts of the
-# draft startup file and the link script contract), never from a compiled product: the two vector words and the eight
-# flip-table words the installed fixture must carry.
+# draft startup file and the link script contract), never from a compiled product: the two vector words and the sixty-four
+# flip-table words (sixteen sets of four, indexed by the frame word) the installed fixture must carry.
 #   Declared assembly starts at the text base 0x80003100: _start (lis, ori, bl, b = 4 words), then irq_enable (4),
 #   irq_arm_dec (2), io_barrier (2) and mem_sync (2), then the external handler (66 words), then the decrementer handler.
 GUEST_TEXT_BASE = 0x80003100
@@ -2294,12 +2294,55 @@ def vi_base_halves(physical, row_bytes):
     return halves
 
 
+# Flip-table derivation (owner decision R-01, plan 21-03.1). The handler indexes the table by the frame word (the count of DI0
+# raises it has seen), sixteen sets of four words. Which buffer each set must show comes from two independent inputs, never
+# from a guest run or a compiled product: the per-field displayed-buffer letters of the v0.6 guest, a literal authored by the
+# SI oracle's own flip model (fixtures/si/oracle.json, key displayed_buffers, copied here), and the DI0 raise schedule that
+# guest_counters already uses. Serial s (1 to GUEST_FIELDS) shows the picture drawn while the frame word was the count of DI0
+# raises at a retired count strictly below s field lengths: a raise exactly on a field boundary is first seen by the next
+# serial because the handler flips right after the boundary. The set for frame word j shows the letter shared by every serial
+# whose frame word is j; two disagreeing serials refuse the derivation, and a frame word no serial reaches shows buffer A.
+GUEST_DISPLAYED_BUFFERS = "AABBAABBAABBAABBAAA"
+GUEST_FLIP_SETS = 16
+
+
+def guest_frame_words(fields=GUEST_FIELDS, inclusive=False):
+    """The frame word each field serial 1..fields shows. `inclusive` is the rejected boundary convention (control only)."""
+    end = guest_end_retired(fields)
+    require(end % fields == 0, "the window is a whole number of field lengths")
+    length = end // fields
+    vct, hct = GUEST_DI[0]
+    raises = vi_di_raise_fetches(vct, hct, VI_NOMINAL, 4 * fields)
+    return [sum(1 for fetch in raises if (fetch <= s * length if inclusive else fetch < s * length)) for s in range(1, fields + 1)]
+
+
+def guest_set_letters(letters=GUEST_DISPLAYED_BUFFERS, frame_words=None):
+    """The buffer letter of each flip-table set j = 0..GUEST_FLIP_SETS-1."""
+    frame_words = guest_frame_words() if frame_words is None else frame_words
+    require(len(letters) == GUEST_FIELDS == len(frame_words), "the displayed-letter literal must have one letter per field")
+    require(all(letter in "AB" for letter in letters), "a displayed-buffer letter is A or B")
+    require(all(0 <= word < GUEST_FLIP_SETS for word in frame_words), "a frame word is outside the flip table")
+    result = []
+    for j in range(GUEST_FLIP_SETS):
+        shown = {letters[i] for i, word in enumerate(frame_words) if word == j}
+        require(len(shown) <= 1, "frame word %d is shown with both buffers" % j)
+        result.append(shown.pop() if shown else "A")
+    return result
+
+
+def guest_flip_table_words(letters=GUEST_DISPLAYED_BUFFERS, frame_words=None):
+    words = []
+    for letter in guest_set_letters(letters, frame_words):
+        words += vi_base_halves(GUEST_BUFFERS["AB".index(letter)], GUEST_ROW_BYTES)
+    return words
+
+
 def guest_layout():
     ext_at = GUEST_TEXT_BASE + 4 * (GUEST_START_WORDS + GUEST_HELPER_WORDS)
     dec_at = ext_at + 4 * GUEST_ISR_EXT_WORDS
     return {"vector_words": {"ext": asm("b %d" % (ext_at - GUEST_VECTOR_EXT)),
                              "dec": asm("b %d" % (dec_at - GUEST_VECTOR_DEC))},
-            "flip_table_words": [h for physical in GUEST_BUFFERS for h in vi_base_halves(physical, GUEST_ROW_BYTES)]}
+            "flip_table_words": guest_flip_table_words()}
 
 
 def guest_layout_line():
@@ -2620,6 +2663,22 @@ def hand_cases(p):
     case("new_rows_reject_a_changed_word", all(check_text(row_text(n, [w ^ (1 << k) if i == k % len(ROWS[n]) else w
                                                                           for i, w in enumerate(assemble_row(n))]), "none.c", p)[0]
                                                for n in new_rows for k in (0, 5, 16)))
+    # Flip-table derivation controls (owner decision R-01): the boundary convention, a changed letter and the table size.
+    def refused(function, *arguments, **keywords):
+        try:
+            function(*arguments, **keywords)
+        except ValueError:
+            return True
+        return False
+    letters = GUEST_DISPLAYED_BUFFERS
+    case("flip_table_size", len(guest_layout()["flip_table_words"]) == 4 * GUEST_FLIP_SETS == 64
+         and 4 * len(guest_layout()["flip_table_words"]) == 256)
+    case("flip_inclusive_boundary_refused", refused(guest_set_letters, letters, guest_frame_words(inclusive=True)))
+    # One flipped letter inside a pair of serials sharing a frame word is refused; the lone serial 19 changes set 9 visibly.
+    case("flip_changed_letter_refused", refused(guest_set_letters, "B" + letters[1:]) and refused(guest_set_letters, letters[:3] + "A" + letters[4:])
+         and guest_set_letters(letters[:18] + "B")[9] == "B" and guest_set_letters(letters)[9] == "A")
+    case("flip_short_literal_refused", refused(guest_set_letters, letters[:-1]) and refused(guest_set_letters, letters + "A"))
+    case("flip_letter_sets_follow_literal", guest_set_letters("AAAAAAAAAAAAAAAAAAA") == ["A"] * GUEST_FLIP_SETS)
     return cases
 
 
@@ -3100,14 +3159,27 @@ def known_answers(p):
     #   0x2C38 = 0x48002C38; decrementer handler at 0x80003138 + 4 x 66 = 0x80003240, offset 0x3240 - 0x900 = 0x2940, 0x48002940.
     #   Buffer A at physical 0x00100000: top 0x0010 0x0000, bottom one 1280-byte row on, 0x00100500: 0x0010 0x0500. Buffer B at
     #   physical 0x01000000 is past 2^24: stored shifted right by 5 with the flag, 0x01000000 >> 5 = 0x00080000 gives 0x1008 0x0000
-    #   and (0x01000000 + 1280) >> 5 = 0x00080028 gives 0x1008 0x0028.
+    #   and (0x01000000 + 1280) >> 5 = 0x00080028 gives 0x1008 0x0028. The table is sixteen sets in frame-word order: sets 1, 3, 5
+    #   and 7 are buffer B and every other set is buffer A (derivation in the next known answer), 16 x 4 = 64 words, 256 bytes.
     lay = guest_layout()
-    known("guest_layout", "vectors=%s flip=%s" % (["0x%08X" % lay["vector_words"][k] for k in ("ext", "dec")],
-                                                  ["0x%04X" % w for w in lay["flip_table_words"]]),
-          lay == {"vector_words": {"ext": 0x48002C38, "dec": 0x48002940},
-                  "flip_table_words": [0x0010, 0x0000, 0x0010, 0x0500, 0x1008, 0x0000, 0x1008, 0x0028]}
-          and 0x48000000 | 0x2C38 == 0x48002C38 and 0x3100 + 4 * 14 == 0x3138 and 0x3138 + 4 * 66 == 0x3240
+    set_a = [0x0010, 0x0000, 0x0010, 0x0500]
+    set_b = [0x1008, 0x0000, 0x1008, 0x0028]
+    table = set_a + set_b + set_a + set_b + set_a + set_b + set_a + set_b + set_a * 8
+    known("guest_layout", "vectors=%s flip_words=%d flip_bytes=%d sets_b=%s" % (
+        ["0x%08X" % lay["vector_words"][k] for k in ("ext", "dec")], len(lay["flip_table_words"]), 4 * len(lay["flip_table_words"]),
+        [j for j in range(16) if lay["flip_table_words"][4 * j] == 0x1008]),
+          lay == {"vector_words": {"ext": 0x48002C38, "dec": 0x48002940}, "flip_table_words": table}
+          and len(table) == 64 and 0x48000000 | 0x2C38 == 0x48002C38 and 0x3100 + 4 * 14 == 0x3138 and 0x3138 + 4 * 66 == 0x3240
           and 0x3240 - 0x900 == 0x2940 and 0x01000000 >> 5 == 0x00080000 and (0x01000000 + 1280) >> 5 == 0x00080028)
+    #   Flip sets (owner decision R-01). The DI0 raises fall at 2, 4, ..., 18 field lengths (VCT 1, one raise per two fields, the
+    #   first at the end of field 2). A raise exactly at s field lengths is first seen by serial s + 1 (the handler flips after
+    #   the boundary), so serials 1 and 2 see frame word 0, serials 3 and 4 see 1, ..., serials 17 and 18 see 8 and serial 19 sees
+    #   9. With the v0.6 letters AABBAABBAABBAABBAAA the pairs (1,2) (3,4) ... (17,18) are A, B, A, B, A, B, A, B, A for frame words
+    #   0..8 and serial 19 is A for frame word 9: sets 1, 3, 5 and 7 are B, every other set (including the unreached 10 to 15) is A.
+    frame_words = guest_frame_words()
+    known("guest_flip_sets", "frame_words=%s letters=%s" % (frame_words, "".join(guest_set_letters())),
+          frame_words == [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9]
+          and "".join(guest_set_letters()) == "ABABABABAAAAAAAA" and GUEST_DISPLAYED_BUFFERS == "AABBAABBAABBAABBAAA")
     return out
 
 
