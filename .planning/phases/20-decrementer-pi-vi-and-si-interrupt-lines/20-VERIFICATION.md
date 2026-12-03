@@ -1,10 +1,10 @@
 ---
 phase: 20-decrementer-pi-vi-and-si-interrupt-lines
-verified: 2026-12-02T00:00:00Z
+verified: 2026-12-02T21:00:00Z
 status: passed
 score: 6/6 must-haves verified
-covered_files: [".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-01-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-01-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-02-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-02-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-03-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-03-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-04-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-04-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-05-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-05-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-06-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-06-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-07-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-07-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-08-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-08-SUMMARY.md", "include/gamecubicle/gamecubicle.h", "src/interrupt.h", "src/machine.c", "tests/int_dec_api.c", "tests/int_lines_api.c", "tests/int_state_api.c"]
-covered_digest: "v4:sha256:430c33b7a6ec9662cf0df04e05fc51fbe1d64f0b57837ad3a547216cdf0cc08e"
+covered_files: [".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-01-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-01-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-02-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-02-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-03-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-03-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-04-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-04-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-05-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-05-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-06-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-06-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-07-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-07-SUMMARY.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-08-PLAN.md", ".planning/phases/20-decrementer-pi-vi-and-si-interrupt-lines/20-08-SUMMARY.md", "include/gamecubicle/gamecubicle.h", "src/interrupt.h", "src/machine.c", "tests/int_dec_api.c", "tests/int_lines_api.c", "tests/int_state_api.c", "tools/bench_advance.c", "tools/bench_verdict.py", "tools/irq_reference.py"]
+covered_digest: "v4:sha256:41b169816a7b50112b9d2545b1ecd50b75c00512365b1801d499975f9dc2042a"
 behavior_unverified: 0
 overrides_applied: 0
 advisory:
@@ -18,9 +18,22 @@ advisory:
 
 **Phase Goal:** Decrementer exception first, then real devices raise the external line (PI cause/mask, VI and SI levels computed from device state), VI 0x6C stored register, read-only interrupt inspector, split-invariant under device-raised delivery.
 **Status:** passed (one traceability advisory on API-01)
-**Re-verification:** No, initial verification
+**Re-verification:** Yes, re-run on the current tree after review fixes f7f8bcf, f7a7d5c, e8e34a8, fe2bb37 (prior report 2aa98ea had no gaps)
 
-## Gate lanes (run by the verifier)
+## Re-verification after review fixes (current HEAD fe2bb37)
+
+- normal lane `python3 tools/check.py --build-dir build`: exit 0; stage table includes 19c, 20l, 20n.
+- sanitizer lane `python3 tools/check.py --build-dir build-sanitizers --sanitizers`: exit 0; "actual ASan+UBSan compile/link and full native execution" PASS.
+- `irq_reference.py --check`: int_api (10 vectors, 143 tags), int_lifecycle_api (4, 30), int_dec_api (4, 120; was 88, +32 = the 8 new stall rows x 4 fields), int_lines_api (32, 584), int_state_api (16, 182): all IRQ_REF_PASS. `--self-test`: 116 cases, 57 known answers, pass.
+- `bench_verdict.py --self-test`: 36 cases pass. Re-derivation from build/bench-20-08-aa1..6 and c1..6: `BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid decision=proceed`, identical to the line in 20-BENCH.md.
+- Frozen files: `git diff a24d49f -- tools/check.py fixtures/original-sum.json` empty.
+- src/include: no change after 2aa98ea (nothing since f7f8bcf^); changes since 321c432 are exactly commits of plans 20-01..20-05 (c37a6eb, 242f802, 5e4adf9, def5c39, 2da31c5, 7783827, 22a1841).
+- Model amendments: all 14 `model amendment` commits since a24d49f (including f7a7d5c) touch only tools/irq_reference.py.
+- WR-02 rows are oracle-sourced: each STALL row in tests/int_dec_api.c carries `ref:dec_stall_eN_*` tags resolved by irq_reference.py `dec_epoch_state` (independent big-integer epoch walk, cross-checked against per-tick `dec_epoch_brute` at width 8 and hand cases in `hand_cases`); only the tb column is a test input; the tag checker passes and counts the 32 new tags. The values do not come from src.
+- WR-01: bench_verdict.py now refuses input whose retired work differs between sides (self-test covers it); bench_advance.c change is a comment only.
+- No TBD/FIXME/XXX in modified files.
+
+## Gate lanes (original run, retained)
 
 | Lane | Command | Result |
 |---|---|---|
@@ -66,6 +79,6 @@ CPU-04, PI-01, PI-02, VI-01: SATISFIED. API-01: SATISFIED for the native-test ha
 
 ## Gaps
 
-None blocking.
+None blocking. API-01: still recommend Partial (Phase 20 native half done; `--irq` half is Phase 21 PKG-01). REQUIREMENTS.md not edited.
 
 _Verifier: Claude (gsd-verifier)_
