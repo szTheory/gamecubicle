@@ -84,15 +84,18 @@ def irq_parse_line(line):
     return fields
 
 
-def irq_counter_controls(line, expected=None, reference=None, literals=None):
+def irq_counter_controls(line, expected=None, reference=None, literals=None, end_state=None):
     """Compare a real pass line field by field, then change each field alone and require a rejection naming it.
 
     expected: the oracle counters of `tools/irq_reference.py --guest-counters` (run here with -I when absent).
     reference: the parsed fields of another real run; the inspector fields (pending, msr, srr0, srr1, dec_value) and the
-    set and read counts must equal it (the line's own fields when absent). literals: independent values for fields,
-    bytes, fnv1a64 and rumble_fnv1a64. The counters are the consumer's own report: they prove the installed consumer
-    printed them, not that an outside observer saw each internal event (as for the v0.6 counters). Returns the number
-    of single-field controls that were rejected."""
+    set and read counts must equal it (the line's own fields when absent) in addition to the independent values below.
+    literals: independent values for fields, bytes, fnv1a64 and rumble_fnv1a64. end_state: the oracle's window end state
+    of `tools/irq_reference.py --guest-end-state` (run here with -I when absent): pending, msr, srr0 and srr1 must equal
+    it, dec_value must lie in its inclusive bounds (and equal the reference run), and sets and guest_time_reads must
+    equal the v0.6 tape length of fixtures/si/oracle.json. The counters are the consumer's own report: they prove the
+    installed consumer printed them, not that an outside observer saw each internal event (as for the v0.6 counters).
+    Returns the number of single-field controls that were rejected."""
     import json
     import subprocess
     import sys
@@ -100,11 +103,19 @@ def irq_counter_controls(line, expected=None, reference=None, literals=None):
         out = subprocess.run([sys.executable, "-I", "tools/irq_reference.py", "--guest-counters"], text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True)
         expected = json.loads(out.stdout)
+    if end_state is None:
+        out = subprocess.run([sys.executable, "-I", "tools/irq_reference.py", "--guest-end-state"], text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True)
+        end_state = json.loads(out.stdout)
+    with open(ROOT / "fixtures/si/oracle.json", encoding="utf-8") as handle:
+        tape_length = len(json.load(handle)["tape"])
     fields = irq_parse_line(line)
     base = dict(reference) if reference is not None else dict(fields)
     oracle = {"vi_isr": expected["vi_entries"], "si_isr": expected["si_entries"], "dec_isr": expected["dec_entries"],
               "spurious": expected["spurious_entries"], "frame": expected["frame_word"],
               "ext_taken": expected["ext_entries"], "dec_taken": expected["dec_entries"]}
+    oracle.update({"pending": end_state["pending"], "msr": "%08x" % end_state["msr"], "srr0": "%08x" % end_state["srr0"],
+                   "srr1": "%08x" % end_state["srr1"], "sets": tape_length, "guest_time_reads": tape_length})
     oracle.update(literals or {})
 
     def compare(candidate):
@@ -114,8 +125,8 @@ def irq_counter_controls(line, expected=None, reference=None, literals=None):
             want = oracle[name] if name in oracle else base[name]
             if candidate[name] != want:
                 raise ValueError("irq counter %s differs: observed %r expected %r" % (name, candidate[name], want))
-        if not 1 <= candidate["sets"] <= candidate["guest_time_reads"]:
-            raise ValueError("irq counter guest_time_reads below sets: %r" % (candidate["guest_time_reads"],))
+        if not end_state["dec_value_min"] <= int(candidate["dec_value"], 16) <= end_state["dec_value_max"]:
+            raise ValueError("irq counter dec_value outside the oracle bounds: %r" % (candidate["dec_value"],))
 
     compare(fields)
     controls = 0
@@ -261,6 +272,8 @@ def package_proof(build):
         note("irq_offline_generation")
         irq_oracle = check.strict_json(run([sys.executable, "-I", ROOT / "tools/irq_reference.py", "--guest-counters"],
                                            clean_environment()))
+        irq_end_state = check.strict_json(run([sys.executable, "-I", ROOT / "tools/irq_reference.py", "--guest-end-state"],
+                                              clean_environment()))
     check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
@@ -714,7 +727,7 @@ def package_proof(build):
                     fields = irq_parse_line(probe.stdout)
                     require(fields["partition"] == partition, "irq consumer partition word changed")
                     irq_reference.setdefault("fields", fields)
-                    controls = irq_counter_controls(probe.stdout, irq_oracle, irq_reference["fields"], irq_literals)
+                    controls = irq_counter_controls(probe.stdout, irq_oracle, irq_reference["fields"], irq_literals, irq_end_state)
                     require(controls >= 12, "irq per-counter controls missing")
                     irq_proven.setdefault(stage, set()).update(("irq_counter_control", "irq_wrong_profile_refused"))
                     return {"fields": fields["fields"], "bytes": fields["bytes"], "fnv1a64": fields["fnv1a64"],

@@ -123,7 +123,7 @@ The expected values of the tests come from `tools/irq_reference.py`, a standard-
 repository module and shares no code with `src/`. It derives every value from the cited manual tables, the public
 profile documents and the algorithm written in the header comment of the guest source; the emulator never runs
 there. Its output is process-independent, not source-independent: values prove rule-following, not hardware
-accuracy. Its self-test (162 cases, 74 known answers) rejects planted mutations of its own rules, `--check-history`
+accuracy. Its self-test (162 cases, 75 known answers) rejects planted mutations of its own rules, `--check-history`
 verifies that the oracle's first implementation commit precedes every test or source change that uses a rule, and
 each model change landed as its own commit before the code that uses it. A value is never edited to match the
 emulator; when a derived value and a C literal disagree, the tables decide which is wrong.
@@ -249,7 +249,10 @@ starved-handler failure controls). The receipt names are `initial_irq`, `relocat
 `irq_wrong_split_refused`, `irq_wrong_profile_refused`, `irq_starved_isr_guarded`, `irq_partition_replay` and
 `irq_counter_control`. The receipt's interrupt output (19 fields, 5,836,800 bytes) equals the pad guest's output of
 the same run. The counters the consumer prints (vi 18, si 0, dec 0, spurious 0, frame 9, taken external 19) are its
-own report, compared with literals, and are not an independent measurement.
+own report, compared with literals, and are not an independent measurement. The window-end inspector state it prints
+(nothing pending, MSR and SRR1 equal to 0x8000, SRR0 at the guest's spin address, the decrementer read inside the
+bounds the oracle derives, and 28 sets with 28 guest-time reads) is also checked by the consumer and again by the
+package verifier against literals that the oracle states.
 
 Not covered: hardware behavior of every project-defined and single-source item, SI interrupt delivery by the guest,
 other hosts and compilers, and any library or retail software.

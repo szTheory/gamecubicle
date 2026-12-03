@@ -941,6 +941,14 @@ cleanup:
 #define IRQ_FNV UINT64_C(0x015c5382976e4725)
 #define IRQ_RUMBLE_FNV UINT64_C(0x1c7eb80bd0d93265)
 #define IRQ_DEC_RESET UINT32_C(0xFFFFFFFF)
+/* The inspector state at the window end, the literals of python3 -I tools/irq_reference.py --guest-end-state: nothing pending,
+ * the guest spinning with EE set (MSR and SRR1 0x8000), SRR0 the spin address, and the decrementer read between the two
+ * inclusive bounds (the arming instruction lies within the setup bound). The set and read counts are the v0.6 tape length. */
+#define IRQ_END_MSR UINT32_C(0x8000)
+#define IRQ_END_SRR0 UINT32_C(0x8000310C)
+#define IRQ_END_SRR1 UINT32_C(0x8000)
+#define IRQ_END_DEC_MIN UINT32_C(0x002C1C3F)
+#define IRQ_END_DEC_MAX UINT32_C(0x002C7DE7)
 #define IRQ_PI_BIT16 UINT32_C(0x00010000)
 
 struct irq_run {
@@ -1223,6 +1231,11 @@ static int irq_route(const char *path, const char *partition) {
     if (run.mailbox[20] != IRQ_VI_ENTRIES || run.mailbox[21] != 0 || run.mailbox[22] != 0 || run.mailbox[23] != 0 ||
         run.mailbox[25] != IRQ_FRAME_WORD || end.taken_external != IRQ_EXT_ENTRIES || end.taken_decrementer != 0) {
         result = irq_fail("counters", 0, 0, run.mailbox[20], end.taken_external, IRQ_EXT_ENTRIES);
+        goto cleanup;
+    }
+    if (end.pending != 0 || end.msr != IRQ_END_MSR || end.srr0 != IRQ_END_SRR0 || end.srr1 != IRQ_END_SRR1 ||
+        end.dec < IRQ_END_DEC_MIN || end.dec > IRQ_END_DEC_MAX || run.sets != PAD_TAPE_COUNT || run.reads != run.sets) {
+        result = irq_fail("state", 0, 0, run.sets, end.pending, 0);
         goto cleanup;
     }
     if (run.digest != IRQ_FNV || run.rumble_digest != IRQ_RUMBLE_FNV) {
