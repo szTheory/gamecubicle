@@ -178,6 +178,21 @@ def vi_di_first_fetch(vct, hct, hlw=VI_NOMINAL_HLW, ticks_per_retired=TICKS_PER_
     return -(-tick // ticks_per_retired)
 
 
+# VI offset 0x6C (plan 20-05): a stored 16-bit register on the interrupt profile only. The mask, the reset and the unchanged hole at
+# 0x6E are project-defined (the research names the register; the reset conflicts between sources, see --labels, prefix vi_reg_6c_).
+VI_BASE_ADDR = 0xCC002000
+VI_6C_OFFSET = 0x6C
+VI_6C_ADDR = VI_BASE_ADDR + VI_6C_OFFSET
+VI_6C_MASK = 0x0001                      # only bit 0 is stored
+VI_6C_RESET = 0                          # libogc says 0, Dolphin says 1; the project resets to 0
+VI_6E_HOLE = 0x6E                        # the next halfword stays a hole, so every 32-bit access at 0x6C faults
+
+
+def vi_6c_store(value):
+    """The register keeps bit 0 of a 16-bit store; a load returns the stored value."""
+    return (value & 0xFFFF) & VI_6C_MASK
+
+
 SPR = {"lr": 8, "ctr": 9, "dec": 22, "srr0": 26, "srr1": 27}   # A Table 2-48, B Table 8-? SPR list
 
 
@@ -235,6 +250,7 @@ def b_form(offset, lk=0):
 
 # Primary opcodes and extended opcodes read from the opcode-sorted listing (A Table A-2).
 OP_ADDI, OP_ADDIS, OP_ORI, OP_ORIS, OP_LWZ, OP_STW, OP_STWU = 14, 15, 24, 25, 32, 36, 37
+OP_LHZ = 40                              # halfword load and zero (A Table A-2, B instruction page: primary opcode 40)
 OP_STH = 44                              # halfword store (A Table A-2, B instruction page: primary opcode 44)
 XO_MFMSR, XO_MTMSR, XO_MFSPR, XO_MTSPR, XO_RFI, XO_ISYNC, XO_BCLR, XO_SYNC = 83, 146, 339, 467, 50, 150, 16, 598
 
@@ -276,9 +292,9 @@ def asm(line):
         return d_form(OP_ADDI if mnem == "addi" else OP_ADDIS, reg(ops[0]), reg(ops[1]), number(ops[2]))
     if mnem in ("ori", "oris") and n == 3:
         return d_form(OP_ORI if mnem == "ori" else OP_ORIS, reg(ops[1]), reg(ops[0]), number(ops[2]))
-    if mnem in ("lwz", "stw", "stwu", "sth") and n == 2:
+    if mnem in ("lwz", "stw", "stwu", "sth", "lhz") and n == 2:
         d, ra = disp(ops[1])
-        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU, "sth": OP_STH}[mnem], reg(ops[0]), ra, d)
+        return d_form({"lwz": OP_LWZ, "stw": OP_STW, "stwu": OP_STWU, "sth": OP_STH, "lhz": OP_LHZ}[mnem], reg(ops[0]), ra, d)
     if mnem in ("b", "bl") and n == 1:
         return b_form(number(ops[0]), 1 if mnem == "bl" else 0)
     if mnem == "bdnz" and n == 1:
@@ -349,6 +365,11 @@ ROWS = {
     "int_si_main": ["lis r7,0xCC00", "li r3,8", "stw r3,0x3004(r7)", "lis r3,0x4003", "ori r3,r3,0x0801", "lis r4,0",
                     "ori r4,r4,0x8000", "mtmsr r4", "stw r3,0x6434(r7)", "b 0"],
     "int_si_handler": ["lwz r8,0x3000(r7)", "lis r9,0xC000", "stw r9,0x6434(r7)", "rfi"],
+    # plan 20-05: r7 is the hardware base; store 1, 0xFFFE and 0xFFFF as halfwords to VI offset 0x6C and load it back after each
+    # (readbacks into r8, r9 and r10: 1, 0, 1 by the bit-0 mask).
+    "int_vi6c_main": ["lis r7,0xCC00", "li r3,1", "sth r3,0x206C(r7)", "lhz r8,0x206C(r7)", "li r3,0xFFFE",
+                      "sth r3,0x206C(r7)", "lhz r9,0x206C(r7)", "li r3,0xFFFF", "sth r3,0x206C(r7)", "lhz r10,0x206C(r7)",
+                      "nop"],
     "int_rfi_only": ["rfi"],
     "int_refuse_pr": ["lis r3,0", "ori r3,r3,0x4000", "mtmsr r3"],
     # stage 19d programs: the first three words set EE (see the delivery-rule scenarios)
@@ -734,6 +755,9 @@ def static_tags(p):
             "pi_cause_addr": PI_CAUSE_ADDR, "pi_mask_addr": PI_MASK_ADDR, "pi_si_bit": PI_SI_BIT, "pi_vi_bit": PI_VI_BIT,
             "pi_bit16": PI_BIT16, "pi_mask_width": PI_MASK_WIDTH, "pi_mask_reset": PI_MASK_RESET,
             "di_enable_bit": DI_ENABLE_BIT, "pi_mask_store_all_ones": pi_mask_store(M32),
+            "vi_6c_offset": VI_6C_OFFSET, "vi_6c_addr": VI_6C_ADDR, "vi_6c_mask": VI_6C_MASK, "vi_6c_reset": VI_6C_RESET,
+            "vi_6e_hole": VI_6E_HOLE, "vi_6c_readback_1": vi_6c_store(1), "vi_6c_readback_2": vi_6c_store(0xFFFE),
+            "vi_6c_readback_3": vi_6c_store(0xFFFF),
             # guest header constants (source C)
             "pi_mask_on": (1 << 8) | (1 << 3), "pi_ack_si_mask": 1 << 8, "dec_arm_guest": 0x00F00000,
             "di0_high": 0x1001, "di1_high": 0x1107, "si_poll_guest": 0x00F602F0, "xfb_a": 0x80100000,
@@ -808,7 +832,9 @@ REQUIRED = {
                   "sc_vi_tracer_pc", "sc_vi_tracer_msr", "sc_vi_tracer_ticks",
                   "pi_si_bit", "pi_mask_store_all_ones", "sc_si_tracer_d0_before", "sc_si_tracer_d0_vec",
                   "sc_si_tracer_d0_srr0", "sc_si_tracer_d0_srr1", "sc_si_tracer_d0_msr", "sc_si_tracer_cause",
-                  "sc_si_tracer_ext", "sc_si_tracer_retired", "sc_si_tracer_pc", "sc_si_tracer_msr", "sc_si_tracer_ticks"),
+                  "sc_si_tracer_ext", "sc_si_tracer_retired", "sc_si_tracer_pc", "sc_si_tracer_msr", "sc_si_tracer_ticks",
+                  "vi_6c_offset", "vi_6c_addr", "vi_6c_mask", "vi_6c_reset", "vi_6e_hole", "vi_6c_readback_1",
+                  "vi_6c_readback_2", "vi_6c_readback_3"),
     "int_forms_api.c": ("msr_storable_mask", "msr_refused_mask", "msr_reset_value", "w_mtmsr_r3"),
     "int_delivery_api.c": ("msr_entry_clear", "srr1_entry_mask", "vec_ext", "vec_dec", "sc_storm3_ext"),
     "int_split_api.c": ("ticks_per_retired", "entry_ticks"),
@@ -958,6 +984,13 @@ LABELS = (
      "after that store; the microsecond transfer latency of hardware is not modeled; hardware-unverified"),
     ("int_state_pi_mask_in_hash", "project-defined", 0, "the stored PI mask is hashed after the decrementer fields and carried in snapshot slot 13, so a stale mask "
      "cannot survive a reset or load unseen"),
+    ("vi_reg_6c_mask", "single-source", 1, "VI offset 0x6C is a stored 16-bit register on the interrupt profile only; S6 names it and S4/S5 read it; the bit-0 value mask "
+     "(0x0001), the lack of any timing effect and the unchanged hole at 0x6E are project-defined; the 54 MHz mode and the sampling-rate doubling the library does for bit 0 "
+     "are not modeled; hardware-unverified"),
+    ("vi_reg_6c_reset", "single-source", 1, "the register resets to 0 (value after reset or load equals reset); S6 gives no reset itself, see vi_reg_6c_reset_source_conflict; "
+     "hardware-unverified"),
+    ("vi_reg_6c_reset_source_conflict", "project-defined", 2, "hardware-unverified, source conflict: Dolphin resets the register to 1 and libogc to 0; the project picks 0 so a "
+     "guest that stores nothing reads 0; no source fixes the console value"),
     ("no_delivery_at_budget_end", "project-defined", 0, "a call that exhausts its budget delivers at the first fetch of the next call"),
 )
 
@@ -1156,6 +1189,10 @@ def hand_cases(p):
          and t["pc"] == 0x80003128 and t["msr"] == 0x8000 and t["ticks"] == 30912 and t["cause"] == 0x10100)
     case("row_vi_words", len(ROWS["int_vi_main"]) == 11 and len(ROWS["int_vi_handler"]) == 4
          and assemble_row("int_vi_main")[10] == 0x48000000 and assemble_row("int_vi_handler")[3] == 0x4C000064)
+    case("vi_6c_store_rule", (vi_6c_store(1), vi_6c_store(0xFFFE), vi_6c_store(0xFFFF), vi_6c_store(0x10001), vi_6c_store(0)) == (1, 0, 1, 1, 0)
+         and VI_6C_RESET == 0 and VI_6C_ADDR == 0xCC00206C and VI_6E_HOLE == VI_6C_OFFSET + 2)
+    case("enc_vi6c_rows", assemble_row("int_vi6c_main") == [0x3CE0CC00, 0x38600001, 0xB067206C, 0xA107206C, 0x3860FFFE, 0xB067206C,
+                                                            0xA127206C, 0x3860FFFF, 0xB067206C, 0xA147206C, 0x60000000])
     return cases
 
 
@@ -1265,6 +1302,17 @@ def known_answers(p):
           and len(t["deliveries"]) == 1)
     known("si_tracer_end", "retired=%d pc=0x%08X ticks=%d msr=0x%08X ext=%d" % (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]),
           (t["retired"], t["pc"], t["ticks"], t["msr"], t["ext"]) == (17, 0x80003124, 51, 0x8000, 1))
+    # Plan 20-05, VI offset 0x6C. The mask keeps bit 0: 1 stays 1, 0xFFFE has bit 0 clear (E is 1110) so it reads 0, 0xFFFF reads 1. The row
+    # words by hand: lis r7,0xCC00 is 0x3C000000 + 7<<21 (0xE00000) + 0xCC00 = 0x3CE0CC00; sth r3,0x206C(r7) is 44<<26 (0xB0000000) + 3<<21
+    # (0x600000) + 7<<16 (0x70000) + 0x206C = 0xB067206C; lhz r8,0x206C(r7) is 40<<26 (0xA0000000) + 8<<21 (0x1000000) + 0x70000 + 0x206C =
+    # 0xA107206C (r9 gives 0xA127206C, r10 0xA147206C); li r3,0xFFFE is 0x38600000 + 0xFFFE. The address is the VI base 0xCC002000 plus 0x6C.
+    known("vi_6c_readbacks", "store=1 read=%d; store=0xFFFE read=%d; store=0xFFFF read=%d; reset=%d" % (
+        vi_6c_store(1), vi_6c_store(0xFFFE), vi_6c_store(0xFFFF), VI_6C_RESET),
+          (vi_6c_store(1), vi_6c_store(0xFFFE), vi_6c_store(0xFFFF), VI_6C_RESET) == (1, 0, 1, 0))
+    known("vi_6c_row_words", "sth=0x%08X lhz_r8=0x%08X lhz_r10=0x%08X addr=0x%08X" % (
+        assemble_row("int_vi6c_main")[2], assemble_row("int_vi6c_main")[3], assemble_row("int_vi6c_main")[9], VI_6C_ADDR),
+          (assemble_row("int_vi6c_main")[2], assemble_row("int_vi6c_main")[3], assemble_row("int_vi6c_main")[9], VI_6C_ADDR)
+          == (0xB067206C, 0xA107206C, 0xA147206C, 0xCC00206C))
     # Entry with MSR = EE only (0x8000): SRR1 = EE alone survives the copy list, so 0x8000; MSR after = EE is in the clear list, so 0.
     e = entry(p, 0x8000, 0, OFFSET_EXT)
     known("entry_values", "msr=0x00008000 srr1=0x%08X msr_after=0x%08X" % (e["srr1"], e["msr"]),
