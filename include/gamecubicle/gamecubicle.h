@@ -135,7 +135,11 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * derived from the device state when it is looked at, so acknowledging at the source clears it. No other interrupt
  * source exists, and the test seam that raises the line directly is private. Every other fault stays a sticky
  * terminal stop. The profile is spec-derived and hardware-unverified, and the other four profiles refuse the new forms
- * and the processor-interface registers exactly as before.
+ * and the processor-interface registers exactly as before. On this profile only, a 32-bit aligned data load or store
+ * below 0x80000000 whose word lies inside RAM reaches the same RAM bytes as the cached address 0x80000000 plus that
+ * address, whatever the machine status register's data-translation bit holds (label mem_phys_alias_data_words:
+ * project-defined, hardware-unverified, supported by one source); halfword and byte accesses, misaligned words and
+ * instruction fetches at those addresses still fault, and the other four profiles fault at low addresses as before.
  * gc_load_homebrew accepts all four homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);
@@ -225,7 +229,7 @@ gc_status gc_read_guest_time(const gc_machine *machine, gc_guest_time *out);
  * XFB scanout, not GX/EFB;
  * no calibrated color;
  * no hardware timing;
- * no interrupts, audio or PAL. */
+ * no interrupts on homebrew-vi-1 or earlier profiles, no audio or PAL. */
 #define GC_VIDEO_BLANK UINT32_C(1)   /* flags bit: no readable picture; other flag bits are reserved, always 0 */
 #define GC_VIDEO_YUYV422 UINT32_C(1) /* format: packed bytes Y0 Cb Y1 Cr, two samples per four bytes */
 typedef struct gc_video_info {

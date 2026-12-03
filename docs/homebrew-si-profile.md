@@ -22,7 +22,7 @@ its mapping stay host policy. What it does not claim:
 
 - spec-derived, hardware-unverified: every behavior below that no cited source fixes is a project rule.
 - rule-following, not hardware accuracy: agreement between the C code and the oracle shows that the rules are applied as written.
-- no SI interrupt delivery: the masks are stored and the status bits are set, but no line is computed.
+- no SI interrupt delivery on homebrew-si-1 or earlier profiles: the masks are stored and the status bits are set, but no line is computed. The SI status lines reach an interrupt line only on `homebrew-int-1`, documented in [the interrupt profile](homebrew-int-profile.md).
 - no libogc or retail compatibility claim: a raw-register guest passing says nothing about library pad code or any game.
 
 Also out of scope: devices other than the standard pad, analog modes 0-2 and 4, command 0x42, command
@@ -142,7 +142,7 @@ hardware accuracy.
   other path reads the store.
 - Lock skip and retry. A poll that falls on a locked INBUF pair is skipped whole: no write, no RDST, no
   queue; the schedule still advances, so the next instant polls the then-current store.
-- No interrupt is raised by any of this; a guest observes polls through SISR RDST bits and the INBUF
+- No interrupt is raised by any of this on this profile; a guest observes polls through SISR RDST bits and the INBUF
   words.
 
 ## Host pad API and lifecycle

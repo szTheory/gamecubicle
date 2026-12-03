@@ -10,7 +10,7 @@ The four limits that frame every result below, each on one line:
 
 - spec-derived, hardware-unverified
 - rule-following, not hardware accuracy
-- no SI interrupt delivery
+- no SI interrupt delivery on homebrew-si-1 or earlier profiles (the interrupt profile `homebrew-int-1` is described in [its own document](homebrew-int-profile.md))
 - no libogc or retail compatibility claim
 
 ## Deviations
@@ -19,7 +19,7 @@ The four limits that frame every result below, each on one line:
 
 | Limit | State in this project |
 |-------|-----------------------|
-| Interrupts | None. The SI mask bits are stored and the status bits are set, but no interrupt line is computed or delivered, so there is no SI, PI or decrementer interrupt path. A guest observes polls only by reading status bits. |
+| Interrupts | None on `homebrew-si-1` or earlier profiles. The SI mask bits are stored and the status bits are set, but no interrupt line is computed or delivered there, so there is no SI, PI or decrementer interrupt path on those profiles. A guest observes polls only by reading status bits. Interrupt delivery exists only on `homebrew-int-1`, whose rules and project-defined choices are in [the interrupt profile](homebrew-int-profile.md). |
 | Audio | None. There is no DSP, ARAM or audio interface. |
 | GX and EFB | None. The guest draws into the external frame buffer with ordinary stores, and the frame API copies out a field-end snapshot. That is XFB scanout, not GX or EFB rendering. |
 | PAL | None. The video clock is closed-form NTSC arithmetic only. |
@@ -98,24 +98,30 @@ code ran, and the list may be incomplete.
 - The video-interface register at offset 0x6C: the sampling-rate helper reads bit 0 of the 16-bit video register at
   offset 0x6C to choose its divider. The video table of this project has no register there.
 - Decrementer alarms: deferred transfers and type queries use the system time and set alarms driven by the
-  decrementer. This project has a time base but no decrementer and no alarm.
+  decrementer. The profiles up to `homebrew-si-1` have a time base but no decrementer and no alarm; `homebrew-int-1` has a decrementer exception but no alarm layer and no system time.
 - SI interrupt delivery: initialization registers a handler on the PI interrupt line for the serial interface and
   unmasks it, then starts asynchronous type queries on all four channels that complete through callbacks. There is no
-  interrupt delivery here, so no callback can run.
+  interrupt delivery on `homebrew-si-1`, so no callback can run there. `homebrew-int-1` delivers interrupts, but no
+  libogc handler registration, callback table or asynchronous query layer exists in this project, so the list below
+  is unchanged by it.
 - Low memory globals: the pad code touches fixed low-memory bytes owned by the operating-system layer (one
   recalibration flag near the start of memory is an example). This project defines no such memory.
 
 A guest that waits for the interrupt-driven callbacks of `PAD_Init` would never be called back, so none of this
-route is claimed to run libogc pad code.
+route is claimed to run libogc pad code, on any profile.
 
 ## Interrupt re-run in v0.7
 
-The admitted guest polls status bits with ordinary loads. Version 0.7 is committed to re-run the same guest
-behavior under interrupt delivery: the same literal tape and the same expected pixels and rumble records, with the
-SI status delivered through a computed interrupt line instead of polled. That re-run needs a model of the PI
-interrupt controller, the SI interrupt mask semantics and an interrupt entry for the guest, none of which exist in
-v0.6. Until it runs, no result here says anything about interrupt-driven input, and the phrase "no SI interrupt
-delivery" stays true of every claim on this page.
+The admitted guest of `homebrew-si-1` polls status bits with ordinary loads. Version 0.7 added the profile
+`homebrew-int-1` ([its document](homebrew-int-profile.md)) and an original interrupt-service guest, and re-ran the
+same guest behavior on it. What ran: the same literal tape and the same expected pixels and rumble records are
+reproduced by that guest under interrupt delivery, driven by the decrementer and the video-interface display
+interrupts. What did not run: the guest never writes SICOMCSR, so it never raises an SI interrupt and SI delivery is
+not exercised by the guest. It is proven by hand-assembled controls and planted mutants only, and the SI status bits
+that the earlier guest polled are still polled there. The result is rule-following against an independent oracle,
+not hardware accuracy, and no result here says anything about interrupt-driven pad input of a real library. The
+phrase "no SI interrupt delivery on homebrew-si-1 or earlier profiles" stays true of every claim about those
+profiles on this page.
 
 ## Gate scope notes
 

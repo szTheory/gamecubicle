@@ -20,7 +20,8 @@ accepts both homebrew profiles and keeps the machine's profile.
 This profile proves neither retail startup nor general GameCube homebrew compatibility. Nothing in it
 has been compared with hardware. What it does not do:
 
-- No interrupt or exception delivery: the VI status bits are polled; nothing is raised.
+- No interrupt or exception delivery on this profile: the VI status bits are polled; nothing is raised. Interrupt
+  delivery exists only on `homebrew-int-1`, documented in [the interrupt profile](homebrew-int-profile.md).
 - No decrementer, no time-base writes, no `mtspr` beyond the existing link and count registers.
 - No SI (it exists only on `homebrew-si-1`), audio, DSP, EXI, DI or GX, no PAL, no horizontal scaling
   behavior, no progressive or 54 MHz mode, no light-gun latches.
@@ -269,7 +270,7 @@ project-defined and hardware-unverified. The contract in one line each:
 - XFB scanout, not GX/EFB: the picture is an external frame buffer in RAM that the guest wrote itself.
 - no calibrated color: sample values carry no gamma, range or matrix claim.
 - no hardware timing: the latch tick is a model tick, never a hardware time.
-- no interrupts, audio or PAL: none of these exists on this profile.
+- no interrupts on homebrew-vi-1 or earlier profiles, no audio or PAL: none of these exists on this profile.
 
 **When the latch runs.**
 
@@ -379,8 +380,9 @@ provided:
   and the host's conversion to any display is its own policy.
 - no hardware timing: ticks are model ticks of retired work and carry `model_version`; the field rate is the
   NTSC closed form and no claim ties it to a console, a display or a wall clock.
-- no interrupts, audio or PAL: the display-interrupt status is polled and nothing is raised; no
-  controller, DSP, audio or 50 Hz mode exists.
+- no interrupts on homebrew-vi-1 or earlier profiles, no audio or PAL: the display-interrupt status is polled
+  and nothing is raised here; no
+  controller, DSP, audio or 50 Hz mode exists on this profile.
 - No per-half-line scanout and no tearing model: a store after a field end never alters a latched frame,
   and nothing a guest writes during a field is split across fields.
 - No weaving, RGB, PGM or PPM export in the core, no horizontal scaling, no progressive or 54 MHz mode, no
@@ -492,7 +494,7 @@ observed on the development host (macOS on Arm); the benchmarks are local record
 
 Not covered: hardware accuracy of the clock and of every project-defined behavior (including every rule
 of the field-end latch), any physical timing, display or video output, tear accuracy, color accuracy, GX,
-interrupt delivery, other hosts and compilers, and atomicity of 32-bit window accesses (see Address
+interrupt delivery on this profile, other hosts and compilers, and atomicity of 32-bit window accesses (see Address
 windows).
 
 ## Sources

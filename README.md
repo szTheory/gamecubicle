@@ -155,7 +155,7 @@ a field-end snapshot of the programmed external frame buffer and offers a raw fr
 one field, not tear-accurate, XFB scanout and not GX/EFB, with no calibrated color and no
 hardware timing; the `--vi` route above reads all eight fields of the admitted guest
 through the installed package and compares each byte with its own literal specification.
-It has no interrupt delivery, SI, audio, GX or PAL. Its capability value is 7719;
+It has no interrupt delivery (delivery exists only on `homebrew-int-1`, below), SI, audio, GX or PAL. Its capability value is 7719;
 the flat profile's 1543 and the synthetic profile's 7 are unchanged. The flat profile above
 still has no aliases, and the synthetic and flat profiles refuse the time-base words and
 have no frame API.
@@ -171,7 +171,7 @@ Its capability value is 7735 (7719 plus the input bit); the other three values a
 unchanged. Every rule is spec-derived and hardware-unverified: passing tests show rule-following
 and agreement with an independent register table, not hardware accuracy and not libogc or
 retail compatibility. Physical controller calibration and mapping are host policy and no interrupt is
-delivered. Running the guest needed three more instruction forms (a conditional return through the link
+delivered on this profile. Running the guest needed three more instruction forms (a conditional return through the link
 register, `rlwimi` and `stwux`), each with independent vectors and refusal neighbours. The profile has an admitted compiled guest (an original freestanding C program, 2,556 bytes) that
 polls the four ports through raw registers, draws per input into the video frame buffer and drives rumble. The
 installed package replays a literal pad tape through `--pad <file> <partition>` (nominal, fine, mixed or wrong
@@ -179,6 +179,20 @@ call partitions) and compares every latched pixel and rumble record with its own
 and the relocated build. The limits and the project-defined choices are listed on
 [the deviations page](docs/si-deviations.md); it is a rule check against this project's own rules, not a
 controller, timing, rumble-motor or compatibility result.
+
+A fifth profile, `homebrew-int-1`, is the only profile that delivers interrupts; the four profiles above stay
+interrupt-free and refuse its forms. It is documented in [its own profile document](docs/homebrew-int-profile.md).
+On top of `homebrew-si-1` it adds a machine status register with the `mtmsr` and `rfi` forms, the decrementer and
+external exceptions, and a processor-interface cause and mask pair that passes the video-interface display
+interrupts and the serial-interface status lines. Its capability value is 15927 (the interrupt bit 8192 added to
+7735); the other four values are unchanged. `gc_read_interrupt_state` is a read-only 56-byte inspector: there is no
+function that raises, drops or sets an interrupt line from the host. An original interrupt-service guest reproduces
+the pad-and-video behavior of the guest above under interrupt delivery; the installed consumer replays it through
+`--irq <file> <partition>` and compares its own counters against literals, so the counters it prints are that
+consumer's own report. That guest never writes the serial-interface communication register, so serial interrupt
+delivery is proven by hand-assembled controls and planted mutants only. Every rule is spec-derived and
+hardware-unverified: passing tests show rule-following against an independent oracle, not hardware accuracy, and
+no libogc or retail compatibility is claimed.
 
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,

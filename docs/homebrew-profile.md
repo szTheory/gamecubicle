@@ -464,7 +464,8 @@ YUYV through `gc_query_video` and `gc_read_video`) now exist for the separate
 `homebrew-vi-1` profile only ([its document](homebrew-vi-profile.md)): 34 register
 halves, model-time line and interrupt-status polling and one latched field per field end,
 project-defined and hardware-unverified. This flat profile has none of them. Interrupt
-delivery, GX, hardware timing, color conversion and calibration, PAL and tear-accurate or
+delivery exists only on `homebrew-int-1` ([its document](homebrew-int-profile.md)); the flat profile and every
+other earlier profile are interrupt-free. GX, hardware timing, color conversion and calibration, PAL and tear-accurate or
 per-half-line scanout remain absent everywhere. Timed video still requires hardware
 evidence for the picture-register rules, guest-time scanout scheduling and independently
 checked memory-visibility behavior. Hardware rendering additionally requires

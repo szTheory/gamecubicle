@@ -33,7 +33,7 @@ The frame API is a native one and carries its limits with it, each on one line:
 - XFB scanout, not GX/EFB
 - no calibrated color
 - no hardware timing
-- no interrupts, audio or PAL
+- no interrupts on homebrew-vi-1 or earlier profiles, no audio or PAL
 
 ## Input contract gaps
 
@@ -70,7 +70,8 @@ compared field by field under the qualification gate below.
 | Four controller ports | Per-port identity, connection, main/C-stick axes | None | Analog axes, origin/disconnect and sampling contract without flattening |
 | Triggers/rumble | Analog triggers plus digital clicks and rumble outputs | None | Separate values/events and output ownership |
 | Raw video | Guest scanout identity/mode and buffer/capacity semantics | Field-granular raw YUYV copy-out on `homebrew-vi-1` only: `gc_query_video` and `gc_read_video` fill a `gc_video_info` (field serial, boundary tick, geometry) and copy the latched field into a caller-owned buffer, with a required-size refusal and no color conversion; none on the synthetic and flat profiles | Variable intervals/fields and exact output guarantees; observed format gap on 2026-11-25: LibFuturo video is GRAY8, RGB24 or INDEX8 with no YUYV, so a route needs a video format contract extension |
-| Raw audio | Guest sample clock, capacity, format and partial production | None | Independent DSP/AI and host playback boundaries |
+| Raw audio | Guest sample clock, capacity, format and partial production | None. Version v0.8 is planned as AI audio without DSP execution and reuses the interrupt-line substrate of `homebrew-int-1` | Independent DSP/AI and host playback boundaries |
+| Interrupts | Whether the embedding contract has any way to express guest interrupt delivery, host-visible interrupt state or a refused-operation postcondition for it | Delivery on `homebrew-int-1` only, behind a read-only 56-byte inspector (`gc_read_interrupt_state`) with no host injection and no new stop value; the legacy profiles remain interrupt-free; no LibFuturo route is qualified | An inspection contract that does not imply host-driven lines, and an installed consumer against it |
 | Content/firmware | Independent identities, bounded provisioning and lifetimes | Original contiguous synthetic image only | Firmware/content spans and route-specific startup semantics |
 | Disc sources | Large bounded source, deterministic guest completion, lid/eject/swap | None | Source ownership, requests, failures and stable media identity |
 | Persistent media | Per-slot/card identity and writes distinct from host durability | None | Explicit media export/commit and refused-operation postconditions |

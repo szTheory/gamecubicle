@@ -32,7 +32,7 @@ installed surface-output route and one installed raw-video route:
   admitted SI guest, plus an installed `--pad` consumer route (see Installed pad qualification and SI
   qualification). It is spec-derived and hardware-unverified: agreement shows
   rule-following, not hardware accuracy, and no libogc or retail compatibility is claimed. Poll latency is
-  a project rule; no SI interrupt is delivered; controller calibration and mapping are host policy. Details
+  a project rule; no SI interrupt is delivered on this profile; controller calibration and mapping are host policy. Details
   and the scratch-copy mutation tables (non-canonical, outside ctest) are in
   [the profile document](homebrew-si-profile.md).
 
@@ -202,7 +202,7 @@ profile's, each on one line here:
 - XFB scanout, not GX/EFB
 - no calibrated color
 - no hardware timing
-- no interrupts, audio or PAL
+- no interrupts on homebrew-vi-1 or earlier profiles, no audio or PAL
 
 Every latch, geometry and blank rule is project-defined and hardware-unverified, and the
 route is not a display, GX, color or timing result. See [the profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).
@@ -263,7 +263,7 @@ its tick. The limits are the profile's, each on one line here:
 
 - spec-derived, hardware-unverified
 - rule-following, not hardware accuracy
-- no SI interrupt delivery
+- no SI interrupt delivery on homebrew-si-1 or earlier profiles
 - no libogc or retail compatibility claim
 
 The route is a rule check of this project's own pad semantics, not a controller, timing, rumble
@@ -311,20 +311,24 @@ The limits that frame all of it, each on one line:
 
 - spec-derived, hardware-unverified
 - rule-following, not hardware accuracy
-- no SI interrupt delivery
+- no SI interrupt delivery on homebrew-si-1 or earlier profiles
 - no libogc or retail compatibility claim
 
 Where the project had to choose, the choice and its label are on [the deviations page](si-deviations.md).
 
 ## SI limits
 
-- No interrupt delivery of any kind: the SI, PI and decrementer paths do not exist, and the guest polls status
-  bits. The same guest behavior is committed to be re-run under interrupt delivery in v0.7.
+- No interrupt delivery of any kind on `homebrew-si-1` or earlier profiles: the SI, PI and decrementer paths do not
+  exist there, and that guest polls status bits. Interrupt delivery exists only on `homebrew-int-1`
+  ([its document](homebrew-int-profile.md)), where an original interrupt-service guest reproduces the same tape,
+  pixels and rumble records; that guest never writes SICOMCSR, so it never raises an SI interrupt, and SI delivery
+  is proven there by hand-assembled controls and planted mutants only (see
+  [the deviations page](si-deviations.md#interrupt-re-run-in-v07)).
 - No audio, DSP or ARAM, no GX or EFB (the guest draws into the external frame buffer and the frame API reads a
   field-end snapshot), no PAL, no hardware timing, no transfer latency and a transfer-start bit that is never
   busy. Time is model ticks of retired instructions, never hardware cycles.
 - No libogc `PAD_Init` first contact: the list of what it touches that is absent (SIEXILK behavior, the video
-  register at offset 0x6C, decrementer alarms, SI interrupt delivery and low-memory globals) is on the deviations
+  register at offset 0x6C, decrementer alarms, SI interrupt delivery on the earlier profiles and low-memory globals) is on the deviations
   page as a first-contact list, not as a compatibility claim.
 - Only the standard pad is answered, in analog mode 3. Calibration, stick range, mapping, physical controllers and
   the rumble motor are host policy.
@@ -597,7 +601,7 @@ The ELF address-pair policy and DOL overlap policy are explicit project choices.
 
 No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
 Gekko FPU/paired-single/MMU/cache, GX, tear-accurate or hardware-timed VI scanout,
-color calibration, interrupt delivery, PAL,
+color calibration, interrupt delivery beyond the project-defined `homebrew-int-1` rules, PAL,
 DSP/ARAM/audio, SI beyond the project-defined `homebrew-si-1` register file,
 standard-pad transfers, scheduled polls and host pad API, DI, EXI/cards, snapshots,
 durable persistence, physical controllers or game qualification is claimed. The
@@ -617,7 +621,7 @@ Treat the retained PGM as software-produced guest RAM. A VI register map, polled
 timing and a field-end snapshot of the programmed external frame buffer, read out as raw
 YUYV through `gc_query_video` and `gc_read_video`, now exist for `homebrew-vi-1` only
 ([its document](homebrew-vi-profile.md)); the flat and synthetic profiles have none.
-Interrupt delivery, GX, hardware timing, color calibration and any tear-accurate or
+Interrupt delivery exists only on `homebrew-int-1`; GX, hardware timing, color calibration and any tear-accurate or
 per-half-line scanout remain absent. Timed video still requires hardware evidence for
 the picture-register rules, guest-time scanout scheduling, memory-visibility evidence
 and independent scanout checks. Hardware rendering also requires independently checked
