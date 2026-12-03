@@ -128,9 +128,14 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * GC_PROFILE_HOMEBREW_INT ("homebrew-int-1", GC_HOMEBREW_INT_PROFILE) has everything homebrew-si-1 has and adds
  * the INTERRUPT capability: a machine status register with save registers, the mtmsr and rfi forms and the
  * external exception, which vectors to 0x80000500 before the next instruction fetch while the status register's
- * external-enable bit is set. Only the external and decrementer exceptions vector; every other fault stays a
- * sticky terminal stop. No device raises an interrupt line in this release, the profile is spec-derived and
- * hardware-unverified, and the other four profiles refuse the new forms exactly as before.
+ * external-enable bit is set, and the decrementer exception, which vectors to 0x80000900. The external line is the
+ * level of the video-interface display interrupts (a status bit and its enable bit of DI0 to DI3) and of the
+ * serial-interface status lines (a read-status or transfer-complete bit with its mask), passed through a processor-
+ * interface mask register and cause register at 0xCC003004 and 0xCC003000 (aligned 32-bit accesses only); each level is
+ * derived from the device state when it is looked at, so acknowledging at the source clears it. No other interrupt
+ * source exists, and the test seam that raises the line directly is private. Every other fault stays a sticky
+ * terminal stop. The profile is spec-derived and hardware-unverified, and the other four profiles refuse the new forms
+ * and the processor-interface registers exactly as before.
  * gc_load_homebrew accepts all four homebrew profiles and keeps the machine's profile. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);

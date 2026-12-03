@@ -478,6 +478,149 @@ static int int_lines_tracer(void) {
     return 0;
 }
 
+/* Scenario facts of the SI line tracer (oracle scenario si_tracer, program int_si_main with handler int_si_handler): the guest
+ * stores the SI bit into the PI mask, sets EE at index 7 and starts one manual transfer on channel 0 (transfer-complete mask
+ * on, no pad on the port) with the SICOMCSR store of index 8; the transfer completes inside that store, TCINT is set, and
+ * the first fetch after it (index 9) enters the external vector with the SRR0 of the spin. The handler reads the cause (the
+ * SI bit plus the constant), acknowledges by clearing TCINT at its source and returns; nothing enters again. */
+#define PI_SI_BIT UINT32_C(0x00000008) /* ref:pi_si_bit */
+#define PI_MASK_ALL_ONES_STORED UINT32_C(0x00003FFF) /* ref:pi_mask_store_all_ones */
+#define SI_BEFORE 9u /* ref:sc_si_tracer_d0_before */
+#define SI_VEC UINT32_C(0x80000500) /* ref:sc_si_tracer_d0_vec */
+#define SI_SRR0 UINT32_C(0x80003124) /* ref:sc_si_tracer_d0_srr0 */
+#define SI_SRR1 UINT32_C(0x00008000) /* ref:sc_si_tracer_d0_srr1 */
+#define SI_ENTRY_MSR UINT32_C(0x00000000) /* ref:sc_si_tracer_d0_msr */
+#define SI_CAUSE UINT32_C(0x00010008) /* ref:sc_si_tracer_cause */
+#define SI_TAKEN 1u /* ref:sc_si_tracer_ext */
+#define SI_RETIRED 17u /* ref:sc_si_tracer_retired */
+#define SI_END_PC UINT32_C(0x80003124) /* ref:sc_si_tracer_pc */
+#define SI_END_MSR UINT32_C(0x00008000) /* ref:sc_si_tracer_msr */
+#define SI_END_TICKS 51u /* ref:sc_si_tracer_ticks */
+static const struct { const char *name; uint32_t words[10]; } si_main_row =
+    {"int_si_main", {UINT32_C(0x3CE0CC00), UINT32_C(0x38600008), UINT32_C(0x90673004), UINT32_C(0x3C604003),
+                     UINT32_C(0x60630801), UINT32_C(0x3C800000), UINT32_C(0x60848000), UINT32_C(0x7C800124),
+                     UINT32_C(0x90676434), UINT32_C(0x48000000)}};
+static const struct { const char *name; uint32_t words[4]; } si_handler_row =
+    {"int_si_handler", {UINT32_C(0x81073000), UINT32_C(0x3D20C000), UINT32_C(0x91276434), UINT32_C(0x4C000064)}};
+
+/* The same program with one word replaced never enters: a mask naming only the VI bit, then a SICOMCSR word with the
+ * transfer-complete mask bit clear (TCINT is set by the transfer but the mask drops it). */
+static int si_variant_never_enters(size_t word_index, uint32_t word, uint32_t expected_mask) {
+    uint32_t words[10]; gc_machine *m = NULL; uint64_t retired = 0; uint32_t snap[16];
+    memcpy(words, si_main_row.words, sizeof(words));
+    words[word_index] = word;
+    CHECK(build_at(words, 10, si_handler_row.words, 4, SI_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(run_instructions(m, 64u, &retired));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0 && snap[5] == 0 && snap[0] == MSR_EE && snap[13] == expected_mask);
+    gc_destroy(m);
+    return 0;
+}
+
+/* One SI transfer completion to one external entry at the oracle's index: the line is TCINT and the transfer-complete mask,
+ * the PI mask passes it, the cause carries the SI bit, the acknowledge at the source drops the line and nothing re-enters. */
+static int int_si_line_tracer(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t snap[16]; uint64_t ticks, retired = 0;
+    CHECK(sizeof(si_main_row.words) / 4 == 10 && sizeof(si_handler_row.words) / 4 == 4 && SI_END_PC == SI_SRR0);
+    CHECK(SI_CAUSE == (PI_BIT16 | PI_SI_BIT) && PI_MASK_ALL_ONES_STORED == PI_MASK_WIDTH);
+    CHECK(build_at(si_main_row.words, 10, si_handler_row.words, 4, SI_VEC, GC_PROFILE_HOMEBREW_INT, &m));
+    /* Through the mtmsr (index 7): EE set, mask holds the SI bit, nothing taken. */
+    CHECK(run_instructions(m, SI_BEFORE - 1u, &retired));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0 && snap[0] == MSR_EE && snap[13] == PI_SI_BIT);
+    /* The SICOMCSR store (index 8) retires; the entry is before the next fetch, taken by the next call, not this one. */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == SI_SRR0);
+    retired += 1;
+    CHECK(retired == SI_BEFORE && gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == SI_VEC + 4u);
+    retired += 1;
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[8] == SI_CAUSE && regs.pc == SI_VEC + 4u);
+    CHECK(gc_test_int_snapshot(m, snap) == 1);
+    CHECK(snap[1] == SI_SRR0 && snap[2] == SI_SRR1 && snap[0] == SI_ENTRY_MSR && snap[4] == SI_TAKEN && snap[5] == 0 && snap[6] == 0);
+    /* lis, then the store that clears TCINT at its source: the line falls. */
+    CHECK(gc_advance(m, 2, &pr) == GC_OK && pr.retired == 2 && pr.pc == SI_VEC + 12u);
+    retired += 2;
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && pr.pc == SI_SRR0);
+    retired += 1;
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[0] == SI_END_MSR && snap[4] == SI_TAKEN);
+    CHECK(run_instructions(m, SI_RETIRED - (uint32_t)retired, &retired) && retired == SI_RETIRED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.pc == SI_END_PC && regs.gpr[8] == SI_CAUSE);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[4] == SI_TAKEN && snap[0] == SI_END_MSR && snap[13] == PI_SI_BIT);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == SI_END_TICKS && ticks == (uint64_t)K_TICKS * SI_RETIRED);
+    gc_destroy(m);
+    /* Controls: a VI-only mask (li r3,0x100), and a SICOMCSR word with the transfer-complete mask bit clear (lis r3,3). */
+    CHECK(si_variant_never_enters(1, UINT32_C(0x38600100), PI_VI_BIT) == 0);
+    CHECK(si_variant_never_enters(3, UINT32_C(0x3C600003), PI_SI_BIT) == 0);
+    return 0;
+}
+
+/* One access to the PI block from a program that first loads r7 with the hardware base and r3 with all ones (three words).
+ * On a profile that has no PI rows, and for every malformed form on the interrupt profile, the access stops with a memory
+ * fault at that instruction: nothing retired, registers, interrupt hash, SI hash and ticks unchanged. */
+static int pi_access_faults(gc_profile_id profile, uint32_t access_word) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers before, after; uint64_t hash_int, hash_si, t0 = 0, t1 = 0;
+    const uint32_t program[] = {UINT32_C(0x3CE0CC00), UINT32_C(0x3C60FFFF), UINT32_C(0x6063FFFF), access_word, UINT32_C(0x60000000)};
+    CHECK(build(program, COUNT(program), NULL, 0, profile, &m));
+    CHECK(gc_advance(m, 3, &pr) == GC_OK && pr.retired == 3 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &before) == GC_OK && before.gpr[7] == UINT32_C(0xCC000000) && before.gpr[3] == UINT32_C(0xFFFFFFFF));
+    hash_int = gc_test_int_state_hash(m); hash_si = gc_test_si_state_hash(m);
+    if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t0) == 0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_MEMORY_FAULT && pr.retired == 0 && pr.instruction == access_word);
+    CHECK(gc_read_registers(m, &after) == GC_OK && memcmp(&before, &after, sizeof(before)) == 0 && pr.pc == before.pc);
+    CHECK(gc_test_int_state_hash(m) == hash_int && gc_test_si_state_hash(m) == hash_si);
+    if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t1) == 0 && t1 == t0);
+    gc_destroy(m);
+    return 0;
+}
+
+/* PI width, hole and legacy behavior. Legacy profiles: a 32-bit load of the cause and a 32-bit store of the mask fault as
+ * before this phase. Interrupt profile: the same two accesses work (cause idle 0x10000, mask stored under bits 0 to 13, a
+ * cause store ignored with the interrupt hash unchanged); the 8-bit, 16-bit and misaligned forms of both registers and a
+ * 32-bit access at offset 8 fault with nothing changed. */
+static int int_pi_legacy_faults_tracer(void) {
+    static const uint32_t forms[] = {
+        UINT32_C(0x81073002), /* lwz r8,0x3002(r7): misaligned cause */
+        UINT32_C(0x81073006), /* lwz r8,0x3006(r7): misaligned mask */
+        UINT32_C(0x81073008), /* lwz r8,0x3008(r7): the first offset past the block */
+        UINT32_C(0x81073010), /* lwz r8,0x3010(r7): a hole */
+        UINT32_C(0x90673008), /* stw r3,0x3008(r7) */
+        UINT32_C(0x90673006), /* stw r3,0x3006(r7): misaligned mask */
+        UINT32_C(0xA1073000), /* lhz r8,0x3000(r7): 16-bit cause */
+        UINT32_C(0xA1073004), /* lhz r8,0x3004(r7): 16-bit mask */
+        UINT32_C(0xB0673000), /* sth r3,0x3000(r7) */
+        UINT32_C(0xB0673004), /* sth r3,0x3004(r7) */
+        UINT32_C(0x98673000), /* stb r3,0x3000(r7) */
+        UINT32_C(0x98673004), /* stb r3,0x3004(r7) */
+    };
+    for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
+        CHECK(pi_access_faults(legacy_profiles[i], UINT32_C(0x81073000)) == 0); /* lwz r8,0x3000(r7): the cause */
+        CHECK(pi_access_faults(legacy_profiles[i], UINT32_C(0x90673004)) == 0); /* stw r3,0x3004(r7): the mask */
+    }
+    for (size_t i = 0; i < COUNT(forms); ++i) CHECK(pi_access_faults(GC_PROFILE_HOMEBREW_INT, forms[i]) == 0);
+    /* The interrupt profile: the good forms. Store all ones to the cause (ignored), read it, store all ones to the mask,
+     * read it back masked to bits 0 to 13. */
+    {
+        gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t snap[16]; uint64_t hash;
+        const uint32_t program[] = {UINT32_C(0x3CE0CC00), UINT32_C(0x3C60FFFF), UINT32_C(0x6063FFFF),
+                                    UINT32_C(0x90673000), /* stw r3,0x3000(r7): cause store, ignored */
+                                    UINT32_C(0x81073000), /* lwz r8,0x3000(r7) */
+                                    UINT32_C(0x90673004), /* stw r3,0x3004(r7): mask store of all ones */
+                                    UINT32_C(0x81273004), /* lwz r9,0x3004(r7) */
+                                    UINT32_C(0x60000000)};
+        CHECK(build(program, COUNT(program), NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+        CHECK(gc_advance(m, 3, &pr) == GC_OK && pr.retired == 3);
+        hash = gc_test_int_state_hash(m);
+        CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1 && gc_test_int_state_hash(m) == hash); /* cause store: no change */
+        CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1);
+        CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[8] == PI_BIT16);
+        CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1);
+        CHECK(gc_test_int_state_hash(m) != hash && gc_test_int_snapshot(m, snap) == 1 && snap[13] == PI_MASK_ALL_ONES_STORED);
+        CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1);
+        CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[9] == PI_MASK_ALL_ONES_STORED && regs.gpr[9] <= PI_MASK_WIDTH);
+        CHECK(gc_reset(m) == GC_OK && gc_test_int_snapshot(m, snap) == 1 && snap[13] == PI_MASK_RESET);
+        gc_destroy(m);
+    }
+    return 0;
+}
+
 /* mtmsr and rfi are refused on every legacy profile: GC_UNSUPPORTED, nothing retired, pc, registers, time and
  * the SI hash unchanged, and no interrupt state exists to hash. */
 static int int_wrong_profile_refusal(void) {
@@ -539,6 +682,8 @@ int main(int argc, char **argv) {
         {"int_dec_seam", int_dec_seam},
         {"int_dec_settle", int_dec_settle},
         {"int_lines_tracer", int_lines_tracer},
+        {"int_si_line_tracer", int_si_line_tracer},
+        {"int_pi_legacy_faults_tracer", int_pi_legacy_faults_tracer},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();

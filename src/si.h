@@ -8,8 +8,8 @@
  * 32-bit accesses only (the region table has no 16-bit handlers, and the 16-bit slow paths stay VI
  * only). Names, masks and rules are project words; the facts follow tools/si_reference.py tables T1
  * and T2 (register map, bit fields, write rules), never copied text. Every rule is spec-derived,
- * hardware-unverified. There is no interrupt delivery: the interrupt-mask bits are stored only and
- * compute no line. The layout, in 32-bit words from the block base:
+ * hardware-unverified. This device delivers nothing itself: the interrupt-mask bits are stored and no line is
+ * computed here. The interrupt profile derives a level from this state in src/machine.c at its delivery check. The layout, in 32-bit words from the block base:
  *   0x00..0x2C  four channels of OUTBUF, INBUFH, INBUFL (stride 0x0C)
  *   0x30 SIPOLL, 0x34 SICOMCSR, 0x38 SISR, 0x3C SIEXILK
  *   0x40..0x7C  holes (every access faults)
@@ -135,7 +135,7 @@ static inline uint32_t si_sisr_word(const gc_si *s) {
 }
 
 /* SICOMCSR as the guest reads it: stored fields plus the status bits. RDSTINT is the OR of the four
- * RDST bits (project-defined, no line is computed); TSTART always reads 0 (a transfer runs inside the
+ * RDST bits (project-defined; the line is derived by the caller, not stored here); TSTART always reads 0 (a transfer runs inside the
  * store). */
 static inline uint32_t si_comcsr_word(const gc_si *s) {
     const uint32_t rdstint = (s->sisr[0] | s->sisr[1] | s->sisr[2] | s->sisr[3]) & GC_SISR_RDST ? 1u : 0u;

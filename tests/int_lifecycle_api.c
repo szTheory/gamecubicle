@@ -90,6 +90,18 @@ static const uint32_t mtspr1_w[XN] = {UINT32_C(0x7C7B03A6) /* ref:w_mtspr_srr1_r
 #define W_LI_R3_0 UINT32_C(0x38600000)
 #define W_STW_R5_4000_R4 ((UINT32_C(36) << 26) | (UINT32_C(5) << 21) | (UINT32_C(4) << 16) | UINT32_C(0x4000))
 #define W_B_SELF UINT32_C(0x48000000)
+/* PI accesses of the fuzz (r7 holds the hardware base 0xCC000000 from the episode prologue; r9 is built wide so that a mask
+ * store can name bits above bit 13): stores to the mask and the cause, loads of both, no oracle id (the access words carry no
+ * interrupt fact the oracle derives; the register addresses are tagged in tests/int_api.c). */
+#define W_LIS_R7_HW UINT32_C(0x3CE0CC00)
+#define W_LIS_R9_FFFF UINT32_C(0x3D20FFFF)
+#define W_ORI_R9_2A55 UINT32_C(0x61292A55)
+#define W_STW_R9_PI_MASK UINT32_C(0x91273004)
+#define W_STW_R5_PI_MASK UINT32_C(0x90A73004)
+#define W_STW_R9_PI_CAUSE UINT32_C(0x91273000)
+#define W_LWZ_R10_PI_CAUSE UINT32_C(0x81473000)
+#define W_LWZ_R10_PI_MASK UINT32_C(0x81473004)
+#define PI_MASK_WIDTH UINT32_C(0x00003FFF)
 
 typedef struct { const char *name; uint32_t words[8]; size_t n; } row;
 /* BEGIN generated from tools/irq_reference.py (guest word rows); never edit by hand */
@@ -733,7 +745,7 @@ static uint32_t rnd(void) {
 }
 /* The accepted interrupt forms, ordinary arithmetic and a store, plus a few refused forms and decrementer SPR accesses
  * (accepted forms; a write whose register has the sign bit set is refused). No branch, so a handler region is left only by an rfi. */
-static uint32_t fuzz_safe[16], fuzz_risky[8];
+static uint32_t fuzz_safe[32], fuzz_risky[8];
 static size_t fuzz_nsafe, fuzz_nrisky;
 static void fuzz_words_init(void) {
     size_t n = 0;
@@ -743,6 +755,9 @@ static void fuzz_words_init(void) {
     fuzz_safe[n++] = mtmsr_r3; fuzz_safe[n++] = mfmsr_r3;
     fuzz_safe[n++] = mtspr1_w[X3]; fuzz_safe[n++] = mtspr0_w[X4]; fuzz_safe[n++] = mfspr0_r3;
     fuzz_safe[n++] = mfspr1_r3; fuzz_safe[n++] = mtspr1_w[X4];
+    fuzz_safe[n++] = W_LIS_R9_FFFF; fuzz_safe[n++] = W_ORI_R9_2A55; fuzz_safe[n++] = W_STW_R9_PI_MASK;
+    fuzz_safe[n++] = W_STW_R9_PI_MASK; fuzz_safe[n++] = W_STW_R5_PI_MASK; fuzz_safe[n++] = W_STW_R9_PI_CAUSE;
+    fuzz_safe[n++] = W_LWZ_R10_PI_CAUSE; fuzz_safe[n++] = W_LWZ_R10_PI_MASK;
     fuzz_nsafe = n;
     /* Words that usually end the run: an rfi with whatever the save registers hold, a stored refused bit, the decrementer
      * SPR in both directions (a read of it can feed a refused MSR store, a write of a sign-bit value is refused) and a
@@ -757,7 +772,7 @@ static uint32_t fuzz_word(void) {
     return (rnd() & 7u) == 0 ? fuzz_risky[rnd() % fuzz_nrisky] : fuzz_safe[rnd() % fuzz_nsafe];
 }
 
-typedef struct { unsigned entries, refusals, rfi_returns, episodes, calls, faults; } fuzz_stats;
+typedef struct { unsigned entries, refusals, rfi_returns, episodes, calls, faults, mask_calls, mask_high_calls, mask_cleared; } fuzz_stats;
 
 static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
     uint8_t bytes[IMAGE_BYTES];
@@ -782,6 +797,9 @@ static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
         CHECK(gc_test_alloc_attempts() == 0); /* no allocation in any call after create */
         CHECK(gc_test_int_snapshot(m, snap) == 1);
         CHECK(snapshot_valid(snap, gc_test_int_state_hash(m), prev_ext));
+        CHECK(snap[13] <= PI_MASK_WIDTH);
+        if (snap[13]) ++st->mask_calls;
+        if (snap[13] & UINT32_C(0x2000)) ++st->mask_high_calls; /* bit 13, the top stored bit, was stored by a wide value */
         memset(&t, 0, sizeof(t)); t.struct_size = sizeof(t);
         CHECK(gc_read_guest_time(m, &t) == GC_OK && t.ticks == (uint64_t)K_TICKS * retired); /* entry costs nothing */
         CHECK(gc_test_vi_consistent(m) == 1);
@@ -792,10 +810,21 @@ static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
     }
     st->entries += (unsigned)prev_ext;
     ++st->episodes;
+    /* A nonzero stored mask is cleared by reset (the next episode's load is checked against the reset snapshot above). */
+    if (snap[13]) {
+        CHECK(gc_reset(m) == GC_OK && gc_test_int_snapshot(m, snap) == 1 && is_reset_snap(snap) &&
+              gc_test_int_state_hash(m) == fnv_snapshot(snap));
+        ++st->mask_cleared;
+    }
     return 0;
 }
 
 #define FUZZ_EPISODES 200u
+/* Measured over the 200 seeded episodes: 1220 calls end with a nonzero mask, 615 with bit 13 set, 34 episodes end with a mask that
+ * a reset clears; the gates are about half of each so a fuzz that stopped storing to the mask fails. */
+#define MASKCALLS 600u
+#define MASKHIGH 300u
+#define MASKCLEARED 15u
 static int int_life_state_fuzz(void) {
     fuzz_stats st; prog p; gc_machine *m = NULL;
     memset(&st, 0, sizeof(st));
@@ -809,6 +838,7 @@ static int int_life_state_fuzz(void) {
         memset(&p, 0, sizeof(p));
         size_t n = 0;
         p.words[n++] = lis_base[X4] | UINT32_C(0x8000); /* r4: the store base 0x80000000 */
+        p.words[n++] = W_LIS_R7_HW; /* r7: the hardware base, for the PI accesses */
         if (rnd() % 4u) { /* three episodes in four open with EE set so that the line can matter at once */
             p.words[n++] = lis_base[X3]; p.words[n++] = ori_base[X3] | MSR_EE; p.words[n++] = mtmsr_r3;
         }
@@ -830,6 +860,7 @@ static int int_life_state_fuzz(void) {
     CHECK(st.entries >= 100u);
     CHECK(st.refusals >= 20u);
     CHECK(st.rfi_returns >= 40u);
+    CHECK(st.mask_calls >= MASKCALLS && st.mask_high_calls >= MASKHIGH && st.mask_cleared >= MASKCLEARED);
     /* Violation control: the same checker rejects corrupted copies of a genuine snapshot and accepts the genuine one. */
     {
         uint32_t snap[16], bad[16]; uint64_t h;
@@ -845,6 +876,8 @@ static int int_life_state_fuzz(void) {
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a request slot that is not a bit */
         memcpy(bad, snap, sizeof(bad)); bad[12] = 1;
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* the reserved armed slot */
+        memcpy(bad, snap, sizeof(bad)); bad[13] = UINT32_C(0x00004000);
+        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a PI mask above bit 13, hash made consistent */
         memcpy(bad, snap, sizeof(bad)); bad[14] = 1;
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a spare word */
         memcpy(bad, snap, sizeof(bad)); bad[3] = 2;

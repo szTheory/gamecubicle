@@ -196,9 +196,15 @@ static uint32_t vi_line_level(const gc_vi *v) {
     for (unsigned k = 0; k < 4u; ++k) enabled |= (uint32_t)((v->r[(0x30u + 4u * k) >> 1] >> 12) & 1u) << k;
     return (v->int_status & enabled) != 0;
 }
+/* The SI line is (RDSTINT and the read-status mask bit) or (TCINT and the transfer-complete mask bit); RDSTINT is the OR
+ * of the four RDST bits exactly as src/si.h reads it back in SICOMCSR. Computed from the stored fields at the call. */
+static uint32_t si_line_level(const gc_si *s) {
+    const uint32_t rdstint = ((s->sisr[0] | s->sisr[1] | s->sisr[2] | s->sisr[3]) & GC_SISR_RDST) != 0;
+    return (rdstint && s->rdstintmsk) || (s->tcint && s->tcintmsk);
+}
 /* The PI cause as a guest reads it: the device bits derived at the access plus the project constant bit 16. */
 static uint32_t pi_device_bits(const gc_machine *m) {
-    return vi_line_level(&m->vi) ? GC_PI_CAUSE_VI : 0u;
+    return (vi_line_level(&m->vi) ? GC_PI_CAUSE_VI : 0u) | (si_line_level(&m->si) ? GC_PI_CAUSE_SI : 0u);
 }
 /* The PI rows (32-bit, aligned; offset 0 the cause, 4 the mask; the span covers exactly these two). A cause store is
  * ignored (project-defined), a mask store keeps bits 0 to 13. */
