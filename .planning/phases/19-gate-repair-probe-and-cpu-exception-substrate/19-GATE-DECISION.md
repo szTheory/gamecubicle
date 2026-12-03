@@ -13,6 +13,7 @@ counting_rule_sha256: 2cc0b9142cef314384dc3e4542bb4522770e2f3979ce07b6c6b92829d6
 producer: zig 0.17.1 aarch64-macos
 freezing_commit: 2d08c9a64dab1808552b24544b37cc55f863914f
 compiles_used: 1
+# compiles_used is 2 after the guest revision: see the supersession note below and fixtures/irq-probe/gate-decision.json.
 ---
 # Phase 19: PROBE-01 ISR guest cut gate decision
 
@@ -66,6 +67,8 @@ From 19-03: 118,291 distinct words (36,845 accepted) were compared against the e
 Negative control: dropping the stwux row produced 479 mismatches.
 
 ## Iterations
+
+(Pointer: compiles_used is 2 after the guest revision; see the supersession note under the deciding variant above. The text below is the historical record at decision time.)
 
 One pinned compile of three used. There is no earlier variant, so the decision file carries
 `earlier_variants: []` and no `initial_*` hashes. No constraint was needed.
