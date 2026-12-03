@@ -547,3 +547,46 @@ Observations of this repository, not general laws.
   the rows it runs.
 - Editing even a comment in `CMakeLists.txt` between lane runs makes the next run rebuild (64 s against 22 s warm), so a warm
   sample must not follow a build-file edit; discard or label that round.
+
+## Phase 20 decrementer and interrupt line lessons
+
+Observations of this repository, not general laws.
+
+- A measurement rule needs a committed verdict tool or the verdict is read by hand. `tools/bench_verdict.py` re-derives the
+  verdict from the raw invocation files, refuses an A side that is not the frozen baseline, and the Task verify re-derives the
+  recorded line, so a stale or hand-edited verdict cannot pass. The 19-10 stop reproduced at a valid noise level (surface 1.286
+  against 1.15) only because the rule and its thresholds were frozen before the sitting.
+- Diagnose by removing one candidate carrier at a time before choosing a fix. The regression was carried by the per-instruction
+  delivery test, not by the interrupt-only decode forms (removing the test removed the slowdown, removing the forms did not), and
+  the fix that followed (one always-inline slice loop instantiated twice with the capability as a constant, so the legacy loop
+  contains no delivery test) passed every frozen rule with no stored derived flag. What no variant isolates stays labeled
+  unestablished: the machine-level mechanism, and why int_isr costs 0.82 to 0.93 of int_ee0 per instruction.
+- A drift check that tests only a floor passes the wrong thing: `taken[4] < 64` would accept a once-per-call delivery. The storm
+  workload now checks an exact entry count derived from the sample length, with a control that changes the count while keeping
+  the retired count valid.
+- A stage file that turns a gate on must land complete in one plan, so earlier plans prove behavior with tracer cases in the
+  existing report (`int_state_tracer`, `int_lines_tracer`) and the stage plan only widens them. Oracle completeness is its own
+  plan: the stage literals needed schedule closed forms (VI half-line and SI poll schedules cross-checked by brute-force
+  stepping), and writing them first made the later test plans mostly transcription, with one oracle gap found by a run.
+- A seam that moves the clock must rebase every time-derived state, or the stall case cannot be tested at machine level. The
+  decrementer rebases at the new time base with the old reading, so a stall across whole 2^32 epochs is proved on the pure
+  functions the machine calls; the decrementer after a seam jump is then compared between partitions only, not with the oracle.
+- An oracle gap is found by the first stage run and fixed in a labeled `model amendment` commit, never by editing an expected
+  value: the VI document resets DI0 and DI1 to enabled, so the VI cause bit rises at the first frame wrap for a guest that never
+  programmed it (label `vi_di_reset_enables`). The corollary for guests is in the findings: clear or acknowledge both sources
+  before unmasking the VI bit and setting EE.
+- The documents govern over plan wording: timing registers apply at the next field start, not the next half-line, and a clock jump
+  cannot skip half-lines, so the reprogrammed split scenario needs about 2.7 million guest instructions. Size sanitizer-lane
+  budgets from measured figures (about 0.4 s there) rather than reducing coverage.
+- The frozen report schema is exact: a stage that wants extra output (the label table) cannot add a key to the default report,
+  so the table rides on an option of the test (`--labels`) and the comparison is a command. Check the gate's schema before
+  planning an output.
+- An inspector test needs a poisoned-buffer pair, not one poison: two calls over differently filled buffers returning the same
+  56 bytes show that every byte, padding included, is written; a refusal is shown by byte-for-byte equality with the fill.
+- A test that has never failed is only evidence once mutants have failed it: six single-edit mutants of the inspector (checks
+  swapped, partial write on refusal, deliverable bit without EE, counters swapped, flags set, a stale decrementer instant) were
+  each rejected by stage 20n, and the same was done for the line code in plan 07.
+- A test-line consumer is not a device consumer: the frozen workloads drive int_isr from the test line, so the per-fetch device
+  derivation with EE set and a nonzero PI mask is unmeasured. State what a measurement does not reach in the close claims.
+- A `CMakeLists.txt` edit, even a comment, forces the next lane run to rebuild (about 72 s against 29 s warm in this phase), so
+  the measured timeout figures and the warm gate minima must be taken after, and a round that follows an edit is labeled cold.

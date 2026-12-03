@@ -107,3 +107,73 @@ BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid
 Scope: warm minima, one host, local regression evidence, not hardware cycles. The decrementer adds work only inside the `intr` instantiation after the EE test, and the legacy instantiation has no delivery test, as measured here (surface 1.000, store_loop 1.048, si_guest 0.995).
 
 dec_cost_decision: proceed 2026-12-02
+
+## Phase 20 close
+
+Newly executed in plan 20-08 on the same macOS host (Darwin arm64, Apple clang 21.0.0, bench flags unchanged), on the final code state: the working tree whose `src/` and `include/` equal commit 7f8dcea (`git diff --quiet 7f8dcea -- src include` exits 0; the stage 20n commit changed only a test, CMake and the pin file, and `src/` has been unchanged since plan 05). Frozen procedure of plan 01, one sitting, no repeat needed: twelve single-round invocations of 15 samples, `aa1, c1, ..., aa6, c6` (`--rev 783b47c --rev 783b47c` and `--rev 783b47c --tree .`), `nice -n 10`, headless, files `build/bench-20-08-aa<k>.json` and `build/bench-20-08-c<k>.json`. Thresholds unchanged; no stored derived flag exists in the tree. The A side of all twelve files is `rev 783b47cb9993` (checked by reading the files, and enforced by `tools/bench_verdict.py`).
+
+### (1) Final measurement
+
+Load (one-minute `uptime` read before each invocation, coarse resolution): 10.68 (aa1, c1), 10.22 (aa2 to c3), 10.04 (aa4 to c5, aa6), 9.64 (c6, after the last run; five-minute 9.77). The host was busier than in the plan 01 and 03 sittings (2.5 to 8.6) with other work running; the sitting passes the noise rule regardless and no desktop focus was taken.
+
+A/A of this sitting (pooled B over A): surface 1.049 (per round 0.886, 1.022, 1.111, 0.924, 1.088, 1.043), store_loop 0.957 (1.009, 1.151, 0.852, 1.010, 0.981, 0.993), si_guest 0.996 (1.035, 0.997, 0.982, 0.925, 1.012, 0.951); all within the noise bound 1.10, the sitting is valid.
+
+| Workload | A min (ns) | B min (ns) | ratio or ns/instr | bound | result |
+|---|---|---|---|---|---|
+| surface | 3459 | 3541 | B/A 1.024 (per round 1.265, 1.165, 0.905, 1.139, 0.914, 0.979) | <= 1.15 | pass |
+| store_loop | 1472958 | 1464750 | B/A 0.994 (per round 1.036, 1.031, 0.862, 1.036, 1.047, 1.021) | <= 1.20 | pass |
+| si_guest | 584458 | 599375 | B/A 1.026 (per round 0.997, 1.017, 0.958, 1.079, 0.951, 0.978) | <= 1.15 | pass |
+| int_ee0 | n/a | 643458 | 2.455 ns/instr = 1.074 x same-tree si_guest | <= 1.20 x | pass |
+| int_isr | n/a | 527625 | 2.013 ns/instr = 0.820 x same-tree int_ee0 | <= 1.5 x | pass |
+
+BENCH_VERDICT rule1=pass rule2=pass rule3=pass rule4=pass rule5=pass noise=valid decision=proceed
+
+The verdict line above is the last line printed by `python3 -I tools/bench_verdict.py --aa build/bench-20-08-aa{1..6}.json --candidate build/bench-20-08-c{1..6}.json` (exit status 0) and is copied verbatim; the Task 2 verify command re-derives it from the twelve files.
+
+int_isr entries per sample: every candidate-side int_isr sample (six invocations of 15 samples) passed the exact-count check of `tools/bench_advance.c` (65536 entries per sample, `ISR_ENTRIES`; the harness aborts a sample on drift and all six candidate files carry int_isr results). Per-invocation pooled minima of int_isr: 603000, 583083, 577417, 527625, 587750, 591042 ns (8.05 ns per entry at the best, four instructions each); int_ee0 minima per invocation: 713916, 751625, 675792, 693083, 687750, 643458 ns.
+
+The open int_isr question, as it stands: the relation of int_isr to int_ee0 reads 0.820 here (0.867 in 19-10, 0.931 and 0.855 in plan 01, 0.869 in plan 03). The figure stays under the 1.5 bound at every sitting, and the exact entry count shows a low figure is not a storm that stopped delivering, but the cause of the spread is unestablished: no control separating instruction mix (memory accesses, branches, device-register reads in int_ee0) from delivery cost was run.
+
+Scope: warm minima, one host, local regression evidence, not hardware cycles. The decrementer and line code run only inside the `intr` instantiation after the EE test, and the legacy instantiation has no delivery test, as measured here (surface 1.024, store_loop 0.994, si_guest 1.026).
+
+### (2) Gate wall times, interleaved warm rounds
+
+`python3 tools/check.py --build-dir build` (normal) and `--build-dir build-sanitizers --sanitizers` (sanitizer), run normal, sanitizer, normal, sanitizer, normal, sanitizer, all exit 0, one-minute load 6.9 to 12.1. Round 1 was cold (a `CMakeLists.txt` comment edit after the lane builds forced a rebuild, labeled as in Phase 19) and is not counted.
+
+| Round | normal | sanitizer |
+|---|---|---|
+| 1 (cold) | 71.49 s | 74.24 s |
+| 2 | 29.76 s | 28.93 s |
+| 3 | 29.09 s | 36.94 s |
+
+Warm minima: normal 29.09 s, sanitizer 28.93 s (Phase 19 close: 22.06 s and 21.86 s at a quieter host; the increase is the Phase 20 stage set, the reprogrammed 2.7-million-instruction partitions of stage 20l, and a host load of about 10). Cost is local evidence, not a CI figure.
+
+### (3) Stage set and controls
+
+`fixtures/si-stages.txt` ends `19l 19c 20l 20n`; the canonical gate reports `SI stage table (landed [... '19l', '19c', '20l', '20n'])`. `python3 tools/check.py --stage-controls` and `--preflight` pass. Controls run for the Phase 20 rows: `int_lines_api --wrong-result` (exit 42, empty stdout, `EXPECTED_INT_LINES_WRONG_RESULT observed=70924 expected=70925`), `int_lines_api --wrong-split` (exit 42, `EXPECTED_INT_LINES_WRONG_SPLIT observed=70921 expected=70924`) and `int_state_api --wrong-result` (exit 42, `EXPECTED_INT_STATE_WRONG_RESULT observed=2147496232 expected=2147496233`). Stage 20n carries the five floor names (`int_state_layout` 39 checks, `int_state_refusals` 2034, `int_state_values` 235, `int_state_counters` 366, `int_state_consumers` 2,920,724) and three named consumers (`classify_run`, `watch_refusal`, `compare_partitions`).
+
+Mutant evidence for stage 20n (scratch copies of `src/`, not committed; each fails the finished test): capability and size checks swapped, a partial write of `flags` on a size refusal, the deliverable bit set without EE, the two counters swapped, `flags` written 1, and the decrementer read at a stale instant.
+
+### (4) Ancestry
+
+`python3 -I tools/irq_reference.py --check-history` prints `IRQ_REF_HISTORY_PASS oracle=63233eccf617 first_impl=782f9ec2af7e`. The `model amendment` commits since the Phase 19 start commit 017c01a are eighteen (cfd39a2, 9142c55, f1fba2a, 7a6b185, 9e5444f, d94c5fc, ae97d7e, cae18a4, 17a3451, ef386bb, 95f81c0, 0d56518, 16a0c76, 7cddc18, 6b7ed70, 14d2369, c3d1451, 33b6da9); every one touches only `tools/irq_reference.py`. Plan 08 added no amendment: the oracle already carried every row, probe and constant of stage 20n. The oracle check of all eight interrupt tests passes (`IRQ_REF_PASS`: int_api 10 rows 143 tags, int_forms_api 4 and 77, int_delivery_api 11 and 285, int_split_api 8 and 82, int_lifecycle_api 4 and 30, int_dec_api 4 and 88, int_lines_api 32 and 584, int_state_api 16 and 182).
+
+### (5) Legacy identity
+
+The changed-file list of `git diff --name-only a24d49f HEAD` over `fixtures/compiled fixtures/surface fixtures/vi fixtures/si fixtures/si-probe fixtures/vi-probe fixtures/original-dol.s fixtures/original-dol.json fixtures/original-dol-golden.json docs consumer README.md` and the legacy test sources (`compiled_api`, `surface_api`, the three controls scripts, `allocation_api`, `native_api`, `homebrew_api`, `si_api`, `si_transfer_api`, `pad_api`, `si_guest_api`, `time_mmio_api`, `video_api`, `forms_api`) is empty. `src/vi.h` is unchanged since a24d49f. The capability sums read from the tagged `int_api` values are 7 (synthetic), 1543 (flat), 7719 (VI), 7735 (SI) and 15927 (interrupt); `int_profile_caps` and `int_legacy_sums` pass. No deferred path changed (`fixtures/irq-probe`, `fixtures/irq`, `docs`, `consumer`, `README.md`, `tools/check.py` have an empty diff).
+
+### (6) Admission count
+
+Exactly two commits touch `fixtures/original-sum.json` since 017c01a: c26e8ce (`fix(19-01)`) and 9f25d33 (`feat(19-02)`). `git diff --quiet a24d49f -- tools/check.py fixtures/original-sum.json` exits 0, so `tools/check.py` and the sum are unchanged in Phase 20. One REVISION note (plan 07): the frozen report schema admits exactly name, checks and status per case, so the label table is printed by `int_lines_api --labels`, not by the default report; reported as a defect of the plan wording, not repaired by a third admission.
+
+### (7) Claims
+
+Phase 20 proves, as rule-following against a manual-and-document-derived oracle and not as hardware behavior, the decrementer, the PI cause and mask registers, the VI and SI interrupt levels, the VI 0x6C register and the public inspector `gc_read_interrupt_state` on `homebrew-int-1`, with the delivery and split-invariance rules holding across call partitions (single call, one instruction, 17, 4096 and seeded random sizes), including one clock-jump seam at nominal and reprogrammed VI timing. The inspector has native consumers of record (`classify_run`, `watch_refusal`, `compare_partitions`); it has no injection function and added no stop value.
+
+Phase 20 does not prove the ISR guest, hand-assembled controls, mutants, installed `--irq` evidence or public documents, which are Phase 21, and the `tools/check.py` hardening noted as WR-01 in the Phase 19 review stays deferred.
+
+The frozen workloads do not measure the per-fetch device-line derivation with EE set and a nonzero PI mask: the int_isr storm is driven by the test line, and the legacy and EE-clear loops never reach the device derivation, so the cost of that path is unmeasured and is stated as such.
+
+Single-source or conflicting facts are labeled in the oracle registry (`python3 -I tools/irq_reference.py --labels`) as project-defined or hardware-unverified and are not hardware claims: the PI cause write semantics, PI bit 16, the DI target width, the 0x6C reset conflict (libogc 0, Dolphin 1; the project resets to 0), the decrementer sign-bit write refusal, the vector base, the clock-jump re-anchor rule and the inspector layout. Finding for Phase 21: DI0 and DI1 reset enabled, so a guest that unmasks the PI VI bit must clear or acknowledge both before enabling EE (label `vi_di_reset_enables`).
+
+phase_close_decision: proceed 2026-12-02
