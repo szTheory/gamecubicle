@@ -281,8 +281,10 @@ static GC_NOINLINE int mem_read16_slow(gc_machine *m, uint32_t ea, uint32_t *out
         *out = ((uint32_t)p[0] << 8) | (uint32_t)p[1];
         return 0;
     }
-    if (ea - GC_HW_BASE < GC_HW_SPAN && ea - GC_VI_BASE < GC_VI_SPAN)
+    if (ea - GC_HW_BASE < GC_HW_SPAN && ea - GC_VI_BASE < GC_VI_SPAN) {
+        if (ea - GC_VI_BASE == GC_VI_6C_OFFSET && m->has_intr) { *out = m->intr.vi_6c; return 0; } /* the stored register, no timing effect */
         return vi_read16(&m->vi, ea - GC_VI_BASE, m->ticks, out);
+    }
     return 1;
 }
 static int mem_read16(gc_machine *m, uint32_t ea, uint32_t *out) {
@@ -308,8 +310,10 @@ static GC_NOINLINE int mem_write16_slow(gc_machine *m, uint32_t ea, uint32_t val
         p[0] = (uint8_t)(value >> 8); p[1] = (uint8_t)value;
         return 0;
     }
-    if (ea - GC_HW_BASE < GC_HW_SPAN && ea - GC_VI_BASE < GC_VI_SPAN)
+    if (ea - GC_HW_BASE < GC_HW_SPAN && ea - GC_VI_BASE < GC_VI_SPAN) {
+        if (ea - GC_VI_BASE == GC_VI_6C_OFFSET && m->has_intr) { m->intr.vi_6c = value & GC_VI_6C_MASK; return 0; }
         return vi_write16(&m->vi, ea - GC_VI_BASE, value);
+    }
     return 1;
 }
 static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
@@ -435,7 +439,7 @@ int gc_test_int_snapshot(const gc_machine *m, uint32_t out[16]) {
     const gc_intr *s = &settled;
     const uint32_t v[16] = {s->msr, s->srr0, s->srr1, s->line,
         (uint32_t)s->taken_ext, (uint32_t)(s->taken_ext >> 32), (uint32_t)s->taken_dec, (uint32_t)(s->taken_dec >> 32),
-        s->dec_value, (uint32_t)s->dec_anchor, (uint32_t)(s->dec_anchor >> 32), s->dec_pending, s->dec_armed, s->pi_mask, 0, 0};
+        s->dec_value, (uint32_t)s->dec_anchor, (uint32_t)(s->dec_anchor >> 32), s->dec_pending, s->dec_armed, s->pi_mask, s->vi_6c, 0};
     memcpy(out, v, sizeof(v));
     return 1;
 }

@@ -101,6 +101,12 @@ static const uint32_t mtspr1_w[XN] = {UINT32_C(0x7C7B03A6) /* ref:w_mtspr_srr1_r
 #define W_STW_R9_PI_CAUSE UINT32_C(0x91273000)
 #define W_LWZ_R10_PI_CAUSE UINT32_C(0x81473000)
 #define W_LWZ_R10_PI_MASK UINT32_C(0x81473004)
+/* VI 0x6C accesses of the fuzz (halfword store of the wide r9 and of the counter r5, halfword load into r10; the register address
+ * 0xCC00206C is tagged in tests/int_api.c). */
+#define W_STH_R9_VI_6C UINT32_C(0xB127206C)
+#define W_STH_R5_VI_6C UINT32_C(0xB0A7206C)
+#define W_LHZ_R10_VI_6C UINT32_C(0xA147206C)
+#define VI_6C_WIDTH UINT32_C(0x0001)
 #define PI_MASK_WIDTH UINT32_C(0x00003FFF)
 
 typedef struct { const char *name; uint32_t words[8]; size_t n; } row;
@@ -225,7 +231,8 @@ static int obs_same(const obs *a, const obs *b) {
 
 /* Independent FNV-1a-64 over the snapshot slots: MSR, SRR0, SRR1 (four bytes each), the line (one byte), the external-
  * and decrementer-taken counters (eight bytes each, low word first in the snapshot), the decrementer value (four), anchor
- * (eight), pending and armed (one each), then the stored PI mask (four), every value little endian. */
+ * (eight), pending and armed (one each), then the stored PI mask (four) and the stored VI 0x6C register (four), every value
+ * little endian. */
 static uint64_t fnv_put(uint64_t h, uint64_t value, unsigned bytes) {
     for (unsigned i = 0; i < bytes; ++i) h = (h ^ ((value >> (8u * i)) & 0xFFu)) * UINT64_C(0x100000001B3);
     return h;
@@ -239,19 +246,20 @@ static uint64_t fnv_snapshot(const uint32_t s[16]) {
     h = fnv_put(h, (uint64_t)s[9] | ((uint64_t)s[10] << 32), 8);
     h = fnv_put(h, s[11], 1); h = fnv_put(h, s[12], 1);
     h = fnv_put(h, s[13], 4);
+    h = fnv_put(h, s[14], 4);
     return h;
 }
 static uint64_t ext_taken(const uint32_t s[16]) { return (uint64_t)s[4] | ((uint64_t)s[5] << 32); }
 
 /* The invariants checked after every call of the fuzz (and by the violation control on corrupted copies): the MSR holds
  * only stored bits (no refused bit, no reserved bit), the line is a level, the request slot is a bit, the reserved armed
- * slot and the two spare words are zero, the PI mask slot never exceeds bits 0 to 13, the external counter never decreased, and the state hash is the hash of the
+ * slot and the spare word are zero, the PI mask slot never exceeds bits 0 to 13, the VI 0x6C slot never exceeds bit 0, the external counter never decreased, and the state hash is the hash of the
  * slots. Returns 1 when all hold. */
 static int snapshot_valid(const uint32_t s[16], uint64_t hash, uint64_t prev_ext) {
     if (s[0] & ~MSR_STORABLE) return 0;
     if (s[0] & MSR_REFUSED) return 0;
     if (s[3] > 1u) return 0;
-    if (s[11] > 1u || s[12] || s[13] > UINT32_C(0x3FFF) || s[14] || s[15]) return 0;
+    if (s[11] > 1u || s[12] || s[13] > UINT32_C(0x3FFF) || s[14] > VI_6C_WIDTH || s[15]) return 0;
     if (ext_taken(s) < prev_ext) return 0;
     return fnv_snapshot(s) == hash;
 }
@@ -758,6 +766,7 @@ static void fuzz_words_init(void) {
     fuzz_safe[n++] = W_LIS_R9_FFFF; fuzz_safe[n++] = W_ORI_R9_2A55; fuzz_safe[n++] = W_STW_R9_PI_MASK;
     fuzz_safe[n++] = W_STW_R9_PI_MASK; fuzz_safe[n++] = W_STW_R5_PI_MASK; fuzz_safe[n++] = W_STW_R9_PI_CAUSE;
     fuzz_safe[n++] = W_LWZ_R10_PI_CAUSE; fuzz_safe[n++] = W_LWZ_R10_PI_MASK;
+    fuzz_safe[n++] = W_STH_R9_VI_6C; fuzz_safe[n++] = W_STH_R5_VI_6C; fuzz_safe[n++] = W_LHZ_R10_VI_6C;
     fuzz_nsafe = n;
     /* Words that usually end the run: an rfi with whatever the save registers hold, a stored refused bit, the decrementer
      * SPR in both directions (a read of it can feed a refused MSR store, a write of a sign-bit value is refused) and a
@@ -772,7 +781,8 @@ static uint32_t fuzz_word(void) {
     return (rnd() & 7u) == 0 ? fuzz_risky[rnd() % fuzz_nrisky] : fuzz_safe[rnd() % fuzz_nsafe];
 }
 
-typedef struct { unsigned entries, refusals, rfi_returns, episodes, calls, faults, mask_calls, mask_high_calls, mask_cleared; } fuzz_stats;
+typedef struct { unsigned entries, refusals, rfi_returns, episodes, calls, faults, mask_calls, mask_high_calls, mask_cleared,
+                 vi6c_calls, vi6c_cleared; } fuzz_stats;
 
 static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
     uint8_t bytes[IMAGE_BYTES];
@@ -797,7 +807,8 @@ static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
         CHECK(gc_test_alloc_attempts() == 0); /* no allocation in any call after create */
         CHECK(gc_test_int_snapshot(m, snap) == 1);
         CHECK(snapshot_valid(snap, gc_test_int_state_hash(m), prev_ext));
-        CHECK(snap[13] <= PI_MASK_WIDTH);
+        CHECK(snap[13] <= PI_MASK_WIDTH && snap[14] <= VI_6C_WIDTH);
+        if (snap[14]) ++st->vi6c_calls;
         if (snap[13]) ++st->mask_calls;
         if (snap[13] & UINT32_C(0x2000)) ++st->mask_high_calls; /* bit 13, the top stored bit, was stored by a wide value */
         memset(&t, 0, sizeof(t)); t.struct_size = sizeof(t);
@@ -811,7 +822,8 @@ static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
     st->entries += (unsigned)prev_ext;
     ++st->episodes;
     /* A nonzero stored mask is cleared by reset (the next episode's load is checked against the reset snapshot above). */
-    if (snap[13]) {
+    if (snap[13] || snap[14]) {
+        if (snap[14]) ++st->vi6c_cleared;
         CHECK(gc_reset(m) == GC_OK && gc_test_int_snapshot(m, snap) == 1 && is_reset_snap(snap) &&
               gc_test_int_state_hash(m) == fnv_snapshot(snap));
         ++st->mask_cleared;
@@ -825,6 +837,10 @@ static int fuzz_episode(gc_machine *m, const prog *p, fuzz_stats *st) {
 #define MASKCALLS 600u
 #define MASKHIGH 300u
 #define MASKCLEARED 15u
+/* Measured over the same episodes for the VI 0x6C register: 1015 calls end with it set and 27 episodes end with it set (a reset
+ * clears it); the gates are about half of each so a fuzz that stopped storing to the register fails. */
+#define VI6CCALLS 500u
+#define VI6CCLEARED 13u
 static int int_life_state_fuzz(void) {
     fuzz_stats st; prog p; gc_machine *m = NULL;
     memset(&st, 0, sizeof(st));
@@ -861,6 +877,7 @@ static int int_life_state_fuzz(void) {
     CHECK(st.refusals >= 20u);
     CHECK(st.rfi_returns >= 40u);
     CHECK(st.mask_calls >= MASKCALLS && st.mask_high_calls >= MASKHIGH && st.mask_cleared >= MASKCLEARED);
+    CHECK(st.vi6c_calls >= VI6CCALLS && st.vi6c_cleared >= VI6CCLEARED);
     /* Violation control: the same checker rejects corrupted copies of a genuine snapshot and accepts the genuine one. */
     {
         uint32_t snap[16], bad[16]; uint64_t h;
@@ -878,8 +895,12 @@ static int int_life_state_fuzz(void) {
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* the reserved armed slot */
         memcpy(bad, snap, sizeof(bad)); bad[13] = UINT32_C(0x00004000);
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a PI mask above bit 13, hash made consistent */
-        memcpy(bad, snap, sizeof(bad)); bad[14] = 1;
-        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a spare word */
+        memcpy(bad, snap, sizeof(bad)); bad[15] = 1;
+        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* the spare word */
+        memcpy(bad, snap, sizeof(bad)); bad[14] = UINT32_C(0x10000);
+        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a VI 0x6C value above its 16-bit register, hash made consistent */
+        memcpy(bad, snap, sizeof(bad)); bad[14] = 2;
+        CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a 16-bit value with a bit the mask drops */
         memcpy(bad, snap, sizeof(bad)); bad[3] = 2;
         CHECK(!snapshot_valid(bad, fnv_snapshot(bad), 0)); /* a line that is not a level */
         CHECK(!snapshot_valid(snap, h ^ 1u, 0)); /* a hash that is not the hash of the slots */

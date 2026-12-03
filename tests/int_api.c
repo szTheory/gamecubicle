@@ -552,6 +552,107 @@ static int int_si_line_tracer(void) {
     return 0;
 }
 
+/* VI offset 0x6C (oracle row int_vi6c_main): on the interrupt profile only, a halfword store keeps bit 0 and a halfword load reads
+ * it back (the guest stores 1, 0xFFFE and 0xFFFF and loads after each: readbacks 1, 0 and 1), the register resets to 0, and no
+ * timing effect exists. Offset 0x6E stays a hole, so every 32-bit access at 0x6C or 0x68 faults, and on every legacy profile the
+ * halfword access at 0x6C faults exactly as before. The reset value is project-defined: libogc says 0, Dolphin says 1. */
+#define VI_6C_OFFSET 0x6Cu /* ref:vi_6c_offset */
+#define VI_6C_ADDR UINT32_C(0xCC00206C) /* ref:vi_6c_addr */
+#define VI_6C_MASK UINT32_C(0x00000001) /* ref:vi_6c_mask */
+#define VI_6C_RESET 0u /* ref:vi_6c_reset */
+#define VI_6E_HOLE 0x6Eu /* ref:vi_6e_hole */
+#define VI_6C_READ_1 1u /* ref:vi_6c_readback_1 */
+#define VI_6C_READ_2 0u /* ref:vi_6c_readback_2 */
+#define VI_6C_READ_3 1u /* ref:vi_6c_readback_3 */
+_Static_assert(GC_VI_6C_OFFSET == VI_6C_OFFSET && GC_VI_6C_MASK == VI_6C_MASK, "the library constants follow the tagged ones");
+static const struct { const char *name; uint32_t words[11]; } vi6c_main_row =
+    {"int_vi6c_main", {UINT32_C(0x3CE0CC00), UINT32_C(0x38600001), UINT32_C(0xB067206C), UINT32_C(0xA107206C),
+                       UINT32_C(0x3860FFFE), UINT32_C(0xB067206C), UINT32_C(0xA127206C), UINT32_C(0x3860FFFF),
+                       UINT32_C(0xB067206C), UINT32_C(0xA147206C), UINT32_C(0x60000000)}};
+
+/* The same access program on any profile: r7 is the hardware base, r3 is 1, optionally the register is stored (index 2), then the
+ * access word. The access stops with a memory fault at that instruction: nothing retired, registers, interrupt hash, SI hash and
+ * ticks unchanged, and on the interrupt profile the stored register keeps its value. */
+static int vi6c_access_faults(gc_profile_id profile, int pre_store, uint32_t access_word) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers before, after; uint32_t snap[16]; uint64_t hash_int, hash_si, t0 = 0, t1 = 0;
+    const uint32_t program[] = {UINT32_C(0x3CE0CC00), UINT32_C(0x38600001), UINT32_C(0xB067206C), access_word, UINT32_C(0x60000000)};
+    const uint32_t before_access = pre_store ? 3u : 2u;
+    uint32_t words[5];
+    memcpy(words, program, sizeof(words));
+    if (!pre_store) { words[2] = access_word; words[3] = UINT32_C(0x60000000); } /* the access takes index 2 */
+    CHECK(build(words, COUNT(words), NULL, 0, profile, &m));
+    CHECK(gc_advance(m, before_access, &pr) == GC_OK && pr.retired == before_access && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &before) == GC_OK && before.gpr[7] == UINT32_C(0xCC000000) && before.gpr[3] == 1u);
+    hash_int = gc_test_int_state_hash(m); hash_si = gc_test_si_state_hash(m);
+    if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t0) == 0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.stop == GC_MEMORY_FAULT && pr.retired == 0 && pr.instruction == access_word);
+    CHECK(gc_read_registers(m, &after) == GC_OK && memcmp(&before, &after, sizeof(before)) == 0 && pr.pc == before.pc);
+    CHECK(gc_test_int_state_hash(m) == hash_int && gc_test_si_state_hash(m) == hash_si);
+    if (profile >= GC_PROFILE_HOMEBREW_VI) CHECK(ticks_of(m, &t1) == 0 && t1 == t0);
+    if (profile == GC_PROFILE_HOMEBREW_INT) CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[14] == (pre_store ? 1u : 0u));
+    gc_destroy(m);
+    return 0;
+}
+
+static int int_vi_6c_tracer(void) {
+    gc_machine *m = NULL; gc_progress pr; gc_registers regs; uint32_t snap[16]; uint64_t hash0, hash1, ticks;
+    static const uint32_t bad_forms[] = {
+        UINT32_C(0x8107206C), /* lwz r8,0x206C(r7): a 32-bit load at 0x6C */
+        UINT32_C(0x9067206C), /* stw r3,0x206C(r7): a 32-bit store at 0x6C */
+        UINT32_C(0x81072068), /* lwz r8,0x2068(r7): the second half 0x6A is a hole */
+        UINT32_C(0x90672068), /* stw r3,0x2068(r7) */
+        UINT32_C(0xA107206E), /* lhz r8,0x206E(r7): the hole after the register */
+        UINT32_C(0xB067206E), /* sth r3,0x206E(r7) */
+        UINT32_C(0xA107206D), /* lhz r8,0x206D(r7): misaligned */
+        UINT32_C(0xB067206D), /* sth r3,0x206D(r7): misaligned */
+        UINT32_C(0x9867206C), /* stb r3,0x206C(r7): a byte store */
+    };
+    CHECK(sizeof(vi6c_main_row.words) / 4 == 11 && VI_6E_HOLE == VI_6C_OFFSET + 2u && VI_6C_ADDR == UINT32_C(0xCC002000) + VI_6C_OFFSET);
+    CHECK(build(vi6c_main_row.words, 11, NULL, 0, GC_PROFILE_HOMEBREW_INT, &m));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[14] == VI_6C_RESET && snap[15] == 0);
+    hash0 = gc_test_int_state_hash(m);
+    /* lis, li, sth: the register holds 1 and the interrupt hash moved with it; lhz reads it back. */
+    CHECK(gc_advance(m, 3, &pr) == GC_OK && pr.retired == 3 && pr.stop == GC_BUDGET_EXHAUSTED);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[7] + 0x206Cu == VI_6C_ADDR);
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[14] == 1u);
+    hash1 = gc_test_int_state_hash(m);
+    CHECK(hash1 != hash0);
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[8] == VI_6C_READ_1);
+    /* 0xFFFE: bit 0 is clear, the register reads 0 (the mask drops the other fifteen bits). */
+    CHECK(gc_advance(m, 3, &pr) == GC_OK && pr.retired == 3);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[9] == VI_6C_READ_2 && regs.gpr[3] == UINT32_C(0xFFFFFFFE));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[14] == VI_6C_READ_2);
+    CHECK(gc_test_int_state_hash(m) == hash0); /* back to the reset value, so the hash is the reset hash again */
+    /* 0xFFFF: bit 0 is set, the register reads 1. */
+    CHECK(gc_advance(m, 3, &pr) == GC_OK && pr.retired == 3);
+    CHECK(gc_read_registers(m, &regs) == GC_OK && regs.gpr[10] == VI_6C_READ_3 && regs.gpr[3] == UINT32_C(0xFFFFFFFF));
+    CHECK(gc_test_int_snapshot(m, snap) == 1 && snap[14] == VI_6C_READ_3 && (snap[14] & ~VI_6C_MASK) == 0);
+    CHECK(gc_test_int_state_hash(m) == hash1);
+    /* No timing effect: eleven instructions, exactly the model clock, no entry (the register is not a line). */
+    CHECK(gc_advance(m, 1, &pr) == GC_OK && pr.retired == 1);
+    CHECK(ticks_of(m, &ticks) == 0 && ticks == (uint64_t)K_TICKS * 11u && gc_test_int_snapshot(m, snap) == 1 && snap[4] == 0);
+    /* A reset restores the reset value. */
+    CHECK(gc_reset(m) == GC_OK && gc_test_int_snapshot(m, snap) == 1 && snap[14] == VI_6C_RESET && gc_test_int_state_hash(m) == hash0);
+    gc_destroy(m); m = NULL;
+    /* Every malformed form faults unchanged on the interrupt profile, with the register stored (pre_store) and not stored. */
+    for (size_t i = 0; i < COUNT(bad_forms); ++i) {
+        CHECK(vi6c_access_faults(GC_PROFILE_HOMEBREW_INT, 1, bad_forms[i]) == 0);
+        CHECK(vi6c_access_faults(GC_PROFILE_HOMEBREW_INT, 0, bad_forms[i]) == 0);
+    }
+    /* On every legacy profile the halfword load and store at 0x6C fault exactly as before (the VI profile and the SI profile
+     * have the VI block and the flat profile has no window at all; the synthetic profile has no halfword forms, so only its word
+     * access is exercised), and so does the word access. */
+    for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
+        if (legacy_profiles[i] != GC_PROFILE_SYNTHETIC) {
+            CHECK(vi6c_access_faults(legacy_profiles[i], 0, UINT32_C(0xA107206C)) == 0); /* lhz r8,0x206C(r7) */
+            CHECK(vi6c_access_faults(legacy_profiles[i], 0, UINT32_C(0xB067206C)) == 0); /* sth r3,0x206C(r7) */
+        }
+        CHECK(vi6c_access_faults(legacy_profiles[i], 0, UINT32_C(0x8107206C)) == 0); /* lwz r8,0x206C(r7) */
+    }
+    return 0;
+}
+
 /* One access to the PI block from a program that first loads r7 with the hardware base and r3 with all ones (three words).
  * On a profile that has no PI rows, and for every malformed form on the interrupt profile, the access stops with a memory
  * fault at that instruction: nothing retired, registers, interrupt hash, SI hash and ticks unchanged. */
@@ -684,6 +785,7 @@ int main(int argc, char **argv) {
         {"int_lines_tracer", int_lines_tracer},
         {"int_si_line_tracer", int_si_line_tracer},
         {"int_pi_legacy_faults_tracer", int_pi_legacy_faults_tracer},
+        {"int_vi_6c_tracer", int_vi_6c_tracer},
         {"int_wrong_profile_refusal", int_wrong_profile_refusal},
     };
     if (argc == 2 && strcmp(argv[1], "--wrong-result") == 0) return wrong_result();

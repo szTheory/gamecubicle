@@ -63,6 +63,11 @@
 #define GC_PI_CAUSE_VI UINT32_C(0x100)
 #define GC_PI_CAUSE_BIT16 UINT32_C(0x10000)
 #define GC_PI_MASK_WIDTH UINT32_C(0x3FFF)
+/* VI offset 0x6C (project-defined, hardware-unverified): a stored 16-bit register of the interrupt profile only, bit 0 kept, reset 0
+ * (libogc says 0, Dolphin says 1), no timing effect. Offset 0x6E stays a hole, so a 32-bit access at 0x6C faults. It lives here, not in
+ * src/vi.h, so reset, load, the hash and the snapshot cover it with no new seam. */
+#define GC_VI_6C_OFFSET 0x6Cu
+#define GC_VI_6C_MASK UINT32_C(0x0001)
 /* SPR number of the decrementer and its reset and refusal constants (project-defined; B says all zeros at reset). */
 #define GC_SPR_DEC 22u
 #define GC_DEC_RESET UINT32_C(0xFFFFFFFF)
@@ -87,10 +92,11 @@ typedef struct gc_intr {
     uint64_t dec_anchor;
     uint8_t dec_pending, dec_armed;
     uint32_t pi_mask;              /* the stored PI mask, bits 0 to 13; reset 0 (so no device line can vector before the guest unmasks) */
+    uint32_t vi_6c;                /* the stored VI 0x6C register, bit 0 only; reset 0 */
 } gc_intr;
 
 /* Reset value: MSR zero (EE clear, project-defined), the decrementer all ones anchored at time base 0 (project-
- * defined, hardware-unverified), the PI mask zero, everything else zero. A whole-struct assignment. */
+ * defined, hardware-unverified), the PI mask and the VI 0x6C register zero, everything else zero. A whole-struct assignment. */
 static inline void intr_reset(gc_intr *s) { *s = (gc_intr){0}; s->dec_value = GC_DEC_RESET; }
 
 /* Decrementer crossing: the time base at which the register passes from 0 to all ones (bit 0 changing from 0 to
@@ -190,6 +196,7 @@ static inline uint64_t intr_hash(const gc_intr *s) {
     h = intr_hash_value(h, s->dec_pending, 1);
     h = intr_hash_value(h, s->dec_armed, 1);
     h = intr_hash_value(h, s->pi_mask, 4);
+    h = intr_hash_value(h, s->vi_6c, 4);
     return h;
 }
 #endif
