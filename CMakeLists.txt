@@ -392,3 +392,18 @@ if(BUILD_TESTING)
     endif()
   endif()
 endif()
+
+# The per-test TIMEOUT values were measured on a fast development host and are a safety net, not a
+# budget. Slower hosts (for example hosted CI runners under ASan/UBSan) set GC_TEST_TIMEOUT_SCALE, a
+# positive integer of at most two digits read from the environment at configure time, which multiplies
+# every timeout. Unset or invalid leaves every timeout unchanged.
+if(DEFINED ENV{GC_TEST_TIMEOUT_SCALE} AND "$ENV{GC_TEST_TIMEOUT_SCALE}" MATCHES "^[1-9][0-9]?$")
+  get_property(_gc_scaled_tests DIRECTORY PROPERTY TESTS)
+  foreach(_gc_test IN LISTS _gc_scaled_tests)
+    get_test_property(${_gc_test} TIMEOUT _gc_timeout)
+    if(_gc_timeout)
+      math(EXPR _gc_timeout "${_gc_timeout} * $ENV{GC_TEST_TIMEOUT_SCALE}")
+      set_tests_properties(${_gc_test} PROPERTIES TIMEOUT ${_gc_timeout})
+    endif()
+  endforeach()
+endif()
