@@ -600,7 +600,8 @@ ALIAS_ROWS = {
     "int_alias_f_stwu_end": ["lis r9,0x0180", "addi r9,r9,-4", "stwu r3,4(r9)", "nop"],
     "int_alias_f_lwz_top": ["lis r9,0x8000", "lwz r8,-4(r9)", "nop"],
 }
-REQUIRED_ROWS = {"int_api.c": tuple(ALIAS_ROWS)}   # every alias row must appear in the test file, not only match when present
+REQUIRED_ROWS = {"int_api.c": tuple(ALIAS_ROWS),
+                 "irq_guest_api.c": ("irq_guest_wrong_profile_main", "irq_guest_starved_main", "irq_guest_starved_handler")}   # every alias row must appear in the test file, not only match when present
 ALIAS_FAULT_ROWS = ("int_alias_f_lwz_odd", "int_alias_f_lhz", "int_alias_f_sth", "int_alias_f_stb", "int_alias_f_lwz_end",
                     "int_alias_f_stw_end", "int_alias_f_lwz_endodd")
 ALIAS_FORM_FAULT_ROWS = ("int_alias_f_lwzx_end", "int_alias_f_lwzux_end", "int_alias_f_stwux_end", "int_alias_f_stwu_end",
@@ -723,8 +724,9 @@ class Params:
     """Every rule the delivery model uses, replaceable by a mutant in the self-test."""
 
     def __init__(self, srr1_mask=SRR1_ENTRY_MASK, entry_clear=MSR_ENTRY_CLEAR, restore=RFI_RESTORE_MASK,
-                 dec_cross_offset=1, external_first=True, alias=None):
+                 dec_cross_offset=1, external_first=True, alias=None, rfi_pc_mask=0xFFFFFFFC):
         self.alias = alias if alias is not None else AliasRule()
+        self.rfi_pc_mask = rfi_pc_mask
         self.srr1_mask = srr1_mask
         self.entry_clear = entry_clear
         self.restore = restore
@@ -951,7 +953,7 @@ def rfi_refused(srr1):
 
 def rfi(p, msr, srr0, srr1):
     """MSR bits in the restore mask come from SRR1; the next pc is SRR0 with the two low bits cleared."""
-    return {"msr": (msr & ~p.restore & M32) | (srr1 & p.restore), "pc": srr0 & 0xFFFFFFFC}
+    return {"msr": (msr & ~p.restore & M32) | (srr1 & p.restore), "pc": srr0 & p.rfi_pc_mask}
 
 
 def delivery(p, msr, line, dec_pending):
@@ -1455,6 +1457,53 @@ SCENARIOS["lines_split_reprogrammed"] = _lines_split(VI_REPROG, (264, 265), LINE
 SCENARIOS["lines_idle"] = {"budget": 64, "devices": True, "probes": (64,), "events": [("mtmsr", 2, EE), ("spin", 3, 63, PC0 + 12)]}
 
 
+# Phase 21 unit-control gaps (model amendment, plan 21-01). Every number comes from the engine below or from the hand counts in the
+# comments; nothing is read from src/, a test or a run.
+#
+# rfi_align (floor irq_unit_rfi_target_alignment): int_dlv_main_ee sets EE at index 2; the external line rises at 3 and falls at 4, so
+# the one entry is before fetch 3 with SRR0 0x8000310C. The handler is lis r4,0x8000 (3), ori r4,r4,0x3143 (4), mtsrr0 r4 (5), rfi (6):
+# SRR0 is stored with its two low bits set (0x80003143), the rfi returns to 0x80003143 with the two low bits cleared (rule of
+# rfi() above, B rfi page: the next instruction address is SRR0[0:29] || 0b00), so the next fetch is at 0x80003140, and SRR0 itself
+# keeps the stored value. Budget 9: index 7 at 0x80003140, index 8 at 0x80003144, stop with pc 0x80003148.
+ROWS["irq_unit_rfi_align_handler"] = ["lis r4,0x8000", "ori r4,r4,0x3143", "mtsrr0 r4", "rfi"]
+SCENARIOS["rfi_align"] = {"budget": 9, "events": [("mtmsr", 2, EE), ("line", 3, 1), ("line", 4, 0), ("mtsrr0", 5, 0x80003143), ("rfi", 6)]}
+
+# late_enable_storm (floor irq_unit_late_enable_hang_guard): the external line is held from fetch 0 and nothing ever acknowledges it
+# (the handler is the single word rfi). The main program loads EE (0, 1), counts 100 loop passes (li r4,100 at 2, mtctr at 3; the bdnz
+# of word 4 runs at indexes 4 to 103, taken 99 times, falling through at 103), then stores EE with the mtmsr of word 5 at index 104.
+# The first entry is before fetch 105; every handler rfi restores EE and the held line enters again before the next fetch, so there
+# is one entry before each of fetches 105 to 199 and the run ends at the retire budget 200 with no stop other than the budget.
+ROWS["irq_unit_late_enable_main"] = ["lis r3,0", "ori r3,r3,0x8000", "li r4,100", "mtctr r4", "bdnz 0", "mtmsr r3", "nop", "nop"]
+LATE_BUDGET = 200
+SCENARIOS["late_enable_storm"] = {"budget": LATE_BUDGET, "events": (
+    [("line", 0, 1)] + [("jump", n, PC0 + 16) for n in range(4, 103)] + [("mtmsr", 104, EE)] + span("rfi", 105, LATE_BUDGET - 1))}
+
+# starved_isr (floor irq_unit_starved_isr_guard, and the starved guest of the installed route): DI0 is programmed for half-line 2 with the
+# PI mask on the VI bit and EE set; the handler reads the cause, adds one and returns without acknowledging (three fetches), so the
+# line is still asserted at the fetch after each rfi. The first entry is before the raise fetch R (10,296 by the closed form) and
+# there is one entry before R + 3 j for j = 0..K-1, the last rfi being the final fetch of the budget R + 3 K. The guard is the retire budget.
+STARVED_ENTRIES = 500
+ROWS["irq_guest_starved_main"] = _vi_setup(0, 2) + _EE_WORDS + ["b 0"]
+ROWS["irq_guest_starved_handler"] = ["lwz r8,0x3000(r7)", "addi r6,r6,1", "rfi"]
+
+
+def _starved_isr(entries):
+    raise0 = vi_di_raise_fetches(2, 1, VI_NOMINAL, 1)[0]
+    spin = _spin_pc("irq_guest_starved_main")
+    events = [("dev_pimask", 2, PI_VI_BIT), ("dev_di_store", 6, 0, 0x1002), ("mtmsr", 9, EE), ("spin", 10, raise0 - 1, spin), ("dev_di_set", raise0, 0)]
+    events += [("rfi", raise0 + 3 * j + 2) for j in range(entries)]
+    return {"budget": raise0 + 3 * entries, "devices": True, "probes": (raise0 + 3 * entries,), "events": events}
+
+
+SCENARIOS["starved_isr"] = _starved_isr(STARVED_ENTRIES)
+
+# wrong_profile (floor irq_unit_wrong_profile_refusal): the same program on a legacy profile (the four profiles below the interrupt
+# profile, label legacy_profile_refuses_exception_forms). The mtmsr of word 2 is refused at index 2 and the run stops there with
+# nothing changed: retired 2, MSR still 0, pc at the mtmsr (0x80003108), no delivery.
+ROWS["irq_guest_wrong_profile_main"] = ["lis r3,0", "ori r3,r3,0x8000", "mtmsr r3", "nop", "nop", "nop"]
+SCENARIOS["wrong_profile"] = {"budget": 6, "legacy": True, "events": [("mtmsr", 2, EE), ("line", 3, 1)]}
+
+
 # Plan 20-06 additions to the event model (existing scenarios keep their outputs; guarded by the existing known answers):
 #   ("spin", first, last, target)  every instruction of indexes first to last is a taken branch to `target` (a run of "jump" events, fast-forwarded)
 #   ("clock", n, J)                at fetch point n the clock is moved to tick J (label vi_clock_jump_reanchor); later ticks are 3 x index plus the skew
@@ -1467,7 +1516,7 @@ _EVAL_CACHE = {}
 
 
 def evaluate(p, scenario, pc0=PC0):
-    key = (id(scenario), pc0, p.srr1_mask, p.entry_clear, p.restore, p.dec_cross_offset, p.external_first)
+    key = (id(scenario), pc0, p.srr1_mask, p.entry_clear, p.restore, p.dec_cross_offset, p.external_first, p.rfi_pc_mask)
     if key not in _EVAL_CACHE:
         _EVAL_CACHE[key] = (scenario, _evaluate(p, scenario, pc0))      # the scenario is kept so its id cannot be reused
     return _EVAL_CACHE[key][1]
@@ -1578,6 +1627,9 @@ def _evaluate(p, scenario, pc0=PC0):
                 pc = target
             else:
                 pc = (pc + 4) & M32
+        elif scenario.get("legacy") and event[0] in ("mtmsr", "mtdec", "mtsrr0", "mtsrr1", "rfi"):
+            out["refused"] = (n, event[0])                      # a legacy profile has none of the exception forms: refused before any mutation
+            break
         elif event[0] == "mtmsr":
             if mtmsr_refused(event[2]):
                 out["refused"] = (n, "mtmsr")
@@ -1865,7 +1917,11 @@ REQUIRED = {
                         "sc_lines_reentry_noack_ext", "sc_lines_reentry_noack_p0_pending", "sc_lines_split_nominal_ext",
                         "sc_lines_split_nominal_p0_pending", "sc_lines_split_reprogrammed_p0_pending", "sc_dec_tracer_p0_dectaken",
                         "sc_dec_latch_p1_pending"),
-    "irq_unit_api.c": ("vec_ext", "vec_dec"),
+    "irq_unit_api.c": ("vec_ext", "vec_dec", "sc_rfi_align_d0_before", "sc_rfi_align_d0_srr0", "sc_rfi_align_srr0", "sc_rfi_align_pc",
+                       "sc_rfi_align_msr", "sc_rfi_align_retired", "sc_late_enable_storm_deliveries", "sc_late_enable_storm_retired",
+                       "sc_late_enable_storm_pc", "sc_late_enable_storm_msr", "sc_starved_isr_ext", "sc_starved_isr_retired",
+                       "sc_starved_isr_pc", "sc_wrong_profile_refused", "sc_wrong_profile_refused_at", "sc_wrong_profile_retired",
+                       "sc_wrong_profile_msr", "sc_wrong_profile_pc", "sc_wrong_profile_deliveries"),
     "irq_guest_api.c": ("pi_mask_on", "pi_ack_si_mask", "dec_arm_guest", "guest_vi_entries", "guest_si_entries", "guest_dec_entries",
                         "guest_spurious_entries", "guest_ext_entries", "guest_frame_word"),
 }
@@ -2053,6 +2109,8 @@ LABELS = (
      "not consulted; the rule covers every 32-bit data-access form that shares the word accessors (lwz, lwzx, lwzux, stw, stwu, stwux), and update forms "
      "write RA only after success; the id uses the new registry prefix mem_ outside the four Phase 20 prefixes (pi_, vi_, si_line_, int_state_); the guest's own header comment "
      "is the only support (entry runs with translation off)"),
+    ("legacy_profile_refuses_exception_forms", "project-defined", 0, "hardware-unverified: the four profiles below the interrupt profile do not implement mtmsr, rfi, "
+     "the decrementer move or the SRR0 and SRR1 moves; each is refused at its own index before any state changes (the same stop-unchanged rule as the refused MSR value)"),
 )
 
 
@@ -2493,6 +2551,35 @@ def hand_cases(p):
     case("guest_counters_tags_resolve", all(resolve("guest_" + name, p) == value for name, value in base.items()))
     case("guest_dec_deadline_beyond_window", dec_closed_first_pending(p, 0x00F00000, 0, 1 << 62) > guest_end_retired()
          and dec_closed_first_pending(p, 0x00A00000, 0, 1 << 62) < guest_end_retired())
+    # Phase 21 unit-control gaps (model amendment 2): scenarios by hand, the legacy rule, the new rows and the REQUIRED lists.
+    t = evaluate(p, SCENARIOS["rfi_align"])
+    case("scn_rfi_align", [(d["before"], d["srr0"], d["srr1"], d["msr"]) for d in t["deliveries"]] == [(3, 0x8000310C, 0x8000, 0)]
+         and (t["srr0"], t["pc"], t["msr"], t["retired"]) == (0x80003143, 0x80003148, 0x8000, 9))
+    t = evaluate(p, SCENARIOS["late_enable_storm"])
+    case("scn_late_enable_storm", [d["before"] for d in t["deliveries"]] == list(range(105, 200)) and t["retired"] == 200
+         and all(d["srr0"] == 0x80003118 for d in t["deliveries"]) and (t["pc"], t["msr"], t["refused"]) == (0x80003118, 0x8000, None))
+    t = evaluate(p, SCENARIOS["starved_isr"])
+    case("scn_starved_isr", [d["before"] for d in t["deliveries"]] == [10296 + 3 * j for j in range(500)] and t["retired"] == 10296 + 1500
+         and t["ext"] == 500 and t["dec"] == 0 and t["refused"] is None and (t["pc"], t["msr"]) == (0x80003128, 0x8000))
+    t = evaluate(p, SCENARIOS["wrong_profile"])
+    case("scn_wrong_profile", t["refused"] == (2, "mtmsr") and (t["retired"], t["msr"], t["pc"], len(t["deliveries"])) == (2, 0, 0x80003108, 0))
+    unlegacy = dict(SCENARIOS["wrong_profile"], legacy=False)
+    t = evaluate(p, unlegacy)
+    case("wrong_profile_needs_the_rule", t["refused"] is None and [d["before"] for d in t["deliveries"]] == [3])
+    case("legacy_label_registered", any(label[0] == "legacy_profile_refuses_exception_forms" for label in LABELS))
+    case("irq_unit_required_ids_resolve", all(resolve(i, p) is not None for i in REQUIRED["irq_unit_api.c"])
+         and all(resolve(i, p) is not None for i in REQUIRED["irq_guest_api.c"]))
+    case("irq_guest_required_rows_exist", len(REQUIRED_ROWS["irq_guest_api.c"]) >= 2 and all(n in ROWS for n in REQUIRED_ROWS["irq_guest_api.c"]))
+    anchor = "UINT32_C(0x00000500) /* ref:vec_off_ext */"
+    new_rows = ("irq_unit_rfi_align_handler", "irq_unit_late_enable_main", "irq_guest_wrong_profile_main", "irq_guest_starved_main",
+                "irq_guest_starved_handler")
+
+    def row_text(name, words):
+        return anchor + '\n{"%s", {%s}}' % (name, ", ".join("UINT32_C(0x%08X)" % w for w in words))
+    case("new_rows_accepted", all(not check_text(row_text(n, assemble_row(n)), "none.c", p)[0] for n in new_rows))
+    case("new_rows_reject_a_changed_word", all(check_text(row_text(n, [w ^ (1 << k) if i == k % len(ROWS[n]) else w
+                                                                          for i, w in enumerate(assemble_row(n))]), "none.c", p)[0]
+                                               for n in new_rows for k in (0, 5, 16)))
     return cases
 
 
@@ -2941,6 +3028,34 @@ def known_answers(p):
         c["vi_entries"], c["si_entries"], c["dec_entries"], c["spurious_entries"], c["ext_entries"], c["frame_word"]),
           c == {"vi_entries": 9 + 9, "si_entries": 0, "dec_entries": 0, "spurious_entries": 0, "ext_entries": 9 + 10, "frame_word": 9}
           and 4 * (0x00F00000 + 1) == 62914564 > 51351300 and 2697552 + 8 * 5405400 == 45940752 < 48648600)
+    # Phase 21 unit-control gaps, by hand (the scenario arithmetic is in the comments beside each scenario).
+    #   rfi_align handler words: lis r4,0x8000 = 0x3C000000 | 4 << 21 | 0x8000 = 0x3C808000; ori r4,r4,0x3143 = 0x60000000 | 4 << 21 | 4 << 16
+    #   | 0x3143 = 0x60843143; mtsrr0 r4 = 0x7C000000 | 4 << 21 | (SPR 26 as 26 << 5) << 11 | 467 << 1 = 0x7C9A03A6; rfi = 0x4C000064.
+    #   The entry is before fetch 3 at SRR0 0x8000310C (main word 3); the handler stores SRR0 = 0x80003143, the rfi continues at
+    #   0x80003140 (index 7), 0x80003144 (8), stop at 9 with pc 0x80003148 and SRR0 still 0x80003143.
+    words = assemble_row("irq_unit_rfi_align_handler")
+    t = evaluate(p, SCENARIOS["rfi_align"])
+    known("rfi_align", "words=%s srr0=0x%08X pc=0x%08X retired=%d" % (["0x%08X" % w for w in words], t["srr0"], t["pc"], t["retired"]),
+          words == [0x3C808000, 0x60843143, 0x7C9A03A6, 0x4C000064] and (t["srr0"], t["pc"], t["retired"]) == (0x80003143, 0x80003148, 9)
+          and 0x3C000000 | 4 << 21 | 0x8000 == 0x3C808000 and 0x60000000 | 4 << 21 | 4 << 16 | 0x3143 == 0x60843143)
+    #   late_enable_storm: lis, ori (0, 1), li r4,100 (2), mtctr (3), bdnz of word 4 runs 100 times at indexes 4..103, mtmsr at 104; the
+    #   line has been held since fetch 0 so entries are before fetches 105..199 (95), one rfi each, retired 200, pc 0x80003118 (word 6).
+    t = evaluate(p, SCENARIOS["late_enable_storm"])
+    known("late_enable_storm", "entries=%d first=%d last=%d retired=%d pc=0x%08X" % (
+        len(t["deliveries"]), t["deliveries"][0]["before"], t["deliveries"][-1]["before"], t["retired"], t["pc"]),
+          (len(t["deliveries"]), t["deliveries"][0]["before"], t["deliveries"][-1]["before"], t["retired"], t["pc"])
+          == (95, 4 + 100 + 1, 199, 200, 0x80003118) and 200 - 105 == 95 and 0x80003100 + 4 * 6 == 0x80003118)
+    #   starved_isr: the raise fetch of half-line 2 is 2 x 36 x 429 / 3 = 10296; entries before 10296 + 3 j for j = 0..499 (handler lwz,
+    #   addi, rfi), budget 10296 + 1500 = 11796, the spin word 10 at 0x80003128.
+    t = evaluate(p, SCENARIOS["starved_isr"])
+    known("starved_isr", "entries=%d raise=%d retired=%d pc=0x%08X" % (t["ext"], t["deliveries"][0]["before"], t["retired"], t["pc"]),
+          (t["ext"], t["deliveries"][0]["before"], t["retired"], t["pc"]) == (500, 2 * 36 * 429 // 3, 11796, 0x80003128)
+          and 2 * 36 * 429 // 3 == 10296 and 10296 + 3 * 500 == 11796)
+    #   wrong_profile: lis (0), ori (1), mtmsr at 2 refused: two instructions retired, MSR 0, the pc stays at the mtmsr 0x80003100 + 8.
+    t = evaluate(p, SCENARIOS["wrong_profile"])
+    known("wrong_profile", "refused_at=%d retired=%d msr=0x%08X pc=0x%08X deliveries=%d" % (
+        t["refused"][0], t["retired"], t["msr"], t["pc"], len(t["deliveries"])),
+          (t["refused"][0], t["retired"], t["msr"], t["pc"], len(t["deliveries"])) == (2, 2, 0, 0x80003108, 0))
     return out
 
 
@@ -2963,7 +3078,9 @@ def self_test():
                ("alias_unaligned", Params(alias=AliasRule(aligned=False))),
                ("alias_dr_gate", Params(alias=AliasRule(needs_dr=True))),
                ("alias_dform_only", Params(alias=AliasRule(indexed=False))),
-               ("alias_no_update", Params(alias=AliasRule(update=False))))
+               ("alias_no_update", Params(alias=AliasRule(update=False))),
+               ("rfi_pc_unaligned", Params(rfi_pc_mask=M32)),
+               ("rfi_pc_one_bit", Params(rfi_pc_mask=0xFFFFFFFE)))
     mutant_lines = []
     for name, mutant in mutants:
         caught = any(not ok for _, ok in hand_cases(mutant)) or any(not ok for _, _, ok in known_answers(mutant))
