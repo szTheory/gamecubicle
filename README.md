@@ -38,6 +38,18 @@ floor, not a tested minimum. Other hosts, archive layouts and hosted CI remain u
 The versioned workflow configuration pins meaningful regression commands; qualification
 binds its identity and refuses no-op drift. A GSD runtime is not needed to build or embed.
 
+## Local desktop player
+
+The optional macOS arm64 player runs one exact project-authored DOL through
+the installed GameCubicle package and SDL 3.4.22, with keyboard control,
+guest VI video and guest PCM. See the [desktop setup and verification guide](docs/desktop.md).
+
+## Steam Deck preview
+
+The optional Linux x86-64 libretro adapter supports the exact Paddle demo
+through RetroArch, with a separate ES-DE system entry. See the
+[Steam Deck preview build and setup](docs/steam-deck.md).
+
 ## Reproduce the fixture
 
 The legacy literal guest, mnemonic source and external compiler product are separately admitted:
