@@ -891,12 +891,13 @@ def _copy_control_tree(source_root, destination_root):
         target = destination_root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(_read_repo(source_root, path, cap))
-    (destination_root / game_history.LEDGER).write_bytes(
-        _read_repo(source_root, game_history.LEDGER, game_history.CAP))
+    for ledger in (game_history.LEDGER, game_history.MIGRATION_LEDGER):
+        (destination_root / ledger).write_bytes(_read_repo(source_root, ledger, game_history.CAP))
 
 
 def _tree_snapshot(root):
-    snapshot = {game_history.LEDGER: _read_repo(root, game_history.LEDGER, game_history.CAP)}
+    snapshot = {ledger: _read_repo(root, ledger, game_history.CAP)
+                for ledger in (game_history.LEDGER, game_history.MIGRATION_LEDGER)}
     for directory in FIXTURE_INVENTORIES:
         parent = root / directory
         if not parent.exists() and not parent.is_symlink():
