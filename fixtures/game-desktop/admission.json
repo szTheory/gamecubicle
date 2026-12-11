@@ -1,0 +1,271 @@
+{
+  "producer": {
+    "archive_authentication": {
+      "key_id": "863aad8d55e700d9",
+      "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+      "size": 54001240,
+      "trusted_timestamp": 1793729246
+    },
+    "argv": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "fixture.elf",
+      "start.s",
+      "guest.c"
+    ],
+    "builder_inputs": {
+      "tools/bounded_process.py": {
+        "sha256": "acc928a629acfc49a24c5ccc027390169a20d9c9e3770278b7e4a54c061df9c5",
+        "size_bytes": 5930
+      },
+      "tools/build_game.py": {
+        "sha256": "99222758b075de83fcdf4e4a1dd06cc42c8e508aa10db6392eefa9c9414e90df",
+        "size_bytes": 72995
+      },
+      "tools/build_game_desktop.py": {
+        "sha256": "d7bb6a757ffbbdbac0bb0c4da25aebbb1187e479afbd1e0f2df03d3471fc21f0",
+        "size_bytes": 7126
+      },
+      "tools/build_game_dol.py": {
+        "sha256": "68b32eeb91e20f5cc009a6d445d563caa354d11196c82a422031957928f68aed",
+        "size_bytes": 41935
+      },
+      "tools/build_game_gx.py": {
+        "sha256": "5f7ef90b1bbd850e123e95bee4aba865034dbd8d7f8aa62079ce78f29c013194",
+        "size_bytes": 15750
+      },
+      "tools/game_inputs.py": {
+        "sha256": "c6ba5d194fd68d667adab963d3f67e701d7527e3ce83cff32929ac3f445e283f",
+        "size_bytes": 9595
+      },
+      "tools/producer.py": {
+        "sha256": "5ef34ad2d665d521fbeaede3ef8b61f7b2cb3fa315f17e9150f1c9ab9ddc204b",
+        "size_bytes": 38567
+      },
+      "tools/producer_bounded.py": {
+        "sha256": "46a2a45188773a63b6a0d8048f109cf612ae8a75df67e2c203b9de8eb5012188",
+        "size_bytes": 23611
+      }
+    },
+    "dol": {
+      "sha256": "55656b84c9016e3d159fa651cb024ccb0a7f0f058c0465e554d63ffe21710af5",
+      "size_bytes": 4460
+    },
+    "dol_bss": {
+      "address": 2147553280,
+      "alignment": 32,
+      "file_offset": 4352,
+      "file_size": 0,
+      "flags": 6,
+      "index": 2,
+      "memory_size": 20480,
+      "physical_address": 2147553280,
+      "type": 1
+    },
+    "dol_sections": [
+      {
+        "dol_file_offset": 256,
+        "elf_file_offset": 148,
+        "elf_program_header": 0,
+        "file_size": 16,
+        "guest_address": 2147496192,
+        "kind": "text",
+        "memory_size": 16,
+        "sha256": "415493344ccd93e7c19ef60445d51123db1269c8d636336bcc8a8d16e40a333e",
+        "slot": 0
+      },
+      {
+        "dol_file_offset": 272,
+        "elf_file_offset": 164,
+        "elf_program_header": 1,
+        "file_size": 4188,
+        "guest_address": 2147497984,
+        "kind": "text",
+        "memory_size": 4188,
+        "sha256": "f34afc48a867f26ec1fa4f1f6c2c24b34a1a74ee08c95c8df88133e184b4402e",
+        "slot": 1
+      }
+    ],
+    "elf": {
+      "sha256": "260f5d3c1a7cfda7a0a48d6c1e491a542166751460b1fbe6dff0978fa9010d71",
+      "size_bytes": 5068
+    },
+    "generated_renderer": {
+      "sha256": "537cfa9b768010e66e43a9873b49fefb4543d6ab9d829ae995a0dc56f9d4501d",
+      "size_bytes": 4287
+    },
+    "libraries": [],
+    "reproduced": true,
+    "schema": "gamecubicle.desktop-producer.v1",
+    "source_inputs": {
+      "fixtures/game-desktop/expectations.json": {
+        "sha256": "7ca0afc9426fcc8493cac9f5096951cf3f44ea3e4642187e2439bda6c36f5ee0",
+        "size_bytes": 3433
+      },
+      "fixtures/game-desktop/guest.c": {
+        "sha256": "e5983b9747d76886378e8855ab31f5393a487511b1b36df347d57ac0e20353dc",
+        "size_bytes": 4526
+      },
+      "fixtures/game-desktop/link.ld": {
+        "sha256": "f75d9d3b10adbb7afddd717e4d01bb8a3610e7998de8c1a53f344bcd767a7759",
+        "size_bytes": 892
+      },
+      "fixtures/game-desktop/start.s": {
+        "sha256": "e039837b59a7930141014bf9ac4cf437f7f3cc1e6a4b7a943ba987e5bd5be2f9",
+        "size_bytes": 1571
+      },
+      "fixtures/game-gx/fixture.dol": {
+        "sha256": "5cef4ba64797e53ef33937daae1096378000cf62985f29de694eec5541fd47b5",
+        "size_bytes": 4520
+      },
+      "fixtures/game-gx/guest.c": {
+        "sha256": "57c41a359e1289cb520508b6fc8a96660206971b858c39f0e858c8b21f4fa8b8",
+        "size_bytes": 10369
+      },
+      "fixtures/game-gx/recipe.json": {
+        "sha256": "75806e76ca09d6c2cf12cfb4bde9aaf494bd446d94f197629b93d1ed92ad25f5",
+        "size_bytes": 4561
+      }
+    },
+    "toolchain": {
+      "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "archive_size_bytes": 54001240,
+      "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+      "bundled_effective_tools": [
+        "Zig driver",
+        "Clang 22.1.8 frontend",
+        "LLD linker"
+      ],
+      "bundled_tools_are_authenticated_by_archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "compiler_path_in_archive": "zig-aarch64-macos-0.17.1/zig",
+      "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+      "compiler_size_bytes": 199178272,
+      "compiler_version": "0.17.1",
+      "frontend": "clang version 22.1.8",
+      "host_archive": "zig-aarch64-macos-0.17.1.tar.xz",
+      "host_system_compiler_fallback": false,
+      "release": "0.17.1",
+      "signature_key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U",
+      "signature_key_id": "863aad8d55e700d9",
+      "signature_sha256": "8eaca867f4bce4c3f0e6099bff55c814903e753705c94db5c44e595fc46a783b",
+      "signature_size_bytes": 326,
+      "signature_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz.minisig"
+    }
+  },
+  "profile": "homebrew-gx-audio-1",
+  "rights": [
+    {
+      "items": [
+        "fixtures/game-desktop/guest.c",
+        "fixtures/game-desktop/start.s",
+        "fixtures/game-desktop/link.ld"
+      ],
+      "modification": "authorized locally",
+      "origin": "GameCubicle-authored C and PowerPC assembly",
+      "redistribution": "pending artifact review",
+      "role": "gameplay and startup source",
+      "storage": "source workspace",
+      "terms": "Project-owned originals. Approved for the v1.1 local verification route.",
+      "use": "compile and verify locally"
+    },
+    {
+      "items": [
+        "fixtures/game-gx/guest.c",
+        "generated_renderer"
+      ],
+      "modification": "extraction only",
+      "origin": "Prior GameCubicle-authored GX fixture",
+      "redistribution": "pending artifact review",
+      "role": "reviewed renderer source",
+      "storage": "prior source workspace and temporary include",
+      "terms": "Bounded local project-owner derivative",
+      "use": "extract, compile and verify locally"
+    },
+    {
+      "items": [
+        "fixtures/game-desktop/expectations.json"
+      ],
+      "modification": "new version requires a fresh freeze",
+      "origin": "Independently hand-calculated from documented model and guest rules",
+      "redistribution": "pending artifact review",
+      "role": "frozen expectations",
+      "storage": "source workspace",
+      "terms": "Project-owned expected data",
+      "use": "verify locally"
+    },
+    {
+      "items": [
+        "fixtures/game-gx/fixture.dol",
+        "fixtures/game-gx/recipe.json"
+      ],
+      "modification": "none",
+      "origin": "Exact locally admitted v1.0 fixture",
+      "redistribution": "unapproved",
+      "role": "comparison and compilation recipe",
+      "storage": "existing workspace",
+      "terms": "Prior local-only admission",
+      "use": "verify or reuse flags"
+    },
+    {
+      "items": [
+        "toolchain",
+        "archive_authentication"
+      ],
+      "modification": "none",
+      "origin": "Zig's signed macOS arm64 release",
+      "redistribution": "toolchain excluded",
+      "role": "authenticated producer",
+      "storage": "existing authenticated cache and ephemeral extraction",
+      "terms": "Zig MIT and bundled LLVM Apache-2.0 with LLVM exception",
+      "use": "compile and link locally"
+    },
+    {
+      "items": [
+        "builder_inputs"
+      ],
+      "modification": "project tools only",
+      "origin": "GameCubicle-authored Python and system Python/OpenSSL",
+      "redistribution": "system tools excluded",
+      "role": "build, authentication and conversion tools",
+      "storage": "source workspace and system installations",
+      "terms": "Project scripts. System tools used as host prerequisites.",
+      "use": "authenticate and produce locally"
+    },
+    {
+      "items": [
+        "elf",
+        "dol"
+      ],
+      "modification": "new bytes require separate admission",
+      "origin": "Exact project-owned source roster and authenticated producer above",
+      "redistribution": "unapproved; never bundled",
+      "role": "reproduced guest binaries",
+      "storage": "ELF ephemeral and DOL ignored local storage",
+      "terms": "Local v1.1 use and verification approved",
+      "use": "run exact DOL through homebrew-gx-audio-1"
+    }
+  ],
+  "schema": "gamecubicle.desktop-admission.v1"
+}
