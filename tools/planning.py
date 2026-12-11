@@ -11,6 +11,7 @@ import sys
 
 PUBLISHED_BASE = "c94de47915c7746ecb9e089f152d1da81f70c6c4"
 PRIVATE_PATHS = (".planning", ".local", ".gsd", ".claude/settings.local.json")
+GH_GIT = ("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
 
 
 def run(*args, cwd=None, capture=True):
@@ -19,7 +20,7 @@ def run(*args, cwd=None, capture=True):
 
 
 def git(*args, cwd=None):
-    return run("git", *args, cwd=cwd)
+    return run("git", "--no-replace-objects", *args, cwd=cwd)
 
 
 def require(condition, message):
@@ -79,7 +80,7 @@ def mount(root, folder, name):
     require(not folder.exists() and not folder.is_symlink(), "there is already a .planning path")
     url = private_remote(name)
     install(root)
-    run("git", "clone", "--", url, str(folder), capture=False)
+    run(*GH_GIT, "clone", "--", url, str(folder), capture=False)
 
 
 def save(root, folder, message):
@@ -107,7 +108,7 @@ def sync(folder):
     require(match is not None and url == private_remote(match[1]), "planning push URL must match the verified private repository")
     require(git("symbolic-ref", "--short", "HEAD", cwd=folder).strip() == b"main",
             "sync expects the private checkout on main")
-    run("git", "push", "origin", "HEAD:refs/heads/main", cwd=folder, capture=False)
+    run(*GH_GIT, "push", "origin", "HEAD:refs/heads/main", cwd=folder, capture=False)
 
 
 def main():
