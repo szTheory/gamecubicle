@@ -814,11 +814,155 @@ def check_history():
             "first_production": commits[0] if commits else None}
 
 
+def guest_schedule(product, fixture):
+    """Trace the admitted ELF's specific control flow, without executing the core."""
+    if len(product) != 1240 or digest(GUEST_ELF, product) != GUEST_SHA:
+        raise ValueError("selected audio guest bytes differ")
+    # The identity above pins the layouts and instruction semantics reviewed
+    # in Phase 22. Read the linked locations to keep the trace auditable.
+    header = struct.unpack_from(">16sHHIIIIIHHHHHH", product)
+    entry, phoff, phsize, phnum = header[4], header[5], header[9], header[10]
+    words = {}
+    for _, offset, va, _, size, _, _, _ in struct.iter_unpack(
+            ">8I", product[phoff:phoff + phsize * phnum]):
+        words.update({va + 4*i: word for i, (word,) in enumerate(
+            struct.iter_unpack(">I", product[offset:offset + size]))})
+
+    def span(first, last):
+        return len([words[address] for address in range(first, last + 4, 4)])
+
+    def branch(pc):
+        word = words[pc]
+        if word >> 26 == 18:
+            width = 26
+        elif word >> 26 == 16:
+            width = 16
+        else:
+            raise ValueError("guest trace expected a branch")
+        offset = word & ((1 << width) - 4)
+        return pc + (offset - (1 << width) if offset >= 1 << (width - 1) else offset)
+
+    # Entry calls audio_main; audio_main calls audio_fill. CTR starts at
+    # 4096 from the immediate at the fill entry. The loop's closing bdnz
+    # retires once for every generated word, including the last one.
+    main_call, fill_call, fill_end = entry + 8, 0x8000380c, 0x80004050
+    main, fill, fill_loop = branch(main_call), branch(fill_call), branch(fill_end)
+    frames = words[fill] & 0xffff
+    fill_prefix = span(fill, fill_loop - 4)
+    fill_each = span(fill_loop, fill_end)
+    before_setup = (span(entry, main_call) + span(main, fill_call)
+                    + fill_prefix + frames * fill_each + 1)  # fill blr
+    setup = {"counter_start": 0x8000383c, "dma_enable": 0x8000385c, "preprogram": 0x80003864}
+    # Stores use the tick at the start of the instruction; the next fetch
+    # after delivery enters the vector with no guest time consumed.
+    retire_ticks, timebase_divisor = 3, 12
+    ticks = {name: (before_setup + span(fill_call + 4, address) - 1) * retire_ticks
+             for name, address in setup.items()}
+    dma_start = ticks["dma_enable"]
+    block_period = 8 * FAST
+    buffers, blocks_per_buffer = 64, 8
+    compare = words[0x80003828] & 0xffff
+    ai_due = ticks["counter_start"] + compare * FAST
+    vector = 0x80000500
+    isr = branch(vector)
+    # The compare precedes AID #32 by 24 ticks. This invocation has already
+    # saved PI cause before the AID line asserts, so it takes the AI-only
+    # path and returns before the AID handler can snapshot TBL.
+    ai_return = ai_due + retire_ticks * (1 + span(isr, 0x8000322c) + 1)
+    aid_due = [dma_start + n * blocks_per_buffer * block_period
+               for n in range(1, buffers + 1)]
+    if [i for i, due in enumerate(aid_due) if ai_due < due < ai_return] != [31]:
+        raise ValueError("guest compare/AID overlap differs from the reviewed trace")
+    aid_entry = [max(due, ai_return) if due > ai_due else due for due in aid_due]
+    tbl = [(tick + retire_ticks) // timebase_divisor for tick in aid_entry]
+    # Final AID-only path skips the AI section and jumps to the completion
+    # path. Include rfi so the bounded observation ends back at the wait.
+    final_isr_insns = (1 + span(isr, 0x80003210) + span(branch(0x80003210), 0x80003250)
+                       + span(branch(0x80003250), 0x8000328c))
+    finish = aid_due[-1] + final_isr_insns * retire_ticks
+    tape_sha = hashlib.sha256(b"".join(tape_bytes(n) for n in range(frames))).hexdigest()
+    frozen_tape, = (row["expected"] for row in fixture["cases"] if row["id"] == "tape.digest_be")
+    if (frames, fill_prefix, fill_each, ticks["counter_start"], dma_start, finish, tape_sha) != (
+            4096, 8, 13, 159825, 159849, 41595060, frozen_tape):
+        raise ValueError("audio guest trace differs from known anchors")
+    return {
+        "version": 1,
+        "ancestry": {
+            "product": {"path": GUEST_ELF, "bytes": len(product), "sha256": GUEST_SHA},
+            "frozen_model": {"path": MODEL_FILE, "sha256": digest(MODEL_FILE, Path(__file__).read_bytes())},
+            "frozen_vectors": {"path": VECTORS, "tape_case": "tape.digest_be"},
+            "derivation": "Linked instruction spans, original guest control flow and frozen model 1 arithmetic",
+        },
+        "layout": {"entry": entry, "vector": vector, "isr": isr, "setup": main,
+                   "fill": fill, "mailbox": 0x80000a00, "tape_address": 0x80010000,
+                   "wait_pc": 0x80003120},
+        "schedule": {"ticks_per_retired": retire_ticks, "timebase_divisor": timebase_divisor,
+                     "fill_prefix_instructions": fill_prefix, "fill_instructions_per_frame": fill_each,
+                     "retired_before_setup_stores": before_setup, "setup_ticks": ticks,
+                     "ai_compare": compare, "ai_due_tick": ai_due, "ai_return_tick": ai_return,
+                     "block_period_ticks": block_period, "first_capture_tick": dma_start + block_period,
+                     "completion_tick": finish - 2 * retire_ticks, "finish_tick": finish,
+                     "finish_retired": finish // retire_ticks,
+                     "aid_due_ticks": aid_due, "aid_entry_ticks": aid_entry, "aid_tbl": tbl,
+                     "handoff_buffer_indices": list(range(2, buffers))},
+        "output": {"frames": frames, "bytes": frames * 4, "sha256": tape_sha,
+                   "rate_numerator": CLOCK, "rate_denominator": FAST,
+                   "channels": ["left", "right"], "first_frame_tick": dma_start + FAST,
+                   "last_frame_tick": aid_due[-1], "disabled_prefix_frames": 8 * (dma_start // block_period),
+                   "first_disabled_tick": FAST},
+        "mailbox": {"completion": 1, "timeout": 2, "ai_count": 1, "aid_count": buffers,
+                    "handoffs": buffers - 2, "completed_frames": frames, "external_entries": buffers + 1},
+    }
+
+
+def check_guest_oracle(root, fixture):
+    with (root / GUEST_ELF).open("rb") as stream:
+        guest = guest_schedule(stream.read(1241), fixture)
+    with (root / GUEST_ORACLE).open("rb") as stream:
+        saved = stream.read(16385)
+    expected = (json.dumps(guest, indent=2, sort_keys=True) + "\n").encode()
+    if saved != expected:
+        raise ValueError("independent audio guest schedule mismatch")
+    return guest
+
+
+def check_c_literals(path, fixture):
+    """Check C literals against the frozen vectors and, when used, the guest trace."""
+    text = Path(path).read_text()
+    rows = {row["id"]: row["expected"] for row in fixture["cases"]}
+    tags = re.findall(r"(0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*\s*/\*\s*ref:([A-Za-z0-9_.]+)\s*\*/", text)
+    required = {"rate.bits_2.0", "rate.bits_2.2"}
+    present = {tag for _, tag in tags}
+    if not required.issubset(present):
+        print("AI_REF_MISSING " + sorted(required - present)[0])
+        sys.exit(1)
+    guest = check_guest_oracle(ROOT, fixture) if any(tag.startswith("guest.") for tag in present) else None
+    names = sorted(rows, key=len, reverse=True)
+    for literal, tag in tags:
+        try:
+            if tag.startswith("guest."):
+                value, suffix = guest, tag[len("guest."):]
+            else:
+                case = next(name for name in names if tag == name or tag.startswith(name + "."))
+                value, suffix = rows[case], tag[len(case):].lstrip(".")
+            for part in suffix.split(".") if suffix else ():
+                value = value[int(part)] if part.isdigit() else value[part]
+        except (KeyError, IndexError, TypeError, ValueError, StopIteration):
+            print("AI_REF_MISSING " + tag)
+            sys.exit(1)
+        observed = int(literal, 16 if literal.lower().startswith("0x") else 10)
+        if type(value) is not int or observed != value:
+            print("AI_REF_MISMATCH " + tag)
+            sys.exit(1)
+    print("AI_REF_PASS vectors=%d tags=%d" % (len(rows), len(tags)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     flags = parser.add_mutually_exclusive_group(required=True)
-    for flag in ("check", "labels", "self-test", "check-history"):
+    for flag in ("check", "labels", "self-test", "check-history", "guest-output"):
         flags.add_argument("--" + flag, action="store_true")
+    parser.add_argument("source", nargs="?")
     args = parser.parse_args()
     if args.check_history:
         try:
@@ -830,6 +974,17 @@ def main():
     fixture = json.loads((ROOT / VECTORS).read_text(), object_pairs_hook=unique_keys)
     results = observations()
     check(fixture, results)
+    if args.guest_output:
+        if args.source is not None:
+            parser.error("a C source is only valid with --check")
+        guest = check_guest_oracle(ROOT, fixture)
+        print("AI_GUEST_OUTPUT first_frame_tick=%d" % guest["output"]["first_frame_tick"])
+        return
+    if args.source is not None:
+        if not args.check or args.labels or args.self_test:
+            parser.error("a C source is only valid with --check")
+        check_c_literals(args.source, fixture)
+        return
     if args.self_test:
         self_test(fixture, results)
     output = {"status": "passed", "ai_model_version": VERSION, "cases": len(results)}

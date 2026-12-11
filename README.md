@@ -198,9 +198,15 @@ and priority rules but none touches the serial line derivation. Every rule is sp
 hardware-unverified: passing tests show rule-following against an independent oracle, not hardware accuracy, and
 no libogc or retail compatibility is claimed.
 
+The `homebrew-audio-1` profile adds a project-defined AI sample counter, bounded DMA
+capture, interrupt causes and a raw left-then-right PCM ring. Its exact rate and timing
+rules are hardware-unverified; it has no DSP execution or playback. See the
+[profile guide](docs/homebrew-audio-profile.md) and its
+[installed qualification](docs/qualification.md#installed-audio-qualification).
+
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,
-firmware/disc boot, graphics/audio/controllers, persistence or game compatibility. Hardware and hosted CI were not observed. Read the
+firmware/disc boot, GX, retail audio/controllers, persistence or game compatibility. Hardware and hosted CI were not observed. Read the
 [synthetic profile](docs/synthetic-profile.md), [current qualification](docs/qualification.md)
 and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU, guest-derived A/V/input,
 playable software and distinct boot/media routes remain future work. No software release

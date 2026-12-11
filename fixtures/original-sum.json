@@ -2,7 +2,7 @@
   "schema": 1,
   "profile": "synthetic-integer-1",
   "source": "tools/check.py",
-  "source_sha256": "d4ce387df738fc9f6e5809637ebdf1f7b550ea9c096dc3893d40cdb17b58cb96",
+  "source_sha256": "36754fdf3b93984ca43438867b324154dbbfc8af44bb1b7bac7c2c2ea282799c",
   "binary_sha256": "684f5d22c3a77b9722e875061bd11897b85fb5219230e70ac1f2e5090e362a2f",
   "binary_size": 52,
   "byte_order": "big",
@@ -100,7 +100,7 @@
     "check": "python3 tools/check.py --build-dir build --check-provenance"
   },
   "reference_tools": {
-    "python": "3.14.4",
+    "python": "3.15.2",
     "compiler": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
     "cmake": "cmake version 4.4.3",
     "host": "Darwin arm64"

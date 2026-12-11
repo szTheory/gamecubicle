@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""Isolated AI/audio production mutation campaign.
+
+The caller supplies an already-configured normal or ASan/UBSan build directory.
+This runner reads its compiler and CMake configuration, copies the source tree to
+one named scratch tree, prepares the admitted guest offline, builds the three
+registered test binaries once as green controls, then applies each exact source
+mutation to the scratch copy and rebuilds only the affected executable. Mutated
+reports must preserve the green case prefix and stop at the required first
+semantic failure. Scratch products are removed on every exit.
+
+Complete success prints one line: AI_MUTANTS_PASS {"outcomes": ..., "runs": ...}.
+--only prints AI_MUTANTS_PARTIAL and can never satisfy the gate. Timings and the
+observed run details are kept in <build-dir>/ai-mutants-record.json, separately
+from the frozen stdout contract. No guest producer or external package is used.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARIES = ("ai_device_api", "audio_api", "audio_guest_api")
+BUILD_TIMEOUT = 120
+RUN_TIMEOUT = 45
+GLOBAL_BUDGET = 840
+MAX_JOBS = 4
+SOURCE_ROOTS = ("src/", "include/", "tests/", "tools/", "consumer/", "CMakeLists.txt", "fixtures/si-stages.txt")
+
+# (name, source, exact-once search, replacement, required primary, executable)
+MUTANTS = (
+    ("aisfr_wrong_clock", "src/ai.h",
+     "return (a->control & 2u) ? GC_AI_PERIOD_FAST : GC_AI_PERIOD_SLOW;",
+     "return (a->control & 2u) ? GC_AI_PERIOD_SLOW : GC_AI_PERIOD_FAST;",
+     "ai_rate_matrix", "ai_device_api"),
+    ("aidfr_wrong_clock", "src/ai.h",
+     "return (a->control & 64u) ? GC_AI_PERIOD_SLOW : GC_AI_PERIOD_FAST;",
+     "return (a->control & 64u) ? GC_AI_PERIOD_FAST : GC_AI_PERIOD_SLOW;",
+     "ai_rate_matrix", "ai_device_api"),
+    ("rate_polarity", "src/ai.h", "a->control=value&0x57u;", "a->control=value&0x55u;",
+     "ai_rate_matrix", "ai_device_api"),
+    ("compare_off_by_one", "src/ai.h",
+     "steps >= (distance ? distance : (UINT64_C(1)<<32))",
+     "steps > (distance ? distance : (UINT64_C(1)<<32))",
+     "ai_compare_edges", "ai_device_api"),
+    ("pi_source_mixup", "src/machine.c",
+     "(m->ai.pending&&(m->ai.control&4u))?GC_PI_CAUSE_AI",
+     "(m->ai.pending&&(m->ai.control&4u))?GC_AID_CAUSE",
+     "ai_pi_sources", "ai_device_api"),
+    ("pi_mask_ignored", "src/machine.c",
+     "if (!external && m->intr.pi_mask) external = (pi_device_bits(m) & m->intr.pi_mask) != 0;",
+     "if (!external) external = pi_device_bits(m) != 0;",
+     "ai_pi_masks", "ai_device_api"),
+    ("startup_latch", "src/ai.h",
+     "        } else if(!was_enabled) {\n            a->dma_current=a->dma_start; a->dma_remaining=a->dma_length;",
+     "        } else if(!was_enabled) {\n            a->dma_current=(uint64_t)a->dma_start+sizeof(a->pcm); a->dma_remaining=a->dma_length;",
+     "ai_dma_startup", "ai_device_api"),
+    ("reload_latch", "src/ai.h",
+     "a->dma_status=1; a->dma_current=a->dma_start; a->dma_remaining=a->dma_length;",
+     "a->dma_status=1; a->dma_current=(uint64_t)a->dma_start+32u; a->dma_remaining=a->dma_length;",
+     "ai_dma_reload", "ai_device_api"),
+    ("same_tick_order", "src/machine.c",
+     "            ai_settle(&m->ai,m->ticks);\n#ifdef GC_TEST_ALLOCATIONS\n            if(m->ai.compare_events!=prior_compare_events&&m->ai_scheduler_order_len<sizeof(m->ai_scheduler_order))",
+     "            if (!m->ai.dma_due_valid || m->ai.dma_due != m->ticks)\n                ai_settle(&m->ai,m->ticks);\n#ifdef GC_TEST_ALLOCATIONS\n            if(m->ai.compare_events!=prior_compare_events&&m->ai_scheduler_order_len<sizeof(m->ai_scheduler_order))",
+     "ai_same_tick_order", "ai_device_api"),
+    ("deadline_store", "src/machine.c",
+     "static int ai_region_w32(gc_machine *m,uint32_t off,uint32_t value) { return ai_write32(&m->ai,off,value,m->ticks); }",
+     "static int ai_region_w32(gc_machine *m,uint32_t off,uint32_t value) { return ai_write32(&m->ai,off,off==12u?value+1u:value,m->ticks); }",
+     "ai_deadline_store", "ai_device_api"),
+    ("partition_dependence", "src/machine.c",
+     "if(m->ai.dma_due_valid&&m->ai.dma_due<=m->ticks) {",
+     "if(m->ai.dma_due_valid&&m->ai.dma_due<=m->ticks && progress.retired!=budget) {",
+     "ai_split_invariance", "ai_device_api"),
+    ("stale_ram_capture", "src/machine.c",
+     "ai_dma_event(&m->ai,m->ram,m->ram_size)",
+     "ai_dma_event(&m->ai,m->ram+32u,m->ram_size-32u)",
+     "ai_ram_capture", "ai_device_api"),
+    ("late_ram_capture", "src/machine.c",
+     "if(m->ai.dma_due_valid&&m->ai.dma_due<deadline)deadline=m->ai.dma_due;",
+     "if(m->ai.dma_due_valid&&m->ai.dma_due<deadline) {\n                    const uint64_t late=m->ai.dma_due<=UINT64_MAX-GC_TICKS_PER_RETIRED ?\n                        m->ai.dma_due+GC_TICKS_PER_RETIRED : UINT64_MAX;\n                    if(late<deadline)deadline=late;\n                }",
+     "ai_ram_capture", "ai_device_api"),
+    ("dma_bounds", "src/ai.h",
+     "sizeof(a->pcm)<=ram_size-off",
+     "sizeof(a->pcm)<ram_size-off",
+     "ai_dma_bounds", "ai_device_api"),
+    ("generation_reuse", "src/machine.c", "++m->audio->generation;",
+     "if(m->audio->generation<2u) ++m->audio->generation;",
+     "audio_generation", "audio_api"),
+    ("partial_refusal", "src/machine.c",
+     "if ((capacity_frames && !samples) || cursor.generation!=ring->generation || cursor.serial>ring->end_serial)",
+     "if (capacity_frames && !samples) *info=(gc_audio_read_info){.struct_size=sizeof(*info)};\n    if ((capacity_frames && !samples) || cursor.generation!=ring->generation || cursor.serial>ring->end_serial)",
+     "audio_atomic_refusal", "audio_api"),
+    ("byte_swap", "src/audio_ring.h",
+     "const int32_t word = (int32_t)bytes[0] * 256 + bytes[1];",
+     "const int32_t word = (int32_t)bytes[1] * 256 + bytes[0];",
+     "audio_guest_pcm", "audio_guest_api"),
+    ("channel_swap", "src/audio_ring.h",
+     "audio_sample(pcm + 4u * j), audio_sample(pcm + 4u * j + 2u)",
+     "audio_sample(pcm + 4u * j + 2u), audio_sample(pcm + 4u * j)",
+     "audio_guest_channels", "audio_guest_api"),
+)
+
+
+class Fault(Exception):
+    pass
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def strict_json(text):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def bad_constant(value):
+        raise ValueError("non-standard JSON constant " + value)
+
+    return json.loads(text, object_pairs_hook=unique, parse_constant=bad_constant)
+
+
+def tree_files():
+    result = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return sorted(name for name in set(result.stdout.decode().split("\0")) if name and (ROOT / name).is_file())
+
+
+def digest_files(names):
+    h = hashlib.sha256()
+    for name in names:
+        if name.startswith(SOURCE_ROOTS) or name in SOURCE_ROOTS:
+            data = (ROOT / name).read_bytes()
+            h.update(b"\0" + name.encode() + b"\0" + sha(data).encode())
+    return h.hexdigest()
+
+
+def replacement(text, mutant):
+    name, relative, needle, substitute, _, _ = mutant
+    count = text.count(needle)
+    if count != 1 or needle == substitute:
+        raise Fault("%s source needle matches %d times or has no effect" % (name, count))
+    return text.replace(needle, substitute, 1)
+
+
+def validate_mutation_table(root=ROOT):
+    for mutant in MUTANTS:
+        relative = mutant[1]
+        replacement((Path(root) / relative).read_text(encoding="utf-8"), mutant)
+    return len(MUTANTS)
+
+
+def cache_values(path):
+    try:
+        rows = path.read_text(errors="strict").splitlines()
+    except OSError as error:
+        raise Fault("cannot read caller CMake cache: " + str(error))
+    values = {}
+    for row in rows:
+        if not row or row.startswith("//") or row.startswith("#") or ":" not in row or "=" not in row:
+            continue
+        key_type, value = row.split("=", 1)
+        key = key_type.split(":", 1)[0]
+        values[key] = value
+    return values
+
+
+def configure_args(config):
+    compiler = config.get("CMAKE_C_COMPILER")
+    build_type = config.get("CMAKE_BUILD_TYPE", "Release")
+    if not compiler or not Path(compiler).is_file():
+        raise Fault("caller build has no readable configured C compiler")
+    args = ["cmake", "-S", ".", "-B", "build", "-DBUILD_TESTING=ON",
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_C_COMPILER=" + compiler,
+            "-DCMAKE_BUILD_TYPE=" + build_type,
+            "-DGAMECUBICLE_SANITIZERS=" + config.get("GAMECUBICLE_SANITIZERS", "OFF")]
+    generator = config.get("CMAKE_GENERATOR")
+    if generator:
+        args.extend(["-G", generator])
+    mapping = ("CMAKE_C_FLAGS", "CMAKE_C_FLAGS_DEBUG", "CMAKE_C_FLAGS_RELEASE",
+               "CMAKE_C_FLAGS_RELWITHDEBINFO", "CMAKE_C_FLAGS_MINSIZEREL",
+               "CMAKE_C_COMPILER_ARG1", "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_TOOLCHAIN_FILE",
+               "CMAKE_SYSROOT", "CMAKE_C_COMPILER_TARGET", "CMAKE_OSX_ARCHITECTURES",
+               "CMAKE_OSX_DEPLOYMENT_TARGET", "CMAKE_OSX_SYSROOT", "CMAKE_MAKE_PROGRAM")
+    for key in mapping:
+        if config.get(key):
+            args.append("-D" + key + "=" + config[key])
+    return args
+
+
+class Campaign:
+    def __init__(self, scratch, config, started):
+        self.scratch = scratch.resolve()
+        self.tree = self.scratch / "tree"
+        self.build = self.tree / "build"
+        self.started = started
+        self.config = config
+        self.env = dict(os.environ)
+        self.env.update(HOME=str(self.scratch / "home"), TMPDIR=str(self.scratch / "tmp"))
+        (self.scratch / "home").mkdir(parents=True)
+        (self.scratch / "tmp").mkdir(parents=True)
+        self.timing = {"configured_sanitizers": config.get("GAMECUBICLE_SANITIZERS", "OFF"),
+                       "configured_build_type": config.get("CMAKE_BUILD_TYPE", "Release"),
+                       "configured_compiler": config.get("CMAKE_C_COMPILER"),
+                       "mutants": []}
+
+    def budget(self):
+        if time.monotonic() - self.started > GLOBAL_BUDGET:
+            raise Fault("campaign exceeded the %d second global budget" % GLOBAL_BUDGET)
+
+    def spawn(self, args, timeout):
+        self.budget()
+        process = subprocess.Popen(args, cwd=self.tree, env=self.env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   errors="replace", start_new_session=True)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+            return process.returncode, stdout, stderr, False
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            return None, "", "", True
+
+    def copy_tree(self, names):
+        for name in names:
+            source, target = ROOT / name, self.tree / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+
+    def command(self, args, timeout, label):
+        began = time.monotonic()
+        code, stdout, stderr, timed = self.spawn(args, timeout)
+        elapsed = time.monotonic() - began
+        if timed:
+            raise Fault(label + " timed out")
+        if code != 0 or stderr:
+            raise Fault("%s failed (%s): %s" % (label, code, (stderr or stdout).strip()[:240]))
+        return stdout, elapsed
+
+    def configure(self):
+        _, self.timing["offline_prepare_s"] = self.command(
+            [sys.executable, "-I", "tools/build_ai.py", "--build-dir", "build", "--prepare"],
+            BUILD_TIMEOUT, "offline guest preparation")
+        _, self.timing["configure_s"] = self.command(configure_args(self.config), BUILD_TIMEOUT, "scratch configure")
+        _, self.timing["offline_check_s"] = self.command(
+            [sys.executable, "-I", "tools/build_ai.py", "--build-dir", "build", "--check"],
+            BUILD_TIMEOUT, "offline guest verification")
+        self.verify_compile_configuration()
+
+    def verify_compile_configuration(self):
+        path = self.build / "compile_commands.json"
+        try:
+            commands = json.loads(path.read_text())
+        except (OSError, ValueError) as error:
+            raise Fault("configured compile command evidence missing: " + str(error))
+        sanitized = self.config.get("GAMECUBICLE_SANITIZERS", "OFF").upper() in ("ON", "TRUE", "1")
+        for suffix in ("src/machine.c", "tests/ai_device_api.c", "tests/audio_api.c", "tests/audio_guest_api.c"):
+            matches = [row for row in commands if str(row.get("file", "")).replace("\\", "/").endswith(suffix)]
+            if not matches:
+                raise Fault("configured compile commands omit " + suffix)
+            command = matches[0].get("command")
+            if command is None:
+                command = " ".join(matches[0].get("arguments", []))
+            if sanitized and ("-fsanitize=address,undefined" not in command or
+                              "-fno-sanitize-recover=all" not in command):
+                raise Fault("sanitizer option did not reach " + suffix)
+            if not sanitized and "-fsanitize=address,undefined" in command:
+                raise Fault("caller normal lane unexpectedly has sanitizer flags in " + suffix)
+        self.timing["instrumentation_verified"] = sanitized
+
+    def compile(self, targets):
+        jobs = str(max(1, min(MAX_JOBS, os.cpu_count() or 1)))
+        _, elapsed = self.command(["cmake", "--build", "build", "--parallel", jobs, "--target", *targets],
+                                 BUILD_TIMEOUT, "compile " + ",".join(targets))
+        return elapsed
+
+    def purge_products(self):
+        for path in self.build.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.suffix in (".o", ".obj", ".a", ".lib") or path.name in BINARIES:
+                path.unlink()
+        leftovers = [str(path.relative_to(self.build)) for path in self.build.rglob("*") if path.is_file() and
+                     (path.suffix in (".o", ".obj", ".a", ".lib") or path.name in BINARIES)]
+        if leftovers:
+            raise Fault("stale objects, archives or test executables remain: " + ", ".join(leftovers[:8]))
+
+    def executable(self, binary):
+        paths = [path for path in self.build.rglob(binary) if path.is_file() and os.access(path, os.X_OK)]
+        if len(paths) != 1:
+            raise Fault("expected one fresh executable for " + binary)
+        return paths[0]
+
+    def run(self, binary, timeout=RUN_TIMEOUT):
+        path = self.executable(binary)
+        began = time.monotonic()
+        code, stdout, stderr, timed = self.spawn([str(path)], timeout)
+        return {"binary": binary, "path": str(path.relative_to(self.build)), "returncode": code,
+                "stdout": stdout, "stderr": stderr, "timed_out": timed,
+                "seconds": time.monotonic() - began}
+
+    def inventories(self):
+        sys.path.insert(0, str(self.tree / "tools"))
+        try:
+            import check
+            landed = check.marker_ids(self.tree)
+            merged = check.si_requirements(self.tree, landed)
+        finally:
+            sys.path.pop(0)
+            sys.modules.pop("check", None)
+        inventories = dict(merged["inventories"])
+        if (tuple(check.AI_BINARIES) != BINARIES or set(check.AI_PRIMARY) != {row[0] for row in MUTANTS} or
+                len(MUTANTS) != 18):
+            raise Fault("campaign table differs from the frozen 25m mapping")
+        for name, _, _, _, primary, binary in MUTANTS:
+            if check.AI_PRIMARY[name] != primary or check.AI_PRIMARY_BINARY.get(primary) != binary:
+                raise Fault("campaign mapping disagrees with the frozen first-case map for " + name)
+            if binary not in inventories or primary not in inventories[binary]:
+                raise Fault("required primary is absent from the landed inventory for " + name)
+        return inventories
+
+    def parse_report(self, stdout, binary, prefix=None):
+        try:
+            report = strict_json(stdout)
+        except (ValueError, TypeError) as error:
+            raise Fault("%s emitted malformed case JSON: %s" % (binary, error))
+        if (type(report) is not dict or set(report) != {"ndebug", "cases"} or report["ndebug"] is not True or
+                type(report["cases"]) is not list or not report["cases"]):
+            raise Fault(binary + " did not emit a complete optimized case report")
+        cases = report["cases"]
+        names = []
+        for case in cases:
+            if (type(case) is not dict or set(case) != {"name", "checks", "status"} or
+                    type(case.get("name")) is not str or not case["name"] or
+                    type(case.get("checks")) is not int or case["checks"] < 1 or
+                    case.get("status") not in ("passed", "failed")):
+                raise Fault(binary + " reported malformed case data")
+            names.append(case["name"])
+        if len(names) != len(set(names)) or (prefix is not None and names != prefix[:len(names)]):
+            raise Fault(binary + " omitted or reordered cases")
+        return cases
+
+    def green_controls(self, inventories):
+        began = time.monotonic()
+        self.compile(BINARIES)
+        self.timing["control_build_s"] = time.monotonic() - began
+        controls, prefix = [], {}
+        times = {}
+        for binary in BINARIES:
+            result = self.run(binary)
+            if result["timed_out"] or result["returncode"] != 0 or result["stderr"]:
+                raise Fault("unmutated control failed: " + binary)
+            cases = self.parse_report(result["stdout"], binary)
+            names = [case["name"] for case in cases]
+            if (set(names) != set(inventories[binary]) or len(names) != len(inventories[binary]) or
+                    any(case["status"] != "passed" for case in cases)):
+                raise Fault("unmutated control has an incomplete inventory or failed case: " + binary)
+            controls.append({"name": "unmutated_control", "binary": binary, "returncode": 0, "failures": []})
+            prefix[binary] = names
+            times[binary] = result["seconds"]
+        self.timing["control_run_s"] = times
+        self.timing["control_total_s"] = time.monotonic() - began
+        self.purge_products()
+        return controls, prefix
+
+    def invalidate(self):
+        self.purge_products()
+
+    def valid_failure_stderr(self, stderr, binary, primary):
+        lines = stderr.splitlines()
+        if not lines:
+            return False
+        for line in lines:
+            match = re.fullmatch(
+                r"(?:(?:.*[/\\])?tests/(?:ai_device_api|audio_api|audio_guest_api)\.c:[0-9]+\s)?"
+                r"([a-z][a-z0-9_]*)(?::| )\s?.+", line)
+            if match is None or match[1] != primary:
+                return False
+        return True
+
+    def mutate(self, mutant, controls, prefix, inventories):
+        name, relative, needle, substitute, primary, binary = mutant
+        source = self.tree / relative
+        original = source.read_bytes()
+        try:
+            mutated_text = replacement(original.decode("utf-8"), mutant)
+        except UnicodeError as error:
+            raise Fault(name + " source is not UTF-8: " + str(error))
+        mutated = mutated_text.encode("utf-8")
+        if mutated == original:
+            raise Fault(name + " did not change production source")
+        source.write_bytes(mutated)
+        began = time.monotonic()
+        try:
+            self.invalidate()
+            build_s = self.compile((binary,))
+            fresh = self.executable(binary)
+            if fresh.stat().st_mtime_ns < source.stat().st_mtime_ns:
+                raise Fault(name + " executable predates the applied source")
+            result = self.run(binary)
+            if result["timed_out"]:
+                raise Fault(name + " timed out (not a semantic detection)")
+            cases = self.parse_report(result["stdout"], binary, prefix[binary])
+            failures = [case["name"] for case in cases if case["status"] == "failed"]
+            if (result["returncode"] != 1 or not failures or failures[0] != primary or
+                    cases[-1]["status"] != "failed" or any(case["status"] != "passed" for case in cases[:-1]) or
+                    not self.valid_failure_stderr(result["stderr"], binary, primary)):
+                raise Fault("%s did not fail first at %s (return=%s failures=%s stderr=%r)" %
+                            (name, primary, result["returncode"], failures, result["stderr"][:200]))
+            item = {"name": name, "binary": binary, "returncode": 1, "failures": failures}
+            self.timing["mutants"].append({"name": name, "binary": binary, "expected_first": primary,
+                                           "observed_first": failures[0], "build_s": build_s,
+                                           "run_s": result["seconds"], "cases_run": len(cases),
+                                           "executable": str(fresh.relative_to(self.build))})
+            return item
+        finally:
+            source.write_bytes(original)
+            if source.read_bytes() != original:
+                raise Fault("failed to restore source bytes for " + name)
+            self.invalidate()
+
+    def execute(self, rows, inventories):
+        controls, prefix = self.green_controls(inventories)
+        runs = list(controls)
+        outcomes = {"unmutated_control": "passed"}
+        for mutant in rows:
+            item = self.mutate(mutant, controls, prefix, inventories)
+            runs.append(item)
+            outcomes[item["name"]] = "detected:" + mutant[4]
+        self.timing["status"] = "complete" if len(rows) == len(MUTANTS) else "partial"
+        self.timing["total_s"] = time.monotonic() - self.started
+        return outcomes, runs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--campaign", action="store_true")
+    parser.add_argument("--preflight", action="store_true",
+                         help="check every registered mutation needle without configuring or building")
+    parser.add_argument("--only", nargs="+", metavar="MUTANT")
+    args = parser.parse_args()
+    if args.preflight:
+        if args.build_dir is not None or args.campaign or args.only is not None:
+            parser.error("--preflight cannot be combined with campaign arguments")
+        count = validate_mutation_table()
+        print("AI_MUTANTS_PREFLIGHT_PASS mutants=%d" % count)
+        return
+    if args.build_dir is None or not args.campaign:
+        parser.error("--build-dir and --campaign are required")
+    build_dir = args.build_dir.resolve()
+    if not build_dir.is_dir() or not (build_dir / "CMakeCache.txt").is_file():
+        raise Fault("--build-dir must name the configured caller lane")
+    config = cache_values(build_dir / "CMakeCache.txt")
+    rows = [row for row in MUTANTS if args.only is None or row[0] in args.only]
+    if args.only is not None and (len(rows) != len(args.only) or len(set(args.only)) != len(args.only)):
+        raise Fault("unknown or duplicate mutant in --only")
+    validate_mutation_table()
+    names = tree_files()
+    root_before = digest_files(names)
+    began = time.monotonic()
+    scratch = Path(tempfile.mkdtemp(prefix="gamecubicle-25m-mutants-", dir=build_dir))
+    campaign = None
+    try:
+        campaign = Campaign(scratch, config, began)
+        campaign.copy_tree(names)
+        campaign.configure()
+        inventories = campaign.inventories()
+        outcomes, runs = campaign.execute(rows, inventories)
+        report = {"outcomes": outcomes, "runs": runs}
+        label = "AI_MUTANTS_PASS" if args.only is None else "AI_MUTANTS_PARTIAL"
+        output = label + " " + json.dumps(report, sort_keys=True, separators=(",", ":"))
+        campaign.timing["output_schema"] = label
+    except Fault:
+        raise
+    finally:
+        if campaign is not None:
+            campaign.timing["total_s"] = time.monotonic() - began
+            try:
+                record = build_dir / "ai-mutants-record.json"
+                temp = record.with_name(record.name + ".tmp" + str(os.getpid()))
+                temp.write_text(json.dumps(campaign.timing, sort_keys=True, indent=1) + "\n")
+                os.replace(temp, record)
+            except OSError:
+                pass
+        shutil.rmtree(scratch, ignore_errors=True)
+    if digest_files(tree_files()) != root_before:
+        raise Fault("the working tree changed during the isolated campaign")
+    print(output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Fault, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        sys.exit("AI_MUTANTS_FAIL: " + str(error))

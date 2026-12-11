@@ -160,7 +160,7 @@ static int int_profile_caps(void) {
 static int int_legacy_sums(void) {
     const uint32_t program[] = {UINT32_C(0x60000000)};
     gc_machine *m = NULL; uint32_t caps = 0; gc_profile_info info;
-    static const int unknown[] = {5, 99};
+    static const int unknown[] = {7, 99};
     for (size_t i = 0; i < COUNT(legacy_profiles); ++i) {
         CHECK(build(program, 1, NULL, 0, legacy_profiles[i], &m));
         CHECK(gc_query_capabilities(m, &caps) == GC_OK && caps == legacy_caps[i]);

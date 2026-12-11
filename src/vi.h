@@ -96,13 +96,14 @@ typedef struct gc_vi {
     uint16_t r[64];             /* stored register halves, indexed by offset / 2 */
     uint8_t int_status;         /* display-interrupt status, INT k in bit k */
     uint8_t parity;             /* 0 for the first field of a frame, 1 for the second */
+    uint8_t next_tick_valid;    /* a half-line boundary at UINT64_MAX is representable */
     uint32_t hlw;               /* active half-line width in sample periods */
     uint32_t field_len;         /* half-lines in the current field */
     uint32_t ticks_per_half_line;
     uint32_t half_line;         /* half-line within the current field */
     uint32_t frame_half_line;   /* half-line within the frame */
     uint64_t fields;            /* completed fields since reset */
-    uint64_t next_tick;         /* tick of the next half-line boundary */
+    uint64_t next_tick;         /* tick of the next half-line boundary when valid */
     uint64_t line_tick;         /* tick of the start of the current line */
 } gc_vi;
 
@@ -123,12 +124,17 @@ static inline void vi_latch(gc_vi *v) {
     v->field_len = (sum >= 1u && sum <= GC_VI_FIELD_MAX) ? sum : GC_VI_FIELD_NOMINAL;
 }
 
+static inline void vi_schedule_boundary(gc_vi *v, uint64_t at) {
+    v->next_tick_valid = v->ticks_per_half_line <= UINT64_MAX - at;
+    v->next_tick = v->next_tick_valid ? at + v->ticks_per_half_line : UINT64_MAX;
+}
+
 /* Register file and beam at their tick-0 state: first field, half-line 0, the reset registers latched. */
 static inline void vi_reset(gc_vi *v) {
-    *v = (gc_vi){{0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    *v = (gc_vi){0};
     for (size_t i = 0; i < sizeof(v->r) / sizeof(v->r[0]); ++i) v->r[i] = gc_vi_table[i].reset;
     vi_latch(v);
-    v->next_tick = v->ticks_per_half_line;
+    vi_schedule_boundary(v, 0);
 }
 
 /* Largest picture the field-end latch can hold: 720 x 576 samples of 2 bytes (packed YUYV 4:2:2).
@@ -194,8 +200,8 @@ static inline void vi_scan_geometry(const gc_vi *v, unsigned parity, uint32_t ra
  * call and the boundary tick it read before the call (this function has no RAM access). The
  * four display-interrupt compares are evaluated on entering a half-line against the live VCT and HCT
  * and the latched width (project-defined: the display-interrupt registers are not timing registers),
- * set the status whatever ENB says, and are not evaluated at tick 0. The next boundary is strictly
- * later than the clock: the interval is at least GC_VI_SAMPLE_TICKS x GC_VI_HLW_MIN. */
+ * set the status whatever ENB says, and are not evaluated at tick 0. The next boundary, when
+ * representable, is at least GC_VI_SAMPLE_TICKS x GC_VI_HLW_MIN ticks later. */
 static inline int vi_boundary(gc_vi *v) {
     const uint64_t at = v->next_tick;
     int field_ended = 0;
@@ -215,7 +221,7 @@ static inline int vi_boundary(gc_vi *v) {
         if (vct >= 1u && v->frame_half_line == 2u * (vct - 1u) + (hct > v->hlw ? 1u : 0u))
             v->int_status |= (uint8_t)(1u << k);
     }
-    v->next_tick = at + v->ticks_per_half_line;
+    vi_schedule_boundary(v, at);
     return field_ended;
 }
 

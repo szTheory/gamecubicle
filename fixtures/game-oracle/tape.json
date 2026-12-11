@@ -1,0 +1,36 @@
+{
+  "checkpoints": [
+    {"name": "boot", "sample": 0, "tick": 8108100},
+    {"name": "start", "sample": 1, "tick": 8849412},
+    {"name": "miss", "sample": 2, "tick": 9590724},
+    {"name": "restart", "sample": 3, "tick": 10332036},
+    {"name": "return_one", "sample": 4, "tick": 11073348},
+    {"name": "rise_one", "sample": 5, "tick": 11814660},
+    {"name": "turn_one", "sample": 6, "tick": 12555972},
+    {"name": "approach_two", "sample": 7, "tick": 13297284},
+    {"name": "return_two", "sample": 8, "tick": 14038596},
+    {"name": "rise_two", "sample": 9, "tick": 14779908},
+    {"name": "turn_two", "sample": 10, "tick": 15521220},
+    {"name": "approach_three", "sample": 11, "tick": 16262532},
+    {"name": "complete", "sample": 12, "tick": 17003844},
+    {"name": "complete_rumble", "sample": 13, "tick": 17745156},
+    {"name": "complete_settled", "sample": 14, "tick": 18486468}
+  ],
+  "events": [
+    {"sample": 1, "tick": 8138100, "port": 0, "connected": true, "stick_x": -64, "a_pressed": true},
+    {"sample": 2, "tick": 8879412, "port": 0, "connected": true, "stick_x": -64, "a_pressed": false},
+    {"sample": 3, "tick": 9620724, "port": 0, "connected": true, "stick_x": -32, "a_pressed": true},
+    {"sample": 4, "tick": 10362036, "port": 0, "connected": true, "stick_x": -32, "a_pressed": false},
+    {"sample": 5, "tick": 11103348, "port": 0, "connected": true, "stick_x": 0, "a_pressed": false},
+    {"sample": 6, "tick": 11844660, "port": 0, "connected": true, "stick_x": 0, "a_pressed": false},
+    {"sample": 7, "tick": 12585972, "port": 0, "connected": true, "stick_x": 0, "a_pressed": false},
+    {"sample": 8, "tick": 13327284, "port": 0, "connected": true, "stick_x": 32, "a_pressed": false},
+    {"sample": 9, "tick": 14068596, "port": 0, "connected": true, "stick_x": 48, "a_pressed": false},
+    {"sample": 10, "tick": 14809908, "port": 0, "connected": true, "stick_x": 48, "a_pressed": false},
+    {"sample": 11, "tick": 15551220, "port": 0, "connected": true, "stick_x": 48, "a_pressed": false},
+    {"sample": 12, "tick": 16292532, "port": 0, "connected": true, "stick_x": 80, "a_pressed": false},
+    {"sample": 13, "tick": 17033844, "port": 0, "connected": true, "stick_x": -128, "a_pressed": false},
+    {"sample": 14, "tick": 17775156, "port": 0, "connected": true, "stick_x": 0, "a_pressed": false}
+  ],
+  "schema": "gamecubicle.game-oracle.tape.v1"
+}

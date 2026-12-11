@@ -433,10 +433,11 @@ def surface_output_receipt_controls(build):
                                "sha256": check.digest(expected)},
             "vi_output": {"fields": 8, "bytes": 2457600, "fnv1a64": check.expected_vi_digest()},
         }
-        if "pad_output" in check.si_requirements()["receipt_keys"]:
-            receipt["pad_output"] = check.si_pad_output_expected()
-        if "irq_output" in check.si_requirements()["receipt_keys"]:
-            receipt["irq_output"] = check.irq_output_expected()
+        for key in check.si_requirements()["receipt_keys"]:
+            derive, _label = check.RECEIPT_DERIVATIONS[key]
+            receipt[key] = derive()
+        if "audio_output" in receipt:
+            (isolated / receipt["audio_output"]["path"]).write_bytes(check.audio_pcm())
         check.validate_package_receipt(receipt, isolated)
         cases = 1
 

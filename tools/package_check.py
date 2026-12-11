@@ -16,19 +16,23 @@ import xml.etree.ElementTree as ET
 
 # Invalidate any prior pass receipt before imports that may fail, including a
 # missing/stale validator module. This keeps startup failures fail-closed.
+def clear_package_outputs(build):
+    for name in ("package-proof.json", "installed-surface.pgm", "installed-audio.s16be"):
+        (build / name).unlink(missing_ok=True)
+
+
 def clear_prior_package_proof():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--build-dir", type=Path,
                         default=Path(__file__).resolve().parents[1] / "build")
     args, _unknown = parser.parse_known_args(sys.argv[1:])
-    build = args.build_dir.resolve()
-    (build / "package-proof.json").unlink(missing_ok=True)
-    (build / "installed-surface.pgm").unlink(missing_ok=True)
+    clear_package_outputs(args.build_dir.resolve())
 
 
 clear_prior_package_proof()
 
 import check
+import game_package_proof
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = check.PACKAGE_REQUIRED
@@ -50,6 +54,7 @@ PAD_SIZE = 2556
 PAD_STAGE_RUNS = ("nominal", "fine", "mixed", "wrong", "palette")
 PAD_INITIAL_ONLY = ("argument", "open", "size", "load", "reader_bounds", "fixture_identity")
 PAD_REFUSALS = 11
+PAD_CONTROL_FIELDS = ("fields", "bytes", "sets", "guest_time_reads", "reset", "refusals", "tstart")
 PAD_WRONG_FAILURE = "CONSUMER_PAD_RESULT_FAIL reason=rumble field=15 port=2 offset=0 observed=0 expected=2"
 PAD_RAW_FAILURE = "CONSUMER_PAD_RESULT_FAIL reason=raw field=3 port=0 offset=3 observed=161 expected=160"
 
@@ -61,6 +66,60 @@ IRQ_INITIAL_ONLY = ("argument", "open", "size", "load", "reader_bounds", "fixtur
 IRQ_WRONG_FAILURE = "CONSUMER_IRQ_RESULT_FAIL reason=rumble field=15 port=2 offset=0 observed=0 expected=2"
 IRQ_RAW_FAILURE = "CONSUMER_IRQ_RESULT_FAIL reason=raw field=3 port=0 offset=3 observed=161 expected=160"
 IRQ_STARVED_FAILURE = "CONSUMER_IRQ_FAIL reason=starved margin=8 fields=19"
+
+
+def pad_parse_line(line):
+    """Parse the installed PAD pass line into named fields for independent output checks."""
+    match = PAD_LINE.fullmatch(line)
+    if match is None:
+        raise ValueError("pad consumer semantic output missing or changed")
+    partition, fields, size, fnv, rumble, sets, reads, reset, refusals, tstart = match.groups()
+    return {"partition": partition, "fields": int(fields), "bytes": int(size), "fnv1a64": fnv,
+            "rumble_fnv1a64": rumble, "sets": int(sets), "guest_time_reads": int(reads),
+            "reset": int(reset), "refusals": int(refusals), "tstart": int(tstart)}
+
+
+def pad_expected_counts():
+    """Derive replay counters from the independent SI tape and the one reset-time read."""
+    import json
+    tape_path = ROOT / "fixtures/si/oracle.json"
+    try:
+        tape = json.loads(tape_path.read_text(encoding="utf-8"))["tape"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError("pad tape schedule unavailable: " + error.__class__.__name__)
+    if type(tape) is not list or not tape:
+        raise ValueError("pad tape schedule malformed")
+    # The consumer reads guest time once immediately after reset, in addition to one read before each tape set.
+    return {"sets": len(tape), "guest_time_reads": len(tape) + 1,
+            "reset": 1, "refusals": PAD_REFUSALS, "tstart": 1}
+
+
+def pad_counter_controls(line, expected=None, counts=None):
+    """Require independent pad metadata/counters and reject one changed output field at a time by name."""
+    fields = pad_parse_line(line)
+    expected = check.si_pad_output_expected() if expected is None else expected
+    oracle = dict(expected)
+    oracle.update(pad_expected_counts() if counts is None else counts)
+
+    def compare(candidate):
+        for name, want in oracle.items():
+            if candidate[name] != want:
+                raise ValueError("pad output %s differs: observed %r expected %r" % (name, candidate[name], want))
+
+    compare(fields)
+    controls = 0
+    for name in PAD_CONTROL_FIELDS:
+        changed = dict(fields)
+        changed[name] += 1
+        try:
+            compare(changed)
+        except ValueError as error:
+            if name not in str(error):
+                raise ValueError("pad counter control rejected without naming " + name)
+            controls += 1
+            continue
+        raise ValueError("pad counter control accepted a changed " + name)
+    return controls
 
 
 def irq_parse_line(line):
@@ -157,9 +216,10 @@ def require(condition, message):
     if not condition: raise ValueError(message)
 
 
-def command(args, env, separate_stderr=False):
+def command(args, env, separate_stderr=False, timeout=60, cwd=None):
     return subprocess.run([str(x) for x in args], text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT, env=env, timeout=60)
+                          stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
+                          env=env, timeout=timeout, cwd=cwd)
 
 
 def run(args, env):
@@ -181,9 +241,148 @@ def clean_environment():
     return env
 
 
+def refuse_audio_check(action, reason):
+    try:
+        action()
+    except ValueError as error:
+        require(str(error) == reason, "audio control failed for unexpected reason: " + str(error))
+    else:
+        raise ValueError("audio control was accepted: " + reason)
+
+
+def audio_stage_proof(executable, fixture, fixture_sha256, directory, env):
+    expected = check.audio_output_expected()
+    require(fixture.stat().st_size == 1240 and sha(fixture) == fixture_sha256, "installed audio fixture identity mismatch")
+    proven = {"audio_fixture_identity"}
+    receipt_key = {"audio_output"}
+    stem = expected["path"]
+    schedules = (("bulk", "end"), ("bulk", "stream"), ("mixed", "end"), ("mixed", "stream"))
+    outcomes = {}
+    for partition, pull in schedules:
+        route_dir = directory / (partition + "-" + pull)
+        route_dir.mkdir(parents=True)
+        output = route_dir / stem
+        run = command([executable, "--audio", fixture, output, partition, pull], env, separate_stderr=True)
+        fields = re.fullmatch(
+            r"CONSUMER_AUDIO_PASS frames=([1-9][0-9]{0,4}) rate_numerator=([1-9][0-9]{0,9}) "
+            r"rate_denominator=([1-9][0-9]{0,9}) first_frame_tick=([1-9][0-9]{0,19}) "
+            r"channels=(left,right)\n", run.stdout)
+        require(run.returncode == 0 and not run.stderr and fields is not None,
+                "installed audio failed: " + run.stdout + run.stderr)
+        pcm = check.validate_audio_pcm(route_dir, expected)
+        actual = dict(path=output.name, frames=int(fields[1]), rate_numerator=int(fields[2]),
+                      rate_denominator=int(fields[3]), first_frame_tick=int(fields[4]),
+                      channels=fields[5].split(","), bytes=len(pcm), sha256=hashlib.sha256(pcm).hexdigest())
+        check.validate_receipt_derivations({"audio_output": actual}, receipt_key)
+        outcomes[partition, pull] = (actual, pcm)
+    actual, pcm = outcomes["bulk", "end"]
+    require(set(outcomes) == set(schedules) and all(row == (actual, pcm) for row in outcomes.values()),
+            "installed audio partition/pull replay differs")
+    proven.update(("audio_pcm_identity", "audio_metadata_identity", "audio_partition_replay"))
+
+    control = directory / "controls"
+    control.mkdir()
+    output = control / stem
+    missing = command([executable, "--audio", control / "missing.elf", output, "bulk", "end"],
+                      env, separate_stderr=True)
+    require(missing.returncode == 2 and not missing.stdout and
+            missing.stderr == "CONSUMER_INPUT_FAIL route=AUDIO reason=open\n" and not output.exists(),
+            "missing installed audio input was not refused")
+    refuse_audio_check(lambda: check.validate_audio_pcm(control, actual), "installed audio PCM missing")
+    proven.add("audio_missing_refused")
+    output.write_bytes(pcm[:-1])
+    refuse_audio_check(lambda: check.validate_audio_pcm(control, actual), "installed audio PCM length mismatch")
+    proven.add("audio_truncated_refused")
+    wrong_bytes = bytes((pcm[0] ^ 1,)) + pcm[1:]
+    byte_swap = b"".join(pcm[i:i + 2][::-1] for i in range(0, len(pcm), 2))
+    channel_swap = b"".join(pcm[i + 2:i + 4] + pcm[i:i + 2] for i in range(0, len(pcm), 4))
+    for wrong in (wrong_bytes, byte_swap, channel_swap):
+        require(len(wrong) == len(pcm) and wrong != pcm, "audio control needs a changed same-size tape")
+        output.write_bytes(wrong)
+        refuse_audio_check(lambda: check.validate_audio_pcm(control, actual),
+                           "installed audio PCM bytes differ from the independent tape")
+    proven.update(("audio_wrong_byte_refused", "audio_swapped_channels_refused"))
+
+    # The real consumer must fail distinctly on an existing output path and
+    # preserve the old bytes, even when the input and requested run are good.
+    stale = command([executable, "--audio", fixture, output, "bulk", "end"], env, separate_stderr=True)
+    require(stale.returncode == 1 and not stale.stdout and
+            stale.stderr == "CONSUMER_AUDIO_FAIL reason=output-open\n" and output.read_bytes() == channel_swap,
+            "stale installed audio output was not refused unchanged")
+    proven.add("audio_stale_refused")
+
+    message = "audio output receipt malformed or not equal to the independent derivation"
+    for field, value in actual.items():
+        wrong = dict(actual)
+        wrong[field] = value + 1 if type(value) is int else 0
+        refuse_audio_check(lambda: check.validate_receipt_derivations({"audio_output": wrong}, receipt_key), message)
+        absent = dict(actual)
+        del absent[field]
+        refuse_audio_check(lambda: check.validate_receipt_derivations({"audio_output": absent}, receipt_key), message)
+    refuse_audio_check(lambda: check.validate_receipt_derivations({}, receipt_key), message)
+    proven.add("audio_wrong_receipt_refused")
+    require(sha(fixture) == fixture_sha256, "installed audio fixture changed during proof")
+    return actual, pcm, proven
+
+
+def combined_audio_proof(stages):
+    both = {"initial", "relocated"}
+    require(set(stages) == both, "installed audio stage inventory missing")
+    initial, pcm, initial_proven = stages["initial"]
+    relocated, other_pcm, relocated_proven = stages["relocated"]
+    controls = set(check.AI_PACKAGE) - {"initial_audio", "relocated_audio"}
+    require(initial_proven == relocated_proven == controls, "installed audio checks missing from either prefix")
+    require(initial == relocated and pcm == other_pcm and initial == check.audio_output_expected(),
+            "initial/relocated installed audio evidence differs")
+    return initial, pcm, set(check.AI_PACKAGE)
+
+
+def publish_package_proof(build, receipt, pgm, pcm):
+    created = []
+
+    def write_new(name, data):
+        path = build / name
+        with path.open("xb") as stream:
+            created.append(path)
+            require(stream.write(data) == len(data), "short package output write: " + name)
+
+    try:
+        write_new("installed-surface.pgm", pgm)
+        if pcm is not None:
+            write_new("installed-audio.s16be", pcm)
+        check.validate_package_receipt(receipt, build)
+        write_new("package-proof.json", (json.dumps(receipt, indent=2) + "\n").encode())
+    except Exception:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
+
+
+def audio_publication_control(directory, archive, receipt, pgm, pcm):
+    directory.mkdir()
+    copied = directory / archive.name
+    shutil.copyfile(archive, copied)
+    changed = receipt | {"audio_output": receipt["audio_output"] | {"first_frame_tick": 1}}
+    refuse_audio_check(lambda: publish_package_proof(directory, changed, pgm, pcm),
+                       "audio output receipt malformed or not equal to the independent derivation")
+    require(set(directory.iterdir()) == {copied}, "failed audio publication left a receipt or retained output")
+
+
+def game_publication_control(directory, archive, receipt, pgm, pcm):
+    directory.mkdir()
+    copied = directory / archive.name
+    shutil.copyfile(archive, copied)
+    changed_output = dict(receipt["game_output"])
+    changed_output.pop("prefixes")
+    changed = receipt | {"game_output": changed_output}
+    refuse_audio_check(lambda: publish_package_proof(directory, changed, pgm, pcm),
+                       "game_output output receipt malformed or not equal to the independent derivation")
+    require(set(directory.iterdir()) == {copied},
+            "failed game publication left a receipt or retained output")
+
+
 def package_proof(build):
-    (build / "package-proof.json").unlink(missing_ok=True)
-    (build / "installed-surface.pgm").unlink(missing_ok=True)
+    clear_package_outputs(build)
     cache = (build / "CMakeCache.txt").read_text()
     require("CMAKE_PROJECT_NAME:STATIC=GameCubicle" in cache, "GameCubicle producer build required")
     require("GAMECUBICLE_SANITIZERS:BOOL=OFF" in cache, "normal tested build required; sanitizer artifacts are development-only")
@@ -274,6 +473,13 @@ def package_proof(build):
                                            clean_environment()))
         irq_end_state = check.strict_json(run([sys.executable, "-I", ROOT / "tools/irq_reference.py", "--guest-end-state"],
                                               clean_environment()))
+    audio_on = "initial_audio" in REQUIRED
+    if audio_on:
+        import build_ai
+        audio_native = next(c for c in cases if c.get("name") == "audio_guest_api")
+        check.validate_report(check.strict_json(audio_native.findtext("system-out", "")),
+                              set(check.si_requirements()["inventories"]["audio_guest_api"]))
+        build_ai.offline(build, "check")
     check.build_compiled.generation(build)
     check.validate_private_build(build)
     archive = build / "libgamecubicle.a"
@@ -294,18 +500,67 @@ def package_proof(build):
     irq_proven = {}  # stage -> evidence names whose own assertion actually ran and passed in that stage
     irq_reference = {}  # the first real run's parsed fields: inspector fields and counts must equal it in every run
     pad_proven = {}  # stage -> evidence names whose own assertion actually ran and passed in that stage
+    audio_stages = {}
+    game_on = "initial_game_output" in REQUIRED
+    game_observations = {}
+    game_controls = {}
+    game_expectations = None
+    game_expected_payload = None
+    game_elf_digest = None
+    game_elf_bytes = None
+    gx_on = "initial_game_gx" in REQUIRED
+    gx_stages = {}
+    if gx_on:
+        import game_gx_package_proof
+        gx_dol, gx_replay = game_gx_package_proof.source_inputs()
+    if game_on:
+        admission_bytes = check.game_inputs.read_regular("fixtures/game/admission.json",
+                                                         check.game_inputs.MAX_JSON_BYTES, root=ROOT)
+        admission = check.game_inputs.strict_json(admission_bytes)
+        entries = admission.get("entries") if type(admission) is dict else None
+        admitted = ([row for row in entries if type(row) is dict and
+                     row.get("role") == "admitted_game_product" and
+                     row.get("locator") == "fixtures/game/fixture.elf"] if type(entries) is list else [])
+        require(len(admitted) == 1, "admitted game ELF identity missing or ambiguous")
+        game_elf_digest = admitted[0].get("sha256")
+        game_elf_size = admitted[0].get("size_bytes")
+        require(type(game_elf_size) is int and game_elf_size == game_package_proof.GAME_ELF_SIZE,
+                "admitted game ELF size differs from the bounded consumer contract")
+        game_elf_bytes = check.game_inputs.read_regular("fixtures/game/fixture.elf", game_elf_size, root=ROOT)
+        require(type(game_elf_digest) is str and re.fullmatch(r"[0-9a-f]{64}", game_elf_digest) and
+                hashlib.sha256(game_elf_bytes).hexdigest() == game_elf_digest,
+                "admitted game ELF changed")
+        game_expectations = game_package_proof.source_expectations()
+        game_expected_payload = game_package_proof.expected_observation(game_expectations)
     env = clean_environment()
+    if gx_on:
+        symbols = run(["nm", "-g", archive], env)
+        require("gc_test_gx_snapshot" not in symbols and "gc_test_si_port0_reply" not in symbols,
+                "GX private observation symbol leaked into the installable archive")
     with tempfile.TemporaryDirectory(prefix="gamecubicle-package-") as temporary:
         work = Path(temporary).resolve()
         require(not inside(work, ROOT), "consumer workspace must be outside producer tree")
         source = work / "consumer-source"; source.mkdir()
-        for name in ("CMakeLists.txt", "main.c"): shutil.copy2(ROOT / "consumer" / name, source / name)
+        for name in ("CMakeLists.txt", "main.c", "game_replay.c", "game_replay.h",
+                     "game_gx_replay.c", "game_gx_replay.h"):
+            shutil.copy2(ROOT / "consumer" / name, source / name)
         prefix = work / "installed"
         caller = work / "caller-fixtures"; caller.mkdir()
         fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf","surface.elf","vi.elf")
         guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h",
                                               "installed-surface.pgm", "vi.elf", "vi_fixture.h"}
         expected_fixtures = check.package_fixture_products()
+        require(("game.elf" in expected_fixtures) == game_on,
+                "game fixture identity and installed-output evidence must land together")
+        if game_on:
+            require(expected_fixtures["game.elf"] == game_elf_digest,
+                    "package game ELF identity differs from its admission")
+            fixture_names += ("game.elf",)
+            guest_outputs |= {"game.elf", "game-expectations.bin", "game-observed.bin"}
+        if gx_on:
+            fixture_names += (game_gx_package_proof.DOL_NAME,)
+            guest_outputs.update((game_gx_package_proof.DOL_NAME, game_gx_package_proof.REPLAY_NAME,
+                                  game_gx_package_proof.OUTPUT_NAME, "gx_fixture_generated.h"))
         require(("si.elf" in expected_fixtures) == pad_on, "si fixture product and pad evidence must land together")
         require("consumer_guest_time" not in REQUIRED or pad_on, "consumer_guest_time needs the pad route")
         if pad_on:
@@ -315,18 +570,54 @@ def package_proof(build):
         if irq_on:
             fixture_names += ("irq.elf",)
             guest_outputs |= {"irq.elf", "irq_fixture.h"}
+        require(("ai.elf" in expected_fixtures) == audio_on, "audio fixture product and audio evidence must land together")
+        if audio_on:
+            fixture_names += ("ai.elf",)
+            guest_outputs |= {"ai.elf", "ai_fixture.h", "ai-proof.json", "installed-audio.s16be"}
         require(set(expected_fixtures)==set(fixture_names),"admitted fixture identity inventory missing")
-        for name in fixture_names: shutil.copy2(build/"generated"/name,caller/name)
+        for name in fixture_names:
+            if name == "game.elf":
+                (caller / name).write_bytes(game_elf_bytes)
+            elif gx_on and name == game_gx_package_proof.DOL_NAME:
+                (caller / name).write_bytes(gx_dol)
+            else:
+                shutil.copy2(build / "generated" / name, caller / name)
+        if game_on:
+            (caller / "game-expectations.bin").write_bytes(game_expectations)
+            require((caller / "game-expectations.bin").read_bytes() == game_expectations,
+                    "staged game expectations differ from the source serializer")
+        if gx_on:
+            gx_dol_path = caller / game_gx_package_proof.DOL_NAME
+            gx_replay_path = caller / game_gx_package_proof.REPLAY_NAME
+            gx_replay_path.write_bytes(gx_replay)
+            require(game_gx_package_proof.read_regular_exact(gx_dol_path, game_gx_package_proof.DOL_SIZE,
+                                                              "caller GX DOL") == gx_dol and
+                    game_gx_package_proof.read_regular_exact(gx_replay_path, game_gx_package_proof.REPLAY_SIZE,
+                                                              "caller GX replay") == gx_replay,
+                    "installed GX prefixes must share the exact caller-owned admitted bytes")
         forbidden = [ROOT,build,source,prefix,work/"relocated",work/"conflicting",work/"consumer-initial",work/"consumer-relocated",work/"consumer-wrong"]
         require(not any(inside(caller,path) for path in forbidden),"caller fixtures must be independent of producer/consumer/install trees")
         def fixture_identities():
-            actual = {name:sha(caller/name) for name in fixture_names}
+            actual = {}
+            for name in fixture_names:
+                if name == "game.elf":
+                    content = game_package_proof.read_regular_exact(
+                        caller / name, game_package_proof.GAME_ELF_SIZE, "copied admitted game ELF")
+                    actual[name] = hashlib.sha256(content).hexdigest()
+                elif gx_on and name == game_gx_package_proof.DOL_NAME:
+                    content = game_gx_package_proof.read_regular_exact(
+                        caller / name, game_gx_package_proof.DOL_SIZE, "caller GX DOL")
+                    actual[name] = hashlib.sha256(content).hexdigest()
+                else:
+                    actual[name] = sha(caller/name)
             require(actual==expected_fixtures,"copied fixture identity mismatch")
             evidence.update(("dol_fixture_identity","elf_fixture_identity","compiled_fixture_identity"))
             evidence.add("surface_fixture_identity")
             evidence.add("vi_fixture_identity")
             if pad_on: note("pad_fixture_identity")
             if irq_on: note("irq_fixture_identity")
+            if game_on: note("game_fixture_identity")
+            if gx_on: note("game_gx_fixture_identity")
             return actual
         run(["cmake", "--install", build, "--prefix", prefix], env)
         configs = list(prefix.rglob("GameCubicleConfig.cmake"))
@@ -336,6 +627,9 @@ def package_proof(build):
         def metadata(chosen, forbidden):
             require(not any("alloc_test" in p.name or p.name == "test_alloc.h" for p in chosen.rglob("*")), "private allocation files leaked into installation")
             require(not any(p.name in guest_outputs for p in chosen.rglob("*")),"guest fixture leaked into installation")
+            if gx_on:
+                require(not any(p.name in ("gx.h", "test_si.h", "game_gx_replay.h")
+                                for p in chosen.rglob("*")), "private GX headers leaked into installation")
             evidence.add("private_controls_excluded")
             files = list(chosen.rglob("*.cmake"))
             require(files, "installed metadata missing")
@@ -359,18 +653,23 @@ def package_proof(build):
             require(len(selected) == 2 and all(inside(Path(x), chosen) for x in selected), "selected package/archive escaped prefix")
             require(sha(Path(selected[1])) == archive_sha, "installed archive identity mismatch")
             evidence.add("archive_identity")
-            deps = list(consumer_build.rglob("main.c.o.d")); require(len(deps) == 1, "compiled header dependencies missing")
-            tokens = shlex.split(deps[0].read_text().replace("\\\n", " "))
-            headers = [Path(x) for x in tokens if x.endswith("/gamecubicle/gamecubicle.h")]
-            require(len(headers) == 1 and inside(headers[0], chosen) and sha(headers[0]) == header_sha,
-                    "actual compiled header identity mismatch")
+            headers_by_source = {}
+            for translation_unit in ("main.c", "game_replay.c", "game_gx_replay.c"):
+                deps = list(consumer_build.rglob(translation_unit + ".o.d"))
+                require(len(deps) == 1, "compiled %s dependency file missing" % translation_unit)
+                tokens = shlex.split(deps[0].read_text().replace("\\\n", " "))
+                headers = [Path(x) for x in tokens if x.endswith("/gamecubicle/gamecubicle.h")]
+                require(len(headers) == 1 and inside(headers[0], chosen) and sha(headers[0]) == header_sha,
+                        "actual compiled %s public-header identity mismatch" % translation_unit)
+                headers_by_source[translation_unit] = headers[0]
             selected_archive = Path(selected[1])
 
             def installed_identity():
                 require(inside(selected_archive, chosen) and sha(selected_archive) == archive_sha,
                         "installed surface archive identity mismatch")
-                require(inside(headers[0], chosen) and sha(headers[0]) == header_sha,
-                        "installed surface compiled-header identity mismatch")
+                require(all(inside(header, chosen) and sha(header) == header_sha
+                            for header in headers_by_source.values()),
+                        "installed consumer public-header identity mismatch")
 
             evidence.add("compiled_header_identity")
             fixture_identities()
@@ -540,6 +839,120 @@ def package_proof(build):
             surface_outputs[stage]=surface_data
             evidence.add(stage+"_surface")
 
+            if game_on:
+                def game_input_identity():
+                    fixture_identities()
+                    caller_game_elf = game_package_proof.read_regular_exact(
+                        caller / "game.elf", game_package_proof.GAME_ELF_SIZE, "caller game ELF")
+                    require(hashlib.sha256(caller_game_elf).hexdigest() == game_elf_digest,
+                            "copied admitted game fixture changed before package route")
+                    staged_expectations = game_package_proof.read_regular_exact(
+                        caller / "game-expectations.bin", game_package_proof.EXPECTATION_SIZE,
+                        "caller game expectations")
+                    require(staged_expectations == game_expectations and
+                            game_package_proof.sha256(staged_expectations) ==
+                            game_package_proof.sha256(game_expectations),
+                            "caller game expectations changed before package route")
+                    installed_identity()
+
+                if stage == "initial":
+                    pristine_elf = game_package_proof.read_regular_exact(
+                        caller / "game.elf", game_package_proof.GAME_ELF_SIZE, "pristine game ELF")
+                    mutated_elf = bytearray(pristine_elf)
+                    mutated_elf[-1] ^= 1
+                    (caller / "game.elf").write_bytes(mutated_elf)
+                    refused_elf = False
+                    try:
+                        try:
+                            game_input_identity()
+                        except ValueError as error:
+                            refused_elf = str(error) == "copied fixture identity mismatch"
+                    finally:
+                        (caller / "game.elf").write_bytes(pristine_elf)
+                    require(refused_elf, "stale copied game ELF was not rejected by its source identity")
+
+                    pristine_expectations = game_package_proof.read_regular_exact(
+                        caller / "game-expectations.bin", game_package_proof.EXPECTATION_SIZE,
+                        "pristine game expectations")
+                    mutated_expectations = bytearray(pristine_expectations)
+                    mutated_expectations[-1] ^= 1
+                    (caller / "game-expectations.bin").write_bytes(mutated_expectations)
+                    refused_expectations = False
+                    try:
+                        try:
+                            game_input_identity()
+                        except ValueError as error:
+                            refused_expectations = str(error) == \
+                                "caller game expectations changed before package route"
+                    finally:
+                        (caller / "game-expectations.bin").write_bytes(pristine_expectations)
+                    require(refused_expectations,
+                            "stale caller game expectations were not rejected by their source identity")
+
+                executable_game_output = work / (stage + "-game-observed.bin")
+                require(not executable_game_output.exists(), "game positive output path is not fresh")
+                game_input_identity()
+                positive = command([executable, "--game", caller / "game.elf",
+                                    caller / "game-expectations.bin", executable_game_output],
+                                   env, separate_stderr=True, timeout=10)
+                game_result = game_package_proof.validate_replay_process(
+                    positive, executable_game_output, game_expected_payload)
+                game_observations[stage] = game_result["observed"]
+                evidence.add(stage + "_game_output")
+
+                controls = []
+                for flag in ("--wrong-video", "--wrong-audio", "--wrong-rumble"):
+                    control_output = work / (stage + "-game-" + flag[2:] + ".bin")
+                    game_input_identity()
+                    probe = command([executable, "--game", caller / "game.elf",
+                                     caller / "game-expectations.bin", control_output, flag],
+                                    env, separate_stderr=True, timeout=10)
+                    validated = game_package_proof.validate_control_process(probe, flag, control_output)
+                    controls.append(validated["evidence"])
+
+                short_elf = work / (stage + "-game-short.elf")
+                short_elf.write_bytes((caller / "game.elf").read_bytes()[:51])
+                short_elf_output = work / (stage + "-game-short-elf.bin")
+                game_input_identity()
+                probe = command([executable, "--game", short_elf, caller / "game-expectations.bin",
+                                 short_elf_output], env, separate_stderr=True, timeout=10)
+                validated = game_package_proof.validate_input_refusal(probe, "elf_size", short_elf_output)
+                controls.append(validated["evidence"])
+
+                short_expectations = work / (stage + "-game-short.expectations")
+                short_expectations.write_bytes(game_expectations[:-1])
+                short_expectations_output = work / (stage + "-game-short-expectations.bin")
+                game_input_identity()
+                probe = command([executable, "--game", caller / "game.elf", short_expectations,
+                                 short_expectations_output], env, separate_stderr=True, timeout=10)
+                validated = game_package_proof.validate_input_refusal(
+                    probe, "expectations_size", short_expectations_output)
+                controls.append(validated["evidence"])
+
+                sentinel = work / (stage + "-game-existing-output.bin")
+                sentinel_bytes = b"preserve existing game observation output\n"
+                sentinel.write_bytes(sentinel_bytes)
+                game_input_identity()
+                probe = command([executable, "--game", caller / "game.elf",
+                                 caller / "game-expectations.bin", sentinel],
+                                env, separate_stderr=True, timeout=10)
+                validated = game_package_proof.validate_output_refusal(probe, sentinel, sentinel_bytes)
+                controls.append(validated["evidence"])
+                require(sorted(set(controls)) == list(game_package_proof.CONTROL_EVIDENCE),
+                        "installed game control inventory is incomplete")
+                game_controls[stage] = sorted(controls)
+
+            if gx_on:
+                gx_work = work / ("game-gx-" + stage)
+
+                def run_gx(dol, replay, output, timeout):
+                    return command([executable, "--game-gx-dol", dol, replay, output], env,
+                                   separate_stderr=True, timeout=timeout, cwd=gx_work)
+
+                gx_stages[stage] = game_gx_package_proof.run_stage(
+                    stage, gx_dol_path, gx_replay_path, gx_work, gx_dol, gx_replay, run_gx, installed_identity)
+                evidence.add(stage + "_game_gx")
+
             if stage=="initial":
                 def vi_failure(args,code,marker):
                     probe=command([executable,*args],env,separate_stderr=True)
@@ -634,15 +1047,15 @@ def package_proof(build):
                     fixture_identities(); installed_identity()
                     probe = command([executable, "--pad", path, partition], env, separate_stderr=True)
                     require(probe.returncode == 0 and not probe.stderr, "pad consumer run failed: %s\n%s" % (partition, probe.stderr))
-                    match = PAD_LINE.fullmatch(probe.stdout)
-                    require(match is not None and match.group(1) == partition, "pad consumer semantic output missing or changed")
-                    fields, size, fnv, rumble, sets, reads, reset, refusals, tstart = match.groups()[1:]
-                    require(int(reset) == 1 and int(refusals) == PAD_REFUSALS and int(tstart) == 1,
-                            "pad reset, refusal or TSTART count changed: " + probe.stdout)
-                    require(int(reads) >= int(sets) >= 1, "pad guest-time reads missing: " + probe.stdout)
+                    parsed = pad_parse_line(probe.stdout)
+                    require(parsed["partition"] == partition, "pad consumer partition changed")
+                    counter_controls = pad_counter_controls(probe.stdout)
+                    require(counter_controls == len(PAD_CONTROL_FIELDS), "pad single-field counter controls incomplete")
                     pad_proven.setdefault(stage, set()).update(
-                        ("pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time"))
-                    return {"fields": int(fields), "bytes": int(size), "fnv1a64": fnv, "rumble_fnv1a64": rumble}
+                        ("pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time",
+                         "pad_counter_controls"))
+                    return {"fields": parsed["fields"], "bytes": parsed["bytes"], "fnv1a64": parsed["fnv1a64"],
+                            "rumble_fnv1a64": parsed["rumble_fnv1a64"]}
 
                 def pt_load_palette_offset(data):
                     phoff = int.from_bytes(data[28:32], "big")
@@ -728,7 +1141,7 @@ def package_proof(build):
                     require(fields["partition"] == partition, "irq consumer partition word changed")
                     irq_reference.setdefault("fields", fields)
                     controls = irq_counter_controls(probe.stdout, irq_oracle, irq_reference["fields"], irq_literals, irq_end_state)
-                    require(controls >= 12, "irq per-counter controls missing")
+                    require(controls == len(fields) - 1, "irq single-field output controls incomplete")
                     irq_proven.setdefault(stage, set()).update(("irq_counter_control", "irq_wrong_profile_refused"))
                     return {"fields": fields["fields"], "bytes": fields["bytes"], "fnv1a64": fields["fnv1a64"],
                             "rumble_fnv1a64": fields["rumble_fnv1a64"]}
@@ -810,6 +1223,10 @@ def package_proof(build):
                                     "irq exact reader cap did not accept the admitted size")
                         else:
                             irq_failure(["--irq", irq_bounded, "nominal"], 2, "CONSUMER_INPUT_FAIL route=IRQ reason=size")
+            if audio_on:
+                installed_identity()
+                audio_stages[stage] = audio_stage_proof(executable, caller / "ai.elf", expected_fixtures["ai.elf"],
+                                                        work / ("audio-" + stage), env)
             evidence.add("ambient_conflict")
         metadata(prefix, [ROOT, build])
         consumer(prefix, work / "consumer-initial", "initial"); evidence.add("initial_consumer")
@@ -822,6 +1239,22 @@ def package_proof(build):
         require(rejected.returncode != 0 and "GC_PACKAGE_PREFIX_MISMATCH" in rejected.stdout,
                 "wrong-prefix control did not reject specifically for identity")
         evidence.add("wrong_prefix_refused")
+        if game_on:
+            require(set(game_observations) == {"initial", "relocated"} and
+                    game_observations["initial"] == game_expected_payload and
+                    game_observations["relocated"] == game_expected_payload and
+                    game_observations["initial"] == game_observations["relocated"],
+                    "initial and relocated game outputs differ from the source oracle")
+            require(set(game_controls) == {"initial", "relocated"} and
+                    all(game_controls[prefix] == list(game_package_proof.CONTROL_EVIDENCE)
+                        for prefix in ("initial", "relocated")),
+                    "initial and relocated game controls are incomplete")
+            for name in game_package_proof.CONTROL_EVIDENCE:
+                note(name)
+            note("game_output_identity")
+        if gx_on:
+            gx_output = game_gx_package_proof.build_receipt(gx_dol, gx_replay, gx_stages)
+            note("game_gx_output_identity")
         require(surface_outputs.get("initial")==surface_outputs.get("relocated") and
                 surface_outputs.get("initial")==check.expected_surface_pgm(),
                 "initial/relocated surface output identity changed")
@@ -841,7 +1274,8 @@ def package_proof(build):
             # lines (pad_failure); the partitions agreed. The counters are the consumer's own report: they prove the
             # installed consumer printed them, not that an outside observer saw each refusal (docs/qualification.md).
             for name in ("pad_partition_replay", "pad_wrong_split_refused", "pad_wrong_result_refused",
-                         "pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time"):
+                         "pad_reset_keeps_pads", "pad_refusal_matrix", "pad_tstart_control", "consumer_guest_time",
+                         "pad_counter_controls"):
                 require(all(name in pad_proven.get(st, ()) for st in ("initial", "relocated")),
                         "pad evidence %s was not established in both stages" % name)
                 note(name)
@@ -863,11 +1297,12 @@ def package_proof(build):
                 require(all(name in irq_proven.get(st, ()) for st in ("initial", "relocated")),
                         "irq evidence %s was not established in both stages" % name)
                 note(name)
+        audio_receipt = audio_pcm = None
+        if audio_on:
+            audio_receipt, audio_pcm, audio_evidence = combined_audio_proof(audio_stages)
+            evidence.update(audio_evidence)
         require(evidence == REQUIRED, "package evidence inventory incomplete")
         require(consumer_builds==2,"consumer build inventory changed")
-    retained=build/"installed-surface.pgm"
-    try:
-        retained.write_bytes(surface_outputs["initial"])
         output_receipt={"path":"installed-surface.pgm","size":len(surface_outputs["initial"]),
                         "sha256":hashlib.sha256(surface_outputs["initial"]).hexdigest()}
         receipt = {"status": "passed", "evidence": sorted(evidence), "archive_sha256": archive_sha,
@@ -879,12 +1314,19 @@ def package_proof(build):
             receipt["pad_output"] = dict(pad_digests["initial"])
         if "irq_output" in check.si_requirements()["receipt_keys"]:
             receipt["irq_output"] = dict(irq_digests["initial"])
-        check.validate_package_receipt(receipt,build)
-        (build / "package-proof.json").write_text(json.dumps(receipt, indent=2)+"\n")
-    except Exception:
-        retained.unlink(missing_ok=True)
-        (build / "package-proof.json").unlink(missing_ok=True)
-        raise
+        if audio_on:
+            receipt["audio_output"] = audio_receipt
+        if gx_on:
+            receipt["game_gx_output"] = gx_output
+        if game_on:
+            receipt["game_output"] = game_package_proof.build_game_output_receipt(
+                game_expectations, game_observations, game_controls)
+            game_publication_control(work / "game-publication-control", archive, receipt,
+                                     surface_outputs["initial"], audio_pcm)
+        if audio_on:
+            audio_publication_control(work / "audio-publication-control", archive, receipt,
+                                      surface_outputs["initial"], audio_pcm)
+    publish_package_proof(build, receipt, surface_outputs["initial"], audio_pcm)
     print("PACKAGE_PROOF_PASS " + json.dumps(receipt, sort_keys=True))
 
 

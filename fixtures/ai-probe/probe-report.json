@@ -1,0 +1,245 @@
+{
+  "contract": {
+    "blocks_per_buffer": 8,
+    "buffers": 64,
+    "frames": 4096,
+    "frames_per_buffer": 64,
+    "handoff": "Latch buffer 0 at enable, preprogram 1 before first reload, AID ISR programs the buffer after the one just latched; stop after 64 AID observations.",
+    "layout": "Big-endian signed 16-bit left then right; first_frame_tick is the scheduled sample position.",
+    "mailbox_address": 2147486208,
+    "observations": "One AI compare; 64 AID counts and low time-base observations; completion and bounded timeout are distinct.",
+    "stack_top": 2147545088,
+    "tape_address": 2147549184
+  },
+  "oracle": {
+    ".planning/phases/22-gate-cost-and-oracle/22-ORACLE-SOURCES.md": "ea140b2a08616b893893b72f5380c6c93136122ea2d3440223e96c2184791bdd",
+    "fixtures/ai-oracle/freeze.json": "04fda2b5eff9db4ba5ba083e2ca34b3dc1684819e1bcabc27195963c8e41ac76",
+    "fixtures/ai-oracle/vectors.json": "f4c8bb7ea70388ec5632141de8eb16936dd9c7529c695c214cdde5874600c3bb",
+    "tools/ai_reference.py": "6c3ac180b78dffb5dae4f60e9f9f445f0039580605c4989107b010315f64a3aa"
+  },
+  "products": {
+    "compiled": {
+      "bytes": 1240,
+      "counts": {
+        "declared": 0,
+        "semantic": 0,
+        "total": 0
+      },
+      "cut_verdict": "within-cut",
+      "margins": {
+        "declared": 0,
+        "semantic": 2,
+        "total": 3
+      },
+      "new_forms": {
+        "declared": [],
+        "emergent": []
+      },
+      "sections": {
+        ".fill": {
+          "attribution": "emergent",
+          "forms": {
+            "add": 1,
+            "addi": 8,
+            "addis": 2,
+            "bdnz": 1,
+            "blr": 1,
+            "mtctr": 1,
+            "or": 2,
+            "ori": 2,
+            "rlwinm": 3,
+            "stwu": 1
+          },
+          "words": 22
+        },
+        ".isr": {
+          "attribution": "declared",
+          "forms": {
+            "addi": 8,
+            "addis": 1,
+            "andi.": 2,
+            "b": 1,
+            "bc-bo12": 4,
+            "cmpi": 2,
+            "lwz": 3,
+            "mfspr-tbl": 1,
+            "rfi": 1,
+            "rlwinm": 2,
+            "sth": 3,
+            "stw": 8
+          },
+          "words": 36
+        },
+        ".main": {
+          "attribution": "emergent",
+          "forms": {
+            "addi": 8,
+            "addis": 3,
+            "bl": 1,
+            "blr": 1,
+            "lwz": 1,
+            "mflr": 1,
+            "mtlr": 1,
+            "ori": 3,
+            "sth": 5,
+            "stw": 5,
+            "stwu": 1
+          },
+          "words": 30
+        },
+        ".start": {
+          "attribution": "declared",
+          "forms": {
+            "addi": 4,
+            "addis": 3,
+            "b": 1,
+            "bc-bo4": 1,
+            "bdnz": 1,
+            "bl": 1,
+            "cmpi": 1,
+            "lwz": 1,
+            "mtctr": 1,
+            "mtmsr": 2,
+            "ori": 1,
+            "sth": 1,
+            "stw": 2
+          },
+          "words": 20
+        },
+        ".vector": {
+          "attribution": "declared",
+          "forms": {
+            "b": 1
+          },
+          "words": 1
+        }
+      },
+      "sha256": "85c28c98e211c2b73cd71955b787dfc45a89de2e34118b036469a777dccc2d34"
+    }
+  },
+  "recipe": {
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "argv": {
+      "assembly": [
+        "cc",
+        "-target",
+        "powerpc-freestanding",
+        "-mcpu=750",
+        "-mno-altivec",
+        "-O2",
+        "-g0",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-fno-pic",
+        "-fno-pie",
+        "-fomit-frame-pointer",
+        "-fno-lto",
+        "-fno-optimize-sibling-calls",
+        "-nostdlib",
+        "-Wl,-T,link.ld",
+        "-Wl,--build-id=none",
+        "-Wl,--no-undefined",
+        "-Wl,-z,max-page-size=4",
+        "-o",
+        "fallback.elf",
+        "start.s",
+        "fallback.s"
+      ],
+      "compiled": [
+        "cc",
+        "-target",
+        "powerpc-freestanding",
+        "-mcpu=750",
+        "-mno-altivec",
+        "-O2",
+        "-g0",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-fno-pic",
+        "-fno-pie",
+        "-fomit-frame-pointer",
+        "-fno-lto",
+        "-fno-optimize-sibling-calls",
+        "-nostdlib",
+        "-Wl,-T,link.ld",
+        "-Wl,--build-id=none",
+        "-Wl,--no-undefined",
+        "-Wl,-z,max-page-size=4",
+        "-o",
+        "probe.elf",
+        "start.s",
+        "guest.c"
+      ]
+    },
+    "compiler_check": "SHA-256 over signed archive member before extraction; exact hash and version after extraction",
+    "environment": {
+      "HOME": "isolated/home",
+      "LC_ALL": "C",
+      "PATH": "/usr/bin:/bin",
+      "TMPDIR": "isolated/tmp",
+      "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+      "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+    },
+    "libraries": [],
+    "producer": {
+      "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "archive_size": 54001240,
+      "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+      "frontend": "clang version 22.1.8",
+      "host": "aarch64-macos",
+      "key_id": "863aad8d55e700d9",
+      "release": "0.17.1",
+      "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+      "verification": "OpenSSL Ed25519 minisign primary+global"
+    },
+    "signature_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz.minisig"
+  },
+  "rights": {
+    "assets": "Integer-generated samples only; no audio assets or other external content.",
+    "builder": "Project-owned probe and authenticated repository producer helpers.",
+    "fallback.s": "Original equivalent setup and generator in existing PowerPC forms.",
+    "guest.c": "Original freestanding setup and asymmetric integer PCM generator.",
+    "link.ld": "Original fixed direct-entry memory layout.",
+    "product": "Locally generated probe evidence, retained with source and build identities.",
+    "redistribution": "No permission granted by this admission.",
+    "start.s": "Original direct entry, external vector and interrupt handler shared by both routes."
+  },
+  "roles": {
+    "assembly": {
+      "fallback.s": [
+        ".main",
+        ".fill"
+      ],
+      "start.s": [
+        ".vector",
+        ".start",
+        ".isr"
+      ]
+    },
+    "compiled": {
+      "guest.c": [
+        ".main",
+        ".fill"
+      ],
+      "start.s": [
+        ".vector",
+        ".start",
+        ".isr"
+      ]
+    }
+  },
+  "sources": {
+    "fallback.s": "bb688dd1132329bf99b62d10092f1c46f653e86e66404c6ced0a9632b01b9f66",
+    "guest.c": "21e958715e26bfa79d8dd8ab67d3d93abb20472778efecfbf30b8f4ce97a9dda",
+    "link.ld": "e54fd6f0ed16ff238dc66a54a86595d7197162a7e77f26e5c27f328d1893f947",
+    "start.s": "bafd5bc8f7531faa1a008400e85a5220b3c83ba305ca764277d51e72caa7f32d"
+  },
+  "tape_sha256": "da1b8834f99810837f819698bfdf06857dbceff4619153b9eb682d54eefa3aa2",
+  "version": 1
+}

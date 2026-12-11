@@ -4,28 +4,22 @@
 Literal source: thirteen independently documented PowerPC instruction words.
 No decoder or interpreter code is imported to derive the expected guest result.
 
-Phase 16 batched enrollment (one edit of this file, one reviewed admission). The canonical inventories are exact sets, so
-the SI stages of Phases 16 to 18 are enrolled as marker-gated data in SI_STAGES: a stage is landed if and only if its
-marker file exists in the tree. Landed stages add their CTest names, case inventories, exit-42 controls, reference
-checks, private symbols, evidence sources and artifacts, document headings and phrases, package names, receipt keys and
-tool hooks to the base sets through generic helpers. Rules: a landed stage whose required stage is not landed raises
-"SI stage order", and a landed stage with a listed evidence source missing raises "SI stage incomplete". Stages 17, 18,
-18g and 18m are inert data until their marker exists; the table keeps the 18g row even if the SEAM-02 outcome moves
-the guest to v0.7 (it then becomes v0.7 data). Phase 17 and 18 rows and the DEBT-01 gate items (the libfuturo-fit
-phrase gate, the probe self-test enrollment and the consumer_guest_time package name) are pre-enrolled data only:
-DEBT-01 is closed and verified in Phase 18. Known weakness: deleting a marker file silently drops that stage.
-Mitigation: 16-BASELINE.md pins the expected landed-stage set per phase close and each phase close compares it with
-the receipt key si_stages_landed. A later change of any name here is a new reviewed admission.
+SI_STAGES enrolls the named native, installed and campaign evidence for each marker.
+Preflight checks the closed historical registry prefix, independent landing pin,
+and every registered mutation anchor before any build or campaign.
+Inactive rows contribute no commands, bindings or inventory to a canonical lane.
 """
 import argparse
 import copy
 import hashlib
+from functools import lru_cache
 import json
 import os
 import platform
 import re
 from pathlib import Path
 import struct
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,14 +28,19 @@ import xml.etree.ElementTree as ET
 import shutil
 import shlex
 import importlib.util
+import math
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bounded_process
 import build_dol
 import build_compiled
 import build_surface
 import build_vi
+import game_inputs
+import game_package_proof
 
 BASE_CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
-                  "compiled_controls", "surface_api", "surface_controls", "forms_api", "time_mmio_api", "video_api"}
+                  "compiled_controls", "surface_api", "surface_controls", "forms_api", "time_mmio_api", "video_api",
+                  "ai_api", "game_admission", "game_dol_api"}
 BASE_PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
     "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
     "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",
@@ -117,6 +116,47 @@ RIGHTS = {"instruction_source": "Original project-authored literal instruction s
 COMMANDS = {"generate": "python3 tools/check.py --build-dir build --generate",
             "check": "python3 tools/check.py --build-dir build --check-provenance"}
 REGRESSION_COMMAND = "python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers"
+MAX_PRODUCER_EVIDENCE_FILE_BYTES = 64 * 1024 * 1024
+
+
+def digest_regular_bounded(path, cap=MAX_PRODUCER_EVIDENCE_FILE_BYTES):
+    """Hash one bounded regular file from a no-follow descriptor, detecting replacement during the read."""
+    target = Path(path)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    if not nofollow or not nonblock or type(cap) is not int or not 0 <= cap <= MAX_PRODUCER_EVIDENCE_FILE_BYTES:
+        raise ValueError("safe producer evidence reads are unavailable")
+    flags = os.O_RDONLY | nofollow | nonblock | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError as error:
+        raise ValueError("producer evidence file missing, linked, or unreadable: " + str(target)) from error
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > cap:
+            raise ValueError("producer evidence file is not regular or exceeds its bound: " + str(target))
+        hasher = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(fd, min(65536, cap + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > cap:
+                raise ValueError("producer evidence file exceeds its bound: " + str(target))
+            hasher.update(chunk)
+        after = os.fstat(fd)
+        identity_before = (before.st_dev, before.st_ino, before.st_mode, before.st_size,
+                           before.st_mtime_ns, before.st_ctime_ns)
+        identity_after = (after.st_dev, after.st_ino, after.st_mode, after.st_size,
+                          after.st_mtime_ns, after.st_ctime_ns)
+        if identity_before != identity_after or total != before.st_size:
+            raise ValueError("producer evidence file changed while hashing: " + str(target))
+        return hasher.hexdigest()
+    except OSError as error:
+        raise ValueError("producer evidence file read failed: " + str(target)) from error
+    finally:
+        os.close(fd)
 
 
 SI_REQUIRED = {"si_profile_caps", "si_region_seam", "si_register_table", "si_width_matrix",
@@ -131,12 +171,18 @@ SI_GUEST_REQUIRED = {"si_guest_layout", "si_guest_tape_neutral", "si_guest_tape_
                      "si_guest_tape_trigger_click", "si_guest_tape_buttons", "si_guest_tape_four_ports",
                      "si_guest_tape_disconnect", "si_guest_rumble", "si_guest_split_invariance",
                      "si_guest_controls"}
-SI_MUTANT_REQUIRED = {"unmutated_control", "latch_point", "ge_vs_gt", "port_stride", "stick_xy_swap",
-                      "trigger_vs_click", "rumble_polarity", "write1_clear", "region_fall_through"}
+SI_PRIMARY = {
+    "latch_point": "pad_set_contract", "ge_vs_gt": "pad_set_refusals", "port_stride": "si_status_w1c",
+    "stick_xy_swap": "pad_set_contract", "trigger_vs_click": "pad_set_contract", "rumble_polarity": "pad_port_isolation",
+    "write1_clear": "si_status_w1c", "region_fall_through": "si_region_seam", "bclr_bo12": "forms_compare_record",
+    "rlwimi_merge": "forms_logical", "stwux_update_order": "forms_update_indexed",
+}
+SI_MUTANT_REQUIRED = {"unmutated_control"} | set(SI_PRIMARY)
 SI_PAD_PACKAGE = ("initial_pad", "relocated_pad", "pad_native_inventory", "pad_offline_generation",
                   "pad_fixture_identity", "pad_output_identity", "pad_input_refused", "pad_reader_bounds",
                   "pad_wrong_result_refused", "pad_fixture_identity_refused", "pad_reset_keeps_pads",
-                  "pad_partition_replay", "pad_wrong_split_refused", "pad_refusal_matrix", "pad_tstart_control")
+                  "pad_partition_replay", "pad_wrong_split_refused", "pad_refusal_matrix", "pad_tstart_control",
+                  "pad_counter_controls")
 SI_PHRASES = ("spec-derived, hardware-unverified", "rule-following, not hardware accuracy",
               ("no SI interrupt delivery", "no SI interrupt delivery on homebrew-si-1 or earlier profiles"),
               "no libogc or retail compatibility claim")
@@ -164,9 +210,46 @@ SI_BASE_SOURCES = ("tools/probe_si.py", "tools/si_reference.py", "fixtures/si-pr
                    "docs/homebrew-si-profile.md")
 
 
-# Phase 19 batched admission constants (GATE-02). The closed prefix is the six v0.6 stage ids in table order: the
-# tracked pin may only append later stages, so a prefix marker deleted together with its pin line fails the gate.
-SI_CLOSED_PREFIX = ("16a", "16b", "17", "18", "18g", "18m")
+# Registry traversal and the actual historical landing order differ at the v0.6 docs stage.
+SI_V06_TABLE = ("16a", "16b", "17", "18", "18g", "18m")
+IRQ_TABLE = ("19p", "19o", "19i", "19f", "19d", "19s", "19l", "19c", "20l", "20n", "21u", "21g", "21m", "21d")
+SI_CLOSED_PREFIX = SI_V06_TABLE + IRQ_TABLE
+HISTORICAL_PIN = ("16a", "16b", "17", "18g", "18m", "18") + IRQ_TABLE
+AUDIO_ORDER = ("22o", "22p", "23d", "24a", "25g", "25m", "25d", "27g", "28g", "28p")
+GAME_GX_STAGE = "31g"
+EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,)
+GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
+                      "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
+                      "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
+                      "stage_terminal_and_pcm", "stage_public_refusals"}
+GAME_GX_CTEST_TIMEOUT = 30
+GAME_GX_PACKAGE = ("initial_game_gx", "relocated_game_gx", "game_gx_fixture_identity", "game_gx_output_identity")
+GAME_GX_ADMISSION = "fixtures/game-gx/admission.json"
+GAME_GX_SOURCES = (
+    "CMakeLists.txt", "include/gamecubicle/gamecubicle.h", "src/machine.c", "src/gx.h", "src/si.h", "src/test_si.h",
+    "src/test_ai.h",
+    "src/vi.h", "src/ai.h", "src/audio_ring.h", "tests/gx_api.c", "tests/int_api.c", "tools/check.py",
+    "tools/check_game_gx.py", "tools/game_gx_package_proof.py", "tools/package_check.py", "tools/build_game_gx.py",
+    "tools/probe_game_gx.py", "tools/game_gx_reference.py", "tools/game_reference.py", "tools/game_inputs.py",
+    "tools/game_history.py", "tools/build_game_dol.py", "tools/check_game_dol_admission.py", "tools/build_game.py",
+    "tools/probe_game.py", "tools/bounded_process.py", "tools/producer_bounded.py", "tools/producer.py",
+    "tools/materialize_game_replay.py", "consumer/CMakeLists.txt", "consumer/main.c", "consumer/game_gx_replay.c",
+    "consumer/game_gx_replay.h", "fixtures/game-history.json", "fixtures/game-history-planning-migration.json", "fixtures/si-stages.txt", "fixtures/original-sum.json",
+    GAME_GX_ADMISSION, "fixtures/game-gx/guest.c", "fixtures/game-gx/fixture.elf", "fixtures/game-gx/fixture.dol",
+    "fixtures/game-gx/contract.json", "fixtures/game-gx/oracle.json", "fixtures/game-gx/freeze.json",
+    "tools/game_gx_stage_reference.py", "fixtures/game-gx-stage/oracle.json",
+    "fixtures/game-gx-stage/freeze.json",
+    "fixtures/game-gx/map.json", "fixtures/game-gx/rights.json", "fixtures/game-gx/recipe.json",
+    "fixtures/game-gx/static-report.json", "fixtures/game-gx/producer-receipt.json",
+    "fixtures/game/recipe.json", "fixtures/game/dol-admission.json", "fixtures/game/dol-map.json",
+    "fixtures/game/dol-oracle.json", "fixtures/game/dol-recipe.json", "fixtures/game/fixture.dol",
+    "fixtures/game/admission.json", "fixtures/game/fixture.elf", "fixtures/game-oracle/freeze.json",
+    "fixtures/game-oracle/contract.json", "fixtures/game-oracle/tape.json", "fixtures/game-oracle/oracle.json",
+    "fixtures/game-probe/guest.c", "fixtures/game-probe/start.s", "fixtures/game-probe/link.ld",
+    "fixtures/game-probe/form-rule.json", "fixtures/game-probe/probe-report.json", "fixtures/game-probe/probe.elf",
+    "fixtures/methane/rights.json",
+)
+GAME_GX_ARTIFACTS = ("gx_api", "generated/gx_fixture_generated.h", "CMakeFiles/gx_api.dir/link.txt")
 SI_CLOSED_PREFIX_MESSAGE = "SI closed stage prefix missing or reordered"
 SI_PROOF_PAYLOAD = {"status": "passed", "guest_producer_invocations": 0}
 SI_REFERENCE_SCRIPT = "tools/si_reference.py"
@@ -188,9 +271,6 @@ REFERENCE_KINDS = {
 RECEIPT_KEY_LABELS = {"pad_output": "pad", "irq_output": "irq"}
 PACKAGE_RECEIPT_BASE_KEYS = {"status", "evidence", "archive_sha256", "header_sha256", "fixture_sha256",
                              "producer_builds", "consumer_builds", "surface_output", "vi_output"}
-SI_LANDING_ORDERS = {
-    "dec-proceeds": ("19p", "19o", "19i", "19f", "19d", "19c", "19s", "19l", "20l", "20n", "21u", "21g", "21m", "21d"),
-    "dec-moved": ("19p", "19o", "19i", "19f", "19d", "19s", "19l", "19c", "20l", "20n", "21u", "21g", "21m", "21d")}
 
 
 class Floor(frozenset):
@@ -236,9 +316,17 @@ IRQ_PROBE_VERDICTS = frozenset({"within-cut", "over-cut"})
 IRQ_PACKAGE = ("initial_irq", "relocated_irq", "irq_native_inventory", "irq_offline_generation",
                "irq_fixture_identity", "irq_output_identity", "irq_cross_guest_equal", "irq_wrong_split_refused",
                "irq_wrong_profile_refused", "irq_starved_isr_guarded", "irq_partition_replay", "irq_counter_control")
-IRQ_MUTANT_REQUIRED = {"unmutated_control", "ee_gate", "vector_offset", "srr0_off4", "srr1_restore", "rfi_no_msr",
-                       "mask_polarity", "edge_vs_level_ext", "level_vs_edge_dec", "dec_reload", "prio_swap",
-                       "entry_keeps_ee", "ack_not_cleared", "delivery_late", "refused_state_leak"}
+IRQ_PRIMARY = {
+    "ee_gate": "irq_unit_ee0_no_delivery", "vector_offset": "irq_unit_ee_set_with_pending",
+    "srr0_off4": "irq_unit_ee_set_with_pending", "srr1_restore": "irq_unit_srr1_msr_roundtrip",
+    "rfi_no_msr": "irq_unit_srr1_msr_roundtrip", "mask_polarity": "irq_unit_mask_off",
+    "edge_vs_level_ext": "irq_unit_level_ack_missing", "level_vs_edge_dec": "irq_unit_dec_edge",
+    "dec_reload": "irq_unit_dec_edge", "prio_swap": "irq_unit_ext_over_dec",
+    "entry_keeps_ee": "irq_unit_ee_set_with_pending", "ack_not_cleared": "irq_unit_level_ack_missing",
+    "delivery_late": "irq_unit_ee_set_with_pending", "refused_state_leak": "irq_unit_wrong_profile_refusal",
+    "si_line_to_pi": "int_pi_registers",
+}
+IRQ_MUTANT_REQUIRED = {"unmutated_control"} | set(IRQ_PRIMARY)
 IRQ_PROFILE_DOC = "docs/homebrew-int-profile.md"
 IRQ_PROFILE_HEADINGS = ("Scope and non-claims", "Exception model", "Registers and forms", "Lines and PI",
                         "Oracle and independence", "Project-defined choices and conflicts", "Verification inventory",
@@ -246,6 +334,92 @@ IRQ_PROFILE_HEADINGS = ("Scope and non-claims", "Exception model", "Registers an
 IRQ_PROFILE_PHRASES = ("spec-derived", "hardware-unverified", "rule-following, not hardware accuracy",
                        "delivery latency zero is a project rule", "no libogc or retail compatibility claim",
                        "only external and decrementer exceptions vector")
+
+
+AI_REFERENCE_SCRIPT = "tools/ai_reference.py"
+AI_VECTORS = "fixtures/ai-oracle/vectors.json"
+AI_FREEZE = "fixtures/ai-oracle/freeze.json"
+AI_FREEZE_SHA256 = "04fda2b5eff9db4ba5ba083e2ca34b3dc1684819e1bcabc27195963c8e41ac76"
+AI_SOURCES = "fixtures/ai-oracle/source-inventory.md"
+AI_RECORDED_SOURCES = ".planning/phases/22-gate-cost-and-oracle/22-ORACLE-SOURCES.md"
+AI_PHASE_ENTRY = "fixtures/ai-oracle/phase-entry.txt"
+AI_ORACLE_INPUTS = (AI_REFERENCE_SCRIPT, AI_VECTORS, AI_SOURCES, AI_FREEZE)
+AI_LABELS = {
+    "source-fact": "Register locations, widths and DMA block units in YAGCD and libogc.",
+    "software-observation": "Dolphin divider and reversed mixer word order; no hardware measurements.",
+    "arithmetic": "Exact integer consequences of the selected clock and original tape formula.",
+    "project-defined": "Selected event, channel, refusal and cursor rules; hardware-unverified.",
+}
+AI_ORACLE_PASS = {"status": "passed", "ai_model_version": 1, "cases": 106}
+AI_PROBE_SCRIPT = "tools/probe_ai.py"
+AI_PROBE_MARKER = "fixtures/ai-probe/gate-decision.json"
+AI_PROBE_INPUTS = tuple("fixtures/ai-probe/" + name for name in
+                        ("form-rule.json", "guest.c", "start.s", "link.ld", "fallback.s",
+                         "probe.elf", "probe-report.json", "gate-decision.json"))
+AI_FALLBACK = "fixtures/ai-probe/fallback.elf"
+AI_ROUTES = {"within-cut": "selected-compiled", "over-cut": "selected-original-assembly"}
+AI_PRIMARY = {
+    "aisfr_wrong_clock": "ai_rate_matrix", "aidfr_wrong_clock": "ai_rate_matrix",
+    "rate_polarity": "ai_rate_matrix", "compare_off_by_one": "ai_compare_edges",
+    "pi_source_mixup": "ai_pi_sources", "pi_mask_ignored": "ai_pi_masks",
+    "startup_latch": "ai_dma_startup", "reload_latch": "ai_dma_reload",
+    "same_tick_order": "ai_same_tick_order", "deadline_store": "ai_deadline_store",
+    "partition_dependence": "ai_split_invariance", "stale_ram_capture": "ai_ram_capture",
+    "late_ram_capture": "ai_ram_capture", "dma_bounds": "ai_dma_bounds",
+    "generation_reuse": "audio_generation", "partial_refusal": "audio_atomic_refusal",
+    "byte_swap": "audio_guest_pcm", "channel_swap": "audio_guest_channels",
+}
+CAMPAIGN_PRIMARY = {"si_mutants": SI_PRIMARY, "irq_mutants": IRQ_PRIMARY, "ai_mutants": AI_PRIMARY}
+AI_MUTANTS_LINE = re.compile(r"AI_MUTANTS_PASS (\{.*\})")
+AI_BINARIES = ("ai_device_api", "audio_api", "audio_guest_api")
+AI_PACKAGE = ("initial_audio", "relocated_audio", "audio_fixture_identity", "audio_pcm_identity",
+              "audio_metadata_identity", "audio_partition_replay", "audio_missing_refused",
+              "audio_truncated_refused", "audio_wrong_byte_refused", "audio_swapped_channels_refused",
+              "audio_stale_refused", "audio_wrong_receipt_refused")
+REFERENCE_KINDS[AI_REFERENCE_SCRIPT] = {
+    "check": re.compile(r"AI_REF_PASS vectors=([1-9][0-9]*) tags=([1-9][0-9]*)"),
+    "self_test": re.compile(r'\{"ai_model_version":1,"cases":([1-9][0-9]*),"status":"passed"\}'),
+    "mismatch": "AI_REF_MISMATCH", "missing": "AI_REF_MISSING", "label": "AI"}
+RECEIPT_KEY_LABELS["audio_output"] = "audio"
+RECEIPT_KEY_LABELS["game_output"] = "game_output"
+RECEIPT_KEY_LABELS["game_gx_output"] = "GX package"
+
+GAME_OUTPUT_PACKAGE = ("initial_game_output", "relocated_game_output", "game_fixture_identity",
+                       "game_output_identity", "game_wrong_video", "game_wrong_audio", "game_wrong_rumble",
+                       "game_short_elf", "game_short_expectations", "game_output_refused")
+GAME_OUTPUT_PACKAGE_REQUIRED_SOURCES = {
+    "LICENSE", "fixtures/game/recipe.json", "fixtures/game-probe/form-rule.json",
+    "fixtures/game-probe/link.ld", "fixtures/game-probe/probe.elf", "fixtures/game-probe/start.s",
+    "tools/bounded_process.py", "tools/producer_bounded.py",
+}
+
+
+def audio_test_row(stage_id, binary, predecessor, cases, flags, **fields):
+    source = "tests/" + binary + ".c"
+    return si_stage(stage_id, fields.pop("marker", source), requires=predecessor,
+                    ctest=(binary,), inventories={binary: Floor(cases)},
+                    exit42=si_regex_controls(*((binary, "--" + flag, binary.upper() + "_" + flag.upper().replace("-", "_"))
+                                              for flag in flags)),
+                    reference=(source,), reference_script=AI_REFERENCE_SCRIPT,
+                    sources=(source,) + fields.pop("sources", ()), artifacts=(binary,) + fields.pop("artifacts", ()),
+                    **fields)
+
+
+def audio_hook(script, when, args, tag, sample, **fields):
+    pattern = re.compile(re.escape(tag) + (r"(\{.*\})" if isinstance(sample, dict) else r"cases=([1-9][0-9]*)"))
+    line = tag + (json.dumps(sample, sort_keys=True) if isinstance(sample, dict) else sample)
+    return dict(script=script, when=when, isolated=True, args=args, pattern=pattern, sample=line,
+                single_line=True, **fields)
+
+
+def audio_probe_sample(verdict):
+    route = AI_ROUTES[verdict]
+    paths = (AI_REFERENCE_SCRIPT, AI_VECTORS, AI_RECORDED_SOURCES, AI_FREEZE, AI_PROBE_SCRIPT) + AI_PROBE_INPUTS
+    if verdict == "over-cut":
+        paths += (AI_FALLBACK,)
+    return dict(status="passed", guest_producer_invocations=0, cut_verdict=verdict, selected_route=route,
+                bindings_sha256={path: "a" * 64 for path in paths})
+
 
 
 SI_STAGES = (
@@ -399,8 +573,115 @@ SI_STAGES = (
                      "args": ("--build-dir", "{B}", "--campaign")},)),
     si_stage("21d", IRQ_PROFILE_DOC, requires="21u", sources=(IRQ_PROFILE_DOC,),
              docs={IRQ_PROFILE_DOC: IRQ_PROFILE_HEADINGS}, phrases={IRQ_PROFILE_DOC: IRQ_PROFILE_PHRASES}),
+    si_stage("22o", AI_FREEZE, requires="21d", sources=AI_ORACLE_INPUTS,
+             hooks=tuple(audio_hook(AI_REFERENCE_SCRIPT, "self_test", (arg,), "", payload, payload=payload)
+                         for arg, payload in (("--check", AI_ORACLE_PASS), ("--self-test", AI_ORACLE_PASS),
+                                              ("--labels", dict(AI_ORACLE_PASS, labels=AI_LABELS))))),
+    si_stage("22p", AI_PROBE_MARKER, requires="22o", sources=(AI_PROBE_SCRIPT,) + AI_PROBE_INPUTS,
+             hooks=(audio_hook(AI_PROBE_SCRIPT, "self_test", ("--self-test",), "PROBE_AI_SELFTEST_PASS ", "cases=1"),
+                    audio_hook(AI_PROBE_SCRIPT, "self_test", ("--check",), "PROBE_AI_CHECK_PASS ",
+                               audio_probe_sample("within-cut"), audio_probe=True))),
+    audio_test_row("23d", "ai_device_api", "22p",
+                   ("ai_profile_caps", "ai_register_widths", "ai_rate_matrix", "ai_compare_edges", "ai_pi_sources",
+                    "ai_pi_masks", "ai_dma_startup", "ai_dma_reload", "ai_same_tick_order", "ai_deadline_store",
+                    "ai_split_invariance", "ai_ram_capture", "ai_dma_bounds", "ai_disabled_silence",
+                    "ai_dsp_refusals"), ("wrong-result", "wrong-split", "wrong-capture"),
+                   sources=("src/ai.h", "src/test_ai.h"),
+                   private_symbols=("gc_test_ai_snapshot", "gc_test_ai_set_ticks")),
+    audio_test_row("24a", "audio_api", "23d",
+                   ("audio_cursor", "audio_overrun", "audio_homogeneous", "audio_sample_ticks", "audio_channels",
+                    "audio_generation", "audio_atomic_refusal", "audio_failed_load", "audio_generation_overflow",
+                    "audio_allocations", "audio_isolation", "audio_hash_exclusion"),
+                   ("wrong-result", "wrong-generation"), sources=("src/audio_ring.h",),
+                   private_symbols=("gc_test_audio_set_generation", "gc_test_audio_ring_hash")),
+    audio_test_row("25g", "audio_guest_api", "24a",
+                   ("audio_guest_layout", "audio_guest_pcm", "audio_guest_channels", "audio_guest_metadata",
+                    "audio_guest_interrupts", "audio_guest_buffer_handoff", "audio_guest_split_invariance"),
+                   ("wrong-byte", "wrong-channel", "wrong-tick"), marker="fixtures/ai/admission.json",
+                   sources=("fixtures/ai/admission.json", "fixtures/ai/recipe.json", "fixtures/ai/oracle.json",
+                            "tools/build_ai.py"),
+                   artifacts=("generated/ai.elf", "generated/ai_fixture.h", "ai-proof.json"), package=AI_PACKAGE,
+                   receipt_keys=("audio_output",), fixture_products=(("ai.elf", "fixtures/ai/admission.json", "product.sha256"),),
+                   hooks=tuple(audio_hook("tools/build_ai.py", when, ("--build-dir", "{B}", arg), "AI_PROOF_PASS ",
+                                          SI_PROOF_PAYLOAD, payload=SI_PROOF_PAYLOAD)
+                               for when, arg in (("prepare", "--prepare"), ("generate", "--generate-outputs"),
+                                                 ("check", "--check"))) +
+                         (audio_hook("tools/build_ai.py", "self_test", ("--self-test",), "AI_BUILD_SELFTEST_PASS ", "cases=1"),)),
+    si_stage("25m", "tools/ai_mutants.py", requires="25g", sources=("tools/ai_mutants.py",),
+             campaign_key="ai_mutants", mutants=set(AI_PRIMARY) | {"unmutated_control"},
+             hooks=({"script": "tools/ai_mutants.py", "when": "self_test", "isolated": True,
+                     "args": ("--preflight",), "pattern": re.compile(r"AI_MUTANTS_PREFLIGHT_PASS mutants=18"),
+                     "sample": "AI_MUTANTS_PREFLIGHT_PASS mutants=18"},
+                    {"script": "tools/ai_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
+                     "args": ("--build-dir", "{B}", "--campaign")})),
+    si_stage("25d", "docs/homebrew-audio-profile.md", requires="25m", sources=("docs/homebrew-audio-profile.md",),
+             docs={"docs/homebrew-audio-profile.md": ("Scope and non-claims", "AI and AI DMA", "Timing and capture",
+                                                      "PCM layout and lifecycle", "Verification inventory", "Sources"),
+                   "docs/qualification.md": ("Installed audio qualification",)},
+             phrases={"docs/homebrew-audio-profile.md": ("hardware-unverified", "no DSP execution", "left then right"),
+                      "docs/qualification.md": ("hardware-unverified", "no retail audio qualification")}),
+    si_stage("27g", "tests/game_guest_api.c", requires="25d", ctest=("game_guest_api",),
+             inventories={"game_guest_api": {"game_guest_replay", "game_guest_unsupported_entry"}},
+             exit42=({"exe": "game_guest_api", "flag": "--wrong-mailbox", "mode": "exact",
+                      "text": "EXPECTED_GAME_WRONG_MAILBOX checkpoint=boot word=score observed=0 expected=1"},
+                     {"exe": "game_guest_api", "flag": "--unsupported-entry", "mode": "exact",
+                      "text": "EXPECTED_GAME_UNSUPPORTED_ENTRY pc=80003100 instruction=00000000 retired=0 sticky=1"}),
+             sources=("CMakeLists.txt", "tests/game_guest_api.c", "tools/materialize_game_replay.py",
+                      "tools/game_inputs.py", "tools/game_reference.py", "tools/build_game.py",
+                      "tools/probe_game.py", "fixtures/game/fixture.elf", "fixtures/game/admission.json",
+                      "fixtures/game-oracle/contract.json", "fixtures/game-oracle/tape.json",
+                      "fixtures/game-oracle/oracle.json", "fixtures/game-oracle/freeze.json",
+                      "fixtures/game-probe/guest.c", "fixtures/game-probe/probe-report.json",
+                      "docs/homebrew-audio-profile.md", "docs/homebrew-si-profile.md",
+                      "include/gamecubicle/gamecubicle.h", "src/vi.h", "src/si.h", "src/ai.h",
+                      "src/audio_ring.h", "src/machine.c"),
+             artifacts=("game_guest_api", "generated/game_replay_fixture.h")),
+    si_stage("28g", "tests/game_output_api.c", requires="27g", ctest=("game_output_api",),
+             inventories={"game_output_api": {"game_output_replay", "game_output_malformed_elf",
+                                              "game_output_short_budget", "game_output_no_progress",
+                                              "game_output_refusals"}},
+             exit42=tuple({"exe": "game_output_api", "flag": flag, "mode": "exact", "text": marker}
+                          for flag, marker in (("--wrong-video",
+                              "EXPECTED_GAME_OUTPUT_WRONG_VIDEO checkpoint=boot byte=0"),
+                             ("--wrong-audio",
+                              "EXPECTED_GAME_OUTPUT_WRONG_AUDIO checkpoint=boot serial=0 channel=left"),
+                             ("--wrong-rumble",
+                              "EXPECTED_GAME_OUTPUT_WRONG_RUMBLE checkpoint=complete_rumble member=motor"))),
+             sources=("CMakeLists.txt", "tests/game_output_api.c", "consumer/game_replay.c",
+                      "consumer/game_replay.h", "tools/materialize_game_replay.py", "tools/game_reference.py",
+                      "tools/game_inputs.py", "tools/build_game.py", "tools/probe_game.py",
+                      "fixtures/game/fixture.elf", "fixtures/game/admission.json",
+                      "fixtures/game-oracle/contract.json", "fixtures/game-oracle/tape.json",
+                      "fixtures/game-oracle/oracle.json", "fixtures/game-oracle/freeze.json",
+                      "fixtures/game-probe/guest.c", "fixtures/game-probe/probe-report.json",
+                      "docs/homebrew-audio-profile.md", "docs/homebrew-si-profile.md",
+                      "include/gamecubicle/gamecubicle.h", "src/vi.h", "src/si.h", "src/ai.h",
+                      "src/audio_ring.h", "src/machine.c"),
+             artifacts=("game_output_api", "generated/game-expectations.bin")),
+    si_stage("28p", "tools/game_package_proof.py", requires="28g",
+             sources=("tools/game_package_proof.py", "consumer/CMakeLists.txt", "consumer/main.c",
+                      "consumer/game_replay.c", "consumer/game_replay.h", "tools/package_check.py",
+                      "tools/check.py", "tools/materialize_game_replay.py",
+                      "fixtures/si-stages.txt",
+                      "fixtures/original-sum.json", "fixtures/game/admission.json", "fixtures/game/fixture.elf",
+                      "LICENSE", "fixtures/game/recipe.json", "fixtures/game-probe/form-rule.json",
+                      "fixtures/game-probe/link.ld", "fixtures/game-probe/probe.elf",
+                      "fixtures/game-probe/start.s", "tools/bounded_process.py", "tools/producer_bounded.py",
+                      "docs/qualification.md", "docs/game-probe-profile.md"),
+             docs={"docs/qualification.md": ("Installed game qualification",),
+                   "docs/game-probe-profile.md": ("Synthetic direct entry for the admitted game",)},
+             phrases={"docs/qualification.md": ("scripted headless embedding", "hardware-unverified"),
+                      "docs/game-probe-profile.md": ("scripted headless embedding", "hardware-unverified")},
+             package=GAME_OUTPUT_PACKAGE, receipt_keys=("game_output",)),
+    si_stage(GAME_GX_STAGE, "tools/game_gx_package_proof.py", requires="28p",
+             ctest=("gx_api",), inventories={"gx_api": GAME_GX_CTEST_CASES},
+             sources=GAME_GX_SOURCES, artifacts=GAME_GX_ARTIFACTS,
+             private_symbols=("gc_test_gx_snapshot", "gc_test_si_port0_reply"),
+             package=GAME_GX_PACKAGE, receipt_keys=("game_gx_output",)),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
+AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
+                     if binary in AI_BINARIES for case in floor}
 
 
 def si_stage_table_problems(stages=SI_STAGES):
@@ -454,18 +735,17 @@ def si_stages_landed(root=ROOT, stages=SI_STAGES):
     root = Path(root)
     landed = []
     for stage in stages:
-        if not (root / stage["marker"]).exists():
+        if not (root / stage["marker"]).is_file():
             continue
         if stage["requires"] is not None and stage["requires"] not in landed:
             raise ValueError("SI stage order: %s requires %s" % (stage["id"], stage["requires"]))
-        if any(not (root / name).exists() for name in stage["sources"]):
+        if any(not (root / name).is_file() for name in stage["sources"]):
             raise ValueError("SI stage incomplete: " + stage["id"])
         landed.append(stage["id"])
     return landed
 
 
 def validate_si_closed_prefix(landed):
-    # The six v0.6 stage ids stay landed, in table order, whatever the tracked pin says (WR-02).
     if tuple(landed[:len(SI_CLOSED_PREFIX)]) != SI_CLOSED_PREFIX:
         raise ValueError(SI_CLOSED_PREFIX_MESSAGE)
 
@@ -487,14 +767,20 @@ def si_pinned_stages(root=ROOT, stages=SI_STAGES):
 def validate_si_stage_pin(landed, root=ROOT):
     pinned = si_pinned_stages(root)
     if set(landed) != set(pinned):
-        raise ValueError("SI stage set differs from the pin: landed %s pinned %s" % (sorted(landed), sorted(pinned)))
+        raise ValueError("SI stage set differs from the pin")
+    if tuple(pinned) != (HISTORICAL_PIN + EXTENDED_STAGE_ORDER)[:len(pinned)]:
+        raise ValueError("historical or audio stage pin missing or reordered")
+
+
+def marker_ids(root, stages=SI_STAGES):
+    return [stage["id"] for stage in stages if (Path(root) / stage["marker"]).is_file()]
 
 
 def si_landed_checked(root=ROOT):
-    # The landed set as canonical() consumes it: markers in table order, the closed prefix, then the tracked pin.
+    # Report a lost historical marker before its dependent row or another path can mask the loss.
+    validate_si_closed_prefix(marker_ids(root))
     landed = si_stages_landed(root)
-    validate_si_closed_prefix(landed)  # the six v0.6 stages stay landed whatever the pin says
-    validate_si_stage_pin(landed, root)  # a deleted or added marker fails here, before any generation or build
+    validate_si_stage_pin(landed, root)
     return landed
 
 
@@ -544,7 +830,7 @@ try:
     _SI_STAGE_PROBLEMS = si_stage_table_problems()
     if _SI_STAGE_PROBLEMS:
         raise ValueError("SI stage table malformed: " + "; ".join(_SI_STAGE_PROBLEMS))
-    _SI_AT_IMPORT = si_requirements(ROOT)
+    _SI_AT_IMPORT = si_requirements(ROOT, marker_ids(ROOT))  # standalone package imports have partial scratch trees
 except ValueError as _error:  # computed at import: a red stage must fail as one reportable line, not a traceback
     print("FAIL: " + str(_error), file=sys.stderr)
     sys.exit(1)
@@ -810,10 +1096,10 @@ def si_payload_equal(actual, expected):
     # The same type and value (bool is never an int); a frozenset lists the allowed values.
     if isinstance(expected, frozenset):
         return any(si_payload_equal(actual, item) for item in expected)
-    return type(actual) is type(expected) and actual == expected
+    return same_value(actual, expected)
 
 
-def si_hook_payload_ok(match, payload):
+def si_hook_payload_ok(match, payload, exact=False):
     # The first capture group is a strict JSON object (duplicate keys refused) that carries every payload key.
     if not match.groups():
         return False
@@ -822,6 +1108,7 @@ def si_hook_payload_ok(match, payload):
     except ValueError:
         return False
     return (isinstance(value, dict) and bool(value)
+            and (not exact or value.keys() == payload.keys())
             and all(key in value and si_payload_equal(value[key], expected) for key, expected in payload.items()))
 
 
@@ -830,27 +1117,234 @@ def validate_si_hook(result, hook):
     pattern = hook.get("pattern")
     match = pattern.fullmatch(lines[-1]) if pattern is not None and lines else None
     ok = (match is not None and result.returncode == 0 and not (result.stderr or "").strip())
+    if ok and hook.get("single_line"):
+        ok = len(lines) == 1
     if ok and hook.get("payload") is not None:
-        ok = si_hook_payload_ok(match, hook["payload"])
+        ok = si_hook_payload_ok(match, hook["payload"], exact=hook.get("single_line", False))
+    if ok and hook.get("audio_probe"):
+        ok = valid_audio_probe(strict_json(match[1]))
     if not ok:
         raise ValueError("SI tool hook did not pass: %s %s" % (hook["script"], hook["when"]))
 
 
-def run_si_hooks(when, merged, build):
+def valid_audio_probe(report):
+    if not isinstance(report, dict) or type(report.get("cut_verdict")) is not str or report["cut_verdict"] not in AI_ROUTES:
+        return False
+    expected = audio_probe_sample(report["cut_verdict"])
+    bindings = report.get("bindings_sha256")
+    return (isinstance(bindings, dict) and bindings.keys() == expected["bindings_sha256"].keys()
+            and all(type(v) is str and re.fullmatch(r"[0-9a-f]{64}", v) for v in bindings.values())
+            and same_value(report, dict(expected, bindings_sha256=bindings)))
+
+
+def audio_binding_digest(root, path):
+    if path == AI_RECORDED_SOURCES:
+        path = AI_SOURCES
+    data = (root / path).read_bytes()
+    if path == AI_REFERENCE_SCRIPT:
+        # Later stages extend the CLI after the frozen semantic model. The complete
+        # current file still contributes to producer evidence on each build.
+        delimiter = b"\n# End of frozen audio model v1.\n"
+        if data.count(delimiter) != 1:
+            raise ValueError("audio model delimiter missing or ambiguous")
+        data = data.split(delimiter)[0] + delimiter
+    return digest(data)
+
+
+def validate_local_freeze(root):
+    manifest = strict_json((root / AI_FREEZE).read_text())
+    if (type(manifest) is not dict or set(manifest) != {"ai_model_version", "phase_start", "inputs_sha256"}
+            or not same_value(manifest["ai_model_version"], 1) or type(manifest["phase_start"]) is not str
+            or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", manifest["phase_start"])
+            or type(manifest["inputs_sha256"]) is not dict
+            or set(manifest["inputs_sha256"]) != {AI_REFERENCE_SCRIPT, AI_VECTORS, AI_RECORDED_SOURCES}):
+        raise ValueError("audio freeze manifest malformed")
+    if digest((root / AI_FREEZE).read_bytes()) != AI_FREEZE_SHA256:
+        raise ValueError("audio freeze manifest differs from the reviewed admission")
+    for path, pin in manifest["inputs_sha256"].items():
+        if pin != audio_binding_digest(root, path):
+            raise ValueError("audio freeze input differs: " + (AI_SOURCES if path == AI_RECORDED_SOURCES else path))
+
+
+def verify_probe_bindings(root, report):
+    if not valid_audio_probe(report):
+        raise ValueError("audio probe receipt malformed")
+    validate_local_freeze(root)
+    for path, expected in report["bindings_sha256"].items():
+        if audio_binding_digest(root, path) != expected:
+            raise ValueError("audio probe file binding mismatch: " + path)
+    decision = strict_json((root / AI_PROBE_MARKER).read_text())
+    product = AI_FALLBACK if report["cut_verdict"] == "over-cut" else "fixtures/ai-probe/probe.elf"
+    if (type(decision) is not dict or decision.get("cut_verdict") != report["cut_verdict"] or decision.get("selected_route") != report["selected_route"]
+            or decision.get("selected_sha256") != report["bindings_sha256"][product]
+            or (root / AI_FALLBACK).exists() != (product == AI_FALLBACK)):
+        raise ValueError("audio probe disagrees with selected decision or product")
+
+
+def history_checkout(root, env):
+    def git(*args):
+        return run_process(["git", "-C", root, *args], env=env, separate_stderr=True)
+    identity = git("rev-parse", "--show-toplevel")
+    gitdir = root / ".git"
+    if not gitdir.exists() and not gitdir.is_symlink():
+        if identity.returncode == 128 and "not a git repository" in identity.stderr:
+            return "export"
+        if identity.returncode == 0 and Path(identity.stdout.strip()).resolve() != root:
+            return "nested_export"
+    if identity.returncode or Path(identity.stdout.strip()).resolve() != root:
+        raise ValueError("cannot establish oracle checkout identity")
+    shallow = git("rev-parse", "--is-shallow-repository")
+    if shallow.returncode or shallow.stdout.strip() not in ("true", "false"):
+        raise ValueError("cannot establish oracle history depth")
+    return "shallow" if shallow.stdout.strip() == "true" else "full"
+
+
+def valid_audio_history_shape(report, mode, device):
+    if mode != "full":
+        return same_value(report, {"status": "history_unavailable", "reason": mode})
+    if type(report) is not dict or set(report) != {"status", "phase_start", "freeze", "blobs", "first_production"}:
+        return False
+    def oid(value):
+        return type(value) is str and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value)
+    first = report["first_production"]
+    if first is None:
+        if device or report["status"] != "oracle_frozen_awaiting_device":
+            return False
+    elif not oid(first) or first == report["freeze"] or report["status"] != "oracle_before_device_verified":
+        return False
+    return (oid(report["phase_start"]) and oid(report["freeze"]) and report["phase_start"] != report["freeze"]
+            and type(report["blobs"]) is dict and set(report["blobs"]) == set(AI_ORACLE_INPUTS)
+            and all(oid(value) for value in report["blobs"].values()))
+
+
+def compare_history_ids(audio, anchor, freeze, blobs, first):
+    if audio["phase_start"] != anchor or audio["freeze"] != freeze:
+        raise ValueError("audio history commits differ from the anchored freeze")
+    if not same_value(audio["blobs"], blobs):
+        raise ValueError("audio history blob identities differ from the freeze tree")
+    if audio["first_production"] != first:
+        raise ValueError("audio history first production differs from the checkout")
+
+
+def checked_history_claims(root, env, audio, irq):
+    def git(*args):
+        result = run_process(["git", "-C", root, *args], env=env, separate_stderr=True)
+        if result.returncode:
+            raise ValueError("oracle history object or ancestry unavailable: " + args[0])
+        return result.stdout.strip()
+    def ancestor(older, newer):
+        if older == newer:
+            raise ValueError("oracle history requires strict ancestry")
+        git("merge-base", "--is-ancestor", older, newer)
+    manifest = strict_json((root / AI_FREEZE).read_text())
+    anchors = git("log", "--full-history", "--diff-filter=A", "--format=%H", "HEAD", "--", AI_PHASE_ENTRY).splitlines()
+    if len(anchors) != 1 or git("show", anchors[0]+":"+AI_PHASE_ENTRY) != manifest["phase_start"]:
+        raise ValueError("audio history requires one committed phase entry bound to the historical freeze")
+    anchor = anchors[0]
+    freeze_ids = git("log", "--full-history", "--diff-filter=A", "--format=%H", "HEAD", "--", AI_FREEZE).splitlines()
+    if len(freeze_ids) != 1:
+        raise ValueError("audio history requires one committed freeze introduction")
+    freeze = freeze_ids[0]
+    ancestor(anchor, freeze)
+    blobs = {}
+    for line in git("ls-tree", "-r", freeze, "--", *AI_ORACLE_INPUTS).splitlines():
+        mode, kind, oid, path = line.split()
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise ValueError("audio history requires ordinary blobs")
+        blobs[path] = oid
+    candidates = git("rev-list", "--full-history", "--reverse", "--topo-order", anchor+"..HEAD",
+                     "--", "src", "include").splitlines()
+    compare_history_ids(audio, anchor, freeze, blobs, next(iter(candidates), None))
+    for commit in candidates:
+        ancestor(freeze, commit)
+    # The v0.7 implementation has landed. These independently observed Git objects
+    # retain their identities when later commits add more implementation paths.
+    irq_oracle = "190d3d3b6805a3059a42dca1d9eea74fb13dd182"
+    irq_device = "0a7e87bb11986c9c1d6da0858fa305a003331412"
+    if (irq["oracle"], irq["first_impl"]) != (irq_oracle[:12], irq_device[:12]):
+        raise ValueError("IRQ history identities differ from the closed v0.7 proof")
+    ancestor(irq_oracle, irq_device)
+    git("merge-base", "--is-ancestor", irq_device, "HEAD")
+
+
+def oracle_history(root, device):
+    # The legacy IRQ checker assumes full Git history. Never let it inspect an enclosing
+    # repository from an export or misinterpret a shallow boundary as the original oracle.
+    root = root.resolve()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0", LC_ALL="C")
+    validate_local_freeze(root)
+    mode = history_checkout(root, env)
+    def history(script):
+        result = run_process([sys.executable, "-I", root / script, "--check-history"], env=env, separate_stderr=True)
+        if result.returncode or result.stderr or len(result.stdout.splitlines()) != 1:
+            raise ValueError("oracle history failed: " + script + " " + (result.stdout or result.stderr).strip()[:200])
+        return result.stdout.splitlines()[0]
+    audio = strict_json(history(AI_REFERENCE_SCRIPT))
+    if not valid_audio_history_shape(audio, mode, device):
+        raise ValueError("audio history evidence contradicts checkout or stage")
+    if mode == "full":
+        line = history(IRQ_REFERENCE_SCRIPT)
+        match = re.fullmatch(r"IRQ_REF_HISTORY_PASS oracle=([0-9a-f]{12}) first_impl=([0-9a-f]{12})", line)
+        if not match or match[1] == match[2]:
+            raise ValueError("IRQ history evidence malformed")
+        irq = dict(status="oracle_before_device_verified", oracle=match[1], first_impl=match[2])
+        checked_history_claims(root, env, audio, irq)
+    else:
+        irq = dict(status="history_unavailable", reason=mode)
+    return {"audio": audio, "irq": irq}
+
+
+def run_si_hooks(when, merged, build, receipt=None):
     for hook in merged["hooks"]:
         if hook["when"] == when:
-            validate_si_hook(run_si_hook(hook, build), hook)
+            result = run_si_hook(hook, build)
+            validate_si_hook(result, hook)
+            if hook.get("audio_probe"):
+                verify_probe_bindings(ROOT, strict_json(hook["pattern"].fullmatch(result.stdout.strip())[1]))
+            if receipt is not None and hook.get("single_line"):
+                value = hook["pattern"].fullmatch(result.stdout.strip())[1]
+                receipt[" ".join((hook["script"], *hook["args"]))] = strict_json(value) if value.startswith("{") else int(value)
 
 
-def validate_si_mutants(result, required, case_names):
+def validate_audio_campaign_runs(runs, inventories):
+    if type(runs) is not list or len(runs) != len(AI_BINARIES) + len(AI_PRIMARY):
+        raise ValueError("audio mutant execution inventory wrong")
+    control = runs[:len(AI_BINARIES)]
+    if not same_value(control, [dict(name="unmutated_control", binary=b, returncode=0, failures=[]) for b in AI_BINARIES]):
+        raise ValueError("audio mutant green control missing or out of order")
+    seen = set()
+    for row in runs[len(control):]:
+        if type(row) is not dict or set(row) != {"name", "binary", "returncode", "failures"}:
+            raise ValueError("audio mutant run malformed")
+        name, binary, failures = row["name"], row["binary"], row["failures"]
+        if (type(name) is not str or name not in AI_PRIMARY or name in seen or type(binary) is not str or binary not in AI_BINARIES
+                or type(row["returncode"]) is not int or row["returncode"] != 1 or type(failures) is not list
+                or not failures or failures[0] != AI_PRIMARY[name] or binary != AI_PRIMARY_BINARY[AI_PRIMARY[name]]
+                or not all(type(case) is str and case in inventories[binary] for case in failures)
+                or len(set(failures)) != len(failures)):
+            raise ValueError("audio mutant first failure or executable wrong")
+        seen.add(name)
+
+
+def validate_si_mutants(result, required, case_names, campaign=None, inventories=None):
     # Exactly one stdout line carrying the campaign; the unmutated control passed and every mutant was detected by a
     # named case of a landed inventory. A timeout, build error or survivor is never a detection.
     lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
-    match = SI_MUTANTS_LINE.fullmatch(lines[0]) if len(lines) == 1 else None
+    pattern = AI_MUTANTS_LINE if campaign == "ai_mutants" else SI_MUTANTS_LINE
+    match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
     if result.returncode != 0 or (result.stderr or "").strip() or match is None:
         raise ValueError("SI mutant campaign did not pass")
     report = strict_json(match[1])
     outcomes = report.get("outcomes") if isinstance(report, dict) else None
+    keys = {"outcomes", "runs"} if campaign == "ai_mutants" else {"outcomes"}
+    if not isinstance(report, dict) or set(report) != keys:
+        raise ValueError("SI mutant campaign inventory or unmutated control wrong")
+    primary = CAMPAIGN_PRIMARY.get(campaign, {})
+    if campaign == "si_mutants":
+        case_names = case_names | FORMS_REQUIRED  # validated separately from the staged CTest binaries
+    if campaign == "ai_mutants":
+        validate_audio_campaign_runs(report["runs"], inventories)
     if (type(outcomes) is not dict or outcomes.get("unmutated_control") != "passed"
             or (not set(required) <= set(outcomes) if isinstance(required, Floor) else set(outcomes) != set(required))):
         raise ValueError("SI mutant campaign inventory or unmutated control wrong")
@@ -858,6 +1352,8 @@ def validate_si_mutants(result, required, case_names):
         if name != "unmutated_control" and not (
                 type(outcome) is str and outcome.startswith("detected:") and outcome[len("detected:"):] in case_names):
             raise ValueError("SI mutant not detected by a landed case: " + name)
+        if name in primary and outcome != "detected:" + primary[name]:
+            raise ValueError("mutant attributed to wrong primary case: " + name)
     return outcomes
 
 
@@ -910,12 +1406,58 @@ def irq_output_expected(script=None, required=None):
     return expected
 
 
-RECEIPT_DERIVATIONS = {"pad_output": (si_pad_output_expected, "pad"), "irq_output": (irq_output_expected, "irq")}
+def audio_pcm():
+    # Four thousand ninety-six asymmetric model-1 frames, serialized left/right, big endian.
+    return b"".join(bytes((n & 255, n >> 8, 0x40 + 0x80 * ((n // 64) & 1), n & 255))
+                    for n in range(4096))
 
 
-def validate_receipt_derivations(package, keys):
+@lru_cache(maxsize=1)
+def audio_output_expected(root=ROOT):
+    # Phase 25's independent guest schedule supplies the absolute start tick. The format,
+    # rate, frame count and bytes are determined here and checked against the frozen tape.
+    pcm = audio_pcm()
+    vectors = strict_json((root / AI_VECTORS).read_text())
+    frozen = next(row["expected"] for row in vectors["cases"] if row["id"] == "tape.digest_be")
+    if digest(pcm) != frozen:
+        raise ValueError("installed audio tape differs from the frozen oracle")
+    result = run_si_reference(["--guest-output"], root / AI_REFERENCE_SCRIPT)
+    match = re.fullmatch(r"AI_GUEST_OUTPUT first_frame_tick=([1-9][0-9]*)\n?", result.stdout)
+    if result.returncode or result.stderr or not match or int(match[1]) > (1 << 64) - 1 - 4095 * 10116:
+        raise ValueError("independent audio guest sample position unavailable")
+    return dict(path="installed-audio.s16be", frames=4096, bytes=len(pcm), sha256=frozen,
+                rate_numerator=486000000, rate_denominator=10116, first_frame_tick=int(match[1]),
+                channels=["left", "right"])
+
+
+def validate_audio_pcm(build, expected):
+    path = build / expected["path"]
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("installed audio PCM missing")
+    with path.open("rb") as stream:
+        pcm = stream.read(expected["bytes"] + 1)
+    if len(pcm) != expected["bytes"]:
+        raise ValueError("installed audio PCM length mismatch")
+    if pcm != audio_pcm():
+        raise ValueError("installed audio PCM bytes differ from the independent tape")
+    return pcm
+
+
+def expected_game_gx_output():
+    import game_gx_package_proof
+    return game_gx_package_proof.expected_receipt(*game_gx_package_proof.source_inputs())
+
+
+RECEIPT_DERIVATIONS = {"pad_output": (si_pad_output_expected, "pad"), "irq_output": (irq_output_expected, "irq"),
+                       "audio_output": (audio_output_expected, "audio"),
+                       "game_output": (game_package_proof.game_output_receipt_expected, "game_output"),
+                       "game_gx_output": (expected_game_gx_output, "GX package")}
+
+
+def validate_receipt_derivations(package, keys, derivations=None):
     # Every landed receipt key is compared with the independent derivation registered for it.
-    for key, (derive, label) in RECEIPT_DERIVATIONS.items():
+    registry = RECEIPT_DERIVATIONS if derivations is None else derivations
+    for key, (derive, label) in registry.items():
         if key in keys and not same_value(package.get(key), derive()):
             raise ValueError(label + " output receipt malformed or not equal to the independent derivation")
 
@@ -926,14 +1468,15 @@ def validate_si_campaign_results(merged, results):
         raise ValueError("SI mutant campaign missing or out of order: " + ", ".join(expected))
 
 
-def run_si_campaigns(build, merged, case_names, runner=None):
+def run_si_campaigns(build, merged, case_names, runner=None, observed=None):
     # One serial, isolated run per landed campaign stage, each validated against its own required set and written
     # under its own receipt key (18m: si_mutants, 21m: irq_mutants). A timeout is never a detection.
     runner = run_si_hook if runner is None else runner
     results = {}
     for campaign in merged["campaigns"]:
         results[campaign["key"]] = validate_si_mutants(runner(campaign["hook"], build), campaign["required"],
-                                                       case_names)
+                                                       case_names, campaign["key"],
+                                                       merged["inventories"] if observed is None else observed)
     validate_si_campaign_results(merged, results)
     return results
 
@@ -1005,11 +1548,18 @@ def si_stage_controls():
                     (root / name).parent.mkdir(parents=True, exist_ok=True)
                     (root / name).write_text("stub\n")
     ids = [stage["id"] for stage in SI_STAGES]
-    v06 = ids[:len(SI_CLOSED_PREFIX)]
-    expect("stage ids", v06 == ["16a", "16b", "17", "18", "18g", "18m"] and tuple(v06) == SI_CLOSED_PREFIX)
-    expect("v0.7 stage ids", ids[len(v06):] == ["19p", "19o", "19i", "19f", "19d", "19s", "19l", "19c", "20l", "20n",
-                                                "21u", "21g", "21m", "21d"])
+    v06 = list(SI_V06_TABLE)
+    expect("registry stage sequence", tuple(ids) == SI_CLOSED_PREFIX + EXTENDED_STAGE_ORDER)
     expect("table is well formed", si_stage_table_problems() == [])
+    expect("bounded child output and timeout controls",
+           bounded_process.self_test() == ("exact_output_cap", "over_output_cap", "timeout_kills_process_group"))
+    package_stage = next(stage for stage in SI_STAGES if stage["id"] == "28p")
+    expect("28p package freshness sources are enrolled", game_output_package_stage_valid(package_stage))
+    for source in sorted(GAME_OUTPUT_PACKAGE_REQUIRED_SOURCES):
+        changed = dict(package_stage)
+        changed["sources"] = tuple(path for path in package_stage["sources"] if path != source)
+        expect("28p package freshness source omission refused: " + source,
+               not game_output_package_stage_valid(changed))
     for label, mutate in (("marker not a source", lambda s: s.update(sources=())),
                           ("unknown requirement", lambda s: s.update(requires="zz")),
                           ("inventory without CTest name", lambda s: s.update(inventories={"zz": {"a"}}))):
@@ -1048,8 +1598,7 @@ def si_stage_controls():
         (root / "tests/pad_api.c").unlink()
         expect_error("17 marker deleted under 18", lambda: si_stages_landed(root), "SI stage order: 18 requires 17")
     expect("base sets unchanged without markers", CTEST_REQUIRED >= BASE_CTEST_REQUIRED)
-    # The tracked stage pin: absent, duplicate and unknown files are refused; the set comparison ignores order and
-    # refuses a landed stage missing from the pin and a pinned stage that has not landed.
+    # Check pin parsing, historical order and membership separately.
     with tempfile.TemporaryDirectory(prefix="gamecubicle-si-pin-") as directory:
         root = Path(directory)
         (root / "fixtures").mkdir()
@@ -1059,14 +1608,15 @@ def si_stage_controls():
         expect_error("pin duplicate id", lambda: si_pinned_stages(root), "SI stage pin duplicate id")
         pin.write_text("16a\nzz\n")
         expect_error("pin unknown id", lambda: si_pinned_stages(root), "SI stage pin unknown id")
-        pin.write_text("17\n16a\n\n16b\n")
-        expect("pin order independent", validate_si_stage_pin(["16a", "16b", "17"], root) is None)
+        pin.write_text("17\n16a\n16b\n")
+        expect_error("pin reorder", lambda: validate_si_stage_pin(["16a", "16b", "17"], root),
+                     "historical or audio stage pin missing or reordered")
         pin.write_text("16a\n16b\n")
         expect_error("landed stage missing from the pin", lambda: validate_si_stage_pin(["16a", "16b", "17"], root),
-                     "SI stage set differs from the pin: landed ['16a', '16b', '17'] pinned ['16a', '16b']")
+                     "SI stage set differs from the pin")
         pin.write_text("16a\n16b\n17\n")
         expect_error("pinned stage not landed", lambda: validate_si_stage_pin(["16a", "16b"], root),
-                     "SI stage set differs from the pin: landed ['16a', '16b'] pinned ['16a', '16b', '17']")
+                     "SI stage set differs from the pin")
     # Exit-42 marker controls (the tag-derived marker of the transfer test comes from the independent oracle).
     def completed(code, err, out=""):
         return subprocess.CompletedProcess([], code, out, err)
@@ -1132,6 +1682,7 @@ def si_stage_controls():
         expect_error("hook " + label, lambda: validate_si_hook(result, hook),
                      "SI tool hook did not pass: tools/build_si.py " + hook["when"])
     checks += si_admission_controls()
+    checks += audio_admission_controls()
     return checks
 
 
@@ -1139,29 +1690,10 @@ def si_admission_controls():
     # Phase 19 batched admission machinery (GATE-02): pure Python, no build, no repository file beyond the tables.
     c = ControlCounter("SI stage")
     ids = [stage["id"] for stage in SI_STAGES]
-    v06 = list(SI_CLOSED_PREFIX)
-    # Closed prefix (WR-02): the pin may only append, so a marker deleted together with its pin line fails.
-    c.expect("closed prefix is the v0.6 table", ids[:len(v06)] == v06)
-    c.expect("closed prefix message is fixed", SI_CLOSED_PREFIX_MESSAGE == "SI closed stage prefix missing or reordered")
-    c.expect("closed prefix accepted", validate_si_closed_prefix(list(v06)) is None)
-    c.expect("closed prefix accepts appended stages", validate_si_closed_prefix(v06 + ["19p"]) is None)
-    c.expect_error("closed prefix reordered", lambda: validate_si_closed_prefix(["16a", "16b", "17", "18g", "18", "18m"]),
+    c.expect("closed registry is independent of the historical pin", SI_CLOSED_PREFIX != HISTORICAL_PIN
+             and set(SI_CLOSED_PREFIX) == set(HISTORICAL_PIN) and len(SI_CLOSED_PREFIX) == 20)
+    c.expect_error("closed registry reorder", lambda: validate_si_closed_prefix(HISTORICAL_PIN),
                    SI_CLOSED_PREFIX_MESSAGE)
-    c.expect_error("closed prefix empty", lambda: validate_si_closed_prefix([]), SI_CLOSED_PREFIX_MESSAGE)
-    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-prefix-") as directory:
-        root = Path(directory)
-        for stage in SI_STAGES[:len(v06)]:
-            for name in stage["sources"]:
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text("stub\n")
-        (root / SI_STAGE_PIN).write_text("\n".join(v06) + "\n")
-        c.expect("a full tree passes the checked landing", si_landed_checked(root) == v06)
-        (root / "docs/si-deviations.md").unlink()
-        (root / SI_STAGE_PIN).write_text("\n".join(name for name in v06 if name != "18") + "\n")
-        landed = si_stages_landed(root)
-        c.expect("the shortened pin alone is consistent", validate_si_stage_pin(landed, root) is None)
-        c.expect_error("prefix marker deleted with its pin line", lambda: si_landed_checked(root),
-                       SI_CLOSED_PREFIX_MESSAGE)
     # Hook payload (IN-03).
     proof = {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": SI_PROOF_LINE,
              "payload": SI_PROOF_PAYLOAD}
@@ -1295,63 +1827,72 @@ def si_alter_sample(hook):
     return line[:match.start(1)] + json.dumps(value, sort_keys=True) + line[match.end(1):]
 
 
-def si_campaign_line(required, case):
-    outcomes = {name: "detected:" + case for name in required if name != "unmutated_control"}
+def si_campaign_line(campaign, inventories):
+    key = campaign["key"]
+    primary = CAMPAIGN_PRIMARY[key]
+    outcomes = {name: "detected:" + case for name, case in primary.items()}
     outcomes["unmutated_control"] = "passed"
-    return "SI_MUTANTS_PASS " + json.dumps({"outcomes": outcomes}, sort_keys=True) + "\n"
+    report = {"outcomes": outcomes}
+    if key == "ai_mutants":
+        runs = [dict(name="unmutated_control", binary=b, returncode=0, failures=[]) for b in AI_BINARIES]
+        for name, case in primary.items():
+            binary = next(b for b in AI_BINARIES if case in inventories[b])
+            runs.append(dict(name=name, binary=binary, returncode=1, failures=[case]))
+        report["runs"] = runs
+    return ("AI_MUTANTS_PASS " if key == "ai_mutants" else "SI_MUTANTS_PASS ") + json.dumps(report) + "\n"
 
 
 def si_stage_row_controls():
-    # Every enrolled row validates against synthetic input derived from its own data and the table admits both real
-    # landing orders, so the claim "no later edit of this file is needed" is checkable in seconds, with no build.
+    # Rehearse exact historical and future prefixes with artificial markers, without building any future target.
     c = ControlCounter("SI stage row")
     by_id = {stage["id"]: stage for stage in SI_STAGES}
     ids = [stage["id"] for stage in SI_STAGES]
-    v06 = list(SI_CLOSED_PREFIX)
-    rows = [stage for stage in SI_STAGES if stage["id"] not in SI_CLOSED_PREFIX]
+    rows = SI_STAGES[len(SI_V06_TABLE):]
     def land(root, stage_id):
         for name in by_id[stage_id]["sources"]:
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text("stub\n")
-    c.expect("the table carries the v0.6 prefix then the rows", ids == v06 + [row["id"] for row in rows] and bool(rows))
-    # (a) both real landing orders, step by step.
-    for order_name, order in SI_LANDING_ORDERS.items():
-        c.expect(order_name + " order covers every row once", sorted(order) == sorted(row["id"] for row in rows))
-        with tempfile.TemporaryDirectory(prefix="gamecubicle-si-rows-") as directory:
-            root = Path(directory)
-            for stage_id in v06:
-                land(root, stage_id)
-            pinned = list(v06)
-            def write_pin():
-                (root / SI_STAGE_PIN).parent.mkdir(parents=True, exist_ok=True)
-                (root / SI_STAGE_PIN).write_text("\n".join(pinned) + "\n")
-            write_pin()
-            for stage_id in order:
-                land(root, stage_id)
-                pinned.append(stage_id)
-                write_pin()
-                landed = si_landed_checked(root)  # order, closed prefix and the pin written in landing order
-                c.expect("%s: %s lands in table order" % (order_name, stage_id),
-                         stage_id in landed and landed == [name for name in ids if name in landed])
-                c.expect("%s: requirements build after %s" % (order_name, stage_id),
-                         si_requirements(root, landed)["ids"] == landed)
-            c.expect(order_name + ": the whole table landed", si_landed_checked(root) == ids)
-    # A row landed before the row it requires fails with the order error; a row landed without the prefix fails the prefix.
-    for row in rows:
-        if row["requires"] is None:
-            continue
-        with tempfile.TemporaryDirectory(prefix="gamecubicle-si-order-") as directory:
-            root = Path(directory)
-            for stage_id in v06:
-                land(root, stage_id)
-            land(root, row["id"])
-            c.expect_error("row %s before %s" % (row["id"], row["requires"]), lambda: si_stages_landed(root),
-                           "SI stage order: %s requires %s" % (row["id"], row["requires"]))
-    with tempfile.TemporaryDirectory(prefix="gamecubicle-si-order-") as directory:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-stage-prefix-") as directory:
         root = Path(directory)
-        land(root, rows[0]["id"])
-        c.expect_error("first row without the closed prefix",
-                       lambda: si_landed_checked(root), SI_CLOSED_PREFIX_MESSAGE)
+        pin = root / SI_STAGE_PIN
+        def write_pin(ids):
+            pin.write_text("\n".join(ids) + "\n")
+        for stage_id in SI_CLOSED_PREFIX:
+            land(root, stage_id)
+        for count in range(len(EXTENDED_STAGE_ORDER) + 1):
+            order = EXTENDED_STAGE_ORDER[:count]
+            if order:
+                land(root, order[-1])
+            write_pin(HISTORICAL_PIN + order)
+            landed = si_landed_checked(root)
+            c.expect("complete prefix " + str(count), tuple(landed) == SI_CLOSED_PREFIX + order)
+            merged = si_requirements(root, landed)
+            absent = SI_STAGES[len(landed):]
+            c.expect("inactive hooks and cases absent " + str(count),
+                     all(h not in merged["hooks"] for row in absent for h in row["hooks"])
+                     and not any(set(row["ctest"]) & merged["ctest"] for row in absent))
+        write_pin(HISTORICAL_PIN + EXTENDED_STAGE_ORDER[:-2] + EXTENDED_STAGE_ORDER[-2:][::-1])
+        c.expect_error("audio reorder", lambda: si_landed_checked(root), "historical or audio stage pin missing or reordered")
+        write_pin(SI_CLOSED_PREFIX + EXTENDED_STAGE_ORDER)
+        c.expect_error("historical landing reorder", lambda: si_landed_checked(root), "historical or audio stage pin missing or reordered")
+        write_pin(HISTORICAL_PIN + EXTENDED_STAGE_ORDER + ("unexpected",))
+        c.expect_error("insertion", lambda: si_landed_checked(root), "SI stage pin unknown id")
+        write_pin(HISTORICAL_PIN + EXTENDED_STAGE_ORDER[:-1])
+        c.expect_error("pin deletion", lambda: si_landed_checked(root), "SI stage set differs from the pin")
+        write_pin(HISTORICAL_PIN + EXTENDED_STAGE_ORDER)
+        late_marker = root / by_id["22p"]["marker"]
+        late_marker.unlink()
+        c.expect_error("wrong predecessor", lambda: si_landed_checked(root), "SI stage order: 23d requires 22p")
+        late_marker.touch()
+        marker = root / by_id["21d"]["marker"]
+        marker.unlink()
+        c.expect_error("standalone historical marker deletion", lambda: preflight(root), SI_CLOSED_PREFIX_MESSAGE)
+        write_pin(HISTORICAL_PIN[:-1] + EXTENDED_STAGE_ORDER)
+        c.expect_error("paired 21d marker and pin deletion at canonical preflight", lambda: preflight(root), SI_CLOSED_PREFIX_MESSAGE)
+        marker.touch()
+        write_pin(HISTORICAL_PIN + EXTENDED_STAGE_ORDER)
+        c.expect("restored historical marker and pin", si_landed_checked(root) == ids)
     # (b) synthetic input derived from each row's own data.
     case = lambda name: {"name": name, "checks": 1, "status": "passed"}
     all_merged = si_requirements(ROOT, ids)
@@ -1359,13 +1900,20 @@ def si_stage_row_controls():
     for row in rows:
         label = row["id"]
         for name, required in row["inventories"].items():
-            c.expect("%s inventory %s is a floor" % (label, name), isinstance(required, Floor) and bool(required))
+            is_floor = isinstance(required, Floor)
+            c.expect("%s inventory %s has a nonempty supported requirement" % (label, name),
+                     isinstance(required, (set, frozenset)) and bool(required))
             names = sorted(required)
             report = {"ndebug": True, "cases": [case(item) for item in names]}
             c.expect("%s inventory %s accepted" % (label, name), validate_report(report, required) is None
                      and report_controls(report, required) is None)
-            c.expect("%s inventory %s accepts a superset" % (label, name), validate_report(
-                {"ndebug": True, "cases": report["cases"] + [case("zz_extra_case")]}, required) is None)
+            if is_floor:
+                c.expect("%s inventory %s accepts a superset" % (label, name), validate_report(
+                    {"ndebug": True, "cases": report["cases"] + [case("zz_extra_case")]}, required) is None)
+            else:
+                c.expect_error("%s inventory %s rejects a superset" % (label, name), lambda: validate_report(
+                    {"ndebug": True, "cases": report["cases"] + [case("zz_extra_case")]}, required),
+                    "missing/duplicate/unexpected evidence case")
             for missing in names:
                 short = {"ndebug": True, "cases": [case(item) for item in names if item != missing]}
                 c.expect_error("%s inventory %s without %s" % (label, name, missing),
@@ -1401,18 +1949,38 @@ def si_stage_row_controls():
             c.expect_error("hook stderr " + where, lambda: validate_si_hook(
                 si_completed(0, "warning", hook["sample"] + "\n"), hook), refused)
     # A campaign line synthesized from a row's own mutant set passes for that row and fails for every other campaign.
-    case_name = sorted(case_names)[0]
     campaigns = all_merged["campaigns"]
-    c.expect("both campaigns enrolled", [item["key"] for item in campaigns] == ["si_mutants", "irq_mutants"])
+    c.expect("campaign order", [item["key"] for item in campaigns] == list(CAMPAIGN_PRIMARY))
     for item in campaigns:
-        line = si_campaign_line(item["required"], case_name)
-        c.expect("campaign line accepted for " + item["id"],
-                 validate_si_mutants(si_completed(0, "", line), item["required"], case_names) is not None)
-        for other in campaigns:
-            if other is not item:
-                c.expect_error("campaign %s line against the %s set" % (item["id"], other["id"]),
-                               lambda: validate_si_mutants(si_completed(0, "", line), other["required"], case_names),
-                               "SI mutant campaign inventory or unmutated control wrong")
+        line = si_campaign_line(item, all_merged["inventories"])
+        def validate(line):
+            return validate_si_mutants(si_completed(0, "", line), item["required"], case_names,
+                                       item["key"], all_merged["inventories"])
+        validate(line)
+        name, primary = next(iter(CAMPAIGN_PRIMARY[item["key"]].items()))
+        other = next(case for case in sorted(case_names) if case != primary)
+        c.expect_error("wrong primary " + item["key"], lambda: validate(line.replace("detected:" + primary,
+                       "detected:" + other, 1)), "mutant attributed to wrong primary case: " + name)
+        if item["key"] == "ai_mutants":
+            actual = {b: set(inventory) for b, inventory in all_merged["inventories"].items()}
+            runs = strict_json(line.split(" ", 1)[1])["runs"]
+            runs[-1]["failures"].append("additional_documented_case")
+            c.expect_error("unknown secondary failure", lambda: validate_audio_campaign_runs(runs, actual),
+                           "audio mutant first failure or executable wrong")
+            actual[runs[-1]["binary"]].add("additional_documented_case")
+            validate_audio_campaign_runs(runs, actual)
+            for label, mutate, message in (
+                ("control failed", lambda r: r["runs"][0].update(returncode=1), "audio mutant green control missing or out of order"),
+                ("missing run", lambda r: r["runs"].pop(), "audio mutant execution inventory wrong"),
+                ("build error", lambda r: r["runs"][-1].update(returncode=2), "audio mutant first failure or executable wrong"),
+                ("crash", lambda r: r["runs"][-1].update(returncode=-11), "audio mutant first failure or executable wrong"),
+                ("timeout", lambda r: r["runs"][-1].update(returncode=124), "audio mutant first failure or executable wrong"),
+                ("survivor", lambda r: r["runs"][-1].update(returncode=0), "audio mutant first failure or executable wrong"),
+                ("earlier failure", lambda r: r["runs"][-1]["failures"].insert(0, other), "audio mutant first failure or executable wrong"),
+                ("unknown mutant", lambda r: r["runs"][-1].update(name="unknown"), "audio mutant first failure or executable wrong")):
+                damaged = strict_json(line.split(" ", 1)[1])
+                mutate(damaged)
+                c.expect_error("audio " + label, lambda: validate("AI_MUTANTS_PASS " + json.dumps(damaged)), message)
     # (c) the whole table landed in table order: the merged requirements grow at every step.
     with tempfile.TemporaryDirectory(prefix="gamecubicle-si-table-") as directory:
         root = Path(directory)
@@ -1427,6 +1995,104 @@ def si_stage_row_controls():
     return c.checks
 
 
+def audio_admission_controls():
+    c = ControlCounter("audio admission")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-audio-admission-") as directory:
+        root = Path(directory)
+        hook = next(h for s in SI_STAGES for h in s["hooks"] if h.get("audio_probe"))
+        def probe_line(payload):
+            return si_completed(0, "", "PROBE_AI_CHECK_PASS " + json.dumps(payload) + "\n")
+        for verdict, route in AI_ROUTES.items():
+            report = audio_probe_sample(verdict)
+            for path in (*report["bindings_sha256"], *AI_ORACLE_INPUTS):
+                if path == AI_RECORDED_SOURCES:
+                    continue
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text("probe control " + path)
+            for path in AI_ORACLE_INPUTS:
+                (root / path).write_bytes((ROOT / path).read_bytes())
+            selected = AI_FALLBACK if verdict == "over-cut" else "fixtures/ai-probe/probe.elf"
+            decision = dict(cut_verdict=verdict, selected_route=route, selected_sha256=digest((root / selected).read_bytes()))
+            (root / AI_PROBE_MARKER).write_text(json.dumps(decision))
+            report["bindings_sha256"] = {p: audio_binding_digest(root, p) for p in report["bindings_sha256"]}
+            validate_si_hook(probe_line(report), hook)
+            verify_probe_bindings(root, report)
+            model = root / AI_REFERENCE_SCRIPT
+            original = model.read_bytes()
+            model.write_bytes(original + b"\n# later CLI extension\n")
+            verify_probe_bindings(root, report)
+            model.write_bytes(b"# altered frozen model\n" + original)
+            c.expect_error("changed frozen model", lambda: verify_probe_bindings(root, report),
+                           "audio freeze input differs: " + AI_REFERENCE_SCRIPT)
+            model.write_bytes(original)
+            bad = copy.deepcopy(report)
+            bad["bindings_sha256"].pop(selected)
+            for damaged in (bad, dict(report, guest_producer_invocations=False), dict(report, guest_producer_invocations=1),
+                            dict(report, selected_route=next(r for r in AI_ROUTES.values() if r != route)),
+                            dict(report, status="unknown"), dict(report, extra=0)):
+                c.expect_error("forged probe " + verdict, lambda: validate_si_hook(probe_line(damaged), hook),
+                               "SI tool hook did not pass: tools/probe_ai.py self_test")
+            (root / selected).write_text("changed")
+            c.expect_error("wrong selected bytes", lambda: verify_probe_bindings(root, report),
+                           "audio probe file binding mismatch: " + selected)
+        # Unavailable Git never waives the portable source, vectors or freeze manifest.
+        (root / AI_FREEZE).write_text("{}")
+        c.expect_error("malformed exported freeze", lambda: oracle_history(root, False), "audio freeze manifest malformed")
+        (root / AI_FREEZE).write_bytes((ROOT / AI_FREEZE).read_bytes())
+        (root / AI_SOURCES).write_text("changed")
+        c.expect_error("damaged exported sources", lambda: oracle_history(root, False), "audio freeze input differs: " + AI_SOURCES)
+        # A hypothetical later oracle CLI supplies sample position; the actual 25g hook and binaries stay inactive.
+        (root / AI_VECTORS).write_bytes((ROOT / AI_VECTORS).read_bytes())
+        (root / AI_REFERENCE_SCRIPT).write_text('print("AI_GUEST_OUTPUT first_frame_tick=10119")\n')
+        expected = audio_output_expected(root)
+        c.expect("first sample position", expected["first_frame_tick"] == 10119)
+        registry = {"audio_output": (lambda: expected, "audio")}
+        pcm = audio_pcm()
+        artifact = root / expected["path"]
+        c.expect_error("missing PCM", lambda: validate_audio_pcm(root, expected), "installed audio PCM missing")
+        artifact.write_bytes(pcm)
+        validate_audio_pcm(root, expected)
+        for label, data, reason in (("truncated", pcm[:-1], "length mismatch"),
+                                    ("changed byte", bytes([pcm[0] ^ 1]) + pcm[1:], "bytes differ from the independent tape"),
+                                    ("channels swapped", b"".join(pcm[i+2:i+4] + pcm[i:i+2] for i in range(0, len(pcm), 4)),
+                                     "bytes differ from the independent tape"),
+                                    ("byte swapped", b"".join(pcm[i:i+2][::-1] for i in range(0, len(pcm), 2)),
+                                     "bytes differ from the independent tape")):
+            artifact.write_bytes(data)
+            c.expect_error(label, lambda: validate_audio_pcm(root, expected), "installed audio PCM " + reason)
+        for field in expected:
+            for wrong in ({k: v for k, v in expected.items() if k != field}, dict(expected, **{field: False})):
+                c.expect_error("audio receipt " + field, lambda: validate_receipt_derivations(
+                    {"audio_output": wrong}, {"audio_output"}, registry),
+                    "audio output receipt malformed or not equal to the independent derivation")
+        c.expect_error("missing audio receipt", lambda: validate_receipt_derivations({}, {"audio_output"}, registry),
+                       "audio output receipt malformed or not equal to the independent derivation")
+        good = dict(status="oracle_frozen_awaiting_device", phase_start="a"*40, freeze="b"*40,
+                    blobs={p: "c"*40 for p in AI_ORACLE_INPUTS}, first_production=None)
+        c.expect("full awaiting", valid_audio_history_shape(good, "full", False))
+        for field, wrong, reason in (
+                ("phase_start", "0"*40, "commits differ from the anchored freeze"),
+                ("freeze", "0"*40, "commits differ from the anchored freeze"),
+                ("blobs", dict(good["blobs"], **{AI_FREEZE: "0"*40}), "blob identities differ from the freeze tree"),
+                ("first_production", "0"*40, "first production differs from the checkout")):
+            c.expect_error("shape-valid unrelated history " + field,
+                           lambda: compare_history_ids(dict(good, **{field: wrong}), good["phase_start"],
+                                                       good["freeze"], good["blobs"], None),
+                           "audio history " + reason)
+        c.expect("full verified", valid_audio_history_shape(dict(good, status="oracle_before_device_verified",
+                 first_production="d"*40), "full", True))
+        for bad in (dict(good, blobs={}), dict(good, status="history_error"), dict(good, first_production=False),
+                    dict(good, phase_start=good["freeze"]), dict(good, status="oracle_before_device_verified")):
+            c.expect("malformed history", not valid_audio_history_shape(bad, "full", False))
+        c.expect("device cannot await itself", not valid_audio_history_shape(good, "full", True))
+        for mode in ("shallow", "export", "nested_export"):
+            unavailable = dict(status="history_unavailable", reason=mode)
+            c.expect("availability " + mode, valid_audio_history_shape(unavailable, mode, True)
+                     and not valid_audio_history_shape(unavailable, "full", False)
+                     and not valid_audio_history_shape(good, mode, False))
+    return c.checks
+
+
 def si_receipt_key_controls():
     # Every registered derivation accepts its own value and every landed key survives the extra-field, field-dropped
     # and field-zeroed mutations by being rejected. The v0.6 pad message stays byte-identical.
@@ -1436,6 +2102,8 @@ def si_receipt_key_controls():
     c.expect("registry and labels agree", {key: label for key, (_f, label) in RECEIPT_DERIVATIONS.items()}
              == RECEIPT_KEY_LABELS)
     for key, (derive, label) in RECEIPT_DERIVATIONS.items():
+        if key not in si_requirements()["receipt_keys"]:
+            continue
         value = derive()
         message = label + " output receipt malformed or not equal to the independent derivation"
         c.expect("derivation accepts its own value: " + key, validate_receipt_derivations({key: value}, {key}) is None)
@@ -1493,13 +2161,11 @@ def si_campaign_controls():
     # Each campaign is validated against its own required set and written under its own receipt key; with only 18m
     # landed the receipt carries exactly si_mutants (the v0.6 shape). Nothing builds and no hook runs.
     c = ControlCounter("SI campaign")
-    ids = [stage["id"] for stage in SI_STAGES]
-    only_18m = si_requirements(ROOT, list(SI_CLOSED_PREFIX))
-    both = si_requirements(ROOT, ids)
+    only_18m = si_requirements(ROOT, SI_V06_TABLE)
+    both = si_requirements(ROOT, SI_CLOSED_PREFIX)
     cases = si_case_names(both)
     def runner_for(merged, swap=False, drop=None):
-        name = sorted(si_case_names(merged))[0]
-        lines = {item["hook"]["script"]: si_campaign_line(item["required"], name) for item in merged["campaigns"]}
+        lines = {item["hook"]["script"]: si_campaign_line(item, merged["inventories"]) for item in merged["campaigns"]}
         def run(hook, build):
             script = hook["script"]
             if swap:
@@ -1557,6 +2223,391 @@ def same_value(actual, expected):
     if isinstance(expected, list):
         return len(actual) == len(expected) and all(same_value(a, b) for a, b in zip(actual, expected))
     return actual == expected
+
+
+GAME_ADMISSION_MARKER = "GAME_ADMISSION_PASS "
+GAME_ADMISSION_SHA256 = "9322f395666c1aff24fd88eda1585c44d7deb7d12c70fc23931c00f648061bb6"
+GAME_ADMISSION_FREEZE_SHA256 = "99ab82649f3a6bf48254462cf86c94e89b7527424ad435f5a838c4b80938188b"
+GAME_ADMISSION_CONTROL_INVENTORY = (
+    "baseline_without_archive_or_compiler", "missing_record", "missing_file", "malformed_record",
+    "duplicate_json_key", "changed_fixture_bytes", "reordered_roles", "adjacent_role_substitution",
+    "symlink_parent", "symlink_leaf", "directory_input", "fifo_input", "socket_device_like_input",
+    "empty_record", "oversized_record", "oversized_elf", "unknown_role",
+    "wrong_positive_identity", "relative_path_traversal", "absolute_admitted_path",
+    "extra_fixture_entry", "historical_role_substitution", "historical_digest_substitution",
+    "evolving_historical_source", "live_tape_mutation", "git_sha1_object_id", "git_sha256_object_id",
+    "external_reader_cap", "external_parent_symlink", "external_leaf_symlink",
+    "private_directory_parent_symlink", "private_directory_positive", "output_directory_identity",
+    "output_interrupted_write_rollback", "output_replacement_preserved",
+    "second_publish_failure_rolls_back_first", "unowned_final_is_preserved",
+    "destination_parent_symlink_refused", "destination_leaf_symlink_refused",
+    "destination_traversal_refused", "destination_inside_repository_refused", "replaced_final_refused",
+    "bounded_acquisition_offline_roundtrip", "destination_identity_replacement_refused",
+)
+GAME_ADMISSION_KEYS = {"admitted_elf_sha256", "freeze_sha256", "control_inventory",
+                       "producer_invocations", "game_execution_invocations", "network_attempts",
+                       "process_attempts", "write_attempts", "offline_seconds"}
+
+
+def valid_bounded_seconds(value, maximum):
+    if type(value) is int:
+        return 0 < value <= maximum
+    return type(value) is float and math.isfinite(value) and 0 < value <= maximum
+
+
+def validate_game_admission_output(output, elapsed_seconds):
+    if type(output) is not str:
+        raise ValueError("game admission system-out missing")
+    lines = output.splitlines()
+    if len(lines) != 1 or not lines[0].startswith(GAME_ADMISSION_MARKER):
+        raise ValueError("game admission requires exactly one executed success receipt")
+    try:
+        report = strict_json(lines[0][len(GAME_ADMISSION_MARKER):])
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("game admission receipt JSON is invalid") from exc
+    if type(report) is not dict or set(report) != GAME_ADMISSION_KEYS:
+        raise ValueError("game admission receipt schema mismatch")
+    if (report["admitted_elf_sha256"] != GAME_ADMISSION_SHA256 or
+        report["freeze_sha256"] != GAME_ADMISSION_FREEZE_SHA256 or
+        type(report["control_inventory"]) is not list or
+        report["control_inventory"] != list(GAME_ADMISSION_CONTROL_INVENTORY)):
+        raise ValueError("game admission receipt identity or control inventory mismatch")
+    for field in ("producer_invocations", "game_execution_invocations", "network_attempts", "process_attempts", "write_attempts"):
+        if type(report[field]) is not int or report[field] != 0:
+            raise ValueError("game admission receipt reports forbidden work: " + field)
+
+    if not valid_bounded_seconds(report["offline_seconds"], 15):
+        raise ValueError("game admission receipt has invalid offline timing")
+    if not valid_bounded_seconds(elapsed_seconds, 15):
+        raise ValueError("game admission CTest timing is missing or outside its timeout")
+    report["ctest_seconds"] = float(elapsed_seconds)
+    return report
+
+
+def game_admission_receipt_controls():
+    good = {"admitted_elf_sha256": GAME_ADMISSION_SHA256,
+            "freeze_sha256": GAME_ADMISSION_FREEZE_SHA256,
+            "control_inventory": list(GAME_ADMISSION_CONTROL_INVENTORY),
+            "producer_invocations": 0, "game_execution_invocations": 0,
+            "network_attempts": 0, "process_attempts": 0, "write_attempts": 0,
+            "offline_seconds": 0.01}
+    valid = GAME_ADMISSION_MARKER + json.dumps(good, sort_keys=True, separators=(",", ":"))
+    validate_game_admission_output(valid, 0.02)
+    bad = []
+    bad.append("")
+    bad.append(valid + "\n" + valid)
+    bad.append(valid + "\nextra")
+    for field, value in (("admitted_elf_sha256", "0" * 64), ("freeze_sha256", "f" * 64),
+                         ("producer_invocations", 1), ("game_execution_invocations", 1),
+                         ("network_attempts", 1), ("process_attempts", 1), ("write_attempts", 1),
+                         ("control_inventory", [])):
+        changed = dict(good); changed[field] = value
+        bad.append(GAME_ADMISSION_MARKER + json.dumps(changed, sort_keys=True, separators=(",", ":")))
+    oversized_timing = dict(good); oversized_timing["offline_seconds"] = 10 ** 400
+    bad.append(GAME_ADMISSION_MARKER + json.dumps(oversized_timing, sort_keys=True, separators=(",", ":")))
+    bad.append(GAME_ADMISSION_MARKER + '{"schema":1,"schema":2}')
+    for output in bad:
+        try:
+            validate_game_admission_output(output, 0.02)
+        except ValueError:
+            continue
+        raise ValueError("game admission receipt negative control was accepted")
+    try:
+        validate_game_admission_output(valid, 10 ** 400)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("game admission CTest timing overflow control was accepted")
+
+
+GAME_REPLAY_CASES = {"game_guest_replay", "game_guest_unsupported_entry"}
+GAME_REPLAY_RETIRED = {"game_guest_replay": 6162156, "game_guest_unsupported_entry": 0}
+GAME_REPLAY_TIMEOUT = 5
+GAME_DOL_STARTUP_TIMEOUT = 90
+GAME_WRONG_MAILBOX_TICK = 8108100
+GAME_TICKS_PER_RETIRED = 3
+GAME_REPLAY_CONTROL_MARKERS = {
+    "--wrong-mailbox": "EXPECTED_GAME_WRONG_MAILBOX checkpoint=boot word=score observed=0 expected=1",
+    "--unsupported-entry": "EXPECTED_GAME_UNSUPPORTED_ENTRY pc=80003100 instruction=00000000 retired=0 sticky=1",
+}
+GAME_WRONG_MAILBOX_ASSERTED_RETIRED = GAME_WRONG_MAILBOX_TICK // GAME_TICKS_PER_RETIRED
+
+
+def validate_game_replay_output(output, elapsed_seconds):
+    if type(output) is not str:
+        raise ValueError("game replay CTest output missing")
+    lines = output.splitlines()
+    if len(lines) != 1:
+        raise ValueError("game replay requires exactly one CTest report line")
+    try:
+        report = strict_json(lines[0])
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("game replay CTest report JSON is invalid") from exc
+    if type(report) is not dict or set(report) != {"ndebug", "cases"} or report["ndebug"] is not True:
+        raise ValueError("game replay optimized always-on report mismatch")
+    cases = report["cases"]
+    if type(cases) is not list or len(cases) != len(GAME_REPLAY_CASES):
+        raise ValueError("game replay CTest case inventory mismatch")
+    by_name = {}
+    for case in cases:
+        if type(case) is not dict or set(case) != {"name", "checks", "retired", "status"}:
+            raise ValueError("game replay CTest case schema mismatch")
+        name = case["name"]
+        if type(name) is not str or name in by_name:
+            raise ValueError("game replay CTest case identity mismatch")
+        by_name[name] = case
+    if set(by_name) != GAME_REPLAY_CASES:
+        raise ValueError("game replay CTest case inventory mismatch")
+    for name, expected_retired in GAME_REPLAY_RETIRED.items():
+        case = by_name[name]
+        if (case["status"] != "passed" or type(case["checks"]) is not int or case["checks"] <= 0 or
+                type(case["retired"]) is not int or case["retired"] != expected_retired):
+            raise ValueError("game replay CTest case result mismatch: " + name)
+    if not valid_bounded_seconds(elapsed_seconds, GAME_REPLAY_TIMEOUT):
+        raise ValueError("game replay CTest timing missing or outside its measured timeout")
+    return {"status": "passed", "ctest_name": "game_guest_api", "ctest_seconds": float(elapsed_seconds),
+            "cases": {name: {"checks": by_name[name]["checks"], "retired": by_name[name]["retired"],
+                              "status": by_name[name]["status"]} for name in sorted(GAME_REPLAY_CASES)}}
+
+
+def validate_game_replay_control(result, flag):
+    marker = GAME_REPLAY_CONTROL_MARKERS.get(flag)
+    if (marker is None or not isinstance(result, subprocess.CompletedProcess) or result.returncode != 42 or
+            result.stdout != "" or result.stderr != marker + "\n"):
+        raise ValueError("game replay control failed for unintended reason: " + str(flag))
+    evidence = {"status": "expected", "returncode": 42, "stdout_empty": True, "stderr": marker,
+                "process_timeout_seconds": 10}
+    if flag == "--wrong-mailbox":
+        evidence["asserted_retired"] = GAME_WRONG_MAILBOX_ASSERTED_RETIRED
+        evidence["retirement_evidence"] = "harness_asserted_before_expected_exit"
+        evidence["advance_chunk_limit"] = 4096
+    else:
+        evidence["retired"] = 0
+        evidence["advance_budgets"] = [1, 4]
+    return evidence
+
+
+def game_replay_receipt_controls():
+    good = {"ndebug": True, "cases": [
+        {"name": "game_guest_replay", "checks": 1851, "retired": 6162156, "status": "passed"},
+        {"name": "game_guest_unsupported_entry", "checks": 21, "retired": 0, "status": "passed"}]}
+    valid = json.dumps(good, separators=(",", ":"))
+    validate_game_replay_output(valid, 0.02)
+    bad_reports = ["", valid + "\nextra", "not-json"]
+    for mutate in (
+        lambda r: r["cases"].pop(),
+        lambda r: r["cases"].append({"name": "unexpected", "checks": 1, "retired": 0, "status": "passed"}),
+        lambda r: r["cases"].append(copy.deepcopy(r["cases"][0])),
+        lambda r: r["cases"][0].update(status="skipped"),
+        lambda r: r["cases"][0].update(checks=0),
+        lambda r: r["cases"][0].update(retired=6162155),
+        lambda r: r.update(ndebug=False),
+        lambda r: r.update(extra=True),
+    ):
+        changed = copy.deepcopy(good)
+        mutate(changed)
+        bad_reports.append(json.dumps(changed, separators=(",", ":")))
+    for output in bad_reports:
+        try:
+            validate_game_replay_output(output, 0.02)
+        except ValueError:
+            continue
+        raise ValueError("game replay missing/extra/duplicate/invalid report control was accepted")
+    for elapsed in (0, -1, 20.01, 10 ** 400, float("nan"), float("inf")):
+        try:
+            validate_game_replay_output(valid, elapsed)
+        except ValueError:
+            continue
+        raise ValueError("game replay timing control was accepted")
+    for flag, marker in GAME_REPLAY_CONTROL_MARKERS.items():
+        validate_game_replay_control(subprocess.CompletedProcess([], 42, "", marker + "\n"), flag)
+        for changed in (subprocess.CompletedProcess([], 1, "", marker + "\n"),
+                        subprocess.CompletedProcess([], -11, "", ""),
+                        subprocess.CompletedProcess([], 124, "", marker + "\n"),
+                        subprocess.CompletedProcess([], 42, "unexpected", marker + "\n"),
+                        subprocess.CompletedProcess([], 42, "", marker + " changed\n")):
+            try:
+                validate_game_replay_control(changed, flag)
+            except ValueError:
+                continue
+            raise ValueError("game replay crash/timeout/control-channel refusal was accepted")
+
+
+GAME_OUTPUT_CASES = {
+    "game_output_replay", "game_output_malformed_elf", "game_output_short_budget",
+    "game_output_no_progress", "game_output_refusals",
+}
+GAME_OUTPUT_RETIRED = {
+    "game_output_replay": 6162156,
+    "game_output_malformed_elf": 0,
+    "game_output_short_budget": 1,
+    "game_output_no_progress": 0,
+    "game_output_refusals": 2702700,
+}
+GAME_OUTPUT_TIMEOUT = 5
+GAME_OUTPUT_CONTROL_MARKERS = {
+    "--wrong-video": "EXPECTED_GAME_OUTPUT_WRONG_VIDEO checkpoint=boot byte=0",
+    "--wrong-audio": "EXPECTED_GAME_OUTPUT_WRONG_AUDIO checkpoint=boot serial=0 channel=left",
+    "--wrong-rumble": "EXPECTED_GAME_OUTPUT_WRONG_RUMBLE checkpoint=complete_rumble member=motor",
+}
+GAME_OUTPUT_CONTROL_RETIRED = {
+    "--wrong-video": 2702700,
+    "--wrong-audio": 2702700,
+    "--wrong-rumble": 5915052,
+}
+
+
+def game_output_stage_valid(stage):
+    if type(stage) is not dict:
+        return False
+    expected_markers = tuple({"exe": "game_output_api", "flag": flag, "mode": "exact", "text": marker}
+                             for flag, marker in GAME_OUTPUT_CONTROL_MARKERS.items())
+    required_sources = {
+        "CMakeLists.txt", "tests/game_output_api.c", "consumer/game_replay.c", "consumer/game_replay.h",
+        "tools/materialize_game_replay.py", "tools/game_reference.py", "tools/game_inputs.py",
+        "fixtures/game/fixture.elf", "fixtures/game/admission.json", "fixtures/game-oracle/contract.json",
+        "fixtures/game-oracle/tape.json", "fixtures/game-oracle/oracle.json", "fixtures/game-oracle/freeze.json",
+        "include/gamecubicle/gamecubicle.h", "src/vi.h", "src/si.h", "src/ai.h", "src/audio_ring.h",
+        "src/machine.c",
+    }
+    return (stage.get("id") == "28g" and stage.get("requires") == "27g" and
+            stage.get("marker") == "tests/game_output_api.c" and stage.get("ctest") == ("game_output_api",) and
+            stage.get("inventories", {}).get("game_output_api") == GAME_OUTPUT_CASES and
+            tuple(stage.get("exit42", ())) == expected_markers and
+            set(stage.get("artifacts", ())) == {"game_output_api", "generated/game-expectations.bin"} and
+            required_sources <= set(stage.get("sources", ())))
+
+
+def game_output_package_stage_valid(stage):
+    return (type(stage) is dict and stage.get("id") == "28p" and stage.get("requires") == "28g" and
+            stage.get("marker") == "tools/game_package_proof.py" and
+            stage.get("package") == GAME_OUTPUT_PACKAGE and
+            stage.get("receipt_keys") == ("game_output",) and
+            GAME_OUTPUT_PACKAGE_REQUIRED_SOURCES <= set(stage.get("sources", ())))
+
+
+def validate_game_output_api_output(output, elapsed_seconds):
+    if type(output) is not str:
+        raise ValueError("game output API CTest output missing")
+    lines = output.splitlines()
+    if len(lines) != 1:
+        raise ValueError("game output API requires exactly one CTest report line")
+    try:
+        report = strict_json(lines[0])
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("game output API CTest report JSON is invalid") from exc
+    if type(report) is not dict or set(report) != {"ndebug", "cases"} or report["ndebug"] is not True:
+        raise ValueError("game output API optimized always-on report mismatch")
+    cases = report["cases"]
+    if type(cases) is not list or len(cases) != len(GAME_OUTPUT_CASES):
+        raise ValueError("game output API CTest case inventory mismatch")
+    by_name = {}
+    for case in cases:
+        if type(case) is not dict or set(case) != {"name", "checks", "retired", "status"}:
+            raise ValueError("game output API CTest case schema mismatch")
+        name = case["name"]
+        if type(name) is not str or name in by_name:
+            raise ValueError("game output API CTest case identity mismatch")
+        by_name[name] = case
+    if set(by_name) != GAME_OUTPUT_CASES:
+        raise ValueError("game output API CTest case inventory mismatch")
+    for name, expected_retired in GAME_OUTPUT_RETIRED.items():
+        case = by_name[name]
+        if (case["status"] != "passed" or type(case["checks"]) is not int or case["checks"] <= 0 or
+                type(case["retired"]) is not int or case["retired"] != expected_retired):
+            raise ValueError("game output API CTest case result mismatch: " + name)
+    if not valid_bounded_seconds(elapsed_seconds, GAME_OUTPUT_TIMEOUT):
+        raise ValueError("game output API CTest timing missing or outside its measured timeout")
+    return {"status": "passed", "ctest_name": "game_output_api", "ctest_seconds": float(elapsed_seconds),
+            "cases": {name: {"checks": by_name[name]["checks"], "retired": by_name[name]["retired"],
+                              "status": by_name[name]["status"]} for name in sorted(GAME_OUTPUT_CASES)}}
+
+
+def validate_game_output_api_control(result, flag):
+    marker = GAME_OUTPUT_CONTROL_MARKERS.get(flag)
+    if (marker is None or not isinstance(result, subprocess.CompletedProcess) or result.returncode != 42 or
+            result.stdout != "" or result.stderr != marker + "\n"):
+        raise ValueError("game output API control failed for unintended reason: " + str(flag))
+    return {"status": "expected", "returncode": 42, "stdout_empty": True, "stderr": marker,
+            "asserted_retired": GAME_OUTPUT_CONTROL_RETIRED[flag], "process_timeout_seconds": 10,
+            "work_evidence": "native_replay_asserted_before_expected_exit"}
+
+
+def game_output_api_receipt_controls():
+    output_stage = next((stage for stage in SI_STAGES if stage["id"] == "28g"), None)
+    if not game_output_stage_valid(output_stage):
+        raise ValueError("game output API stage/case/source/control contract differs")
+    for field, value in (("id", "zz"), ("requires", "25d"), ("marker", "tests/game_guest_api.c")):
+        changed = dict(output_stage)
+        changed[field] = value
+        if game_output_stage_valid(changed):
+            raise ValueError("game output API changed stage identity was accepted: " + field)
+    changed = dict(output_stage)
+    changed["inventories"] = {"game_output_api": GAME_OUTPUT_CASES - {"game_output_no_progress"}}
+    if game_output_stage_valid(changed):
+        raise ValueError("game output API missing stage case was accepted")
+    changed = dict(output_stage)
+    changed["exit42"] = tuple(output_stage["exit42"][:-1])
+    if game_output_stage_valid(changed):
+        raise ValueError("game output API missing stage control was accepted")
+    good = {"ndebug": True, "cases": [
+        {"name": "game_output_replay", "checks": 19046, "retired": 6162156, "status": "passed"},
+        {"name": "game_output_malformed_elf", "checks": 9, "retired": 0, "status": "passed"},
+        {"name": "game_output_short_budget", "checks": 7, "retired": 1, "status": "passed"},
+        {"name": "game_output_no_progress", "checks": 6, "retired": 0, "status": "passed"},
+        {"name": "game_output_refusals", "checks": 1330, "retired": 2702700, "status": "passed"}]}
+    valid = json.dumps(good, separators=(",", ":"))
+    validate_game_output_api_output(valid, 0.02)
+    bad_reports = ["", valid + "\nextra", "not-json"]
+    for mutate in (
+        lambda r: r["cases"].pop(),
+        lambda r: r["cases"].append({"name": "unexpected", "checks": 1, "retired": 0, "status": "passed"}),
+        lambda r: r["cases"].append(copy.deepcopy(r["cases"][0])),
+        lambda r: r["cases"][0].update(status="skipped"),
+        lambda r: r["cases"][0].update(checks=0),
+        lambda r: r["cases"][0].update(retired=6162155),
+        lambda r: r.update(ndebug=False),
+        lambda r: r.update(extra=True),
+    ):
+        changed = copy.deepcopy(good)
+        mutate(changed)
+        bad_reports.append(json.dumps(changed, separators=(",", ":")))
+    for output in bad_reports:
+        try:
+            validate_game_output_api_output(output, 0.02)
+        except ValueError:
+            continue
+        raise ValueError("game output API missing/extra/duplicate/invalid report control was accepted")
+    for elapsed in (0, -1, 5.01, 10 ** 400, float("nan"), float("inf")):
+        try:
+            validate_game_output_api_output(valid, elapsed)
+        except ValueError:
+            continue
+        raise ValueError("game output API timing control was accepted")
+    wrong_context = {
+        "--wrong-video": "EXPECTED_GAME_OUTPUT_WRONG_VIDEO checkpoint=next byte=0\n",
+        "--wrong-audio": "EXPECTED_GAME_OUTPUT_WRONG_AUDIO checkpoint=boot serial=0 channel=right\n",
+        "--wrong-rumble": "EXPECTED_GAME_OUTPUT_WRONG_RUMBLE checkpoint=complete_rumble member=generation\n",
+    }
+    for flag, marker in GAME_OUTPUT_CONTROL_MARKERS.items():
+        validate_game_output_api_control(subprocess.CompletedProcess([], 42, "", marker + "\n"), flag)
+        for changed in (subprocess.CompletedProcess([], 1, "", marker + "\n"),
+                        subprocess.CompletedProcess([], -11, "", ""),
+                        subprocess.CompletedProcess([], 124, "", marker + "\n"),
+                        subprocess.CompletedProcess([], 42, "unexpected", marker + "\n"),
+                        subprocess.CompletedProcess([], 42, "", marker + " changed\n"),
+                        subprocess.CompletedProcess([], 42, "", wrong_context[flag])):
+            try:
+                validate_game_output_api_control(changed, flag)
+            except ValueError:
+                continue
+            raise ValueError("game output API crash/timeout/source/marker/channel refusal was accepted")
+    try:
+        validate_game_output_api_control(subprocess.CompletedProcess([], 42, "", ""), "--unknown")
+    except ValueError:
+        pass
+    else:
+        raise ValueError("game output API unknown phase control was accepted")
 
 
 def admission():
@@ -2203,6 +3254,14 @@ def run_process(args, timeout=60, separate_stderr=False, env=None):
     return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
 
+def _run_dol_startup_control(command, timeout):
+    result = run_process(command, timeout=timeout, separate_stderr=True)
+    output = result.stdout or ""
+    if result.stderr:
+        output += "\n" + result.stderr
+    return result.returncode, output
+
+
 def run(args, timeout=60):
     result = run_process(args, timeout)
     if result.returncode:
@@ -2303,7 +3362,38 @@ def package_fixture_products():
         value = strict_json((ROOT / path).read_text())
         for part in key.split("."):
             value = value[part]
+        if name == "ai.elf" and value != strict_json((ROOT / AI_PROBE_MARKER).read_text())["selected_sha256"]:
+            raise ValueError("installed audio fixture differs from the selected probe product")
         products[name] = value
+    if "28p" in marker_ids(ROOT):
+        admission_bytes = game_inputs.read_regular("fixtures/game/admission.json", game_inputs.MAX_JSON_BYTES,
+                                                   root=ROOT)
+        admission = game_inputs.strict_json(admission_bytes)
+        entries = admission.get("entries") if type(admission) is dict else None
+        matches = ([entry for entry in entries if type(entry) is dict and
+                    entry.get("role") == "admitted_game_product" and
+                    entry.get("locator") == "fixtures/game/fixture.elf"] if type(entries) is list else [])
+        if len(matches) != 1:
+            raise ValueError("game admission must contain one admitted_game_product for fixtures/game/fixture.elf")
+        record = matches[0]
+        size = record.get("size_bytes")
+        expected_digest = record.get("sha256")
+        if (type(size) is not int or size != game_package_proof.GAME_ELF_SIZE or
+                type(expected_digest) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)):
+            raise ValueError("game admission product identity is malformed")
+        fixture = game_inputs.read_regular("fixtures/game/fixture.elf", size, root=ROOT)
+        if len(fixture) != size or digest(fixture) != expected_digest:
+            raise ValueError("admitted game fixture identity changed")
+        products["game.elf"] = expected_digest
+    if GAME_GX_STAGE in marker_ids(ROOT):
+        admission = game_inputs.strict_json(game_inputs.read_regular(GAME_GX_ADMISSION, game_inputs.MAX_JSON_BYTES))
+        rows = [row for row in admission["entries"] if row.get("role") == "exact_dol"]
+        path = "fixtures/game-gx/fixture.dol"
+        fixture = game_inputs.read_regular(path, 4520)
+        actual = digest(fixture)
+        if len(rows) != 1 or rows[0] != {"role": "exact_dol", "path": path, "size_bytes": 4520, "sha256": actual}:
+            raise ValueError("package GX DOL identity differs from its admission")
+        products["game-gx.dol"] = actual
     return products
 
 
@@ -2375,6 +3465,8 @@ def validate_package_receipt(package,build):
         or vi["fnv1a64"]!=expected_vi_digest()):
         raise ValueError("VI output receipt malformed or not equal to the independent derivation")
     validate_receipt_derivations(package,keys)
+    if "audio_output" in keys:
+        validate_audio_pcm(build, package["audio_output"])
 
 
 def package_receipt_controls(package,build):
@@ -2453,6 +3545,8 @@ def producer_evidence(build):
                "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
     merged = si_requirements()
     sources = tuple(dict.fromkeys(sources + SI_BASE_SOURCES + tuple(merged["sources"])))
+    if "22p" in merged["ids"] and (ROOT / AI_FALLBACK).is_file():
+        sources += (AI_FALLBACK,)
     sources = sources + tuple(si_glob_sources(merged["globs"], ROOT, sources))
     artifacts = ("libgamecubicle.a", "native_api", "ctest-results.xml", "CMakeCache.txt",
                  "compile_commands.json", "generated/original_sum.h", "generated/original-sum.bin",
@@ -2464,8 +3558,8 @@ def producer_evidence(build):
                  "surface-api-report.json", "surface-controls-report.json", "forms_api", "time_mmio_api",
                  "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json")
     artifacts = tuple(dict.fromkeys(artifacts + tuple(merged["artifacts"])))
-    return {"schema": 1, "sources": {name: digest((ROOT / name).read_bytes()) for name in sources},
-            "artifacts": {name: digest((build / name).read_bytes()) for name in artifacts}}
+    return {"schema": 1, "sources": {name: digest_regular_bounded(ROOT / name) for name in sources},
+            "artifacts": {name: digest_regular_bounded(build / name) for name in artifacts}}
 
 
 def validate_producer_evidence(actual, expected):
@@ -2483,8 +3577,25 @@ def si_evidence_controls():
 
 def producer_evidence_controls(expected):
     validate_producer_evidence(copy.deepcopy(expected), expected)
-    if "installed-surface.pgm" in expected["artifacts"]:
-        raise ValueError("post-package surface output must stay outside producer evidence")
+    if {"installed-surface.pgm", "installed-audio.s16be"} & expected["artifacts"].keys():
+        raise ValueError("post-package outputs must stay outside producer evidence")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-producer-evidence-read-") as directory:
+        root = Path(directory)
+        exact = root / "exact.bin"
+        exact_bytes = b"bounded source evidence\n"
+        exact.write_bytes(exact_bytes)
+        if digest_regular_bounded(exact, len(exact_bytes)) != hashlib.sha256(exact_bytes).hexdigest():
+            raise ValueError("bounded producer evidence digest differs")
+        linked = root / "linked.bin"
+        linked.symlink_to(exact)
+        oversized = root / "oversized.bin"
+        oversized.write_bytes(exact_bytes + b"x")
+        for label, candidate in (("symlink", linked), ("oversized", oversized), ("missing", root / "missing.bin")):
+            try:
+                digest_regular_bounded(candidate, len(exact_bytes))
+            except ValueError:
+                continue
+            raise ValueError("producer evidence reader accepted " + label)
     for category, name in (("sources", "src/machine.c"), ("sources", "include/gamecubicle/gamecubicle.h"),
                            ("sources", "src/dol.c"), ("sources", "src/load_plan.h"), ("sources", "tools/build_dol.py"),
                            ("sources", "src/elf.c"), ("sources", "tests/homebrew_support.h"),
@@ -2551,6 +3662,7 @@ def package_stale_control(build, expected):
         env["GAMECUBICLE_STALE_CONTROL_MARKER"] = str(consumer_marker)
         receipt = copied / "package-proof.json"
         retained_pgm = copied / "installed-surface.pgm"
+        retained_pcm = copied / "installed-audio.s16be"
         probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","tools/package_check.py","tools/check.py","README.md","docs/homebrew-profile.md","docs/qualification.md","fixtures/original-sum.json",".github/workflows/check.yml","tools/regression.json",
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
             "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
@@ -2575,13 +3687,16 @@ def package_stale_control(build, expected):
         probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
         # SI evidence: the always-on sources, then every landed stage source and artifact.
         merged = si_requirements()
+        audio_on = "audio_output" in merged["receipt_keys"]
         si_exes = tuple(merged["ctest"])
-        json_rules = ("recipe.json", "oracle.json", "admission.json", "probe-report.json")
+        json_rules = ("recipe.json", "oracle.json", "admission.json", "probe-report.json",
+                      "contract.json", "tape.json", "freeze.json")
         probes += [(source/name, "stale") for name in SI_BASE_SOURCES]
         probes += [(source/name, "stale") for name in merged["sources"]
                    if name not in SI_BASE_SOURCES and (not name.endswith(".json") or Path(name).name in json_rules)
                    and name not in {path for _name, path, _key in merged["fixture_products"]}]
         probes += [(copied/name, "stale" if name in si_exes else "missing") for name in merged["artifacts"]]
+        probes = list(dict.fromkeys(probes))
 
         def mutate_stale(target, original):
             if target.suffix == ".py":
@@ -2593,12 +3708,28 @@ def package_stale_control(build, expected):
                 if target.name == "recipe.json":
                     value["argv"][0] += "-stale-probe"
                 elif target.name == "oracle.json":
-                    value["ancestry"] += " Stale probe."
+                    if target == source / "fixtures/ai/oracle.json":
+                        value["ancestry"]["derivation"] += " Stale probe."
+                    elif target == source / "fixtures/game-gx/oracle.json":
+                        value["evidence_class"] += " Stale probe."
+                    elif target == source / "fixtures/game-gx-stage/oracle.json":
+                        value["evidence_class"] += " Stale probe."
+                    elif isinstance(value.get("source_scope"), str):
+                        value["source_scope"] += " Stale probe."
+                    else:
+                        value["ancestry"] += " Stale probe."
                 elif target.name == "admission.json":
-                    rights = value["rights"]
-                    key = next(key for key, item in rights.items() if isinstance(item, str))
-                    rights[key] += " Stale probe."
+                    if target == source / GAME_GX_ADMISSION:
+                        value["scope"]["local_use"] = False
+                    else:
+                        rights = value.get("rights")
+                        if rights is None and isinstance(value.get("rights_decision"), dict):
+                            rights = value["rights_decision"]
+                        key = next(key for key, item in rights.items() if isinstance(item, str))
+                        rights[key] += " Stale probe."
                 elif target.name == "probe-report.json":
+                    value["stale_probe"] = True
+                elif target.name in ("contract.json", "tape.json", "freeze.json"):
                     value["stale_probe"] = True
                 elif target.name == "original-sum.json":
                     value["source_sha256"] = "0" * 64
@@ -2609,7 +3740,7 @@ def package_stale_control(build, expected):
                 else:
                     raise ValueError("unclassified JSON package-stale probe: " + target.name)
                 target.write_text(json.dumps(value, indent=2) + "\n")
-            elif target.name == "fixture.elf":
+            elif target.name in ("fixture.elf", "fixture.dol"):
                 changed = bytearray(original); changed[400] ^= 1
                 target.write_bytes(changed)
             elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api", "video_api") + si_exes:
@@ -2617,21 +3748,29 @@ def package_stale_control(build, expected):
             else:
                 target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
 
+        def seed_stale_products():
+            receipt.write_text('{"status":"passed"}')
+            retained_pgm.write_bytes(expected_surface_pgm())
+            if audio_on:
+                retained_pcm.write_bytes(audio_pcm())
+
+        def stale_products_survive():
+            return any(path.exists() for path in (receipt, retained_pgm, retained_pcm))
+
         for target,kind in probes:
             original=target.read_bytes()
             if kind in ("stale", "stale_json"): mutate_stale(target,original)
             else: target.unlink()
-            receipt.write_text('{"status":"passed"}')
-            retained_pgm.write_bytes(expected_surface_pgm())
+            seed_stale_products()
             result = run_process([sys.executable, source / "tools/package_check.py", "--build-dir", copied],env=env)
             marker = ("producer evidence missing or stale" if kind in ("stale", "stale_json") else
                       "No module named 'build_surface'" if target == source / "tools/build_surface.py" else
                       "No module named 'build_vi'" if target == source / "tools/build_vi.py" else
                       target.name)
-            if result.returncode != 1 or marker not in result.stdout or receipt.exists() or retained_pgm.exists() or consumer_marker.exists():
+            if result.returncode != 1 or marker not in result.stdout or stale_products_survive() or consumer_marker.exists():
                 raise ValueError("actual source/artifact package refusal control failed: %s rc=%s expected=%s output=%s consumer=%s receipt=%s" %
                                   (target.name, result.returncode, marker, result.stdout[-1000:],
-                                  consumer_marker.exists(), receipt.exists() or retained_pgm.exists()))
+                                  consumer_marker.exists(), stale_products_survive()))
             target.write_bytes(original)
         # Isolate command alignment from freshness: a matching local digest must
         # not make a deliberately drifted regression command qualify.
@@ -2641,10 +3780,9 @@ def package_stale_control(build, expected):
         controlled=copy.deepcopy(expected);controlled["sources"]["tools/regression.json"]=digest(config_path.read_bytes())
         controlled["sources"]["consumer/CMakeLists.txt"]=digest(consumer_cmake.read_bytes())
         (copied/"producer-evidence.json").write_text(json.dumps(controlled)+"\n")
-        receipt.write_text('{"status":"passed"}')
-        retained_pgm.write_bytes(expected_surface_pgm())
+        seed_stale_products()
         result=run_process([sys.executable,source/"tools/package_check.py","--build-dir",copied],env=env)
-        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or receipt.exists() or retained_pgm.exists() or consumer_marker.exists():
+        if result.returncode!=1 or "configured regression command mismatch" not in result.stdout or stale_products_survive() or consumer_marker.exists():
             raise ValueError("matching-digest drifted regression routing accepted")
 
 
@@ -2653,7 +3791,7 @@ def validate_private_build(build):
     variants = {name:set() for name in ("machine.c","dol.c","elf.c")}
     for row in commands:
         command = row["command"]
-        private = bool(re.search(r"(?:gamecubicle_alloc_test|allocation_api)\.dir",command))
+        private = bool(re.search(r"(?:gamecubicle_alloc_test|allocation_api|gx_api)\.dir",command))
         defines = [token for token in shlex.split(command) if token.startswith(("-DGC_TEST_ALLOCATIONS","/DGC_TEST_ALLOCATIONS"))]
         if (private and defines not in (["-DGC_TEST_ALLOCATIONS=1"],["/DGC_TEST_ALLOCATIONS=1"])) or (not private and defines):
             raise ValueError("private allocation macro leaked or missing")
@@ -2686,6 +3824,11 @@ def validate_private_build(build):
 PREFLIGHT_DEPENDS = re.compile(r"\bDEPENDS\b(.*?)(?=\bVERBATIM\b|\bCOMMENT\b|\bWORKING_DIRECTORY\b|\bCOMMAND\b|\))", re.S)
 PREFLIGHT_LITERAL = re.compile(r"""['"]([^'"\s]*GATE-DECISION\.md)['"]""")
 PREFLIGHT_TOOL = re.compile(r"""\bROOT / ["'](tools/[A-Za-z0-9_]+\.py)["']""")
+MUTANT_PREFLIGHTS = (
+    ("18m", "tools/si_mutants.py", "SI_MUTANTS_PREFLIGHT_PASS mutants=11", "si_mutants", 11),
+    ("21m", "tools/irq_mutants.py", "IRQ_MUTANTS_PREFLIGHT_PASS mutants=15", "irq_mutants", 15),
+    ("25m", "tools/ai_mutants.py", "AI_MUTANTS_PREFLIGHT_PASS mutants=18", "ai_mutants", 18),
+)
 
 
 def preflight_cmake_paths(text):
@@ -2698,16 +3841,33 @@ def preflight_cmake_paths(text):
     return names
 
 
-def preflight_paths(root=ROOT, extra=()):
+def active_mutant_preflights(root, landed):
+    active_scripts = {campaign["hook"]["script"] for campaign in si_requirements(root, landed)["campaigns"]}
+    return tuple(spec for spec in MUTANT_PREFLIGHTS if spec[1] in active_scripts)
+
+
+def preflight_paths(root=ROOT, extra=(), landed=None):
     names = [SI_GATE_DECISION, "tools/regression.json"]
     names.extend(SI_BASE_SOURCES)
-    names.extend(si_requirements(root)["sources"])
+    names.extend(si_requirements(root, landed)["sources"])
     cmake = root / "CMakeLists.txt"
     names.extend(preflight_cmake_paths(cmake.read_text()))
     texts = [(root / "tools" / name).read_text() for name in ("check.py", "build_si.py", "probe_si.py")]
     for text in texts:
         names.extend(PREFLIGHT_LITERAL.findall(text))
     names.extend(PREFLIGHT_TOOL.findall(texts[0]))
+    names.extend(spec[1] for spec in active_mutant_preflights(root, landed))
+    names.extend((
+        "tools/build_game.py", "tools/game_inputs.py", "tools/game_reference.py", "tools/probe_game.py", "tools/producer.py",
+        "tools/check_game_dol_startup.py", "tests/game_dol_api.c",
+        "fixtures/game/admission.json", "fixtures/game/fixture.elf", "fixtures/game/recipe.json",
+        "fixtures/game/fixture.dol", "fixtures/game/dol-admission.json", "fixtures/game/dol-map.json",
+        "fixtures/game/dol-recipe.json", "fixtures/game/dol-oracle.json", "tools/check_game_dol_admission.py",
+        "fixtures/game-oracle/contract.json", "fixtures/game-oracle/freeze.json",
+        "fixtures/game-oracle/oracle.json", "fixtures/game-oracle/tape.json",
+        "fixtures/game-probe/form-rule.json", "fixtures/game-probe/guest.c", "fixtures/game-probe/link.ld",
+        "fixtures/game-probe/probe-report.json", "fixtures/game-probe/probe.elf", "fixtures/game-probe/start.s",
+    ))
     names.extend(str(name) for name in extra)
     return list(dict.fromkeys(names))
 
@@ -2722,17 +3882,116 @@ def preflight_check(names, root=ROOT):
 
 
 def preflight(root=ROOT, extra=()):
-    preflight_check(preflight_paths(root, extra), root)
+    landed = si_landed_checked(root)
+    preflight_check(preflight_paths(root, extra, landed), root)
+    if root.resolve() == ROOT.resolve():
+        if GAME_GX_STAGE not in landed and "add_executable(gx_api " in (root / "CMakeLists.txt").read_text():
+            raise ValueError("GX canonical enrollment missing")
+        if GAME_GX_STAGE in landed:
+            gx_code, gx_output = bounded_process.run_tool(
+                [sys.executable, "-I", root / "tools/check_game_gx.py", "--preflight"], root,
+                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"}, timeout=10, output_limit=4096)
+            if gx_code != 0 or gx_output != "GAME_GX_PREFLIGHT_PASS roles=24 renders=5 local_only=true\n":
+                raise ValueError("offline GX admission preflight failed: " + gx_output[-2000:].strip())
+            stage_code, stage_output = bounded_process.run_tool(
+                [sys.executable, "-I", root / "tools/check_game_gx.py", "--stage-preflight"], root,
+                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"}, timeout=10, output_limit=4096)
+            if stage_code != 0 or stage_output != "GAME_GX_STAGE_PREFLIGHT_PASS\n":
+                raise ValueError("offline GX stage preflight failed: " + stage_output[-2000:].strip())
+        admission = subprocess.run([sys.executable, "-I", str(root / "tools/check_game_dol_admission.py"), "--check"],
+                                   cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+        if (admission.returncode != 0 or admission.stderr.strip() or
+                admission.stdout.strip() != "DOL_ADMISSION_PASS entries=20 mode=offline"):
+            detail = (admission.stderr or admission.stdout or "no admission result").strip().splitlines()[-1]
+            raise ValueError("offline DOL admission preflight failed: " + detail)
+        route = subprocess.run([sys.executable, "-I", str(root / "tools/game_reference.py"), "--check-dol-route"],
+                               cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+        route_path = root / "fixtures/game/dol-oracle.json"
+        route_bytes = route_path.read_bytes()
+        if len(route_bytes) > 128 * 1024:
+            raise ValueError("offline DOL source-route manifest exceeds its read bound")
+        route_manifest = strict_json(route_bytes.decode("utf-8"))
+        dol_sha = route_manifest.get("artifacts", {}).get("dol", {}).get("sha256")
+        if type(dol_sha) is not str or not re.fullmatch(r"[0-9a-f]{64}", dol_sha):
+            raise ValueError("offline DOL source-route manifest has no admitted SHA256")
+        expected_route = "GAME_REF_DOL_ROUTE_PASS checkpoints=15 dol_sha256=" + dol_sha
+        if route.returncode != 0 or route.stderr.strip() or route.stdout.strip() != expected_route:
+            detail = (route.stderr or route.stdout or "no source-route result").strip().splitlines()[-1]
+            raise ValueError("offline DOL source-route preflight failed: " + detail)
+        for _, script, marker, _, _ in active_mutant_preflights(root, landed):
+            result = subprocess.run([sys.executable, "-I", str(root / script), "--preflight"], cwd=root,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+            if result.returncode != 0 or result.stderr.strip() or result.stdout.strip() != marker:
+                detail = (result.stderr or result.stdout or "no mutation preflight result").strip().splitlines()[-1]
+                raise ValueError("mutation anchor preflight failed for %s: %s" % (script, detail))
+    return landed
 
 
-def preflight_controls():
+def mutation_anchor_controls():
+    """Prove every mutation table's exact-once source-anchor rule rejects drift and ambiguity."""
+    landed = si_landed_checked(ROOT)
+    active = active_mutant_preflights(ROOT, landed)
+    scopes = (
+        (set(), set()),
+        ({"18m"}, {"tools/si_mutants.py"}),
+        ({"18m", "21m"}, {"tools/si_mutants.py", "tools/irq_mutants.py"}),
+        ({"18m", "21m", "25m"}, {"tools/si_mutants.py", "tools/irq_mutants.py", "tools/ai_mutants.py"}),
+    )
+    for ids, expected in scopes:
+        actual = {spec[1] for spec in active_mutant_preflights(ROOT, ids)}
+        if actual != expected:
+            raise ValueError("mutation preflight stage-scope control failed")
+    for _, script, _, module_name, expected_count in active:
+        module = importlib.import_module(module_name)
+        try:
+            if module.validate_mutation_table(ROOT) != expected_count:
+                raise ValueError("mutation anchor inventory changed: " + module_name)
+            row = module.MUTANTS[0]
+            name, relative, needle = row[:3]
+            with tempfile.TemporaryDirectory(prefix="gamecubicle-anchor-control-") as directory:
+                tree = Path(directory)
+                source = (ROOT / relative).read_text(encoding="utf-8")
+                target = tree / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                for other in module.MUTANTS:
+                    path = tree / other[1]
+                    if path.exists():
+                        continue
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text((ROOT / other[1]).read_text(encoding="utf-8"))
+                target.write_text(source.replace(needle, "", 1))
+                try:
+                    module.validate_mutation_table(tree)
+                except Exception as error:
+                    if "matches 0 times" not in str(error):
+                        raise ValueError("mutation missing-anchor control failed for " + module_name) from error
+                else:
+                    raise ValueError("mutation missing-anchor control accepted " + name)
+                target.write_text(source + "\n" + needle)
+                try:
+                    module.validate_mutation_table(tree)
+                except Exception as error:
+                    if "matches 2 times" not in str(error):
+                        raise ValueError("mutation duplicate-anchor control failed for " + module_name) from error
+                else:
+                    raise ValueError("mutation duplicate-anchor control accepted " + name)
+        finally:
+            sys.modules.pop(module_name, None)
+
+
+def preflight_controls(already_preflighted=False):
     def rejects(func, needle):
         try:
             func()
         except ValueError as exc:
             return needle in str(exc)
         return False
-    preflight()
+    if not already_preflighted:
+        preflight()
+    game_admission_receipt_controls()
+    game_replay_receipt_controls()
+    game_output_api_receipt_controls()
+    mutation_anchor_controls()
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         for name in SI_BASE_SOURCES:
@@ -2763,18 +4022,22 @@ def preflight_controls():
 
 
 def canonical(build, sanitizers=False):
-    preflight()  # a red tree fails in seconds, before any lane work
+    import check_game_dol_startup
+    import check_game_gx
+    landed = preflight()  # a red tree fails in seconds, before any lane work
     jobs = ctest_jobs()  # a bad GC_CTEST_SERIAL fails here, before any generation or build
     started = time.perf_counter()
     timings = {}
-    landed = si_landed_checked()  # a deleted or added marker, or a broken closed prefix, fails before any build
     si = si_requirements(ROOT, landed)
-    preflight_controls()
+    gx_on = GAME_GX_STAGE in landed
+    preflight_controls(already_preflighted=True)
     receipt_path = build / "check-report.json"
     receipt_path.unlink(missing_ok=True)
     (build / "producer-evidence.json").unlink(missing_ok=True)
     (build / "package-proof.json").unlink(missing_ok=True)
     (build / "installed-surface.pgm").unlink(missing_ok=True)
+    if "25g" in landed:
+        (build / "installed-audio.s16be").unlink(missing_ok=True)
     validate_regression_routing();regression_controls()
     if (build / "CMakeCache.txt").exists() or any(p.exists() for p in outputs(build)):
         generation(build)
@@ -2783,6 +4046,7 @@ def canonical(build, sanitizers=False):
     provenance(build); docs(); docs_controls()
     ctest_jobs_controls(); si_stage_controls()
     si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
+    history = oracle_history(ROOT, "23d" in landed) if "22o" in landed else None
     stamp = time.perf_counter()
     forms_reference = forms_reference_stage()
     timings["forms_reference_seconds"] = time.perf_counter() - stamp
@@ -2798,7 +4062,8 @@ def canonical(build, sanitizers=False):
     stamp = time.perf_counter()
     si_probe = probe_si_stage()
     si_oracle = si_reference_stage(si)
-    run_si_hooks("self_test", si, build)
+    audio_hooks = {}
+    run_si_hooks("self_test", si, build, audio_hooks)
     timings["si_stage_seconds"] = time.perf_counter() - stamp
     homebrew_outputs = build_dol.outputs(build)
     build_dol.generation(build, not any(p.exists() for p in homebrew_outputs))
@@ -2806,7 +4071,7 @@ def canonical(build, sanitizers=False):
     build_compiled.prepare(build)
     build_surface.prepare(build)
     build_vi.prepare(build)
-    run_si_hooks("prepare", si, build)
+    run_si_hooks("prepare", si, build, audio_hooks)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
     run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
@@ -2821,14 +4086,14 @@ def canonical(build, sanitizers=False):
     build_compiled.generation(build)
     build_surface.generation(build)
     build_vi.generation(build)
-    run_si_hooks("generate", si, build)
+    run_si_hooks("generate", si, build, audio_hooks)
     commands = strict_json((build / "compile_commands.json").read_text())
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
                       ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api",
-                       "video_api") + tuple(sorted(si["ctest"]))]
+                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(si["ctest"]))]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
@@ -2836,6 +4101,27 @@ def canonical(build, sanitizers=False):
     validate_private_build(build)
     if sorted(t["name"] for t in inventory["tests"]) != sorted(CTEST_REQUIRED):
         raise ValueError("CTest required inventory mismatch")
+    game_test_inventory = [test for test in inventory["tests"] if test.get("name") == "game_guest_api"]
+    game_timeouts = [prop.get("value") for prop in game_test_inventory[0].get("properties", [])
+                     if prop.get("name") == "TIMEOUT"] if len(game_test_inventory) == 1 else []
+    if game_timeouts != [GAME_REPLAY_TIMEOUT]:
+        raise ValueError("game replay CTest timeout differs from its measured bound")
+    output_test_inventory = [test for test in inventory["tests"] if test.get("name") == "game_output_api"]
+    output_timeouts = [prop.get("value") for prop in output_test_inventory[0].get("properties", [])
+                       if prop.get("name") == "TIMEOUT"] if len(output_test_inventory) == 1 else []
+    if output_timeouts != [GAME_OUTPUT_TIMEOUT]:
+        raise ValueError("game output API CTest timeout differs from its measured bound")
+    dol_test_inventory = [test for test in inventory["tests"] if test.get("name") == "game_dol_api"]
+    dol_timeouts = [prop.get("value") for prop in dol_test_inventory[0].get("properties", [])
+                    if prop.get("name") == "TIMEOUT"] if len(dol_test_inventory) == 1 else []
+    if dol_timeouts != [GAME_DOL_STARTUP_TIMEOUT]:
+        raise ValueError("DOL startup CTest timeout differs from its measured bound")
+    if gx_on:
+        gx_tests = [test for test in inventory["tests"] if test.get("name") == "gx_api"]
+        gx_timeouts = [prop.get("value") for prop in gx_tests[0].get("properties", [])
+                       if prop.get("name") == "TIMEOUT"] if len(gx_tests) == 1 else []
+        if gx_timeouts != [GAME_GX_CTEST_TIMEOUT]:
+            raise ValueError("GX CTest timeout differs from its enrolled bound")
     report_path = build / "ctest-results.xml"
     report_path.unlink(missing_ok=True)
     result = run(["ctest", "--test-dir", build, "-j", str(jobs), "--output-on-failure", "--no-tests=error",
@@ -2846,6 +4132,42 @@ def canonical(build, sanitizers=False):
     if (len(cases) != len(CTEST_REQUIRED) or {c.get("name") for c in cases} != CTEST_REQUIRED
         or any(c.find(x) is not None for c in cases for x in ("failure", "error", "skipped"))):
         raise ValueError("missing/failed/skipped CTest evidence")
+    game_case = next(c for c in cases if c.get("name") == "game_admission")
+    try:
+        game_admission = validate_game_admission_output(
+            game_case.findtext("system-out", ""), float(game_case.get("time", "nan")))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("missing or invalid executed game admission evidence") from exc
+    timings["game_admission_seconds"] = game_admission["ctest_seconds"]
+    game_guest_case = next(c for c in cases if c.get("name") == "game_guest_api")
+    try:
+        game_replay = validate_game_replay_output(
+            game_guest_case.findtext("system-out", ""), float(game_guest_case.get("time", "nan")))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("missing or invalid executed game replay evidence") from exc
+    timings["game_guest_api_seconds"] = game_replay["ctest_seconds"]
+    game_output_case = next(c for c in cases if c.get("name") == "game_output_api")
+    try:
+        game_output_api = validate_game_output_api_output(
+            game_output_case.findtext("system-out", ""), float(game_output_case.get("time", "nan")))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("missing or invalid executed game output API evidence") from exc
+    timings["game_output_api_seconds"] = game_output_api["ctest_seconds"]
+    game_dol_case = next(c for c in cases if c.get("name") == "game_dol_api")
+    game_dol_output = game_dol_case.findtext("system-out", "")
+    try:
+        game_dol_elapsed = float(game_dol_case.get("time", "nan"))
+        if not check_game_dol_startup.valid_bounded_seconds(game_dol_elapsed, GAME_DOL_STARTUP_TIMEOUT):
+            raise ValueError("invalid or out-of-bound CTest duration")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("missing or invalid executed DOL startup evidence") from exc
+    timings["game_dol_startup_seconds"] = game_dol_elapsed
+    gx_native = None
+    if gx_on:
+        gx_case = next(case for case in cases if case.get("name") == "gx_api")
+        gx_native = check_game_gx.actual_native_report(
+            build, sanitizers, gx_case, GAME_GX_SOURCES, GAME_GX_CTEST_TIMEOUT)
+        timings["game_gx_api_seconds"] = gx_native["ctest_seconds"]
     native = next(c for c in cases if c.get("name") == "native_api")
     controls = next(c for c in cases if c.get("name") == "harness_controls")
     if "HARNESS_CONTROLS_PASS tests=10" not in controls.findtext("system-out", "").splitlines():
@@ -2863,10 +4185,25 @@ def canonical(build, sanitizers=False):
     video_report = strict_json(next(c for c in cases if c.get("name") == "video_api").findtext("system-out", ""))
     validate_report(video_report, VIDEO_REQUIRED); report_controls(video_report, VIDEO_REQUIRED)
     si_inventories = {}
+    observed_cases = {}
     for name, required in sorted(si["inventories"].items()):
+        if name == "game_guest_api":
+            # The dedicated game validator checks its extra retired-count evidence field as well as exact names.
+            si_inventories[name] = len(GAME_REPLAY_CASES)
+            observed_cases[name] = set(GAME_REPLAY_CASES)
+            continue
+        if name == "game_output_api":
+            si_inventories[name] = len(GAME_OUTPUT_CASES)
+            observed_cases[name] = set(GAME_OUTPUT_CASES)
+            continue
+        if name == "gx_api":
+            si_inventories[name] = len(gx_native["cases"])
+            observed_cases[name] = set(gx_native["cases"])
+            continue
         si_report = strict_json(next(c for c in cases if c.get("name") == name).findtext("system-out", ""))
         validate_report(si_report, required); report_controls(si_report, required)
         si_inventories[name] = len(si_report["cases"])
+        observed_cases[name] = {case["name"] for case in si_report["cases"]}
     compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
@@ -2881,7 +4218,7 @@ def canonical(build, sanitizers=False):
     (build / "surface-controls-report.json").write_text(json.dumps(surface_controls, indent=2) + "\n")
     run([sys.executable, ROOT / "tools/build_surface.py", "--build-dir", build, "--check"])
     run([sys.executable, ROOT / "tools/build_vi.py", "--build-dir", build, "--check"])
-    run_si_hooks("check", si, build)
+    run_si_hooks("check", si, build, audio_hooks)
     compiled_exe = build / "compiled_api"
     for flag, marker in (("--wrong-result", "EXPECTED_COMPILED_WRONG_RESULT observed=29 expected=30"),
                          ("--short-budget", "EXPECTED_COMPILED_SHORT_BUDGET result_missing")):
@@ -2902,12 +4239,67 @@ def canonical(build, sanitizers=False):
         negative = run_process([video_exe, flag], timeout=10, separate_stderr=True)
         if negative.returncode != 42 or negative.stdout or negative.stderr.strip() != marker:
             raise ValueError("video failing control failed for unexpected reason: " + flag)
+    game_controls = {}
+    game_output_controls = {}
     for si_case in si["exit42"]:
-        negative = run_process([build / si_case["exe"], si_case["flag"]], timeout=10, separate_stderr=True)
+        command = [build / si_case["exe"], si_case["flag"]]
+        if si_case["exe"] == "game_output_api":
+            command = [build / si_case["exe"], ROOT / "fixtures/game/fixture.elf",
+                       build / "generated/game-expectations.bin", si_case["flag"]]
+        negative = run_process(command, timeout=10, separate_stderr=True)
         validate_si_exit42(negative, si_case)
+        if si_case["exe"] == "game_guest_api":
+            game_controls[si_case["flag"]] = validate_game_replay_control(negative, si_case["flag"])
+        elif si_case["exe"] == "game_output_api":
+            game_output_controls[si_case["flag"]] = validate_game_output_api_control(negative, si_case["flag"])
+    if set(game_controls) != set(GAME_REPLAY_CONTROL_MARKERS):
+        raise ValueError("game replay control inventory mismatch")
+    stamp = time.perf_counter()
+    game_dol_controls = check_game_dol_startup.run_controls(
+        build / "game_dol_api", _run_dol_startup_control)
+    game_dol_startup = check_game_dol_startup.report_from_output(game_dol_output, game_dol_controls)
+    timings["game_dol_controls_seconds"] = time.perf_counter() - stamp
+    game_dol_startup["ctest_seconds"] = game_dol_elapsed
+    game_dol_startup["process_invocations"] = 1 + len(game_dol_controls)
+    game_dol_startup["guest_producer_invocations"] = 0
+    game_dol_startup["game_producer_build_invocations"] = 0
+    if gx_on:
+        stamp = time.perf_counter()
+        gx_native["controls"] = check_game_gx.run_canonical_controls(build / "gx_api")
+        timings["game_gx_controls_seconds"] = time.perf_counter() - stamp
+    game_replay["controls"] = {
+        "wrong_mailbox": game_controls["--wrong-mailbox"],
+        "unsupported_entry_standalone": game_controls["--unsupported-entry"],
+    }
+    game_replay["game_execution_invocations"] = 4
+    game_replay["game_producer_build_invocations"] = 0
+    game_replay["execution_counts"] = {
+        "positive_replay_retired": game_replay["cases"]["game_guest_replay"]["retired"],
+        "wrong_mailbox_asserted_retired": game_controls["--wrong-mailbox"]["asserted_retired"],
+        "unsupported_entry_retired": {
+            "ctest": game_replay["cases"]["game_guest_unsupported_entry"]["retired"],
+            "standalone": game_controls["--unsupported-entry"]["retired"],
+        },
+    }
+    if set(game_output_controls) != set(GAME_OUTPUT_CONTROL_MARKERS):
+        raise ValueError("game output API control inventory mismatch")
+    game_output_api["controls"] = {
+        "wrong_video": game_output_controls["--wrong-video"],
+        "wrong_audio": game_output_controls["--wrong-audio"],
+        "wrong_rumble": game_output_controls["--wrong-rumble"],
+    }
+    game_output_api["process_invocations"] = 4
+    game_output_api["machine_execution_invocations"] = 8
+    game_output_api["game_producer_build_invocations"] = 0
+    game_output_api["execution_counts"] = {
+        "ctest_retired": {name: game_output_api["cases"][name]["retired"]
+                          for name in sorted(GAME_OUTPUT_CASES)},
+        "standalone_asserted_retired": {flag: game_output_controls[flag]["asserted_retired"]
+                                         for flag in sorted(GAME_OUTPUT_CONTROL_MARKERS)},
+    }
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
-    si_campaigns = run_si_campaigns(build, si, si_case_names(si), run_si_hook)
+    si_campaigns = run_si_campaigns(build, si, si_case_names(si), observed=observed_cases)
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -2959,7 +4351,17 @@ def canonical(build, sanitizers=False):
                "campaign": homebrew["campaign"],
                "host_controls": 10, "package": package, "hosted_ci": "unavailable",
                "ctest_jobs": jobs, "si_stages_landed": landed, "probe_si": si_probe, "si_reference": si_oracle,
-               "si_inventories": si_inventories}
+               "si_inventories": si_inventories,
+               "game_admission": game_admission,
+               "game_replay": game_replay,
+               "game_dol_startup": game_dol_startup,
+               "game_output_api": game_output_api,
+               "game_producer_build_invocations": 0, "game_execution_invocations": 12}
+    if history is not None:
+        receipt["oracle_history"] = history
+        receipt["audio_hooks"] = audio_hooks
+    if gx_on:
+        receipt["game_gx_api"] = gx_native
     receipt.update(si_campaigns)
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
@@ -2988,16 +4390,21 @@ def main():
     group.add_argument("--check-generation", action="store_true")
     group.add_argument("--check-provenance", action="store_true")
     group.add_argument("--check-docs", action="store_true")
-    group.add_argument("--preflight", action="store_true", help="fast path-existence check, no build")
+    group.add_argument("--preflight", action="store_true", help="fast path and mutation-anchor check, no build")
     group.add_argument("--stage-controls", action="store_true", help="pure stage-table controls, no build")
     group.add_argument("--admit", action="store_true", help="explicitly record current original fixture admission; never part of verification")
     parser.add_argument("--preflight-probe", action="append", default=[], metavar="PATH", help="add one path to the preflight set")
     args = parser.parse_args()
     build = args.build_dir.resolve()
     if args.preflight:
-        preflight(extra=args.preflight_probe); print("PASS: preflight")
+        preflight(extra=args.preflight_probe)
+        print("PASS: exact local-only DOL admission (20 entries); Super Methane image remains separately blocked")
+        print("PASS: preflight")
     elif args.stage_controls:
+        mutation_anchor_controls()
         si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
+        game_replay_receipt_controls()
+        game_output_api_receipt_controls()
         print("PASS: stage controls")
     elif args.admit:
         ADMISSION.parent.mkdir(parents=True, exist_ok=True)

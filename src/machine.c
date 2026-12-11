@@ -6,6 +6,8 @@
 #include "si.h"
 #include "interrupt.h"
 #include "ai.h"
+#include "audio_ring.h"
+#include "gx.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
 #include "test_si.h"
@@ -72,9 +74,27 @@ struct gc_machine {
     /* Interrupt state (profiles with GC_CAP_INTERRUPT only; embedded, no allocation, reset by gc_reset). */
     gc_intr intr;
     gc_ai ai;
+    gc_audio_ring *audio;
+    gc_gx *gx;
+#ifdef GC_TEST_ALLOCATIONS
+    uint64_t ai_scheduler_slices;
+    uint8_t ai_scheduler_order[8], ai_scheduler_order_len;
+#endif
 };
 _Static_assert(sizeof(gc_video_info) == 48 && offsetof(gc_video_info, field_serial) == 32 &&
                offsetof(gc_video_info, latch_tick) == 40, "public gc_video_info layout changed");
+_Static_assert(sizeof(gc_audio_cursor) == 16 && offsetof(gc_audio_cursor, generation) == 0 &&
+               offsetof(gc_audio_cursor, serial) == 8, "public gc_audio_cursor layout changed");
+_Static_assert(sizeof(gc_audio_info) == 40 && offsetof(gc_audio_info, struct_size) == 0 &&
+               offsetof(gc_audio_info, capacity_frames) == 4 && offsetof(gc_audio_info, generation) == 8 &&
+               offsetof(gc_audio_info, oldest_serial) == 16 && offsetof(gc_audio_info, end_serial) == 24 &&
+               offsetof(gc_audio_info, refused_blocks) == 32, "public gc_audio_info layout changed");
+_Static_assert(sizeof(gc_audio_read_info) == 56 && offsetof(gc_audio_read_info, struct_size) == 0 &&
+               offsetof(gc_audio_read_info, frames_read) == 4 && offsetof(gc_audio_read_info, source_kind) == 8 &&
+               offsetof(gc_audio_read_info, rate_numerator) == 12 && offsetof(gc_audio_read_info, ticks_per_frame) == 16 &&
+               offsetof(gc_audio_read_info, reserved) == 20 && offsetof(gc_audio_read_info, first_frame_serial) == 24 &&
+               offsetof(gc_audio_read_info, first_frame_tick) == 32 && offsetof(gc_audio_read_info, next_serial) == 40 &&
+               offsetof(gc_audio_read_info, lost_frames) == 48, "public gc_audio_read_info layout changed");
 _Static_assert(sizeof(gc_pad_port) == 24 && offsetof(gc_pad_port, device) == 8 && offsetof(gc_pad_port, buttons) == 12 &&
                offsetof(gc_pad_port, stick_x) == 16 && offsetof(gc_pad_port, c_y) == 19 &&
                offsetof(gc_pad_port, trigger_l) == 20 && offsetof(gc_pad_port, trigger_r) == 21 &&
@@ -147,10 +167,12 @@ static const gc_profile_desc profile_desc[] = {
     {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0},
     {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1},
     {GC_HOMEBREW_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO, 1, 1, 1, 1, 1},
+    {GC_HOMEBREW_GX_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX, 1, 1, 1, 1, 1},
 };
 _Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO)==15991u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
-               GC_PROFILE_HOMEBREW_INT == 4 && GC_PROFILE_HOMEBREW_AUDIO==5 && sizeof(profile_desc) / sizeof(profile_desc[0]) == 6,
-               "homebrew-int-1 is profile id 4 with capability sum 15927 on top of the 7735 of homebrew-si-1");
+               GC_PROFILE_HOMEBREW_INT == 4 && GC_PROFILE_HOMEBREW_AUDIO == 5 &&
+               GC_PROFILE_HOMEBREW_GX_AUDIO == 6 && GC_CAP_GX == 16384u &&
+               sizeof(profile_desc) / sizeof(profile_desc[0]) == 7, "homebrew profile IDs or capabilities changed");
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
  * and the hardware window holds only the video-interface block. Both aliases show the same
@@ -201,6 +223,7 @@ static int si_region_r32(gc_machine *m, uint32_t off, uint32_t *out) {
 static int si_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
     return si_write32(&m->si, &m->si_host, off, value, m->ticks); /* the storing instruction's own tick */
 }
+enum { GC_MEM32_OK=0, GC_MEM32_FAULT=1, GC_MEM32_SCHEDULER_RECHECK=2 };
 /* Device lines of the interrupt profile, derived from the existing device state at the call (never stored, never
  * queued: an acknowledge at the source clears the line at once). The VI line is the OR over DI0 to DI3 of (the INT
  * status bit and the enable bit 12 of that register's high half); src/vi.h is not involved beyond its fields. */
@@ -217,9 +240,8 @@ static uint32_t si_line_level(const gc_si *s) {
 }
 /* The PI cause as a guest reads it: the device bits derived at the access plus the project constant bit 16. */
 static uint32_t pi_device_bits(const gc_machine *m) {
-    ai_settle((gc_ai *)&m->ai,m->ticks);
     return (vi_line_level(&m->vi) ? GC_PI_CAUSE_VI : 0u) | (si_line_level(&m->si) ? GC_PI_CAUSE_SI : 0u) |
-        ((m->ai.pending&&(m->ai.control&4u))?GC_AI_CAUSE:0u) | ((m->ai.dma_status&&(m->ai.dsp_masks&16u))?GC_AID_CAUSE:0u);
+        ((m->ai.pending&&(m->ai.control&4u))?GC_PI_CAUSE_AI:0u) | ((m->ai.dma_status&&(m->ai.dsp_masks&16u))?GC_AID_CAUSE:0u);
 }
 /* The PI rows (32-bit, aligned; offset 0 the cause, 4 the mask; the span covers exactly these two). A cause store is
  * ignored (project-defined), a mask store keeps bits 0 to 13. */
@@ -277,7 +299,7 @@ static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out
         return 0;
     }
     if (ea - GC_HW_BASE < GC_HW_SPAN) {
-        if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_AI_BASE<16u) return ai_region_r32(m,ea-GC_AI_BASE,out);
+        if (m->audio && ea-GC_AI_BASE<16u) return ai_region_r32(m,ea-GC_AI_BASE,out);
         const gc_region *r = region_find(m, ea);
         return r ? r->read32(m, ea - r->base, out) : 1;
     }
@@ -295,7 +317,13 @@ static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t val
         return 0;
     }
     if (ea - GC_HW_BASE < GC_HW_SPAN) {
-        if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_AI_BASE<16u) return ai_region_w32(m,ea-GC_AI_BASE,value);
+        if (m->audio && ea-GC_AI_BASE<16u) {
+            const uint32_t off=ea-GC_AI_BASE;
+            if (ai_region_w32(m,off,value)) return GC_MEM32_FAULT;
+            /* A control or compare write can advance the next compare deadline. Return a private
+             * successful-write status so the active slice ends and gc_advance recomputes it. */
+            return (off==0u || off==12u) ? GC_MEM32_SCHEDULER_RECHECK : GC_MEM32_OK;
+        }
         const gc_region *r = region_find(m, ea);
         return r ? r->write32(m, ea - r->base, value) : 1;
     }
@@ -321,7 +349,7 @@ static GC_NOINLINE int mem_read16_slow(gc_machine *m, uint32_t ea, uint32_t *out
         if (ea - GC_VI_BASE == GC_VI_6C_OFFSET && m->has_intr) { *out = m->intr.vi_6c; return 0; } /* the stored register, no timing effect */
         return vi_read16(&m->vi, ea - GC_VI_BASE, m->ticks, out);
     }
-    if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_DSP_BASE<GC_HW_SPAN) { uint16_t value; if(ai_read16(&m->ai,ea,&value))return 1; *out=value; return 0; }
+    if (m->audio && ea-GC_DSP_BASE<GC_HW_SPAN) { uint16_t value; if(ai_read16(&m->ai,ea,&value))return 1; *out=value; return 0; }
     return 1;
 }
 static int mem_read16(gc_machine *m, uint32_t ea, uint32_t *out) {
@@ -351,7 +379,7 @@ static GC_NOINLINE int mem_write16_slow(gc_machine *m, uint32_t ea, uint32_t val
         if (ea - GC_VI_BASE == GC_VI_6C_OFFSET && m->has_intr) { m->intr.vi_6c = value & GC_VI_6C_MASK; return 0; }
         return vi_write16(&m->vi, ea - GC_VI_BASE, value);
     }
-    if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_DSP_BASE<GC_HW_SPAN) return ai_write16(&m->ai,ea,(uint16_t)value,m->ticks);
+    if (m->audio && ea-GC_DSP_BASE<GC_HW_SPAN) return ai_write16(&m->ai,ea,(uint16_t)value,m->ticks);
     return 1;
 }
 static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
@@ -375,7 +403,12 @@ static int mem_probe(gc_machine *m, uint32_t ea) {
 /* Byte accesses need no alignment: only the mapped window is checked. */
 static GC_NOINLINE int mem_write8_slow(gc_machine *m, uint32_t ea, uint32_t value) {
     uint32_t off;
-    /* Alias RAM only: a byte access to the video-interface block faults (16-bit registers). */
+    if (m->gx && ea == GC_GX_FIFO) {
+        uint8_t *destination = mapped(m, GC_GX_XFB, GC_GX_XFB_BYTES) ?
+            m->ram + (GC_GX_XFB - m->ram_base) : NULL;
+        return gx_write_byte(m->gx, (uint8_t)value, destination);
+    }
+    /* Other byte accesses may reach only the uncached RAM alias. */
     if (!m->windows || !alias_offset(ea, 1, &off)) return 1;
     m->ram[off] = (uint8_t)value;
     return 0;
@@ -399,8 +432,11 @@ static GC_NOINLINE int fetch_slow(const gc_machine *m, uint32_t pc, uint32_t *wo
 static int valid_image(const uint8_t *image, size_t size) {
     return image && size && size <= GC_RAM_SIZE && !(size & 3u);
 }
-gc_status gc_reset(gc_machine *m) {
-    if (!m) return GC_INVALID_ARGUMENT;
+static int audio_generation_exhausted(const gc_machine *m) {
+    return m->audio && m->audio->generation == UINT64_MAX;
+}
+/* Construction and replacement reach this only after successful staging and generation prechecks. */
+static void reset_machine(gc_machine *m) {
     memset(m->ram, 0, m->ram_size);
     if (m->profile==GC_PROFILE_SYNTHETIC) memcpy(m->ram,m->image,m->image_size);
     else for (size_t i=0;i<m->plan.count;++i) {
@@ -419,10 +455,32 @@ gc_status gc_reset(gc_machine *m) {
     si_reset(&m->si); /* the whole guest state; the host pad store is kept */
     intr_reset(&m->intr);
     memset(&m->ai,0,sizeof(m->ai)); m->ai.dma_period=GC_AI_PERIOD_FAST;
+    if (m->gx) memset(m->gx, 0, sizeof(*m->gx));
     m->video_valid = 0; /* only the flag: no allocation, no pointer swap */
+    if (m->audio) {
+        ai_schedule_dma(&m->ai,0);
+        ++m->audio->generation;
+        m->audio->end_serial = 0;
+    }
+}
+gc_status gc_reset(gc_machine *m) {
+    if (!m || audio_generation_exhausted(m)) return GC_INVALID_ARGUMENT;
+    reset_machine(m);
     return GC_OK;
 }
 #ifdef GC_TEST_ALLOCATIONS
+int gc_test_gx_snapshot(const gc_machine *m, gc_gx *out) {
+    if (!m || !m->gx || !out) return 0;
+    *out = *m->gx;
+    return 1;
+}
+int gc_test_si_port0_reply(const gc_machine *m, uint32_t out[3]) {
+    if (!m || !m->input || !out) return 0;
+    out[0] = m->si.inbuf[0][0];
+    out[1] = m->si.inbuf[0][1];
+    out[2] = si_sisr_word(&m->si);
+    return 1;
+}
 /* Private seam, compiled only into the allocation-test variant. It follows the machine struct, which
  * the allocation hooks above precede, and adds no public name. */
 int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
@@ -438,7 +496,8 @@ int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
     }
     m->ticks = ticks;
     m->vi.line_tick = ticks;
-    m->vi.next_tick = ticks + m->vi.ticks_per_half_line;
+    vi_schedule_boundary(&m->vi, ticks);
+    if (m->audio) ai_schedule_dma(&m->ai,ticks);
     if (m->has_intr) {
         m->intr.dec_value = reading;
         m->intr.dec_anchor = ticks / GC_TICKS_PER_TIMEBASE;
@@ -449,6 +508,153 @@ int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
 int gc_test_ai_pcm(const gc_machine *m,uint8_t out[32],uint64_t *captures) {
     if(!m||!out||!captures||m->profile!=GC_PROFILE_HOMEBREW_AUDIO)return 0;
     memcpy(out,m->ai.pcm,32);*captures=m->ai.captures;return 1;
+}
+int gc_test_ai_set_ticks(gc_machine *m,uint64_t ticks) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO||ticks>UINT64_MAX-m->vi.ticks_per_half_line)return 0;
+    m->ticks=ticks; m->vi.line_tick=ticks;
+    vi_schedule_boundary(&m->vi, ticks);
+    /* A synthetic clock jump starts a new interval at the destination, with no backfill. */
+    ai_schedule_dma(&m->ai,ticks);
+    return 1;
+}
+int gc_test_ai_snapshot(const gc_machine *m,uint32_t *count,uint32_t *compare,uint32_t *control,
+                        uint64_t *anchor,uint64_t *events,uint64_t *slices) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO||!count||!compare||!control||!anchor||!events||!slices)return 0;
+    *count=m->ai.count; *compare=m->ai.compare; *control=m->ai.control; *anchor=m->ai.anchor;
+    *events=m->ai.compare_events; *slices=m->ai_scheduler_slices; return 1;
+}
+int gc_test_ai_schedule_tie(gc_machine *m) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO||!m->vi.next_tick_valid||m->vi.next_tick<=m->ticks||
+       m->vi.next_tick-m->ticks<=GC_AI_PERIOD_SLOW)return 0;
+    const uint64_t block=GC_AI_DMA_FRAMES*GC_AI_PERIOD_FAST;
+    if (m->vi.next_tick<block) {
+        /* Preserve the distance to the VI edge while leaving room for eight sample positions. */
+        m->ticks+=block; m->vi.line_tick+=block; m->vi.next_tick+=block;
+    }
+    m->ai=(gc_ai){0}; m->ai.control=5; m->ai.compare=1; m->ai.anchor=m->vi.next_tick-GC_AI_PERIOD_SLOW;
+    m->ai.dma_enabled=1; m->ai.dma_remaining=1; m->ai.dma_length=1; m->ai.dma_current=0;
+    m->ai.dma_period=GC_AI_PERIOD_FAST; m->ai.dma_due=m->vi.next_tick; m->ai.dma_due_valid=1;
+    m->ai.dma_scheduled_period=GC_AI_PERIOD_FAST;
+    m->ai.dsp_masks=0x10; m->intr.pi_mask=0x60;
+    m->ai_scheduler_order_len=0;
+    return ai_next_compare_deadline(&m->ai,m->ticks)==m->vi.next_tick;
+}
+int gc_test_ai_schedule_target_store(gc_machine *m) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO)return 0;
+    const uint64_t due=GC_AI_DMA_FRAMES*GC_AI_PERIOD_FAST;
+    m->ticks=due-3u; m->vi.line_tick=m->ticks; m->vi.next_tick=due;
+    m->vi.next_tick_valid=1;
+    m->registers.pc=m->ram_base+0x100u; m->registers.gpr[3]=GC_AI_BASE; m->registers.gpr[4]=1;
+    write_word(m->ram+0x100u,(36u<<26)|(4u<<21)|(3u<<16)|12u);
+    write_word(m->ram+0x104u,14u<<26); /* a safe instruction after the shared event tick */
+    m->ai=(gc_ai){0}; m->ai.control=1; m->ai.compare=2; m->ai.anchor=due-GC_AI_PERIOD_SLOW;
+    m->ai.dma_enabled=1; m->ai.dma_remaining=1; m->ai.dma_length=1; m->ai.dma_period=GC_AI_PERIOD_FAST;
+    m->ai.dma_due=m->vi.next_tick; m->ai.dma_due_valid=1; m->ai_scheduler_order_len=0;
+    m->ai.dma_scheduled_period=GC_AI_PERIOD_FAST;
+    return ai_next_compare_deadline(&m->ai,m->ticks)>m->vi.next_tick;
+}
+int gc_test_ai_schedule_earlier_compare_store(gc_machine *m,unsigned form) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO||form>2u)return 0;
+    const uint64_t due=3u*GC_AI_PERIOD_SLOW;
+    m->ticks=due-3u; m->vi.line_tick=m->ticks; vi_schedule_boundary(&m->vi,m->ticks);
+    m->registers.pc=m->ram_base+0x100u;
+    m->registers.gpr[3]=GC_AI_BASE; m->registers.gpr[4]=1; m->registers.gpr[6]=12;
+    m->registers.gpr[7]=0; m->registers.gpr[8]=0;
+    const uint32_t store=form==0u ? (36u<<26)|(4u<<21)|(3u<<16)|12u :
+        form==1u ? (37u<<26)|(4u<<21)|(3u<<16)|12u :
+                   (31u<<26)|(4u<<21)|(3u<<16)|(6u<<11)|(183u<<1);
+    write_word(m->ram+0x100u,store); /* AI compare = 1 */
+    write_word(m->ram+0x104u,(14u<<26)|(7u<<21)|1u);          /* must not run before delivery */
+    write_word(m->ram+0x500u,(14u<<26)|(8u<<21)|1u);         /* first external-handler instruction */
+    m->ai=(gc_ai){0}; m->ai.control=5u; m->ai.compare=2u; m->ai.anchor=due-GC_AI_PERIOD_SLOW;
+    m->intr.msr=GC_MSR_EE; m->intr.pi_mask=GC_PI_CAUSE_AI;
+    return ai_next_compare_deadline(&m->ai,m->ticks)>due;
+}
+int gc_test_ai_schedule_control_enable_store(gc_machine *m) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO)return 0;
+    m->ticks=0; m->vi.line_tick=0; vi_schedule_boundary(&m->vi,0);
+    m->registers.pc=m->ram_base+0x100u;
+    m->registers.gpr[3]=GC_AI_BASE; m->registers.gpr[4]=7u; m->registers.gpr[8]=0;
+    write_word(m->ram+0x100u,(36u<<26)|(4u<<21)|(3u<<16)); /* Enable fast counter and its PI source. */
+    write_word(m->ram+0x104u,UINT32_C(0x48000000));
+    write_word(m->ram+0x500u,(14u<<26)|(8u<<21)|1u);
+    m->ai=(gc_ai){0}; m->ai.compare=1u; m->ai.anchor=0;
+    m->intr.msr=GC_MSR_EE; m->intr.pi_mask=GC_PI_CAUSE_AI;
+    return ai_next_compare_deadline(&m->ai,m->ticks)==UINT64_MAX;
+}
+int gc_test_ai_enable_interrupt_hot_path(gc_machine *m) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO)return 0;
+    m->ai=(gc_ai){0}; m->ai.control=5u; m->ai.compare=UINT32_MAX; m->ai.anchor=m->ticks;
+    m->intr.msr=GC_MSR_EE; m->intr.pi_mask=GC_PI_CAUSE_AI;
+    return 1;
+}
+uint64_t gc_test_ai_settle_calls(const gc_machine *m) {
+    return m&&m->profile==GC_PROFILE_HOMEBREW_AUDIO ? m->ai.settle_calls : UINT64_MAX;
+}
+int gc_test_ai_schedule_write_at_capture(gc_machine *m) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO)return 0;
+    const uint64_t due=GC_AI_DMA_FRAMES*GC_AI_PERIOD_FAST;
+    m->ticks=due-3u; m->vi.line_tick=m->ticks; m->vi.next_tick=due+100u;
+    m->vi.next_tick_valid=1;
+    m->registers.pc=m->ram_base+0x100u; m->registers.gpr[3]=m->ram_base;
+    m->registers.gpr[4]=UINT32_C(0x11223344); m->registers.gpr[5]=m->ram_base;
+    m->registers.gpr[6]=UINT32_C(0x55667788);
+    write_word(m->ram+0x100u,(36u<<26)|(4u<<21)|(3u<<16));
+    write_word(m->ram+0x104u,(36u<<26)|(6u<<21)|(5u<<16));
+    m->ai=(gc_ai){0}; m->ai.dma_start=0; m->ai.dma_current=0; m->ai.dma_length=1;
+    m->ai.dma_remaining=1; m->ai.dma_enabled=1; m->ai.dma_period=GC_AI_PERIOD_FAST;
+    m->ai.dma_due=due; m->ai.dma_due_valid=1;
+    m->ai.dma_scheduled_period=GC_AI_PERIOD_FAST;
+    for(unsigned i=0;i<sizeof(m->ai.pcm);i++)m->ram[i]=(uint8_t)(i*7u+1u);
+    for(unsigned i=0;i<sizeof(m->ai.pcm);i++)m->ram[sizeof(m->ai.pcm)+i]=(uint8_t)(0xa0u+i);
+    m->ai_scheduler_order_len=0;
+    return 1;
+}
+int gc_test_ai_dma_snapshot(const gc_machine *m,uint64_t *current,uint32_t *remaining,
+                            uint32_t *status,uint64_t *refusals,uint64_t *due) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO||!current||!remaining||!status||!refusals||!due)return 0;
+    *current=m->ai.dma_current; *remaining=m->ai.dma_remaining; *status=m->ai.dma_status;
+    *refusals=m->ai.dma_refusals; *due=m->ai.dma_due; return 1;
+}
+int gc_test_audio_set_generation(gc_machine *m, uint64_t generation) {
+    if (!m || !m->audio || !generation) return 0;
+    m->audio->generation = generation;
+    return 1;
+}
+/* Hash the logical view field by field, including only frames reachable by a current cursor. */
+static uint64_t audio_hash_field(uint64_t hash, uint64_t field) {
+    return (hash ^ field) * UINT64_C(1099511628211);
+}
+uint64_t gc_test_audio_ring_hash(const gc_machine *m) {
+    if (!m || !m->audio) return 0;
+    const gc_audio_ring *ring = m->audio;
+    const uint64_t oldest = audio_oldest(ring);
+    uint64_t hash = audio_hash_field(UINT64_C(14695981039346656037), ring->generation);
+    hash = audio_hash_field(hash, oldest);
+    hash = audio_hash_field(hash, ring->end_serial);
+    for (uint64_t serial = oldest; serial < ring->end_serial; ++serial) {
+        const gc_audio_frame *frame = audio_frame(ring, serial);
+        hash = audio_hash_field(hash, frame->tick);
+        hash = audio_hash_field(hash, frame->period);
+        hash = audio_hash_field(hash, frame->source_kind);
+        hash = audio_hash_field(hash, (uint16_t)frame->left);
+        hash = audio_hash_field(hash, (uint16_t)frame->right);
+    }
+    return hash;
+}
+int gc_test_audio_flip_oldest_sample(gc_machine *m) {
+    if (!m || !m->audio || !m->audio->end_serial) return 0;
+    gc_audio_ring *ring = m->audio;
+    gc_audio_frame *frame = &ring->frames[audio_oldest(ring) % GC_AUDIO_CAPACITY_FRAMES];
+    /* Flip bit zero without converting an out-of-range unsigned value to int16_t. */
+    frame->left += ((uint16_t)frame->left & 1u) ? -1 : 1;
+    return 1;
+}
+size_t gc_test_ai_order(const gc_machine *m,uint8_t *out,size_t capacity) {
+    if(!m||m->profile!=GC_PROFILE_HOMEBREW_AUDIO||(!out&&capacity))return 0;
+    size_t n=m->ai_scheduler_order_len<capacity?m->ai_scheduler_order_len:capacity;
+    if(n)memcpy(out,m->ai_scheduler_order,n);
+    return m->ai_scheduler_order_len;
 }
 /* SI seams (src/test_si.h). All refuse a machine without the input flag, which is exactly homebrew-si-1. */
 int gc_test_si_set_pad(gc_machine *m, unsigned port, unsigned device, uint32_t buttons, const uint8_t axes[6]) {
@@ -503,7 +709,8 @@ int gc_test_vi_consistent(const gc_machine *m) {
         const gc_intr s = intr_dec_settled(&m->intr, tb);
         if (s.dec_anchor > tb || s.dec_pending > 1u || s.dec_armed || intr_dec_crossing(&s) <= tb) return 0;
     }
-    return v->next_tick > m->ticks && v->line_tick <= m->ticks &&
+    return (v->next_tick_valid ? v->next_tick > m->ticks : v->next_tick == UINT64_MAX) &&
+           v->line_tick <= m->ticks &&
            v->hlw >= GC_VI_HLW_MIN && v->hlw <= GC_VI_HLW_MAX &&
            v->ticks_per_half_line == GC_VI_SAMPLE_TICKS * v->hlw &&
            v->field_len >= 1u && v->field_len <= GC_VI_FIELD_MAX && v->half_line < v->field_len &&
@@ -524,8 +731,16 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out) {
 }
 void gc_destroy(gc_machine *m) {
     if (!m) return;
-    if (homebrew_family(m)) { gc_owned_free(m->ram); gc_owned_free(m->plan.payload); gc_owned_free(m->video); }
+    uint8_t *payload = NULL;
+    if (homebrew_family(m)) {
+        payload = m->plan.payload;
+        gc_owned_free(m->gx);
+        gc_owned_free(m->audio);
+        gc_owned_free(m->video);
+        gc_owned_free(m->ram);
+    }
     gc_owned_free(m);
+    if (payload) gc_owned_free(payload);
 }
 gc_status gc_load(gc_machine *m, const uint8_t *image, size_t size) {
     if (!m || !valid_image(image, size)) return GC_INVALID_ARGUMENT;
@@ -558,16 +773,27 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
     gc_machine *m=gc_owned_calloc(1,sizeof(*m));
     if (!m) { gc_owned_free(plan.payload); return GC_OUT_OF_MEMORY; }
     const gc_profile_desc *row=&profile_desc[profile];
+    m->profile=profile;
+    m->plan=plan;
     m->ram=gc_owned_malloc(GC_HOMEBREW_RAM_SIZE);
-    if (!m->ram) { gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
+    if (!m->ram) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
     if (row->caps & GC_CAP_VIDEO) { /* the fourth attempt: the latch buffer, never read beyond the bytes written */
         m->video=gc_owned_malloc(GC_VIDEO_LATCH_BYTES);
-        if (!m->video) { gc_owned_free(m->ram); gc_owned_free(plan.payload); gc_owned_free(m); return GC_OUT_OF_MEMORY; }
+        if (!m->video) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
     }
-    m->profile=profile; m->timed=row->timed; m->windows=row->windows; m->input=row->input; m->has_intr=row->intr;
+    if (row->caps & GC_CAP_AUDIO) {
+        m->audio=gc_owned_malloc(sizeof(*m->audio));
+        if (!m->audio) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
+        m->audio->generation=0; /* reset_machine establishes generation 1. */
+    }
+    if (row->caps & GC_CAP_GX) {
+        m->gx = gc_owned_malloc(sizeof(*m->gx));
+        if (!m->gx) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
+    }
+    m->timed=row->timed; m->windows=row->windows; m->input=row->input; m->has_intr=row->intr;
     m->ram_base=GC_HOMEBREW_RAM_BASE;
-    m->ram_size=GC_HOMEBREW_RAM_SIZE; m->plan=plan;
-    (void)gc_reset(m); *out=m; return GC_OK;
+    m->ram_size=GC_HOMEBREW_RAM_SIZE;
+    reset_machine(m); *out=m; return GC_OK;
 }
 gc_status gc_create_homebrew(gc_content_format f,const uint8_t *b,size_t size,gc_machine **out) {
     return create_homebrew(GC_PROFILE_HOMEBREW,f,b,size,out);
@@ -585,11 +811,16 @@ gc_status gc_create_homebrew_ex(const gc_create_options *options,const uint8_t *
 gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,size_t size) {
     if (!m || !b) return GC_INVALID_ARGUMENT;
     if (!homebrew_family(m)) return GC_UNSUPPORTED_CONTENT;
+    if (audio_generation_exhausted(m)) return GC_INVALID_ARGUMENT;
     gc_load_plan plan={0};
     gc_status status=prepare_homebrew(f,b,size,&plan);
     if (status!=GC_OK) return status;
+    /* Validation and allocation are complete. Installing the plan and resetting cannot fail. */
     uint8_t *old=m->plan.payload;
-    m->plan=plan; (void)gc_reset(m); gc_owned_free(old); return GC_OK;
+    m->plan=plan;
+    reset_machine(m);
+    gc_owned_free(old);
+    return GC_OK;
 }
 gc_status gc_query_profile(const gc_machine *m,gc_profile_info *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
@@ -629,7 +860,8 @@ static void rotate_and_mask(uint32_t source, uint32_t word, uint32_t *rotated, u
  * intr == 0, which contains no interrupt-only decode form and no test of the capability. The value passed is
  * always m->has_intr, so behavior is the one the flag selected before the split.
  */
-static GC_ALWAYS_INLINE gc_stop step(gc_machine *m, uint32_t word, const int intr) {
+enum { GC_STEP_SCHEDULER_RECHECK=256 };
+static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
     gc_registers *r = &m->registers;
     const unsigned op = word >> 26;
     const unsigned rt = (word >> 21) & 31u, ra = (word >> 16) & 31u;
@@ -686,8 +918,10 @@ static GC_ALWAYS_INLINE gc_stop step(gc_machine *m, uint32_t word, const int int
              * RA is replaced by EA, so RS=RA stores the old RA. */
             if (!ra) return GC_UNSUPPORTED;
             const uint32_t address=r->gpr[ra]+r->gpr[rb];
-            if (mem_write32(m,address,r->gpr[rt])) return GC_MEMORY_FAULT;
+            const int stored=mem_write32(m,address,r->gpr[rt]);
+            if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;
             r->gpr[ra]=address;
+            if (stored==GC_MEM32_SCHEDULER_RECHECK) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
             break;
         }
         if (family && (word & UINT32_C(0x7ff))==(40u << 1)) {
@@ -802,8 +1036,12 @@ static GC_ALWAYS_INLINE gc_stop step(gc_machine *m, uint32_t word, const int int
             uint32_t value;
             if (mem_read32(m, address, &value)) return GC_MEMORY_FAULT;
             r->gpr[rt] = value;
-        } else if (mem_write32(m, address, r->gpr[rt])) return GC_MEMORY_FAULT;
-        if (op==37) r->gpr[ra]=address;
+        } else {
+            const int stored=mem_write32(m,address,r->gpr[rt]);
+            if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;
+            if (op==37) r->gpr[ra]=address;
+            if (stored==GC_MEM32_SCHEDULER_RECHECK) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
+        }
         break;
     }
     case 28: {
@@ -901,11 +1139,10 @@ static GC_NOINLINE void video_latch(gc_machine *m, unsigned parity, uint64_t at)
                    m->ram + scan.base + (uint64_t)row * scan.step, scan.stride_bytes);
     m->video_valid = 1;
 }
-/* Exception entry (external or decrementer): cold, straight-line, no recursion. The entry retires nothing and adds no tick; the
- * constant appears in a no-op expression so changing it breaks the static assertion in interrupt.h. */
+/* Exception entry (external or decrementer) retires nothing and leaves the clock alone.
+ * interrupt.h pins the zero-tick cost used by the scheduler's bounds. */
 static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector) {
     m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);
-    m->ticks += GC_INT_ENTRY_TICKS;
 }
 /* The delivery check of the interrupt instantiation, in the locked order after the capability: EE; then the external
  * level, which is the private test line first and only when the stored PI mask is nonzero the device lines
@@ -941,12 +1178,20 @@ static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uin
         if ((pc & 3u) || !mapped(m,pc, 4)) {
             if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
         } else word = read_word(m->ram + (pc - m->ram_base));
-        gc_stop result = step(m, word, intr);
+        const int result = step(m, word, intr);
         if (result != GC_BUDGET_EXHAUSTED) {
-            m->terminal = result; m->fault_instruction = word; break;
+            if (result==GC_STEP_SCHEDULER_RECHECK) {
+                ++progress->retired;
+                /* The slice limit guarantees room for this retirement. */
+                m->ticks += GC_TICKS_PER_RETIRED;
+                if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
+                break;
+            }
+            m->terminal = (gc_stop)result; m->fault_instruction = word; break;
         }
         ++progress->retired;
-        m->ticks += GC_TICKS_PER_RETIRED; /* Success path only: a refused word adds no model time. */
+        /* The slice limit guarantees room for every retirement. A refused word adds no time. */
+        m->ticks += GC_TICKS_PER_RETIRED;
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) m->terminal = GC_COMPLETE;
     }
 }
@@ -955,43 +1200,75 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
     if (!budget) { *out = progress; return GC_OK; }
     const int intr = m->has_intr;
-    /* The outer loop only cuts the run into slices that end at the instruction whose end tick reaches the
-     * next VI deadline (the untimed profiles run one slice of the whole budget). An instruction observes the
-     * device as of the ticks accumulated before it, so a boundary at tick T is seen by every instruction that
-     * starts at tick T or later; the boundary is processed after the slice that reached it, at most once per
-     * call (see src/vi.h). */
+    /* A slice ends at the instruction that reaches the next device deadline, or at the budget.
+     * Instructions observe devices as of their start ticks. After a slice, settle AI compare,
+     * capture the scheduled audio block, and then process the VI and SI boundary. */
     while (progress.retired < budget && m->terminal == GC_BUDGET_EXHAUSTED) {
-        uint32_t end = budget;
+        uint32_t work = budget - progress.retired;
         if (m->timed) {
-            uint64_t deadline=m->vi.next_tick;
-            if(m->profile==GC_PROFILE_HOMEBREW_AUDIO) {
+            uint64_t deadline = m->vi.next_tick_valid ? m->vi.next_tick : UINT64_MAX;
+            if(m->audio) {
                 ai_settle(&m->ai,m->ticks);
-                if(m->ai.control&1u) { uint32_t distance=m->ai.compare-m->ai.count; uint64_t steps=distance?distance:(UINT64_C(1)<<32); uint64_t p=ai_counter_period(&m->ai); if(steps<=(UINT64_MAX-m->ai.anchor)/p&&m->ai.anchor+steps*p<deadline)deadline=m->ai.anchor+steps*p; }
-                if(m->ai.dma_enabled&&m->ai.dma_remaining&&m->ai.dma_due<deadline)deadline=m->ai.dma_due;
+                uint64_t ai_deadline=ai_next_compare_deadline(&m->ai,m->ticks);
+                if(ai_deadline<deadline)deadline=ai_deadline;
+                if(m->ai.dma_due_valid&&m->ai.dma_due<deadline)deadline=m->ai.dma_due;
             }
-            const uint64_t room = deadline - m->ticks; /* always at least 1 */
-            if (room < (uint64_t)(budget - progress.retired) * GC_TICKS_PER_RETIRED)
-                end = progress.retired + (uint32_t)((room + GC_TICKS_PER_RETIRED - 1u) / GC_TICKS_PER_RETIRED);
+            const uint64_t room = deadline > m->ticks ? deadline - m->ticks : 0;
+            if (room < (uint64_t)work * GC_TICKS_PER_RETIRED)
+                work = (uint32_t)((room + GC_TICKS_PER_RETIRED - 1u) / GC_TICKS_PER_RETIRED);
         }
+        /* Reaching a device can round up to an instruction boundary. The clock limit
+         * rounds down so even that last instruction must fit in full. */
+        const uint64_t clock_room = UINT64_MAX - m->ticks;
+        if (clock_room < (uint64_t)work * GC_TICKS_PER_RETIRED)
+            work = (uint32_t)(clock_room / GC_TICKS_PER_RETIRED);
+        const uint32_t end = progress.retired + work;
         if (intr) run_slice(m, &progress, end, 1);
         else run_slice(m, &progress, end, 0);
-        if (m->timed && m->ticks >= m->vi.next_tick) {
+#ifdef GC_TEST_ALLOCATIONS
+        if(m->profile==GC_PROFILE_HOMEBREW_AUDIO)++m->ai_scheduler_slices;
+#endif
+#ifdef GC_TEST_ALLOCATIONS
+        const uint64_t prior_compare_events=m->ai.compare_events;
+#endif
+        if(m->audio) {
+            ai_settle(&m->ai,m->ticks);
+#ifdef GC_TEST_ALLOCATIONS
+            if(m->ai.compare_events!=prior_compare_events&&m->ai_scheduler_order_len<sizeof(m->ai_scheduler_order)) {
+                if (m->profile == GC_PROFILE_HOMEBREW_AUDIO)
+                    m->ai_scheduler_order[m->ai_scheduler_order_len++]=GC_TEST_AI_COMPARE_EVENT;
+            }
+#endif
+            if(m->ai.dma_due_valid&&m->ai.dma_due<=m->ticks) {
+                const uint64_t due=m->ai.dma_due;
+                const uint32_t period=m->ai.dma_scheduled_period;
+                const uint32_t kind=ai_dma_event(&m->ai,m->ram,m->ram_size);
+                audio_append(m->audio,due,period,kind,m->ai.pcm);
+#ifdef GC_TEST_ALLOCATIONS
+                if(m->profile==GC_PROFILE_HOMEBREW_AUDIO&&m->ai_scheduler_order_len<sizeof(m->ai_scheduler_order))
+                    m->ai_scheduler_order[m->ai_scheduler_order_len++]=GC_TEST_AI_DMA_EVENT;
+#endif
+            }
+        }
+        if (m->timed && m->vi.next_tick_valid && m->ticks >= m->vi.next_tick) {
             /* The boundary tick and the parity of the field that is ending are read before the call (the
              * parity flips and next_tick advances inside); the latch runs in this call, before the
              * guest's next instruction, and only when a field ended. */
             const uint64_t at = m->vi.next_tick;
             const unsigned parity = m->vi.parity;
+#ifdef GC_TEST_ALLOCATIONS
+            if(m->profile==GC_PROFILE_HOMEBREW_AUDIO&&m->ai_scheduler_order_len<sizeof(m->ai_scheduler_order))
+                m->ai_scheduler_order[m->ai_scheduler_order_len++]=GC_TEST_AI_VI_EVENT;
+#endif
             const int field_ended = vi_boundary(&m->vi);
             /* The poll schedule rides the same boundary (no second deadline): after the VI step, with the boundary's
              * own tick, before the guest's next instruction. */
             if (m->input) si_boundary(&m->si, &m->si_host, m->vi.half_line, field_ended, at);
+            /* A synchronous GX store in the retiring slice has already committed its RAM copy. */
             if (field_ended && m->video) video_latch(m, parity, at);
         }
-        if(m->profile==GC_PROFILE_HOMEBREW_AUDIO) {
-            ai_settle(&m->ai,m->ticks);
-            while(m->ai.dma_enabled&&m->ai.dma_remaining&&m->ai.dma_due<=m->ticks)
-                ai_dma_event(&m->ai,m->ram,m->ram_base,m->ram_size);
-        }
+        if (m->terminal == GC_BUDGET_EXHAUSTED && UINT64_MAX - m->ticks < GC_TICKS_PER_RETIRED)
+            m->terminal = GC_CLOCK_EXHAUSTED;
     }
     progress.pc = m->registers.pc;
     progress.stop = m->terminal;
@@ -1052,6 +1329,53 @@ gc_status gc_read_video(const gc_machine *m, gc_video_info *info, void *buf, siz
         if (m->video_info.flags & GC_VIDEO_BLANK) memset(buf,0,need);
         else memcpy(buf,m->video,need);
     }
+    return GC_OK;
+}
+gc_status gc_query_audio(const gc_machine *m, gc_audio_info *info) {
+    if (!m || !info) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_AUDIO);
+    if (status!=GC_OK) return status;
+    if (info->struct_size!=sizeof(*info)) return GC_INVALID_ARGUMENT;
+    const gc_audio_ring *ring=m->audio;
+    *info=(gc_audio_info){sizeof(*info),GC_AUDIO_CAPACITY_FRAMES,ring->generation,
+                         audio_oldest(ring),ring->end_serial,m->ai.dma_refusals};
+    return GC_OK;
+}
+gc_status gc_read_audio(const gc_machine *m, gc_audio_cursor cursor, gc_audio_read_info *info,
+                        int16_t *samples, size_t capacity_frames) {
+    if (!m || !info) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_AUDIO);
+    if (status!=GC_OK) return status;
+    if (info->struct_size!=sizeof(*info)) return GC_INVALID_ARGUMENT;
+    const gc_audio_ring *ring=m->audio;
+    if ((capacity_frames && !samples) || cursor.generation!=ring->generation || cursor.serial>ring->end_serial)
+        return GC_INVALID_ARGUMENT;
+
+    const uint64_t oldest=audio_oldest(ring);
+    const uint64_t start=cursor.serial<oldest ? oldest : cursor.serial;
+    const size_t available=(size_t)(ring->end_serial-start);
+    const size_t limit=capacity_frames<available ? capacity_frames : available;
+    gc_audio_read_info result={.struct_size=sizeof(result), .next_serial=start, .lost_frames=start-cursor.serial};
+    if (limit) {
+        const gc_audio_frame *first=audio_frame(ring,start);
+        result.source_kind=first->source_kind;
+        result.rate_numerator=GC_TICKS_PER_SECOND;
+        result.ticks_per_frame=first->period;
+        result.first_frame_serial=start;
+        result.first_frame_tick=first->tick;
+        uint64_t previous_tick=first->tick;
+        for (size_t i=0;i<limit;++i) {
+            const gc_audio_frame *frame=audio_frame(ring,start+i);
+            if (i && (frame->period!=first->period || frame->source_kind!=first->source_kind ||
+                      frame->tick<previous_tick || frame->tick-previous_tick!=first->period)) break;
+            samples[2u*i]=frame->left;
+            samples[2u*i+1u]=frame->right;
+            previous_tick=frame->tick;
+            ++result.frames_read;
+        }
+        result.next_serial+=result.frames_read;
+    }
+    *info=result;
     return GC_OK;
 }
 /* Refusal order of the pad calls: NULL arguments, the capability (before the caller-set struct_size is read, so an

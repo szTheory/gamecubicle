@@ -20,6 +20,19 @@ facts, which this note records as dated observations and not as a current-versio
 - There are no analog axes or triggers, no four-port identity, no disconnect state
   and no rumble output.
 
+Refresh, 2026-12-04. A read-only observation of the sibling checkout's public header
+at commit `d8461dd4672549b002e54b9924ea094ad703edc3` found its audio fields. That
+checkout has no configured remote URL, so this records a dated local source-tree
+observation and does not claim a currently published version or public permalink.
+The API names S16 native interleaved samples, reports a rate numerator and
+denominator and scalar produced sample count, and takes `audio_capacity_samples`
+as the maximum number of scalar channel values for one run call. This header has
+no per-sample model tick, partial source/rate/time range, caller cursor or loss
+count, retained-history capacity, or reset call. Its public declarations do not
+specify the GameCubicle audio API's exact refusal ordering or untouched-output
+postconditions. These observations are limited to that commit; no sibling project
+was changed or built.
+
 A GameCube route would therefore need a LibFuturo contract extension (controller
 identity and analog state, a YUYV or equivalent video format, and a rumble output),
 which needs separate authority and is not requested or selected here. Adoption stays
@@ -70,7 +83,7 @@ compared field by field under the qualification gate below.
 | Four controller ports | Per-port identity, connection, main/C-stick axes | None | Analog axes, origin/disconnect and sampling contract without flattening |
 | Triggers/rumble | Analog triggers plus digital clicks and rumble outputs | None | Separate values/events and output ownership |
 | Raw video | Guest scanout identity/mode and buffer/capacity semantics | Field-granular raw YUYV copy-out on `homebrew-vi-1` only: `gc_query_video` and `gc_read_video` fill a `gc_video_info` (field serial, boundary tick, geometry) and copy the latched field into a caller-owned buffer, with a required-size refusal and no color conversion; none on the synthetic and flat profiles | Variable intervals/fields and exact output guarantees; observed format gap on 2026-11-25: LibFuturo video is GRAY8, RGB24 or INDEX8 with no YUYV, so a route needs a video format contract extension |
-| Raw audio | Guest sample clock, capacity, format and partial production | None. Version v0.8 is planned as AI audio without DSP execution and reuses the interrupt-line substrate of `homebrew-int-1` | Independent DSP/AI and host playback boundaries |
+| Raw audio | Guest sample clock, capacity, format and partial production | `homebrew-audio-1` exposes a bounded 16,384-frame native-int16 stereo ring, per-frame sample-position tick, exact rational sample period, source/rate/time-bounded reads, caller generation/serial cursor, loss count and reset invalidation; it does not execute DSP or play audio | A versioned contract for sample-position timing, frame capacity and cursor/loss/reset semantics, with refusal postconditions and an installed consumer |
 | Interrupts | Whether the embedding contract has any way to express guest interrupt delivery, host-visible interrupt state or a refused-operation postcondition for it | Delivery on `homebrew-int-1` only, behind a read-only 56-byte inspector (`gc_read_interrupt_state`) with no host injection and no new stop value; the legacy profiles remain interrupt-free; no LibFuturo route is qualified | An inspection contract that does not imply host-driven lines, and an installed consumer against it |
 | Content/firmware | Independent identities, bounded provisioning and lifetimes | Original contiguous synthetic image only | Firmware/content spans and route-specific startup semantics |
 | Disc sources | Large bounded source, deterministic guest completion, lid/eject/swap | None | Source ownership, requests, failures and stable media identity |

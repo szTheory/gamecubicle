@@ -78,6 +78,9 @@ Reads of the time base, on this profile only:
   bit stay unsupported, as do these four words on the flat and synthetic profiles.
 - A faulting or refused word retires nothing and adds no time. Time stops at a sticky stop; a
   reset or a successful `gc_load_homebrew` restarts it at 0.
+- `GC_CLOCK_EXHAUSTED` means another retirement would exceed `UINT64_MAX` model ticks.
+  The clock stays at the last reached tick, and all events due there run before the stop is
+  reported. A half-line boundary at `UINT64_MAX` is valid if the clock reaches that tick.
 
 `gc_read_guest_time(machine, out)` fills a 32-byte, size-prefixed structure (`struct_size`,
 `ticks_per_second`, `ticks_per_retired`, `model_version`, `ticks`, `timebase`). The caller sets
