@@ -51,7 +51,10 @@ def pre_push():
 
 
 def install(root):
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root).strip().decode()).resolve()
     hooks = Path(git("rev-parse", "--path-format=absolute", "--git-path", "hooks", cwd=root).strip().decode())
+    require(hooks.resolve() == common / "hooks",
+            "integrate the planning guards into your custom Git hooks directory")
     hooks.mkdir(exist_ok=True)
     helper = hooks / "gamecubicle-planning.py"
     launchers = {hooks / name: '#!/bin/sh\nexec python3 "$(dirname "$0")/gamecubicle-planning.py" ' + name + '\n'
