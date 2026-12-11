@@ -1,0 +1,9 @@
+{
+  "ai_model_version": 1,
+  "phase_start": "a82dff384c8e42534224d2a845a4e26029dc8dd6",
+  "inputs_sha256": {
+    "tools/ai_reference.py": "6c3ac180b78dffb5dae4f60e9f9f445f0039580605c4989107b010315f64a3aa",
+    "fixtures/ai-oracle/vectors.json": "f4c8bb7ea70388ec5632141de8eb16936dd9c7529c695c214cdde5874600c3bb",
+    ".planning/phases/22-gate-cost-and-oracle/22-ORACLE-SOURCES.md": "ea140b2a08616b893893b72f5380c6c93136122ea2d3440223e96c2184791bdd"
+  }
+}
