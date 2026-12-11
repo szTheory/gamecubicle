@@ -2602,7 +2602,7 @@ def package_stale_control(build, expected):
                     value["stale_probe"] = True
                 elif target.name == "original-sum.json":
                     value["source_sha256"] = "0" * 64
-                elif target.name == "config.json":
+                elif target.name == "regression.json":
                     value["workflow"]["test_command"] += " --stale-probe"
                 elif target.name in ("surface-api-report.json", "surface-controls-report.json"):
                     value["cases"][0]["checks"] += 1
