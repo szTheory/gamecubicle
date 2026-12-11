@@ -60,10 +60,14 @@ def install(root):
         require(not hook.is_symlink() and (not hook.exists() or hook.read_text() == launcher),
                 f"existing {hook.name} hook needs integration before installation")
     require(not helper.is_symlink(), "planning hook helper is a symlink")
-    helper.write_bytes(Path(__file__).read_bytes())
+    helper_bytes = Path(__file__).read_bytes()
+    if not helper.exists() or helper.read_bytes() != helper_bytes:
+        helper.write_bytes(helper_bytes)
     for hook, launcher in launchers.items():
-        hook.write_text(launcher)
-        hook.chmod(0o755)
+        if not hook.exists():
+            hook.write_text(launcher)
+        if hook.stat().st_mode & 0o111 != 0o111:
+            hook.chmod(0o755)
 
 
 def private_remote(name):
