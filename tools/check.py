@@ -156,7 +156,7 @@ SI_MUTANTS_LINE = re.compile(r"SI_MUTANTS_PASS (\{.*\})")
 SI_BUILD_SELF_TEST = re.compile(r"SI_BUILD_SELFTEST_PASS cases=([1-9][0-9]*)")
 SI_PROOF_LINE = re.compile(r"SI_PROOF_PASS (\{.*\})")
 SI_STAGE_PIN = "fixtures/si-stages.txt"
-SI_GATE_DECISION = ".planning/milestones/v0.6-phases/16-probe-device-seam-and-si-register-file/16-GATE-DECISION.md"
+SI_GATE_DECISION = "fixtures/si-probe/gate-decision.md"
 SI_VERDICTS = {"within-cut": "within-cut", "constrained-reprobed": "within-cut", "moved-to-v0.7": "over-cut"}
 # Load-bearing evidence sources that exist from Phase 16 on, whatever stage has landed.
 SI_BASE_SOURCES = ("tools/probe_si.py", "tools/si_reference.py", "fixtures/si-probe/probe-report.json",
@@ -2278,14 +2278,14 @@ def validate_wrong_result(result):
 
 
 def validate_regression_routing(config=None):
-    if config is None: config=strict_json((ROOT/".planning/config.json").read_text())
+    if config is None: config=strict_json((ROOT/"tools/regression.json").read_text())
     workflow=config.get("workflow") if isinstance(config,dict) else None
     if not isinstance(workflow,dict) or workflow.get("test_command")!=REGRESSION_COMMAND:
         raise ValueError("configured regression command mismatch")
 
 
 def regression_controls():
-    base=strict_json((ROOT/".planning/config.json").read_text())
+    base=strict_json((ROOT/"tools/regression.json").read_text())
     validate_regression_routing(base)
     for command in (None,True,"true","python3 tools/check.py --build-dir build"):
         changed=copy.deepcopy(base);changed["workflow"]["test_command"]=command
@@ -2436,7 +2436,7 @@ def producer_evidence(build):
                "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
                "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h",
                "src/test_alloc.h", "tests/allocation_api.c", "README.md", "docs/qualification.md",
-               ".github/workflows/check.yml", ".planning/config.json",
+               ".github/workflows/check.yml", "tools/regression.json",
                "tools/build_compiled.py", "tests/compiled_api.c", "tests/compiled_controls.py",
                "fixtures/compiled/start.s", "fixtures/compiled/caller.c", "fixtures/compiled/callee.c",
                "fixtures/compiled/link.ld", "fixtures/compiled/recipe.json", "fixtures/compiled/admission.json",
@@ -2494,7 +2494,7 @@ def producer_evidence_controls(expected):
                            ("sources", "fixtures/surface/oracle.json"), ("sources", "fixtures/original-sum.json"),
                            ("sources", "README.md"), ("sources", "docs/homebrew-profile.md"),
                            ("sources", "docs/qualification.md"),
-                           ("sources", ".github/workflows/check.yml"), ("sources", ".planning/config.json"),
+                           ("sources", ".github/workflows/check.yml"), ("sources", "tools/regression.json"),
                            ("artifacts", "libgamecubicle_alloc_test.a"), ("artifacts", "allocation_api"),
                            ("artifacts", "generated/original-dol.dol"), ("artifacts", "homebrew_api"),
                            ("artifacts", "libgamecubicle.a"), ("artifacts", "ctest-results.xml"),
@@ -2551,7 +2551,7 @@ def package_stale_control(build, expected):
         env["GAMECUBICLE_STALE_CONTROL_MARKER"] = str(consumer_marker)
         receipt = copied / "package-proof.json"
         retained_pgm = copied / "installed-surface.pgm"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","tools/package_check.py","tools/check.py","README.md","docs/homebrew-profile.md","docs/qualification.md","fixtures/original-sum.json",".github/workflows/check.yml",".planning/config.json",
+        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","tools/package_check.py","tools/check.py","README.md","docs/homebrew-profile.md","docs/qualification.md","fixtures/original-sum.json",".github/workflows/check.yml","tools/regression.json",
             "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
             "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
             "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
@@ -2635,10 +2635,10 @@ def package_stale_control(build, expected):
             target.write_bytes(original)
         # Isolate command alignment from freshness: a matching local digest must
         # not make a deliberately drifted regression command qualify.
-        config_path=source/".planning/config.json"
+        config_path=source/"tools/regression.json"
         config=strict_json(config_path.read_text());config["workflow"]["test_command"]="true"
         config_path.write_text(json.dumps(config,indent=2)+"\n")
-        controlled=copy.deepcopy(expected);controlled["sources"][".planning/config.json"]=digest(config_path.read_bytes())
+        controlled=copy.deepcopy(expected);controlled["sources"]["tools/regression.json"]=digest(config_path.read_bytes())
         controlled["sources"]["consumer/CMakeLists.txt"]=digest(consumer_cmake.read_bytes())
         (copied/"producer-evidence.json").write_text(json.dumps(controlled)+"\n")
         receipt.write_text('{"status":"passed"}')
@@ -2699,7 +2699,7 @@ def preflight_cmake_paths(text):
 
 
 def preflight_paths(root=ROOT, extra=()):
-    names = [SI_GATE_DECISION, ".planning/config.json"]
+    names = [SI_GATE_DECISION, "tools/regression.json"]
     names.extend(SI_BASE_SOURCES)
     names.extend(si_requirements(root)["sources"])
     cmake = root / "CMakeLists.txt"
@@ -2751,9 +2751,6 @@ def preflight_controls():
         (tree / "tools/present.py").write_text("x")
         if not rejects(lambda: preflight_check(names, tree), "missing path: dir/absent.txt"):
             raise ValueError("preflight control: missing DEPENDS file accepted")
-        old = "/".join((".planning", "phases", "16-probe-device-seam-and-si-register-file", "16-GATE-" + "DECISION.md"))
-        if not rejects(lambda: preflight(extra=(old,)), "missing path: " + old):
-            raise ValueError("preflight control: pre-archive gate decision path accepted")
         if os.geteuid() != 0:
             locked = tree / "locked.txt"
             locked.write_text("x")

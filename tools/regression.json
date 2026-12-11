@@ -1,0 +1,5 @@
+{
+  "workflow": {
+    "test_command": "python3 tools/check.py --build-dir build && python3 tools/check.py --build-dir build-sanitizers --sanitizers"
+  }
+}

@@ -2,4 +2,7 @@
 build/
 build-*/
 __pycache__/
-.planning/research/.cache/
+/.planning
+/.local/
+/.gsd/
+/.claude/settings.local.json

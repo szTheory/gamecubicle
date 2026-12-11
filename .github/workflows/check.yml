@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Public checkout boundary
+        run: python3 tools/planning.py check-tree
       - name: Native semantics and installed package
         run: python3 tools/check.py --build-dir build
       - name: Instrumented native inputs and harness

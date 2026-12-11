@@ -3,12 +3,14 @@
 The owner selected **GameCubicle** for a new **Nintendo GameCube** emulator in
 `gamecubicle`. Name selection is not trademark clearance.
 
-Before first OpenGSD kickoff, read `.planning/bootstrap/START-HERE.md`,
-`PROJECT-SEED.md`, `EMULATOR-DNA.md`, `.planning/AUTONOMY.md` and the actual
-`.planning/config.json`. OpenGSD owns formal PROJECT.md, REQUIREMENTS.md,
-ROADMAP.md and STATE.md. If they exist, inspect and resume instead of initializing
-twice. Bootstrap notes are dated research input; independently check material
-claims, versions, rights, qualification and active stops before adopting them.
+OpenGSD uses the authorized private checkout mounted at `.planning/`. Attach it
+before running a planning workflow. Read its `AUTONOMY.md`, `config.json` and
+current state before resuming. See [Planning setup](docs/planning.md).
+
+Keep owner-specific library inventories, machine paths, logs, test output and
+notes about personal games under ignored `.local/` or outside the repository.
+This applies to both Git repositories. Use deliberately reviewed, portable
+evidence for public tests and documentation.
 
 ## Engineering direction
 
@@ -43,7 +45,7 @@ claims, versions, rights, qualification and active stops before adopting them.
 
 ## Workflow and communication
 
-Follow `.planning/AUTONOMY.md` throughout research, discussion, implementation,
+When using OpenGSD, follow its private `AUTONOMY.md` throughout research, discussion, implementation,
 verification, CI and closeout. It carries routine autonomous progress and focused
 milestone fan-out. Adopt supported reversible choices within selected scope;
 ask only for material scope/authority/risk/cost, irreversible action or a required
