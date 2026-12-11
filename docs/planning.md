@@ -34,7 +34,8 @@ to run the public normal and ASan/UBSan commands from `tools/regression.json`.
 
 Run `python3 tools/planning.py install-hooks` in public clones that will make
 commits or push. Git also installs these guards during attachment and save.
-The installed hooks guard the public index and inspect outgoing commit trees,
+For a custom hooks directory, integrate the `pre-commit` and `pre-push`
+subcommands into its existing hooks. The installed hooks guard the public index and inspect outgoing commit trees,
 including intermediate commits that added and later deleted a private path.
 A full public clone is required for that push check. Hooks are local and can
 be bypassed, so review what you commit and where you push it.
