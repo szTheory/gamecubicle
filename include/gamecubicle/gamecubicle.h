@@ -26,6 +26,7 @@ typedef enum gc_status {
 #define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
 #define GC_HOMEBREW_SI_PROFILE "homebrew-si-1"
 #define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"
+#define GC_HOMEBREW_AUDIO_PROFILE "homebrew-audio-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -34,7 +35,8 @@ typedef enum gc_status {
 typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
 typedef enum gc_profile_id {
     GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI, GC_PROFILE_HOMEBREW_SI,
-    GC_PROFILE_HOMEBREW_INT /* 4: homebrew-int-1 */
+    GC_PROFILE_HOMEBREW_INT, /* 4: homebrew-int-1 */
+    GC_PROFILE_HOMEBREW_AUDIO /* 5: homebrew-audio-1 */
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */

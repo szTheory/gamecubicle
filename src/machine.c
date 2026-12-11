@@ -5,10 +5,12 @@
 #include "vi.h"
 #include "si.h"
 #include "interrupt.h"
+#include "ai.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
 #include "test_si.h"
 #include "test_int.h"
+#include "test_ai.h"
 static unsigned allocation_failure;
 static size_t allocation_attempts, allocation_outstanding;
 int gc_test_alloc_fail_at(unsigned index) {
@@ -69,6 +71,7 @@ struct gc_machine {
     uint8_t video_valid;
     /* Interrupt state (profiles with GC_CAP_INTERRUPT only; embedded, no allocation, reset by gc_reset). */
     gc_intr intr;
+    gc_ai ai;
 };
 _Static_assert(sizeof(gc_video_info) == 48 && offsetof(gc_video_info, field_serial) == 32 &&
                offsetof(gc_video_info, latch_tick) == 40, "public gc_video_info layout changed");
@@ -143,9 +146,10 @@ static const gc_profile_desc profile_desc[] = {
     {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0, 0},
     {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0},
     {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1},
+    {GC_HOMEBREW_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO, 1, 1, 1, 1, 1},
 };
-_Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
-               GC_PROFILE_HOMEBREW_INT == 4 && sizeof(profile_desc) / sizeof(profile_desc[0]) == 5,
+_Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO)==15991u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
+               GC_PROFILE_HOMEBREW_INT == 4 && GC_PROFILE_HOMEBREW_AUDIO==5 && sizeof(profile_desc) / sizeof(profile_desc[0]) == 6,
                "homebrew-int-1 is profile id 4 with capability sum 15927 on top of the 7735 of homebrew-si-1");
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
@@ -213,7 +217,9 @@ static uint32_t si_line_level(const gc_si *s) {
 }
 /* The PI cause as a guest reads it: the device bits derived at the access plus the project constant bit 16. */
 static uint32_t pi_device_bits(const gc_machine *m) {
-    return (vi_line_level(&m->vi) ? GC_PI_CAUSE_VI : 0u) | (si_line_level(&m->si) ? GC_PI_CAUSE_SI : 0u);
+    ai_settle((gc_ai *)&m->ai,m->ticks);
+    return (vi_line_level(&m->vi) ? GC_PI_CAUSE_VI : 0u) | (si_line_level(&m->si) ? GC_PI_CAUSE_SI : 0u) |
+        ((m->ai.pending&&(m->ai.control&4u))?GC_AI_CAUSE:0u) | ((m->ai.dma_status&&(m->ai.dsp_masks&16u))?GC_AID_CAUSE:0u);
 }
 /* The PI rows (32-bit, aligned; offset 0 the cause, 4 the mask; the span covers exactly these two). A cause store is
  * ignored (project-defined), a mask store keeps bits 0 to 13. */
@@ -228,6 +234,8 @@ static int pi_region_w32(gc_machine *m, uint32_t off, uint32_t value) {
     else if (off != 0u) return 1;
     return 0;
 }
+static int ai_region_r32(gc_machine *m,uint32_t off,uint32_t *out) { int bad; *out=ai_read32(&m->ai,off,m->ticks,&bad); return bad; }
+static int ai_region_w32(gc_machine *m,uint32_t off,uint32_t value) { return ai_write32(&m->ai,off,value,m->ticks); }
 static const gc_region regions[] = {
     {GC_VI_BASE, GC_VI_SPAN, 0, 0, vi_region_r32, vi_region_w32},
     {GC_SI_BASE, GC_SI_SPAN, 1, 0, si_region_r32, si_region_w32},
@@ -269,6 +277,7 @@ static GC_NOINLINE int mem_read32_slow(gc_machine *m, uint32_t ea, uint32_t *out
         return 0;
     }
     if (ea - GC_HW_BASE < GC_HW_SPAN) {
+        if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_AI_BASE<16u) return ai_region_r32(m,ea-GC_AI_BASE,out);
         const gc_region *r = region_find(m, ea);
         return r ? r->read32(m, ea - r->base, out) : 1;
     }
@@ -286,6 +295,7 @@ static GC_NOINLINE int mem_write32_slow(gc_machine *m, uint32_t ea, uint32_t val
         return 0;
     }
     if (ea - GC_HW_BASE < GC_HW_SPAN) {
+        if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_AI_BASE<16u) return ai_region_w32(m,ea-GC_AI_BASE,value);
         const gc_region *r = region_find(m, ea);
         return r ? r->write32(m, ea - r->base, value) : 1;
     }
@@ -311,6 +321,7 @@ static GC_NOINLINE int mem_read16_slow(gc_machine *m, uint32_t ea, uint32_t *out
         if (ea - GC_VI_BASE == GC_VI_6C_OFFSET && m->has_intr) { *out = m->intr.vi_6c; return 0; } /* the stored register, no timing effect */
         return vi_read16(&m->vi, ea - GC_VI_BASE, m->ticks, out);
     }
+    if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_DSP_BASE<GC_HW_SPAN) { uint16_t value; if(ai_read16(&m->ai,ea,&value))return 1; *out=value; return 0; }
     return 1;
 }
 static int mem_read16(gc_machine *m, uint32_t ea, uint32_t *out) {
@@ -340,6 +351,7 @@ static GC_NOINLINE int mem_write16_slow(gc_machine *m, uint32_t ea, uint32_t val
         if (ea - GC_VI_BASE == GC_VI_6C_OFFSET && m->has_intr) { m->intr.vi_6c = value & GC_VI_6C_MASK; return 0; }
         return vi_write16(&m->vi, ea - GC_VI_BASE, value);
     }
+    if (m->profile==GC_PROFILE_HOMEBREW_AUDIO && ea-GC_DSP_BASE<GC_HW_SPAN) return ai_write16(&m->ai,ea,(uint16_t)value,m->ticks);
     return 1;
 }
 static int mem_write16(gc_machine *m, uint32_t ea, uint32_t value) {
@@ -406,6 +418,7 @@ gc_status gc_reset(gc_machine *m) {
     vi_reset(&m->vi);
     si_reset(&m->si); /* the whole guest state; the host pad store is kept */
     intr_reset(&m->intr);
+    memset(&m->ai,0,sizeof(m->ai)); m->ai.dma_period=GC_AI_PERIOD_FAST;
     m->video_valid = 0; /* only the flag: no allocation, no pointer swap */
     return GC_OK;
 }
@@ -432,6 +445,10 @@ int gc_test_time_set_ticks(gc_machine *m, uint64_t ticks) {
         m->intr.dec_pending = old.dec_pending;
     }
     return 1;
+}
+int gc_test_ai_pcm(const gc_machine *m,uint8_t out[32],uint64_t *captures) {
+    if(!m||!out||!captures||m->profile!=GC_PROFILE_HOMEBREW_AUDIO)return 0;
+    memcpy(out,m->ai.pcm,32);*captures=m->ai.captures;return 1;
 }
 /* SI seams (src/test_si.h). All refuse a machine without the input flag, which is exactly homebrew-si-1. */
 int gc_test_si_set_pad(gc_machine *m, unsigned port, unsigned device, uint32_t buttons, const uint8_t axes[6]) {
@@ -946,7 +963,13 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     while (progress.retired < budget && m->terminal == GC_BUDGET_EXHAUSTED) {
         uint32_t end = budget;
         if (m->timed) {
-            const uint64_t room = m->vi.next_tick - m->ticks; /* always at least 1 */
+            uint64_t deadline=m->vi.next_tick;
+            if(m->profile==GC_PROFILE_HOMEBREW_AUDIO) {
+                ai_settle(&m->ai,m->ticks);
+                if(m->ai.control&1u) { uint32_t distance=m->ai.compare-m->ai.count; uint64_t steps=distance?distance:(UINT64_C(1)<<32); uint64_t p=ai_counter_period(&m->ai); if(steps<=(UINT64_MAX-m->ai.anchor)/p&&m->ai.anchor+steps*p<deadline)deadline=m->ai.anchor+steps*p; }
+                if(m->ai.dma_enabled&&m->ai.dma_remaining&&m->ai.dma_due<deadline)deadline=m->ai.dma_due;
+            }
+            const uint64_t room = deadline - m->ticks; /* always at least 1 */
             if (room < (uint64_t)(budget - progress.retired) * GC_TICKS_PER_RETIRED)
                 end = progress.retired + (uint32_t)((room + GC_TICKS_PER_RETIRED - 1u) / GC_TICKS_PER_RETIRED);
         }
@@ -963,6 +986,11 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
              * own tick, before the guest's next instruction. */
             if (m->input) si_boundary(&m->si, &m->si_host, m->vi.half_line, field_ended, at);
             if (field_ended && m->video) video_latch(m, parity, at);
+        }
+        if(m->profile==GC_PROFILE_HOMEBREW_AUDIO) {
+            ai_settle(&m->ai,m->ticks);
+            while(m->ai.dma_enabled&&m->ai.dma_remaining&&m->ai.dma_due<=m->ticks)
+                ai_dma_event(&m->ai,m->ram,m->ram_base,m->ram_size);
         }
     }
     progress.pc = m->registers.pc;
