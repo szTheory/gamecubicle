@@ -11,7 +11,7 @@
 enum { WIDTH = 32, HEIGHT = 12, CUE = 4800, FRAMES = 103, DOL_CAPACITY = 64 * 1024 };
 
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
-static unsigned route_buttons, described_buttons;
+static unsigned route_buttons, described_buttons, descriptor_updates;
 static bool refuse_video, interrupted, route_active;
 static uint32_t frame[WIDTH * HEIGHT];
 static bool partial_batch = true;
@@ -74,10 +74,12 @@ static bool environment(unsigned command, void *value) {
         return true;
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS: {
         const struct retro_input_descriptor *descriptors = value;
+        ++descriptor_updates;
         described_buttons = 0;
         for (const struct retro_input_descriptor *d = descriptors; d->description; ++d) {
             require(d->port == 0 && d->device == RETRO_DEVICE_JOYPAD && d->index == 0 && d->id < 16,
                     "descriptor_port");
+            require(*d->description && !(described_buttons & (1u << d->id)), "descriptor_label");
             described_buttons |= 1u << d->id;
         }
         return true;
@@ -207,13 +209,16 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
     frame_index = 0;
     run_route_frame(&ready);
     for (size_t n = 0; n < sizeof upper / sizeof *upper; ++n) {
+        const unsigned updates = descriptor_updates;
         if (n == 8) {
             reject_changed_game(&puzzle, dol);
-            require(described_buttons == ROUTE_CONTROLS, "refused_route_controls");
+            require(described_buttons == ROUTE_CONTROLS && descriptor_updates == updates,
+                    "refused_route_controls");
         }
         if (n == 10) {
             reject_video_format(paddle);
-            require(described_buttons == ROUTE_CONTROLS, "refused_format_controls");
+            require(described_buttons == ROUTE_CONTROLS && descriptor_updates == updates,
+                    "refused_format_controls");
         }
         run_route_frame(&upper[n]);
     }
@@ -275,6 +280,7 @@ int main(int argc, char **argv) {
     reject_changed_game(&game, dol);
     reject_video_format(&game);
     require(retro_load_game(&game), "content_admission");
+    require(described_buttons == PADDLE_CONTROLS, "paddle_controls");
 
     for (frame_index = 0; frame_index < FRAMES; ++frame_index) {
         run_frame();

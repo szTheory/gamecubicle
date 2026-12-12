@@ -6,7 +6,12 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+
+from build_game import _read_external
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "fixtures/game-route"
@@ -37,8 +42,7 @@ def verified_dol(path):
     sources = {f"fixtures/game-route/{name}": identity((FIXTURE / name).read_bytes()) for name in paths}
     if producer["source_inputs"] != sources:
         raise ValueError("changed route source inputs")
-    with path.open("rb") as stream:
-        data = stream.read(DOL_CAP + 1)
+    data = _read_external(path, DOL_CAP)
     if not 0 < len(data) <= DOL_CAP or identity(data) != producer["dol"]:
         raise ValueError("changed or unsupported route DOL")
     return data
@@ -81,7 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dol", type=Path)
     parser.add_argument("--library", type=Path, required=True)
-    parser.add_argument("--include", type=Path, default=ROOT / "include")
+    parser.add_argument("--include", type=Path, required=True)
     parser.add_argument("--cc", default="cc")
     parser.add_argument("--sanitizers", action="store_true")
     args = parser.parse_args()
