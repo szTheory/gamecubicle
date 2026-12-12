@@ -7,11 +7,11 @@ glibc 2.34 or later.
 
 ## Install on the Deck
 
-1. Copy the local preview ZIP to the Steam Deck and extract it in Desktop Mode.
+1. Compare the ZIP SHA-256 with the candidate receipt before copying or extracting it. Then extract it on the Steam Deck in Desktop Mode.
 2. Open a terminal in the extracted folder and run:
 
    ```sh
-   sh install-on-deck.sh
+   sha256sum -c SHA256SUMS && sh install-on-deck.sh
    ```
 
    For different ES-DE data and ROM directories, pass the two paths:
@@ -52,4 +52,5 @@ content. The physical Steam Deck, its Flatpak runtime and the ES-DE menu
 remain the field test. This preview accepts the exact supplied demo only.
 Retail discs, firmware, other homebrew, saves and save states are outside
 the preview. The demo is approved for local testing. Keep this bundle
-private.
+private. The included LICENSE contains the full Apache-2.0 text, with
+third-party notices provided alongside it.

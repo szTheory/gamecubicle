@@ -7,33 +7,45 @@ exact locally admitted Paddle DOL on `homebrew-gx-audio-1`. Its Linux
 binary requires glibc 2.34 or later. The physical device and Flatpak runtime
 remain the field test. [Deck setup](../libretro/deck/README.md)
 
-## Reproduce the Linux build
+## Build and verify the private candidate
 
-Use an x86-64 Linux C toolchain, CMake 3.24 or later and OpenSSL 3 with the
-static development archive. The build used Debian Bookworm amd64, GCC 12.2,
-CMake and the signed distribution package for OpenSSL. Pin `libretro.h` to
-RetroArch v1.22.2's reviewed source revision. The consumer verifies its
-SHA-256 before compilation. [Pinned libretro.h](https://github.com/libretro/RetroArch/blob/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/libretro-common/include/libretro.h)
+Run the commands in a clean Linux x86-64 environment from the checkout.
+Debian Bookworm amd64 with GCC 12, CMake 3.24 or later, Python 3, OpenSSL 3
+development files, RetroArch, Xvfb and xauth is the validated setup.
+Supply the exact local Paddle DOL as an explicit input.
 
 ```sh
 mkdir -p build/libretro-api
-curl -fL https://raw.githubusercontent.com/libretro/RetroArch/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/libretro-common/include/libretro.h \
-  -o build/libretro-api/libretro.h
-cmake -S . -B build/libretro-native -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-cmake --build build/libretro-native --target gamecubicle
-cmake --install build/libretro-native --prefix "$PWD/build/libretro-prefix"
-cmake -S libretro -B build/libretro-player -DCMAKE_BUILD_TYPE=Release \
-  -DGameCubicle_DIR="$PWD/build/libretro-prefix/lib/cmake/GameCubicle" \
-  -DLIBRETRO_INCLUDE_DIR="$PWD/build/libretro-api" \
-  -DGAMECUBICLE_LIBRETRO_TESTS=ON
-cmake --build build/libretro-player
-build/libretro-player/libretro_smoke /path/to/admitted/fixture.dol
-retroarch -L "$PWD/build/libretro-player/gamecubicle_libretro.so" /path/to/admitted/fixture.dol
+curl -fL https://raw.githubusercontent.com/libretro/RetroArch/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/libretro-common/include/libretro.h   -o build/libretro-api/libretro.h
+python3 tools/deck_candidate.py   --libretro-header build/libretro-api/libretro.h   --dol /path/to/local/fixture.dol   --openssl-notice /usr/share/doc/libssl-dev/copyright   --output build/deck-candidate
 ```
 
-The shared library links the project archive and the static OpenSSL
-digest implementation. Its only dynamic dependency is glibc and its
-exported symbols are the libretro entry points. The adapter does not
-contain guest media. The local package can carry the project-owned DOL
-for a private device test. [DOL admission](../fixtures/game-desktop/admission.json)
+The output directory must be new. The command builds the PIC core,
+installs it to a fresh prefix and builds the adapter using that installed
+package. It records the reviewed header, build inputs, ABI and exact
+binary identity. It creates a private archive and checks the extracted
+core with the callback replay. It tests installer and launcher behavior
+in an isolated home, and runs the installed launcher with RetroArch under
+Xvfb. The receipt records the archive digest and guest screen evidence.
+The same directory contains the private ZIP and the test records.
+
+The archive verifier checks structure and internal checksums by default.
+For trusted extraction, supply the original build directory using `--build`
+and a new destination with `--extract-to`. The build checks the actual
+OpenSSL archive and notice against Debian package ownership.
+
+For build-only or archive checks:
+
+```sh
+python3 tools/deck_build.py --libretro-header build/libretro-api/libretro.h --output build/linux-core
+python3 tools/deck_build.py --inspect build/linux-core/gamecubicle_libretro.so
+python3 tools/deck_package.py --verify build/deck-candidate/gamecubicle-steam-deck-preview-linux-x86_64.zip
+```
+
+The adapter links the installed GameCubicle archive and the static
+OpenSSL digest implementation. The binary requires glibc 2.34 or later,
+and its exported symbols are the libretro entry points. Physical Deck
+timing and control, audible output, the real Flatpak runtime and the
+interactive ES-DE menu remain field checks. The ZIP contains the exact
+local-use DOL. Keep the archive private.
+[Pinned libretro.h](https://github.com/libretro/RetroArch/blob/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/libretro-common/include/libretro.h) · [DOL admission](../fixtures/game-desktop/admission.json)
