@@ -2,10 +2,11 @@
 
 The optional Linux x86-64 adapter consumes the installed GameCubicle C
 archive. RetroArch supplies the frontend, and ES-DE can launch the separate
-GameCubicle system through the included wrapper. The preview accepts the
-exact locally admitted Paddle DOL on `homebrew-gx-audio-1`. Its Linux
-binary requires glibc 2.34 or later. The physical device and Flatpak runtime
-remain the field test. [Deck setup](../libretro/deck/README.md)
+GameCubicle system through the included wrapper. The current adapter accepts
+two exact local DOLs. Paddle uses `homebrew-gx-audio-1`, and Route uses
+`homebrew-si-1` with four directions and no guest audio. The Linux binary
+requires glibc 2.34 or later. The physical device and Flatpak runtime remain
+field tests. [Deck setup](../libretro/deck/README.md)
 
 ## Build and verify the private candidate
 
@@ -33,6 +34,34 @@ The archive verifier checks structure and internal checksums by default.
 For trusted extraction, supply the original build directory using `--build`
 and a new destination with `--extract-to`. The build checks the actual
 OpenSSL archive and notice against Debian package ownership.
+
+## Run the local Route puzzle
+
+Reproduce the admitted DOL on the host with the authenticated Zig archive
+and signature in an explicit producer directory. Choose a new output path.
+The producer checks both isolated builds against the recorded admission.
+
+```sh
+python3 -I tools/build_game_route.py /path/to/producer /path/to/route.dol \
+  --expect-receipt fixtures/game-route/producer.json
+```
+
+On Linux x86-64, use a current adapter built with the pinned header. The
+packaged Paddle installer still installs Paddle. Route can be loaded
+directly with the new core and the separate DOL.
+
+```sh
+python3 tools/deck_build.py --libretro-header build/libretro-api/libretro.h \
+  --output build/linux-core
+build/linux-core/libretro_smoke /path/to/paddle.dol /path/to/route.dol
+retroarch -L build/linux-core/gamecubicle_libretro.so /path/to/route.dol
+```
+
+Use the D-pad to move and Start or A to return to the starting tile.
+Route draws its board in guest memory. The callback check covers the
+controls and the frontend launch check covers the guest-produced image.
+[Route producer receipt](../fixtures/game-route/producer.json) ·
+[local-use rights](../fixtures/game-route/rights.json)
 
 For build-only or archive checks:
 

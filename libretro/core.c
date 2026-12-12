@@ -12,13 +12,59 @@ enum {
     AUDIO_BATCH = 256,
     AUDIO_READ_LIMIT = 8,
     AUDIO_NUMERATOR = 486000000,
-    AUDIO_PERIOD = 10116,
-    CONTENT_SIZE = 4460
+    AUDIO_PERIOD = 10116
 };
 
-static const unsigned char content_sha[] = {
-    0x55, 0x65, 0x6b, 0x84, 0xc9, 0x01, 0x6e, 0x3d, 0x15, 0x9f, 0xa6, 0x51, 0xcb, 0x02, 0x4c, 0xcb,
-    0x0a, 0x7f, 0x0f, 0x05, 0x8c, 0x04, 0x65, 0xe5, 0x54, 0xd6, 0x3f, 0xfe, 0x21, 0x71, 0x0a, 0xf5
+static const struct retro_input_descriptor paddle_controls[] = {
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move paddle left"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move paddle right"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Start / restart"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Start / restart"},
+    {0, 0, 0, 0, NULL}
+};
+
+static const struct retro_input_descriptor route_controls[] = {
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move left"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move right"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Move up"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move down"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Reset puzzle"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Reset puzzle"},
+    {0, 0, 0, 0, NULL}
+};
+
+static const struct retro_input_descriptor no_controls[] = {{0, 0, 0, 0, NULL}};
+
+static const struct admitted_game {
+    size_t size;
+    unsigned char sha[SHA256_DIGEST_LENGTH];
+    gc_profile_id profile;
+    const struct retro_input_descriptor *controls;
+    const char *native_refusal;
+    const char *load_message;
+} admitted_games[] = {
+    {
+        .size = 4460,
+        .sha = {
+            0x55, 0x65, 0x6b, 0x84, 0xc9, 0x01, 0x6e, 0x3d, 0x15, 0x9f, 0xa6, 0x51, 0xcb, 0x02, 0x4c, 0xcb,
+            0x0a, 0x7f, 0x0f, 0x05, 0x8c, 0x04, 0x65, 0xe5, 0x54, 0xd6, 0x3f, 0xfe, 0x21, 0x71, 0x0a, 0xf5
+        },
+        .profile = GC_PROFILE_HOMEBREW_GX_AUDIO,
+        .controls = paddle_controls,
+        .native_refusal = "The native machine refused the Paddle demo DOL.",
+        .load_message = "Loaded the exact Paddle demo through " GC_HOMEBREW_GX_AUDIO_PROFILE "."
+    },
+    {
+        .size = 1940,
+        .sha = {
+            0x3c, 0xc6, 0xdb, 0xa2, 0x60, 0xc9, 0xf0, 0x7a, 0xc5, 0xec, 0xcd, 0x8d, 0x26, 0x35, 0x10, 0x48,
+            0x00, 0x98, 0x99, 0x1e, 0xa2, 0xa9, 0x28, 0xbf, 0x5d, 0x4a, 0x6d, 0xe7, 0xd9, 0x44, 0xad, 0xaa
+        },
+        .profile = GC_PROFILE_HOMEBREW_SI,
+        .controls = route_controls,
+        .native_refusal = "The native machine refused the Route puzzle DOL.",
+        .load_message = "Loaded the exact Route puzzle through " GC_HOMEBREW_SI_PROFILE "."
+    }
 };
 
 static retro_environment_t environment;
@@ -29,6 +75,7 @@ static retro_input_poll_t input_poll;
 static retro_input_state_t input_state;
 static retro_log_printf_t frontend_log;
 static gc_machine *machine;
+static const struct admitted_game *active_game;
 static gc_audio_cursor audio_cursor;
 static uint32_t pixels[FIELD_WIDTH * FIELD_HEIGHT];
 static unsigned controller = RETRO_DEVICE_JOYPAD;
@@ -39,17 +86,13 @@ static void diagnostic(enum retro_log_level level, const char *message) {
     else if (level >= RETRO_LOG_WARN) fprintf(stderr, "[GameCubicle] %s\n", message);
 }
 
+static void publish_controls(const struct retro_input_descriptor *controls) {
+    if (environment) (void)environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)controls);
+}
+
 void retro_set_environment(retro_environment_t callback) {
     environment = callback;
-    if (!environment) return;
-    static const struct retro_input_descriptor controls[] = {
-        {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move paddle left"},
-        {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move paddle right"},
-        {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Start / restart"},
-        {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Start / restart"},
-        {0, 0, 0, 0, NULL}
-    };
-    (void)environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)controls);
+    if (active_game) publish_controls(active_game->controls);
 }
 
 void retro_set_video_refresh(retro_video_refresh_t callback) { video_refresh = callback; }
@@ -93,11 +136,28 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
     if (port == 0) controller = device & RETRO_DEVICE_MASK;
 }
 
+static const struct admitted_game *match_game(const struct retro_game_info *game) {
+    if (!game || !game->data) return NULL;
+    for (size_t i = 0; i < sizeof admitted_games / sizeof admitted_games[0]; ++i) {
+        const struct admitted_game *entry = &admitted_games[i];
+        if (game->size != entry->size) continue;
+        unsigned char sha[SHA256_DIGEST_LENGTH];
+        if (SHA256(game->data, game->size, sha) && memcmp(sha, entry->sha, sizeof sha) == 0)
+            return entry;
+    }
+    return NULL;
+}
+
+static void clear_output(void) {
+    audio_cursor = (gc_audio_cursor){0};
+    memset(pixels, 0, sizeof pixels);
+    faulted = false;
+}
+
 bool retro_load_game(const struct retro_game_info *game) {
-    unsigned char sha[SHA256_DIGEST_LENGTH];
-    if (!game || !game->data || game->size != CONTENT_SIZE ||
-        !SHA256(game->data, game->size, sha) || memcmp(sha, content_sha, sizeof sha)) {
-        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle demo DOL.");
+    const struct admitted_game *entry = match_game(game);
+    if (!entry) {
+        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle demo and Route puzzle DOLs.");
         return false;
     }
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -106,25 +166,29 @@ bool retro_load_game(const struct retro_game_info *game) {
         return false;
     }
     const gc_create_options options = {
-        .struct_size = sizeof options, .profile = GC_PROFILE_HOMEBREW_GX_AUDIO, .format = GC_CONTENT_DOL
+        .struct_size = sizeof options, .profile = entry->profile, .format = GC_CONTENT_DOL
     };
     gc_machine *candidate = NULL;
     if (gc_create_homebrew_ex(&options, game->data, game->size, &candidate) != GC_OK) {
-        diagnostic(RETRO_LOG_ERROR, "The native machine refused the Paddle demo DOL.");
+        diagnostic(RETRO_LOG_ERROR, entry->native_refusal);
         return false;
     }
-    retro_unload_game();
+    if (machine) gc_destroy(machine);
     machine = candidate;
-    diagnostic(RETRO_LOG_INFO, "Loaded the exact Paddle demo through homebrew-gx-audio-1.");
+    active_game = entry;
+    clear_output();
+    publish_controls(entry->controls);
+    diagnostic(RETRO_LOG_INFO, entry->load_message);
     return true;
 }
 
 void retro_unload_game(void) {
+    const bool had_game = active_game != NULL;
     if (machine) gc_destroy(machine);
     machine = NULL;
-    audio_cursor = (gc_audio_cursor){0};
-    memset(pixels, 0, sizeof pixels);
-    faulted = false;
+    active_game = NULL;
+    clear_output();
+    if (had_game) publish_controls(no_controls);
 }
 
 void retro_reset(void) {
@@ -134,9 +198,7 @@ void retro_reset(void) {
         diagnostic(RETRO_LOG_ERROR, "Native reset failed.");
         return;
     }
-    audio_cursor = (gc_audio_cursor){0};
-    memset(pixels, 0, sizeof pixels);
-    faulted = false;
+    clear_output();
 }
 
 static bool down(unsigned button) {
@@ -150,6 +212,10 @@ static bool advance_field(void) {
         pad.device = GC_PAD_STANDARD;
         if (down(RETRO_DEVICE_ID_JOYPAD_LEFT)) pad.buttons |= GC_PAD_LEFT;
         if (down(RETRO_DEVICE_ID_JOYPAD_RIGHT)) pad.buttons |= GC_PAD_RIGHT;
+        if (active_game->profile == GC_PROFILE_HOMEBREW_SI) {
+            if (down(RETRO_DEVICE_ID_JOYPAD_UP)) pad.buttons |= GC_PAD_UP;
+            if (down(RETRO_DEVICE_ID_JOYPAD_DOWN)) pad.buttons |= GC_PAD_DOWN;
+        }
         if (down(RETRO_DEVICE_ID_JOYPAD_START) || down(RETRO_DEVICE_ID_JOYPAD_A)) pad.buttons |= GC_PAD_A;
     }
     if (gc_set_pad_port(machine, 0, &pad) != GC_OK) return false;
@@ -173,7 +239,7 @@ static bool capture_frame(void) {
         info.required_bytes != sizeof yuyv) return false;
     for (size_t n = 0; n < FIELD_WIDTH * FIELD_HEIGHT; ++n) {
         const int limited = (int)yuyv[n * 2] - 16;
-        /* The admitted game's Cb and Cr are neutral throughout. */
+        /* Both admitted games use neutral Cb and Cr throughout. */
         if (yuyv[n * 2 + 1] != 128) return false;
         const unsigned luma = limited < 0 ? 0u : limited > 219 ? 255u : (unsigned)(298 * limited + 128) / 256u;
         pixels[n] = UINT32_C(0xff000000) | (luma << 16) | (luma << 8) | luma;
@@ -213,7 +279,8 @@ static bool submit_audio(void) {
 }
 
 void retro_run(void) {
-    if (machine && !faulted && (!advance_field() || !capture_frame() || !submit_audio())) {
+    if (machine && !faulted && (!advance_field() || !capture_frame() ||
+        (active_game->profile == GC_PROFILE_HOMEBREW_GX_AUDIO && !submit_audio()))) {
         faulted = true;
         diagnostic(RETRO_LOG_ERROR, "The bounded guest advance or output failed.");
     }
