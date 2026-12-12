@@ -167,17 +167,22 @@ static int run_tape(replay *r, const step *tape, size_t count) {
     return EXIT_SUCCESS;
 }
 
-static int run(const unsigned char *dol, size_t size, const char *name, const step *tape,
-               size_t count, uint32_t partition, const char *control) {
-    replay r = {.partition = partition, .control = control};
+static bool create(replay *r, const unsigned char *dol, size_t size) {
     const gc_create_options options = {
         .struct_size = sizeof options, .profile = GC_PROFILE_HOMEBREW_SI,
         .format = GC_CONTENT_DOL
     };
-    if (gc_create_homebrew_ex(&options, dol, size, &r.machine) != GC_OK) {
+    if (gc_create_homebrew_ex(&options, dol, size, &r->machine) != GC_OK) {
         fputs("route DOL admission\n", stderr);
-        return EXIT_FAILURE;
+        return false;
     }
+    return true;
+}
+
+static int run(const unsigned char *dol, size_t size, const char *name, const step *tape,
+               size_t count, uint32_t partition, const char *control) {
+    replay r = {.partition = partition, .control = control};
+    if (!create(&r, dol, size)) return EXIT_FAILURE;
     const int result = run_tape(&r, tape, count);
     if (result == EXIT_SUCCESS) {
         printf("route_guest_pass route=%s partition=%u fields=%zu update_work_upper=%u\n",
@@ -185,6 +190,29 @@ static int run(const unsigned char *dol, size_t size, const char *name, const st
     }
     gc_destroy(r.machine);
     return result;
+}
+
+static bool check_isolation(const unsigned char *dol, size_t size) {
+    replay first = {.partition = GC_MAX_BUDGET};
+    replay second = {.partition = GC_MAX_BUDGET};
+    gc_video_info no_frame = {.struct_size = sizeof no_frame};
+    bool ok =
+        create(&first, dol, size) && create(&second, dol, size) &&
+        run_tape(&first, &lower[0], 1) == EXIT_SUCCESS &&
+        gc_query_video(second.machine, &no_frame) == GC_NO_FRAME &&
+        run_tape(&second, &lower[0], 1) == EXIT_SUCCESS &&
+        gc_reset(first.machine) == GC_OK &&
+        gc_query_video(first.machine, &no_frame) == GC_NO_FRAME &&
+        check_field(&second, 2, &lower[0]) == EXIT_SUCCESS;
+    if (ok) {
+        first.tick = 0;
+        ok = advance_to(&first, FIELD_TICKS) && check_field(&first, 1, &ready) == EXIT_SUCCESS;
+    }
+    if (ok) puts("route_isolation_pass");
+    else fputs("route machine/reset isolation\n", stderr);
+    if (first.machine) gc_destroy(first.machine);
+    if (second.machine) gc_destroy(second.machine);
+    return ok;
 }
 
 int main(int argc, char **argv) {
@@ -213,5 +241,5 @@ int main(int argc, char **argv) {
             run(dol, size, "lower", lower, sizeof lower / sizeof *lower, partitions[i], NULL))
             return EXIT_FAILURE;
     }
-    return EXIT_SUCCESS;
+    return check_isolation(dol, size) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
