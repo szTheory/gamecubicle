@@ -1,0 +1,13 @@
+{
+ "schema": "gamecubicle.cpu-encodings.v1",
+ "producer": {"release": "0.17.1", "frontend": "clang version 22.1.8", "host": "aarch64-macos", "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d", "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5"},
+ "argv": [["zig", "cc", "-target", "powerpc-freestanding", "-mcpu=750", "-g0", "-c", "encodings.s", "-o", "enc.o"], ["zig", "objcopy", "--output-target=binary", "-j", ".text", "enc.o", "enc.bin"]],
+ "words": [
+  {"form_id": "add", "asm": "add 3,4,5", "word": "7c642a14", "origin": "assembler"},
+  {"form_id": "lwz", "asm": "lwz 5,-8(6)", "word": "80a6fff8", "origin": "assembler"},
+  {"form_id": "mcrxr", "asm": "mcrxr 5", "word": "7e800400", "origin": "manual", "section": "750CL:12.2", "operands": [5], "assembler_checked": false, "rejected_targets": ["750", "604", "603e", "601", "970", "pwr4", "440"]},
+  {"form_id": "fadd", "asm": "fadd 3,4,5", "word": "fc64282a", "origin": "assembler"},
+  {"form_id": "mfmsr", "asm": "mfmsr 7", "word": "7ce000a6", "origin": "assembler"}
+ ],
+ "not_assembled": ["ps_add"]
+}

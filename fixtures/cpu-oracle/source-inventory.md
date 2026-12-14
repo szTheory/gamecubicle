@@ -1,0 +1,51 @@
+# CPU oracle sources
+
+This records the documents behind `inventory.tsv` and `encodings.json`, and the limits of what they
+support. Nothing here is a claim about hardware behaviour: no GameCube was measured.
+
+## Manuals
+
+Consulted on 2026-12-14. Both files were downloaded into a fresh directory outside the repository,
+their SHA-256 values were checked before reading, and only text extraction was run on them. Neither
+extracted text contains a confidentiality marking. No manual bytes, tables or prose are committed;
+the repository cites section numbers and facts only.
+
+| Short name | Document | URL | SHA-256 |
+|---|---|---|---|
+| 750CL | IBM PowerPC 750CL RISC Microprocessor User's Manual, version 1.0, marked Preliminary, 2007-08-08, 620 pages | <https://fail0verflow.com/media/files/ppc_750cl.pdf> | `56085281380c9613494d5a373c42977baf0c386785792cd2ca9c19e805977ecb` |
+| PEM | PowerPC Programming Environments Manual for 32-bit implementations, MPCFPE32B, revision 3 | <https://web.archive.org/web/20170828080058id_/http://www.nxp.com/docs/en/reference-manual/MPCFPE32B.pdf> | `dabf57bb4a94349bd1d6247ddb703129ae7833db7f670880241e48e7ca7f94d5` |
+
+The 750CL manual is an IBM publication read from a third-party mirror, because no official IBM
+download was found. Using the mirror is a reversible planning choice that was reported to the
+project owner. An official copy can replace it through a recorded model amendment. The PEM copy is
+the Internet Archive's capture of NXP's own URL.
+
+## Alignment rule
+
+The inventory states that single-register loads and stores to cached RAM succeed when misaligned and
+that misaligned `lmw` and `stmw` fault. The 750CL manual supports this:
+
+- section 2.2.2 defines operand alignment and limits the missing hardware support it names to
+  floating-point operands;
+- section 2.3.4.3 states that the processor has hardware support for misaligned memory accesses and
+  that the architecture requires load and store multiple accesses to be aligned;
+- section 4.5.6 lists a misaligned `lmw` or `stmw` operand among the alignment exception causes.
+
+The project stops with a memory fault and does not deliver the alignment exception to the guest.
+
+## Encoding words
+
+`encodings.s` holds one line per inventory sample with encoding `asm`. The words in `encodings.json`
+come from the pinned assembler named there (`tools/cpu_oracle_check.py --assemble`). The assembler
+checks encodings only: it accepts some forms the inventory refuses, so acceptance says nothing about
+admission.
+
+## Encoding exceptions
+
+`mcrxr` is admitted and its word is not checked by an assembler. The pinned assembler rejects the
+mnemonic at `-mcpu` 750, 604, 603e, 601, 970, pwr4 and 440, each target having first accepted a
+control `add` line. The word was composed by hand from the encoding diagram of 750CL section 12.2.
+Its entry in `encodings.json` carries `origin` `manual` and `assembler_checked` `false`.
+
+Rows with encoding `none` have no recorded word at all. Any word a model or a test uses for them is
+composed from the manuals and is outside the assembler check.

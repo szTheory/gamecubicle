@@ -1,0 +1,8 @@
+# Closed CPU instruction inventory of profile homebrew-cpu-1.
+form_id	class	disposition	encoding	assembler	policy
+add	arithmetic	admit	asm	add 3,4,5	-
+lwz	load	admit	asm	lwz 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+mcrxr	cr	admit	manual	mcrxr 5	-
+fadd	float	refuse	asm	fadd 3,4,5	-
+ps_add	paired_single	refuse	none	-	-
+mfmsr	system	inherited	asm	mfmsr 7	-
