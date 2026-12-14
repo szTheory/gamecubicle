@@ -31,7 +31,7 @@ CASES = frozenset((
     "round_trip", "identical_bytes", "dol_member", "extra_member", "missing_member", "changed_core",
     "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
     "prefix_bytes", "suffix_bytes", "member_tail_bytes", "excess_inflated_bytes", "directory_payload",
-    "wrong_export_binding", "verify_without_build", "dol_argument",
+    "wrong_export_binding", "verify_without_build", "dol_argument", "changed_after_verification",
     "setup_scripts", "preview_round_trip", "preview_changed_core",
 ))
 LAYOUT = "archive layout carries bytes outside its members"
@@ -329,6 +329,25 @@ class Controls:
             expect("build record does not come from this source export", self.assemble)
         finally:
             self.record["source_export"] = {"inventory_sha256": self.digest}
+
+        self.case("changed_after_verification")
+        copy = self.fresh("changed-after-verification")
+        launcher_path = "libretro/deck-core/launch-retroarch.sh"
+        previous = package.ROOT, package.deck_export.verify
+
+        def verify_then_change(root, digest):
+            rows = previous[1](root, digest)
+            with (copy / launcher_path).open("ab") as stream:
+                stream.write(b"# changed\n")
+            return rows
+
+        try:
+            package.ROOT, package.deck_export.verify = copy, verify_then_change
+            expect(f"export file changed after verification: {launcher_path}", self.assemble)
+        except ValueError as error:
+            self.failures.append(f"changed_after_verification: {error}")
+        finally:
+            package.ROOT, package.deck_export.verify = previous
 
         script = self.export / "tools/deck_package.py"
 

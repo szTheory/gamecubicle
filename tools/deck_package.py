@@ -227,9 +227,11 @@ def write_archive(path, payloads, build, profile=PREVIEW):
 
 
 def assemble(build, dol, header, openssl_notice, profile=PREVIEW, export_sha256=None):
-    if not profile.has_dol:
-        deck_export.verify(ROOT, export_sha256)
+    rows = None if profile.has_dol else deck_export.verify(ROOT, export_sha256)
     payloads = {name: read_input(ROOT / source, TEXT_LIMIT) for name, source in profile.repo_members.items()}
+    if rows is not None:
+        for name, source in profile.repo_members.items():
+            require(identity(payloads[name]) == rows[source], f"export file changed after verification: {source}")
     material = build_material(build)
     record, payloads[CORE] = material
     if profile.has_dol:
