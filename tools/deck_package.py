@@ -268,10 +268,12 @@ def main():
     if profile.has_dol and args.export_sha256:
         parser.error("--export-sha256 applies only to the core-only profile")
     if args.verify:
-        if any((args.dol, args.libretro_header, args.openssl_notice, args.output, args.export_sha256)):
-            parser.error("--verify accepts only --profile, optional --build and --extract-to")
+        if any((args.dol, args.libretro_header, args.openssl_notice, args.output)):
+            parser.error("--verify accepts no assembly inputs")
         if not profile.has_dol and not args.build:
             parser.error("core-only verification requires the trusted --build directory")
+        if not profile.has_dol and not args.export_sha256:
+            parser.error("core-only verification requires --export-sha256")
         if args.extract_to and not args.build:
             parser.error("verified extraction requires the trusted --build directory")
     else:
@@ -284,6 +286,9 @@ def main():
         if args.verify:
             data = read_input(args.verify, ARCHIVE_LIMIT)
             material = build_material(args.build) if args.build else None
+            if not profile.has_dol:
+                check_export_binding(material[0], args.export_sha256)
+                deck_export.verify(ROOT, args.export_sha256)
             payloads = read_archive(data, material, profile)
             if args.extract_to:
                 extract(payloads, args.extract_to, profile)

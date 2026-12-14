@@ -62,6 +62,12 @@ This still trusts the checkout, the digest recorded from it, the build
 environment and its toolchain, and that nothing changes the export between the
 check and the build. A digest read from the export itself proves nothing.
 
+Core-only `deck_package.py --verify` needs `--build` and `--export-sha256`. It
+refuses a build record from another export, and it compares the setup files with
+the export it runs from, so run it from an export that passed the check above.
+Its layout check requires the exact bytes the packager writes. A Python whose
+zlib compresses differently is refused.
+
 ```sh
 python3 -B tools/deck_export.py --output build/core-export
 ```

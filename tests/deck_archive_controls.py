@@ -8,7 +8,8 @@ then imported from, so a read of anything outside the roster fails.
 
 from __future__ import annotations
 
-from io import BytesIO
+from contextlib import redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,7 @@ CASES = frozenset((
     "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
     "prefix_bytes", "suffix_bytes", "member_tail_bytes", "excess_inflated_bytes", "directory_payload",
     "wrong_export_binding", "verify_without_build", "dol_argument", "changed_after_verification",
+    "verify_export_binding",
     "setup_scripts", "preview_round_trip", "preview_changed_core",
 ))
 LAYOUT = "archive layout carries bytes outside its members"
@@ -100,6 +102,19 @@ class Controls:
         }
         # The real one needs readelf. Everything after it runs unchanged.
         deck_package.build_material = lambda path: (self.record, CORE)
+
+    def cli(self, *args):
+        """Run the packager's main() in process, so the synthetic build record applies."""
+        errors, previous = StringIO(), sys.argv
+        sys.argv = ["deck_package.py", *map(str, args)]
+        try:
+            with redirect_stderr(errors), redirect_stdout(StringIO()):
+                self.package.main()
+        except SystemExit as error:
+            return error.code, errors.getvalue()
+        finally:
+            sys.argv = previous
+        return 0, errors.getvalue()
 
     def case(self, name):
         require(name in CASES and name not in self.ran, f"unexpected case: {name}")
@@ -348,6 +363,24 @@ class Controls:
             self.failures.append(f"changed_after_verification: {error}")
         finally:
             package.ROOT, package.deck_export.verify = previous
+
+        self.case("verify_export_binding")
+        verify = ("--profile", "core-only", "--verify", self.work / "core.zip", "--build", self.work)
+        altered_root = self.fresh("verify-root")
+        (altered_root / "extra.txt").write_bytes(b"unexpected")
+        previous_root = package.ROOT
+        for label, root, digest, reason in (
+                ("same export", previous_root, self.digest, None),
+                ("no digest", previous_root, None, "core-only verification requires --export-sha256"),
+                ("other digest", previous_root, "0" * 64, "build record does not come from this source export"),
+                ("altered tree", altered_root, self.digest, "export has an extra file: extra.txt")):
+            try:
+                package.ROOT = root
+                code, errors = self.cli(*verify, *(("--export-sha256", digest) if digest else ()))
+            finally:
+                package.ROOT = previous_root
+            if (code != 0) if reason is None else (code == 0 or reason not in errors):
+                self.failures.append(f"verify_export_binding, {label}: exit {code}: {errors.strip()[-200:]}")
 
         script = self.export / "tools/deck_package.py"
 

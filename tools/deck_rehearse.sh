@@ -46,7 +46,7 @@ python3 -E -s -B "$source_export/tools/deck_package.py" --profile core-only --ex
     --build "$out/build" --libretro-header "$header" \
     --openssl-notice /usr/share/doc/libssl-dev/copyright --output "$zip"
 python3 -E -s -B "$source_export/tools/deck_package.py" --profile core-only --verify "$zip" \
-    --build "$out/build" --extract-to "$out/extracted"
+    --export-sha256 "$digest" --build "$out/build" --extract-to "$out/extracted"
 
 cmp "$core" "$built" || fail 'extracted core differs from the built core'
 python3 -I -B - "$core" "$out/build/build.json" "$source_export" "$out" <<'EOF'
