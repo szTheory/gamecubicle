@@ -33,12 +33,28 @@ that misaligned `lmw` and `stmw` fault. The 750CL manual supports this:
 
 The project stops with a memory fault and does not deliver the alignment exception to the guest.
 
+## Instruction names
+
+`manual-mnemonics.txt` holds instruction names only, one per base instruction, from the alphabetical
+instruction listing (750CL section 12.2) and the 750CL-specific listing (appendix B.1), with the
+record, overflow, link and absolute suffixes removed.
+
+This manual copy has no page, table entry or encoding for the D-form paired-single quantized loads
+and stores (`psq_l`, `psq_lu`, `psq_st`, `psq_stu`); it describes only the four indexed forms. The
+four D-form names therefore have no name entry and no inventory row. They are not listed, so the
+inventory refuses them. The claim that the inventory covers the manual's listing is limited to what
+this copy contains.
+
 ## Encoding words
 
 `encodings.s` holds one line per inventory sample with encoding `asm`. The words in `encodings.json`
 come from the pinned assembler named there (`tools/cpu_oracle_check.py --assemble`). The assembler
 checks encodings only: it accepts some forms the inventory refuses, so acceptance says nothing about
 admission.
+
+The pinned assembler encodes the `mftb` mnemonic with the extended opcode of `mfspr` (339), not with
+the `mftb` encoding of the manual (371). The words recorded for `mftb_tbl`, `mftb_tbu` and
+`mftb_other` are therefore the `mfspr` spelling.
 
 ## Encoding exceptions
 

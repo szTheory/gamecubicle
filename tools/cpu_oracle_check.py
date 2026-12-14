@@ -2,6 +2,7 @@
 """Checks on the CPU oracle inputs under fixtures/cpu-oracle.
 
   python3 -I tools/cpu_oracle_check.py --self-test          planted faults must be caught
+  python3 -I tools/cpu_oracle_check.py --check-inventory    closed list, contract and name coverage
   python3 -I tools/cpu_oracle_check.py --check-words        inventory, encodings.s and words agree
   python3 -I tools/cpu_oracle_check.py --check-encodings    the model decodes every frozen word
   python3 -I tools/cpu_oracle_check.py --assemble [--check] --archive PATH
@@ -31,6 +32,7 @@ INVENTORY = FIXTURES + '/inventory.tsv'
 SOURCE = FIXTURES + '/encodings.s'
 WORDS = FIXTURES + '/encodings.json'
 MODEL = 'tools/cpu_reference.py'
+NAMES = FIXTURES + '/manual-mnemonics.txt'
 
 INVENTORY_LIMIT = 1024 * 1024
 WORDS_LIMIT = 4 * 1024 * 1024
@@ -51,6 +53,24 @@ EXTRACT = ['objcopy', '--output-target=binary', '-j', '.text', 'enc.o', 'enc.bin
 REJECT_TARGETS = ['750', '604', '603e', '601', '970', 'pwr4', '440']
 CONTROL_LINE = 'add 3,4,5'
 MANUAL_SECTION = re.compile(r'(750CL|PEM):[0-9A-Z]+(\.[0-9]+)*')
+CLOSURE = 'Everything not listed here is refused.'
+HEADER_ITEMS = ('Dispositions:', 'State:', 'Execution:', 'Outcomes:', 'Vector scope:',
+                'Project policies:', 'Decode interface:', 'Model command line:', 'Vector grammar:',
+                'Known answers:', 'Encoding exception:')
+EXCEPTION = 'Encoding exception: the pinned assembler does not produce or check the word of mcrxr'
+LABELS = ('project_unlisted_refused', 'project_invalid_form_refused', 'project_trap_refused',
+          'project_divide_undefined', 'project_misaligned_single_ok',
+          'project_multiple_align_fault', 'project_unmapped_fault', 'project_cache_noop_checked',
+          'project_sync_noop', 'project_dcbz_ram')
+INHERITED = frozenset(('mfmsr', 'mtmsr', 'rfi', 'mfspr_srr0', 'mtspr_srr0', 'mfspr_srr1',
+                       'mtspr_srr1', 'mfspr_dec', 'mtspr_dec', 'mftb_tbl', 'mftb_tbu'))
+CLASS_ROWS = ('invalid_form', 'illegal_word')
+# Variant spellings of a listed name that have their own admit row.
+OVERFLOW = ('add', 'addc', 'adde', 'addme', 'addze', 'subf', 'subfc', 'subfe', 'subfme', 'subfze',
+            'neg', 'mullw', 'divw', 'divwu')
+BRANCHES = {'ba': 'b', 'bl': 'b', 'bla': 'b', 'bca': 'bc', 'bcl': 'bc', 'bcla': 'bc',
+            'bclrl': 'bclr', 'bcctrl': 'bcctr'}
+SPLIT = ('mfspr', 'mtspr', 'mftb')  # one row per register, named name_register
 ASM_FIELDS = {'form_id', 'asm', 'word', 'origin'}
 MANUAL_FIELDS = ASM_FIELDS | {'section', 'operands', 'assembler_checked', 'rejected_targets'}
 
@@ -160,6 +180,59 @@ def read_words(root):
         require(type(entry['word']) is str and re.fullmatch(r'[0-9a-f]{8}', entry['word']),
                 'words entry word')
     return data
+
+
+def read_names(root):
+    names = [line for line in read_text(root / NAMES, INVENTORY_LIMIT).split('\n')
+             if line and not line.startswith('#')]
+    require(names, 'empty name list')
+    require(names == sorted(set(names)), 'name list is not sorted and unique')
+    require(all(re.fullmatch(r'[a-z][a-z0-9_]*\.?', name) for name in names), 'name list entry')
+    return set(names)
+
+
+def listed_name(form, names):
+    """The listed name a row stands for, or None."""
+    candidates = [form, BRANCHES.get(form)]
+    if form.endswith('.'):
+        candidates.append(form[:-1])
+    for suffix in ('o', 'o.'):
+        if form.endswith(suffix) and form[:-len(suffix)] in OVERFLOW:
+            candidates.append(form[:-len(suffix)])
+    if form.rsplit('_', 1)[0] in SPLIT:
+        candidates.append(form.rsplit('_', 1)[0])
+    return next((name for name in candidates if name in names), None)
+
+
+def check_inventory(root):
+    comments, rows = read_inventory(root)
+    text = '\n'.join(comments)
+    require('# ' + CLOSURE in comments, 'closure sentence is missing')
+    for item in HEADER_ITEMS:
+        require('# ' + item in text, 'inventory header item is missing: ' + item)
+    declared = [m[1] for m in (re.match(r'# policy (project_[a-z0-9_]+): \S', line)
+                               for line in comments) if m]
+    require(sorted(declared) == sorted(LABELS), 'declared policy labels differ from the policy set')
+    for row in rows:
+        labels = [] if row['policy'] == '-' else row['policy'].split(',')
+        require(set(labels) <= set(declared) and len(labels) == len(set(labels)),
+                'undeclared or repeated policy label: ' + row['form_id'])
+    by = {name: {r['form_id'] for r in rows if r['disposition'] == name} for name in DISPOSITIONS}
+    require(all(by.values()), 'a disposition has no rows')
+    require(by['inherited'] == INHERITED, 'inherited set differs from the frozen set')
+    unassembled = {r['form_id'] for r in rows
+                   if r['disposition'] == 'admit' and r['encoding'] != 'asm'}
+    require(unassembled == {'mcrxr'}, 'admit rows without an assembler word must be exactly mcrxr')
+    require('# ' + EXCEPTION in text, 'encoding exception line is missing')
+    names, forms = read_names(root), [r['form_id'] for r in rows]
+    for name in sorted(names):
+        require(any(f in (name, name + '.') or (f.startswith(name + '_') and f not in names)
+                    for f in forms), 'listed name has no row: ' + name)
+    for form in forms:
+        if form not in CLASS_ROWS and not form.endswith('_other'):
+            require(listed_name(form, names), 'row name is not listed: ' + form)
+    return {'rows': len(rows), 'admit': len(by['admit']), 'refuse': len(by['refuse']),
+            'inherited': len(by['inherited']), 'names': len(names)}
 
 
 def source_lines(rows):
@@ -416,6 +489,25 @@ def expect_failure(label, diagnostic, action):
     raise ValueError('self-test fault not caught: ' + label)
 
 
+def inventory_faults():
+    def change(old, new, name=INVENTORY):
+        return lambda root: edit(root, name, old, new)
+
+    return [
+        ('changed_inherited_set', 'inherited set',
+         change('mfmsr\tsystem\tinherited', 'mfmsr\tsystem\trefuse')),
+        ('undeclared_label', 'undeclared or repeated policy label',
+         change('\tproject_sync_noop\n', '\tproject_bogus\n')),
+        ('removed_closure_sentence', 'closure sentence', change('# ' + CLOSURE + '\n', '')),
+        ('second_admit_without_word', 'exactly mcrxr',
+         change('add\tarithmetic\tadmit\tasm', 'add\tarithmetic\tadmit\tmanual')),
+        ('listed_name_without_row', 'listed name has no row',
+         change('\ncmpli\n', '\ncmpli\ncmplz\n', NAMES)),
+        ('unlisted_row_name', 'row name is not listed',
+         change('invalid_form\tother', 'zzz\tother\trefuse\tnone\t-\t-\ninvalid_form\tother')),
+    ]
+
+
 def self_test(root):
     encoding_faults = [
         ('corrupted_word', 'decode mismatch', corrupted_word),
@@ -435,6 +527,14 @@ def self_test(root):
             mutate(copy)
             expect_failure(label, diagnostic, lambda: check_encodings(copy))
         caught.append(label)
+    for label, diagnostic, mutate in inventory_faults():
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-selftest-') as name:
+            copy = Path(name)
+            shutil.copytree(root / FIXTURES, copy / FIXTURES)
+            check_inventory(copy)
+            mutate(copy)
+            expect_failure(label, diagnostic, lambda: check_inventory(copy))
+        caught.append(label)
     refuse_relocations(synthetic_object(1))
     expect_failure('relocation_section', 'relocation section',
                    lambda: refuse_relocations(synthetic_object(4)))
@@ -446,7 +546,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
-    for name in ('assemble', 'check-words', 'check-encodings', 'self-test'):
+    for name in ('assemble', 'check-inventory', 'check-words', 'check-encodings', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -457,7 +557,7 @@ def main():
             counts = assemble(ROOT, args.archive, args.check)
         else:
             require(not args.archive and not args.check, '--archive and --check need --assemble')
-            counts = {'check-words': check_words, 'check-encodings': check_encodings,
+            counts = {'check-inventory': check_inventory, 'check-words': check_words, 'check-encodings': check_encodings,
                       'self-test': self_test}[args.mode](ROOT)
     except Exception as error:  # a model under check may raise anything
         print('CPU_ORACLE_ERROR %s: %s' % (type(error).__name__, error))
