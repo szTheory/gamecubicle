@@ -258,7 +258,9 @@ def install_cases(bundle, work, env, dols, verified):
         (missing / name).unlink()
         command(["/bin/sh", missing / "install-on-deck.sh", esde, roms], work, env,
                 expect="Preview file missing")
-        require(not list(home.iterdir()), "missing input left a partial install")
+        # A cache is not an install target, and amd64 emulation creates one.
+        require(not [path for path in home.iterdir() if path.name != ".cache"],
+                "missing input left a partial install")
 
     command(installer, work, env)
     unchanged()

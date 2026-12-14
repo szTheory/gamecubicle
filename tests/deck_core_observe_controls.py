@@ -52,7 +52,8 @@ def install(change):
             script.write_text(text.replace(*change))
         verified = {path.name: observer.sha(path) for path in bundle.iterdir()}
         env = {"HOME": str(work / "isolated home"), "PATH": observer.PATH, "LC_ALL": "C"}
-        Path(env["HOME"]).mkdir()
+        # amd64 emulation leaves this behind for any process given this HOME.
+        (Path(env["HOME"]) / ".cache" / "rosetta").mkdir(parents=True)
         observer.install_cases(bundle, work, env, {"Paddle": b"paddle", "Route": b"route"},
                                verified)
 
