@@ -37,7 +37,8 @@
 #
 # Decode interface: decode(word) returns None for a word refused because of the word itself and
 # otherwise (form_id, operands), with operands as integers in the order and signedness written in
-# the assembler column. Taken traps and faults still decode. Inherited words are not checked.
+# the assembler column: a sample operand d(rA) gives d then rA, and .+N or .-N gives N or -N.
+# Taken traps and faults still decode. Inherited words are not checked.
 # expect(word, inputs) takes the word as an integer and the text after "in:" and returns the text
 # after "out:".
 #

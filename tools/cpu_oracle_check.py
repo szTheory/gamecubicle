@@ -5,6 +5,8 @@
   python3 -I tools/cpu_oracle_check.py --check-inventory    closed list, contract and name coverage
   python3 -I tools/cpu_oracle_check.py --check-words        inventory, encodings.s and words agree
   python3 -I tools/cpu_oracle_check.py --check-encodings    the model decodes every frozen word
+  python3 -I tools/cpu_oracle_check.py --check-vectors      vectors and known answers against the model
+  python3 -I tools/cpu_oracle_check.py --check-public       no private locators in public files
   python3 -I tools/cpu_oracle_check.py --assemble [--check] --archive PATH
 
 --assemble is a development step that runs the pinned compiler from the verified archive; it is
@@ -33,10 +35,14 @@ SOURCE = FIXTURES + '/encodings.s'
 WORDS = FIXTURES + '/encodings.json'
 MODEL = 'tools/cpu_reference.py'
 NAMES = FIXTURES + '/manual-mnemonics.txt'
+VECTORS = FIXTURES + '/vectors.txt'
+ANSWERS = FIXTURES + '/known-answers.txt'
 
 INVENTORY_LIMIT = 1024 * 1024
 WORDS_LIMIT = 4 * 1024 * 1024
 MODEL_LIMIT = 4 * 1024 * 1024
+VECTOR_LIMIT = 4 * 1024 * 1024
+CASE_LIMIT = 3000
 COLUMNS = ['form_id', 'class', 'disposition', 'encoding', 'assembler', 'policy']
 CLASSES = ('arithmetic', 'compare', 'logical', 'rotate_shift', 'cr', 'spr', 'branch', 'load',
            'store', 'multiple', 'string', 'atomic', 'cache', 'sync', 'trap', 'system', 'mmu',
@@ -71,6 +77,15 @@ OVERFLOW = ('add', 'addc', 'adde', 'addme', 'addze', 'subf', 'subfc', 'subfe', '
 BRANCHES = {'ba': 'b', 'bl': 'b', 'bla': 'b', 'bca': 'bc', 'bcl': 'bc', 'bcla': 'bc',
             'bclrl': 'bclr', 'bcctrl': 'bcctr'}
 SPLIT = ('mfspr', 'mtspr', 'mftb')  # one row per register, named name_register
+WORD_ADDRESS = 0x80010000
+WINDOWS = ((0x80100000, 0x80100100), (0x817FFF00, 0x81800000))
+RETIRED = 'GC_BUDGET_EXHAUSTED'
+STOPS = (RETIRED, 'GC_UNSUPPORTED', 'GC_MEMORY_FAULT')
+REGISTERS = frozenset(['r%d' % n for n in range(32)] + ['cr', 'xer', 'lr', 'ctr', 'pc'])
+TAGS = ('carry', 'overflow', 'record_cr0', 'ra_zero', 'register_overlap', 'rotate_wrap',
+        'branch_taken', 'branch_not_taken')
+CITE = re.compile(r'%s(\+%s)*' % (MANUAL_SECTION.pattern, MANUAL_SECTION.pattern))
+DIVIDES = tuple(base + suffix for base in ('divw', 'divwu') for suffix in ('', '.', 'o', 'o.'))
 ASM_FIELDS = {'form_id', 'asm', 'word', 'origin'}
 MANUAL_FIELDS = ASM_FIELDS | {'section', 'operands', 'assembler_checked', 'rejected_targets'}
 
@@ -317,6 +332,207 @@ def check_encodings(root):
     return {'admitted': admitted, 'refused': refused, 'inherited_skipped': skipped}
 
 
+def parse_entries(text, out):
+    """A comma list of key=value; memory keys become addresses."""
+    entries = {}
+    for item in [] if text == '-' else text.split(','):
+        key, separator, value = item.partition('=')
+        require(separator, 'entry is not key=value: ' + item)
+        if key.startswith('m@'):
+            require(re.fullmatch(r'm@[0-9A-Fa-f]{8}', key), 'unknown key: ' + key)
+            require(re.fullmatch(r'([0-9A-Fa-f]{2})+', value), 'memory value: ' + item)
+            key, value = int(key[2:], 16), bytes.fromhex(value)
+            require(any(low <= key and key + len(value) <= high for low, high in WINDOWS),
+                    'memory outside the vector windows: ' + item)
+        else:
+            require(key in REGISTERS and (out or key != 'pc'), 'unknown key: ' + key)
+            require(re.fullmatch(r'[0-9a-f]{8}', value), 'register value: ' + item)
+            value = int(value, 16)
+        require(key not in entries, 'repeated key: ' + item)
+        entries[key] = value
+    return entries
+
+
+def parse_out(text):
+    head, _, rest = text.partition(',')
+    require(head.startswith('stop=') and head[5:] in STOPS, 'stop name: ' + head)
+    return head[5:], parse_entries(rest or '-', True)
+
+
+def final_state(inputs, stop, changes):
+    """The complete expected state: inputs overlaid with the out entries, zero elsewhere."""
+    registers, memory = {'pc': WORD_ADDRESS}, {}
+    for entries in (inputs, changes):
+        for key, value in entries.items():
+            if type(key) is int:
+                memory.update({key + i: byte for i, byte in enumerate(value)})
+            else:
+                registers[key] = value
+    return (stop, {k: v for k, v in registers.items() if v}, {k: v for k, v in memory.items() if v})
+
+
+def read_cases(root, name, known, rows, declared):
+    """Parse vectors.txt, or known-answers.txt when `known`; check everything local to a line."""
+    cases, seen = [], set()
+    for line in read_text(root / name, VECTOR_LIMIT).split('\n'):
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split(' ')
+        ident = fields[0][5:]
+        require(fields[0].startswith('case=') and re.fullmatch(r'[a-z0-9_.]+/[0-9]+', ident),
+                'case field: ' + fields[0])
+        require(ident not in seen, 'duplicate case id: ' + ident)
+        seen.add(ident)
+        cite = edges = None
+        if known:
+            require(len(fields) > 2 and fields[-2].startswith('cite=') and
+                    CITE.fullmatch(fields[-2][5:]), 'known answer without a cite: ' + ident)
+            require(fields[-1].startswith('edge='), 'known answer without an edge field: ' + ident)
+            cite = fields[-2][5:]
+            edges = [] if fields[-1] == 'edge=-' else fields[-1][5:].split(',')
+            require(set(edges) <= set(TAGS) and len(edges) == len(set(edges)), 'edge tag: ' + ident)
+            fields = fields[:-2]
+        form = ident.rsplit('/', 1)[0]
+        require(form in rows and rows[form]['disposition'] != 'inherited',
+                'case of an unknown or inherited form: ' + ident)
+        composed = rows[form]['encoding'] != 'asm'
+        require(len(fields) == 5 + composed, 'missing or unexpected origin field: ' + ident)
+        if composed:
+            require(fields[5].startswith('origin=manual:') and
+                    MANUAL_SECTION.fullmatch(fields[5][14:]), 'malformed origin field: ' + ident)
+        for field, prefix in zip(fields[1:5], ('word=', 'label=', 'in:', 'out:')):
+            require(field.startswith(prefix), 'field order: ' + ident)
+        word, label = fields[1][5:], fields[2][6:]
+        require(re.fullmatch(r'[0-9A-Fa-f]{8}', word), 'word field: ' + ident)
+        require(label == '-' or label in declared, 'undeclared case label: ' + ident)
+        inputs = parse_entries(fields[3][3:], False)
+        stop, changes = parse_out(fields[4][4:])
+        if stop == RETIRED:
+            require('pc' in changes, 'retired case does not list pc: ' + ident)
+        else:
+            require(not changes, 'refused or faulting case lists a change: ' + ident)
+        cases.append({'id': ident, 'form': form, 'word': int(word, 16), 'label': label,
+                      'in': fields[3][3:], 'inputs': inputs, 'stop': stop, 'changes': changes,
+                      'edges': edges, 'composed': composed})
+    require(cases, 'empty case file: ' + name)
+    require(len(cases) <= CASE_LIMIT, 'too many cases: ' + name)
+    return cases
+
+
+def register_fields(row, word):
+    """Values of the word's fields that name a general register in this form."""
+    opcode, kind = word >> 26, row['class']
+    d, a, b = (word >> 21) & 31, (word >> 16) & 31, (word >> 11) & 31
+    if opcode in (20, 21):
+        return [d, a]
+    if opcode == 23:
+        return [d, a, b]
+    if kind in ('compare', 'trap', 'cache'):
+        return [a, b] if opcode == 31 else []
+    if kind not in ('arithmetic', 'logical', 'rotate_shift', 'load', 'store', 'multiple'):
+        return []
+    if opcode != 31 or row['form_id'].startswith('srawi'):
+        return [d, a]
+    return [d, a, b]
+
+
+def tag_holds(tag, case, row):
+    """A structural test, so a known answer cannot claim an edge it does not exercise."""
+    form, word = case['form'], case['word']
+    if tag == 'carry':
+        return 'xer' in case['inputs'] or 'xer' in case['changes']
+    if tag == 'overflow':
+        return (form.rstrip('.').endswith('o') and form.rstrip('.')[:-1] in OVERFLOW and
+                'xer' in case['changes'])
+    if tag == 'record_cr0':
+        return form.endswith('.') and 'cr' in case['changes']
+    if tag == 'ra_zero':
+        return (word >> 16) & 31 == 0
+    if tag == 'register_overlap':
+        used = [value for value in register_fields(row, word) if value]
+        return len(used) != len(set(used))
+    if tag == 'rotate_wrap':
+        return form.startswith('rlw') and (word >> 6) & 31 > (word >> 1) & 31
+    if row['class'] != 'branch' or case['stop'] != RETIRED:
+        return False
+    taken = case['changes']['pc'] != WORD_ADDRESS + 4
+    return taken if tag == 'branch_taken' else not taken
+
+
+def check_vectors(root):
+    comments, inventory = read_inventory(root)
+    rows = {row['form_id']: row for row in inventory}
+    declared = [m[1] for m in (re.match(r'# policy (project_[a-z0-9_]+): \S', line)
+                               for line in comments) if m]
+    cases = read_cases(root, VECTORS, False, rows, declared)
+    answers = read_cases(root, ANSWERS, True, rows, declared)
+    covered = {case['form'] for case in cases}
+    for name, row in rows.items():
+        require(row['disposition'] == 'inherited' or name in covered, 'row without a case: ' + name)
+    labelled = {case['label'] for case in cases}
+    for label in declared:
+        require(label in labelled, 'policy label without a case: ' + label)
+    for name in ('tw', 'twi'):
+        if name in rows:
+            stops = {case['stop'] for case in cases if case['form'] == name}
+            require({RETIRED, 'GC_UNSUPPORTED'} <= stops,
+                    'trap needs a retired and a refused case: ' + name)
+    divided = {case['form'] for case in cases if case['label'] == 'project_divide_undefined'}
+    for name in DIVIDES:
+        require(name not in rows or name in divided, 'divide form without a divide case: ' + name)
+    answered = {case['form'] for case in answers}
+    for name, row in rows.items():
+        require(row['disposition'] != 'admit' or name in answered,
+                'admit row without a known answer: ' + name)
+    for tag in TAGS:
+        require(any(tag in case['edges'] for case in answers), 'edge tag without an answer: ' + tag)
+    for case in answers:
+        for tag in case['edges']:
+            require(tag_holds(tag, case, rows[case['form']]),
+                    'edge tag does not hold: %s %s' % (case['id'], tag))
+    model = load_model(root, ('decode', 'expect'))
+    for case in cases + answers:
+        result = decoded(model, case['word'])
+        if rows[case['form']]['disposition'] == 'admit':
+            require(result is not None and result[0] == case['form'],
+                    'word does not decode to its form: ' + case['id'])
+        else:
+            require(result is None, 'word of a refused form decodes: ' + case['id'])
+    for case in answers:
+        text = model.expect(case['word'], case['in'])
+        require(type(text) is str, 'model expect result: ' + case['id'])
+        stop, changes = parse_out(text)
+        require(final_state(case['inputs'], stop, changes) ==
+                final_state(case['inputs'], case['stop'], case['changes']),
+                'model disagrees with a known answer: ' + case['id'])
+    composed = {case['word'] for case in cases + answers if case['composed']}
+    return {'cases': len(cases), 'forms': len(covered), 'known_answers': len(answers),
+            'hand_composed_words': len(composed)}
+
+
+def private_patterns():
+    """Built from parts so that this file does not match itself."""
+    return [('planning directory', '.plan' + 'ning'), ('home prefix', '/Us' + 'ers/'),
+            ('home prefix', '/ho' + 'me/'), ('home prefix', '~' + '/'),
+            ('home variable', '$' + 'HOME'), ('home variable', '$' + '{HOME'),
+            ('temporary directory', '/t' + 'mp/'), ('temporary directory', '/private/' + 'var'),
+            ('temporary directory', '/var/' + 'folders'), ('load output', 'load ' + 'average')]
+
+
+def check_public(root):
+    files = sorted(root.glob('tools/cpu_*.py'))
+    for folder in (FIXTURES, 'fixtures/upstream'):
+        files += sorted(path for path in (root / folder).rglob('*') if not path.is_dir())
+    require(files, 'no public files to scan')
+    for path in files:
+        require(path.stat().st_size <= VECTOR_LIMIT, 'oversized file: ' + path.name)
+        data = path.read_bytes()
+        for kind, pattern in private_patterns():
+            require(pattern.encode('ascii') not in data,
+                    'private text (%s) in %s' % (kind, path.relative_to(root).as_posix()))
+    return {'files': len(files)}
+
+
 def refuse_relocations(data):
     """data is a big-endian ELF32 object; a section of type RELA (4) or REL (9) is refused."""
     require(len(data) >= 52 and data[:6] == b'\x7fELF\x01\x02', 'object is not big-endian ELF32')
@@ -489,6 +705,109 @@ def expect_failure(label, diagnostic, action):
     raise ValueError('self-test fault not caught: ' + label)
 
 
+def tiny_set():
+    """A small inventory with its cases, for the self-test only. The stub model is a table."""
+    rows = [('addo.', 'arithmetic', 'admit', 'asm', 'addo. 3,4,4', '-'),
+            ('addi', 'arithmetic', 'admit', 'asm', 'addi 3,0,5', '-'),
+            ('rlwinm', 'rotate_shift', 'admit', 'asm', 'rlwinm 3,4,0,20,10', '-'),
+            ('bc', 'branch', 'admit', 'asm', 'bc 12,2,.+8', '-'),
+            ('stw', 'store', 'admit', 'asm', 'stw 5,0(6)', 'project_unmapped_fault'),
+            ('divw', 'arithmetic', 'admit', 'asm', 'divw 3,4,5', 'project_divide_undefined'),
+            ('tw', 'trap', 'admit', 'asm', 'tw 4,3,5', 'project_trap_refused'),
+            ('ps_add', 'paired_single', 'refuse', 'none', '-', '-')]
+    next_pc = 'stop=GC_BUDGET_EXHAUSTED,pc=80010004'
+    lines = [('addo./1', '7c642615', '-', 'r4=80000000', next_pc + ',xer=c0000000,cr=50000000',
+              'carry,overflow,record_cr0,register_overlap'),
+             ('addi/1', '38600005', '-', '-', next_pc + ',r3=00000005', 'ra_zero'),
+             ('rlwinm/1', '54830514', '-', 'r4=ffffffff', next_pc + ',r3=ffe00fff',
+              'rotate_wrap'),
+             ('bc/1', '41820008', '-', 'cr=20000000', 'stop=GC_BUDGET_EXHAUSTED,pc=80010008',
+              'branch_taken'),
+             ('bc/2', '41820008', '-', '-', next_pc, 'branch_not_taken'),
+             ('stw/1', '90a60000', '-', 'r5=11223344,r6=80100000', next_pc + ',m@80100000=11223344',
+              '-'),
+             ('stw/2', '90a60000', 'project_unmapped_fault', 'r6=81800000', 'stop=GC_MEMORY_FAULT',
+              '-'),
+             ('divw/1', '7c642bd6', 'project_divide_undefined', 'r4=00000007',
+              next_pc + ',r3=00000000', '-'),
+             ('tw/1', '7c832808', '-', '-', next_pc, '-'),
+             ('tw/2', '7c832808', 'project_trap_refused', 'r3=00000001,r5=00000002',
+              'stop=GC_UNSUPPORTED', '-'),
+             ('ps_add/1', '1064282a', '-', '-', 'stop=GC_UNSUPPORTED', '-')]
+    return rows, lines
+
+
+def tiny_root(root):
+    rows, lines = tiny_set()
+    (root / FIXTURES).mkdir(parents=True)
+    (root / 'tools').mkdir()
+    header = ['# policy %s: stub.' % label for label in
+              ('project_unmapped_fault', 'project_divide_undefined', 'project_trap_refused')]
+    (root / INVENTORY).write_text(
+        '\n'.join(header + ['\t'.join(row) for row in [COLUMNS] + rows]) + '\n', encoding='ascii')
+    vectors, answers, decode, expect = [], [], {}, {}
+    for ident, word, label, inputs, out, edges in lines:
+        form = ident.split('/')[0]
+        origin = ' origin=manual:750CL:B.1' if form == 'ps_add' else ''
+        line = 'case=%s word=%s label=%s in:%s out:%s%s' % (ident, word, label, inputs, out, origin)
+        vectors.append(line)
+        answers.append(line + ' cite=750CL:12.2 edge=' + edges)
+        if form != 'ps_add':
+            decode[int(word, 16)] = (form, ())
+        expect[(int(word, 16), inputs)] = out
+    (root / VECTORS).write_text('\n'.join(vectors) + '\n', encoding='ascii')
+    (root / ANSWERS).write_text('\n'.join(answers) + '\n', encoding='ascii')
+    (root / MODEL).write_text(
+        'DECODE = %r\nEXPECT = %r\n\n\ndef decode(word):\n    return DECODE.get(word)\n\n\n'
+        'def expect(word, inputs):\n    return EXPECT[(word, inputs)]\n' % (decode, expect),
+        encoding='ascii')
+
+
+def vector_faults():
+    def change(old, new, name=VECTORS):
+        return lambda root: edit(root, name, old, new)
+
+    def drop(prefix, name):
+        def mutate(root):
+            text = (root / name).read_text(encoding='ascii').split('\n')
+            kept = [line for line in text if not line.startswith(prefix)]
+            require(len(kept) < len(text), 'self-test mutation anchor missing: ' + prefix)
+            (root / name).write_text('\n'.join(kept), encoding='ascii')
+        return mutate
+
+    def plant(root):
+        edit(root, VECTORS, 'case=addi/1', '# ' + private_patterns()[1][1] + 'someone\ncase=addi/1')
+
+    origin = ' origin=manual:750CL:B.1'
+    return [
+        ('duplicate_case_id', 'duplicate case id', change('case=bc/2', 'case=bc/1')),
+        ('unknown_key', 'unknown key', change('in:r4=80000000', 'in:r32=80000000')),
+        ('admit_row_without_case', 'row without a case', drop('case=addi/', VECTORS)),
+        ('policy_label_without_case', 'policy label without a case',
+         change('label=project_unmapped_fault', 'label=-')),
+        ('memory_outside_windows', 'outside the vector windows',
+         change('m@80100000', 'm@80100100')),
+        ('fault_with_register_change', 'lists a change',
+         change('out:stop=GC_MEMORY_FAULT', 'out:stop=GC_MEMORY_FAULT,r3=00000001')),
+        ('wrong_form_word', 'does not decode to its form',
+         change('case=addi/1 word=38600005', 'case=addi/1 word=7c642bd6')),
+        ('missing_origin', 'origin field', change(origin, '')),
+        ('misplaced_origin', 'origin field',
+         change('out:stop=GC_UNSUPPORTED' + origin + '\n', 'out:stop=GC_UNSUPPORTED' + origin +
+                '\ncase=tw/3 word=7c832808 label=- in:- out:stop=GC_UNSUPPORTED' + origin + '\n')),
+        ('admit_row_without_answer', 'admit row without a known answer',
+         drop('case=addi/', ANSWERS)),
+        ('tag_without_answer', 'edge tag without an answer',
+         change('edge=rotate_wrap', 'edge=-', ANSWERS)),
+        ('tag_structure_fails', 'edge tag does not hold',
+         change('edge=branch_not_taken', 'edge=branch_not_taken,branch_taken', ANSWERS)),
+        ('answer_without_cite', 'without a cite', change(' cite=750CL:12.2', '', ANSWERS)),
+        ('answer_model_disagrees', 'disagrees with a known answer',
+         change('r3=00000005', 'r3=00000006', ANSWERS)),
+        ('planted_private_path', 'private text', plant),
+    ]
+
+
 def inventory_faults():
     def change(old, new, name=INVENTORY):
         return lambda root: edit(root, name, old, new)
@@ -535,6 +854,16 @@ def self_test(root):
             mutate(copy)
             expect_failure(label, diagnostic, lambda: check_inventory(copy))
         caught.append(label)
+    for label, diagnostic, mutate in vector_faults():
+        check = check_public if label == 'planted_private_path' else check_vectors
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-selftest-') as name:
+            copy = Path(name)
+            tiny_root(copy)
+            check_vectors(copy)
+            check_public(copy)
+            mutate(copy)
+            expect_failure(label, diagnostic, lambda: check(copy))
+        caught.append(label)
     refuse_relocations(synthetic_object(1))
     expect_failure('relocation_section', 'relocation section',
                    lambda: refuse_relocations(synthetic_object(4)))
@@ -546,7 +875,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
-    for name in ('assemble', 'check-inventory', 'check-words', 'check-encodings', 'self-test'):
+    for name in ('assemble', 'check-inventory', 'check-words', 'check-encodings', 'check-vectors',
+                 'check-public', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -557,8 +887,9 @@ def main():
             counts = assemble(ROOT, args.archive, args.check)
         else:
             require(not args.archive and not args.check, '--archive and --check need --assemble')
-            counts = {'check-inventory': check_inventory, 'check-words': check_words, 'check-encodings': check_encodings,
-                      'self-test': self_test}[args.mode](ROOT)
+            counts = {'check-inventory': check_inventory, 'check-words': check_words,
+                      'check-encodings': check_encodings, 'check-vectors': check_vectors,
+                      'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
     except Exception as error:  # a model under check may raise anything
         print('CPU_ORACLE_ERROR %s: %s' % (type(error).__name__, error))
         return 1
