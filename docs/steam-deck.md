@@ -38,8 +38,8 @@ OpenSSL archive and notice against Debian package ownership.
 ## Reproduce the core-only candidate
 
 The core-only ZIP holds the core, its setup files and notices, and no DOL.
-It is built from a frozen source export, is local and unpublished, and its
-installation and game replay are not yet checked.
+It is built from a frozen source export and is local and unpublished.
+`tools/deck_core_observe.py` checks its installation and both games, as below.
 
 From a clean checkout, fetch the pinned header as above and write the export
 into a new directory. Keep the printed `inventory_sha256`: the verifier, the
@@ -72,8 +72,8 @@ zlib compresses differently is refused.
 python3 -B tools/deck_export.py --output build/core-export
 ```
 
-Create the build container, install the four packages and disconnect its
-network before building.
+Create the build container, install the packages and disconnect its network
+before building. `retroarch`, `xvfb` and `xauth` are for the observer.
 
 ```sh
 docker run -d --platform linux/amd64 --name gamecubicle-core-preview \
@@ -82,7 +82,8 @@ docker run -d --platform linux/amd64 --name gamecubicle-core-preview \
   debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
   sleep infinity
 docker exec gamecubicle-core-preview sh -c 'apt-get update && apt-get install -y \
-  --no-install-recommends build-essential cmake libssl-dev python3'
+  --no-install-recommends build-essential cmake libssl-dev python3 \
+  retroarch xvfb xauth'
 docker network disconnect bridge gamecubicle-core-preview
 docker exec gamecubicle-core-preview mkdir -p /work/trusted/tools /work/a \
   "/work/second run/nested"
@@ -108,9 +109,38 @@ docker exec gamecubicle-core-preview sh -c '
   cmp /work/a/out/build/build.json "/work/second run/out/build/build.json" &&
   cmp /work/a/out/build/gamecubicle_libretro.so "/work/second run/out/build/gamecubicle_libretro.so" &&
   cmp /work/a/out/gamecubicle-core-preview-linux-x86_64.zip "/work/second run/out/gamecubicle-core-preview-linux-x86_64.zip"'
-docker cp gamecubicle-core-preview:/work/a/out build/core-preview
+```
+
+Then observe the ZIP the first run built. Copy a `git archive` of the same
+commit into the container, because the observer is not part of the export, and
+supply the two exact local DOLs by path.
+
+```sh
+docker exec gamecubicle-core-preview mkdir /work/tree /work/dols
+git archive HEAD | docker exec -i gamecubicle-core-preview tar -xf - -C /work/tree
+docker cp /path/to/paddle.dol gamecubicle-core-preview:/work/dols/paddle.dol
+docker cp /path/to/route.dol gamecubicle-core-preview:/work/dols/route.dol
+docker exec gamecubicle-core-preview python3 -B /work/tree/tools/deck_core_observe.py \
+  --export /work/a/export --export-sha256 "$DIGEST" --build /work/a/out/build \
+  --zip /work/a/out/gamecubicle-core-preview-linux-x86_64.zip \
+  --paddle-dol /work/dols/paddle.dol --route-dol /work/dols/route.dol \
+  --commit "$(git rev-parse HEAD)" --output /work/a/observed
+docker cp gamecubicle-core-preview:/work/a/observed build/core-preview
 docker rm -f gamecubicle-core-preview
 ```
+
+The observer replays both games on the extracted core and refuses a changed
+Route DOL, runs the installer in an isolated home, checks the launcher's
+RetroArch arguments, and starts each game with headless RetroArch. Each 32x12
+screenshot must equal, at every pixel, a screen taken from the frozen tests.
+`build/core-preview` then holds the ZIP with `candidate.json` beside it, which
+records the ZIP digest, the logs and the pictures.
+`python3 -B tools/deck_core_observe.py --check-oracle` checks the comparison
+itself on any host.
+
+These checks cover headless Linux only. The screenshot is the frame RetroArch
+received from the core, not what a display showed. The physical Deck, the real
+Flatpak runtime and the interactive ES-DE menu are unobserved.
 
 ## Run the local Route puzzle
 

@@ -1,43 +1,52 @@
 #!/usr/bin/env python3
 """Install the core-only preview ZIP in an isolated home and check what it shows.
 
-Run on Linux x86-64 from a trusted checkout, after deck_rehearse.sh. The DOL is
-supplied by path and is never copied into the repository, export or ZIP.
+Run on Linux x86-64 from a trusted checkout, after deck_rehearse.sh. The Paddle
+and Route DOLs are supplied by path and are never copied into the repository,
+export or ZIP. --check-oracle runs on any host and needs no other argument.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import platform
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 import zlib
 
 sys.dont_write_bytecode = True
 
-from deck_candidate import (CORE, PATH, RETROARCH_CONFIG, command, publish, read_png, require,
-                            sha, write_script)
+from deck_candidate import (COMMAND, CORE, PATH, RETROARCH_CONFIG, command, observe_launchers,
+                            publish, read_png, require, sha, write_script)
 import deck_export
-from deck_package import (ARCHIVE_LIMIT, CORE_ONLY, TEXT_LIMIT, admitted_dol, identity,
-                          read_input)
+from deck_package import (ARCHIVE_LIMIT, CORE_LIMIT, CORE_ONLY, TEXT_LIMIT, admitted_dol,
+                          identity, read_input)
 from game_inputs import strict_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
 INFO = "gamecubicle_libretro.info"
 LAUNCHER = "launch-retroarch.sh"
+SETTINGS = "es_systems.xml"
+SMOKE = "libretro_smoke"
+PADDLE_PASS = "libretro_smoke_pass frames=103 cue=4800 partial_batch=handled"
+ROUTE_PASS = "libretro_route_smoke_pass"
 # RetroArch 1.14.0 reads this key, not screenshot_gpu. With its default the PNG
 # is the scaled window surface, saved upside down, not the frame it was given.
 FRONTEND_CONFIG = RETROARCH_CONFIG + 'video_gpu_screenshot = "false"\n'
 LOAD_MESSAGES = {
     "Paddle": "Loaded the exact Paddle demo through homebrew-gx-audio-1.",
+    "Route": "Loaded the exact Route puzzle through homebrew-si-1.",
 }
 
 
@@ -46,6 +55,32 @@ def admit(path, expected):
     data = read_input(path, TEXT_LIMIT)
     require(identity(data) == expected, f"DOL does not match the admission: {path.name}")
     return data
+
+
+def refused(reason, call, *args):
+    """A negative control: the call must refuse, and for the stated reason."""
+    try:
+        call(*args)
+    except ValueError as exc:
+        require(reason in str(exc), f"control refused for another reason: {exc}")
+        return str(exc)
+    raise ValueError(f"control was accepted, expected: {reason}")
+
+
+def flipped_byte(data):
+    return data[:-1] + bytes([data[-1] ^ 1])
+
+
+def admitted(paddle_dol, route_dol, work):
+    """Both DOLs by size and digest, with a byte-flipped copy of each refused."""
+    route = strict_json(read_input(ROOT / "fixtures/game-route/producer.json", TEXT_LIMIT))["dol"]
+    dols = {}
+    for title, path, expected in (("Paddle", paddle_dol, admitted_dol()), ("Route", route_dol, route)):
+        dols[title] = admit(path, expected)
+        changed = work / f"changed {title}.dol"
+        changed.write_bytes(flipped_byte(dols[title]))
+        refused("DOL does not match the admission", admit, changed, expected)
+    return dols
 
 
 def gray(luma):
@@ -76,6 +111,61 @@ def paddle_oracle():
     return [[gray(luma(x, y)) for x in range(32)] for y in range(12)]
 
 
+def route_oracle():
+    """The ready board as tests/route_guest.c writes it, never from a run."""
+    source = read_input(ROOT / "tests/route_guest.c", TEXT_LIMIT).decode("utf-8")
+    match = re.search(r"static const char board\[6\]\[9\] = \{(.*?)\};", source, re.DOTALL)
+    require(match, "route board missing from tests/route_guest.c")
+    board = re.findall(r'"([^"]*)"', match.group(1))
+    require(len(board) == 6 and all(len(row) == 8 and set(row) <= set("#.SG") for row in board),
+            "route board is not six rows of eight cells")
+
+    # Cells are 4x2 pixels, the lumas are check_field's and the ready step
+    # puts the player in cell (1, 1).
+    def luma(x, y):
+        cell_x, cell_y = x // 4, y // 2
+        if (cell_x, cell_y) == (1, 1):
+            return 235
+        return {"#": 48, "G": 144}.get(board[cell_y][cell_x], 16)
+
+    return [[gray(luma(x, y)) for x in range(32)] for y in range(12)]
+
+
+def write_png(path, rows, scale=1):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    lines = b"".join((b"\0" + bytes(value for value in row for _ in range(3 * scale))) * scale
+                     for row in rows)
+    header = struct.pack(">IIBBBBB", len(rows[0]) * scale, len(rows) * scale, 8, 2, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+                     chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b""))
+
+
+def check_oracle():
+    """Feed the comparison synthetic right and wrong pictures. Return the case count."""
+    oracles = {"Paddle": paddle_oracle(), "Route": route_oracle()}
+    require(Counter(value for row in oracles["Paddle"] for value in row) ==
+            {0: 272, 56: 104, 205: 6, 255: 2}, "Paddle oracle counts differ from assert_picture")
+    cases = 0
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-core-oracle-") as scratch:
+        png = Path(scratch) / "picture.png"
+        for title, oracle in oracles.items():
+            write_png(png, oracle)
+            check_picture(png, oracle)
+            wrong_pixel = [list(row) for row in oracle]
+            wrong_pixel[5][7] ^= 1
+            other = next(rows for name, rows in oracles.items() if name != title)
+            for rows, scale, reason in ((oracle[::-1], 1, "screen mismatch"),
+                                        (wrong_pixel, 1, "screen mismatch at x=7 y=5"),
+                                        (oracle, 3, "screenshot is 96x36"),
+                                        (other, 1, "screen mismatch")):
+                write_png(png, rows, scale)
+                refused(reason, check_picture, png, oracle)
+            cases += 5
+    return cases
+
+
 def check_picture(path, oracle):
     """Require the raw 32x12 frame, equal to the oracle at every pixel."""
     width, height, rows = read_png(path)
@@ -89,21 +179,95 @@ def check_picture(path, oracle):
     return {"width": width, "height": height, "sha256": sha(path)}
 
 
-def install(bundle, work, env, dols):
-    """Run the bundle's installer, then add each DOL the way a tester would."""
+def bundle_members(extracted):
+    return {path.relative_to(extracted).as_posix(): sha(path)
+            for path in sorted((extracted / CORE_ONLY.package_dir).iterdir())}
+
+
+def callback_replay(bundle, build, record, dols, work, env):
+    """Replay both tapes on the extracted core, and refuse a changed Route."""
+    smoke = bundle / SMOKE
+    data = read_input(build / SMOKE, CORE_LIMIT)
+    require(identity(data) == record.get("smoke"), "replay harness differs from the Linux build record")
+    smoke.write_bytes(data)
+    smoke.chmod(0o700)
+    paths = {title: work / f"replay {title}.dol" for title in dols}
+    for title, path in paths.items():
+        path.write_bytes(dols[title])
+    changed = work / "replay changed Route.dol"
+    changed.write_bytes(flipped_byte(dols["Route"]))
+
+    smoke_env = env | {"LD_LIBRARY_PATH": str(bundle)}
+    linked = command(["ldd", smoke], work, smoke_env)
+    require(f"{CORE} => {bundle / CORE}" in linked, "replay harness resolved a different core")
+    outputs = {"paddle": command([smoke, paths["Paddle"]], work, smoke_env),
+               "paddle_and_route": command([smoke, paths["Paddle"], paths["Route"]], work, smoke_env)}
+    require(PADDLE_PASS in outputs["paddle"] and PADDLE_PASS in outputs["paddle_and_route"] and
+            ROUTE_PASS in outputs["paddle_and_route"], "callback replay markers missing")
+    control = command([smoke, paths["Paddle"], changed], work, smoke_env,
+                      expect="libretro_smoke:paddle_to_route")
+    smoke.unlink()
+    command(["sha256sum", "-c", "SHA256SUMS"], bundle, env)
+    return outputs, control
+
+
+def install_cases(bundle, work, env, dols):
+    """Run the bundle's installer and add each DOL the way a tester would."""
     home = Path(env["HOME"])
     esde, roms = home / "ES-DE data", home / "ROM Library"
+    settings = esde / "custom_systems" / SETTINGS
     core_dir = home / ".local" / "share" / "gamecubicle"
     installed = {core_dir / name: bundle / name for name in (CORE, INFO, LAUNCHER)}
+    installed[settings] = bundle / SETTINGS
+    installer = ["/bin/sh", bundle / "install-on-deck.sh", esde, roms]
 
-    command(["/bin/sh", bundle / "install-on-deck.sh", esde, roms], work, env)
+    def unchanged():
+        require(all(sha(dest) == sha(src) for dest, src in installed.items()),
+                "installer changed a bundled file")
+
+    missing = work / "missing source"
+    shutil.copytree(bundle, missing)
+    (missing / CORE).unlink()
+    command(["/bin/sh", missing / "install-on-deck.sh", esde, roms], work, env,
+            expect="Preview file missing")
+    require(not core_dir.exists() and not settings.exists(), "missing input left a partial install")
+
+    command(installer, work, env)
+    unchanged()
+    require((core_dir / LAUNCHER).stat().st_mode & 0o111, "installed launcher is not executable")
+    require(not list((roms / "gamecubicle").iterdir()), "fresh ROM folder is not empty")
+    xml = ET.parse(settings).getroot()
+    systems = xml.findall("system")
+    require(xml.tag == "systemList" and len(systems) == 1, "unexpected ES-DE system roster")
+    system = systems[0]
+    require(system.findtext("name") == "gamecubicle" and
+            system.findtext("path") == "%ROMPATH%/gamecubicle" and
+            ".dol" in system.findtext("extension", "").split() and
+            system.findtext("command") == COMMAND, "unexpected ES-DE launch template")
+
     content = {}
     for title, data in dols.items():
         content[title] = roms / "gamecubicle" / f"GameCubicle {title}.dol"
         content[title].write_bytes(data)
-    require(all(sha(dest) == sha(src) for dest, src in installed.items()),
-            "installer changed a bundled file")
-    return core_dir / LAUNCHER, core_dir / CORE, content
+
+    def untouched():
+        unchanged()
+        require(all(content[title].read_bytes() == data for title, data in dols.items()),
+                "installer changed a supplied DOL")
+
+    for _ in range(2):
+        command(installer, work, env)
+        untouched()
+
+    existing = b"<systemList><system><name>user-system</name></system></systemList>\n"
+    settings.write_bytes(existing)
+    note = command(installer, work, env)
+    require(settings.read_bytes() == existing and "Add the GameCubicle <system> block" in note,
+            "installer overwrote existing ES-DE XML or omitted merge guidance")
+    del installed[settings]
+    untouched()
+    cases = ["missing_input", "fresh", "repeated", "keep_existing_xml", "paths_with_spaces"]
+    return core_dir / LAUNCHER, core_dir / CORE, content, cases
 
 
 def frontend(title, launcher, core, dol, work, env, oracle):
@@ -152,8 +316,8 @@ def observe(args):
         Path(env["HOME"]).mkdir()
         Path(env["TMPDIR"]).mkdir()
 
-        dols = {"Paddle": admit(args.paddle_dol, admitted_dol())}
-        oracles = {"Paddle": paddle_oracle()}
+        dols = admitted(args.paddle_dol, args.route_dol, work)
+        oracles = {"Paddle": paddle_oracle(), "Route": route_oracle()}
 
         # The checkout vouches for the export before anything in it runs.
         deck_export.verify(export, args.export_sha256)
@@ -161,6 +325,7 @@ def observe(args):
         archive.write_bytes(read_input(args.zip, ARCHIVE_LIMIT))
         record_path = work / "build.json"
         record_path.write_bytes(read_input(build / "build.json", TEXT_LIMIT))
+        record = strict_json(record_path.read_bytes())
         extracted = work / "extracted"
         report = json.loads(command(
             [sys.executable, "-E", "-s", "-B", export / "tools" / "deck_package.py",
@@ -168,18 +333,33 @@ def observe(args):
              "--build", build, "--extract-to", extracted], work, env))
         require(report["sha256"] == sha(archive), "archive receipt digest mismatch")
         bundle = extracted / CORE_ONLY.package_dir
-        members = {path.relative_to(extracted).as_posix(): sha(path)
-                   for path in sorted(bundle.iterdir())}
+        members = bundle_members(extracted)
         mark = timed("verify_extract", start)
 
-        launcher, core, content = install(bundle, work, env, dols)
+        replays, harness_control = callback_replay(bundle, build, record, dols, work, env)
+        require(bundle_members(extracted) == members, "replay left the bundle changed")
+        mark = timed("callback_replay", mark)
+
+        launcher, core, content, installed_cases = install_cases(bundle, work, env, dols)
         mark = timed("install", mark)
+
+        observe_launchers(launcher, core, content["Paddle"], work, env)
+        launcher_cases = ["native_arguments", "scoped_flatpak_arguments"]
+        mark = timed("launchers", mark)
 
         pictures, artifacts = {}, []
         for title, dol in content.items():
             pictures[title], files = frontend(title, launcher, core, dol, work, env, oracles[title])
             artifacts += files
+            launcher_cases.append(f"retroarch_xvfb_{title.lower()}")
             mark = timed(f"frontend_{title.lower()}", mark)
+
+        # Each real capture must be refused upside down and as the other title.
+        for title in content:
+            png = work / f"retroarch-{title.lower()}.png"
+            other = next(rows for name, rows in oracles.items() if name != title)
+            for wrong in (oracles[title][::-1], other):
+                refused("screen mismatch", check_picture, png, wrong)
 
         retroarch_version = command(["retroarch", "--version"], work, env).splitlines()[0]
         timings["total"] = round(time.monotonic() - start, 3)
@@ -193,6 +373,12 @@ def observe(args):
             "build_record_sha256": sha(record_path),
             "dol_sha256": {title: identity(data)["sha256"] for title, data in dols.items()},
             "pictures": pictures,
+            "picture_negative_controls": ["vertically_flipped", "other_title"],
+            "callback_replay": replays,
+            "harness_negative_control": harness_control,
+            "install_cases": installed_cases,
+            "launcher_cases": launcher_cases,
+            "source_export": record["source_export"],
             "retroarch_version": retroarch_version,
             "python_version": platform.python_version(),
             "timings_seconds": timings,
@@ -206,18 +392,31 @@ def observe(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--export", required=True, type=Path, help="source export directory")
-    parser.add_argument("--export-sha256", required=True, help="inventory digest the caller recorded")
-    parser.add_argument("--build", required=True, type=Path, help="Linux build directory")
-    parser.add_argument("--zip", required=True, type=Path, help="core-only ZIP to install")
-    parser.add_argument("--paddle-dol", required=True, type=Path)
-    parser.add_argument("--commit", required=True, help="commit the export came from")
-    parser.add_argument("--output", required=True, type=Path, help="new observation directory")
+    parser.add_argument("--check-oracle", action="store_true",
+                        help="check the screen comparison on synthetic pictures and exit")
+    run = [
+        parser.add_argument("--export", type=Path, help="source export directory"),
+        parser.add_argument("--export-sha256", help="inventory digest the caller recorded"),
+        parser.add_argument("--build", type=Path, help="Linux build directory"),
+        parser.add_argument("--zip", type=Path, help="core-only ZIP to install"),
+        parser.add_argument("--paddle-dol", type=Path),
+        parser.add_argument("--route-dol", type=Path),
+        parser.add_argument("--commit", help="commit the export came from"),
+        parser.add_argument("--output", type=Path, help="new observation directory"),
+    ]
     args = parser.parse_args()
+    given = [action for action in run if getattr(args, action.dest) is not None]
+    if args.check_oracle and given:
+        parser.error("--check-oracle takes no other arguments")
+    if not args.check_oracle and len(given) != len(run):
+        parser.error("required: " + " ".join(action.option_strings[0] for action in run))
     try:
+        if args.check_oracle:
+            print(f"deck_core_oracle_pass cases={check_oracle()}")
+            return
         result = observe(args)
     except (OSError, EOFError, ValueError, KeyError, IndexError, subprocess.SubprocessError,
-            zlib.error) as exc:
+            zlib.error, ET.ParseError) as exc:
         parser.exit(1, f"Core observation refused: {exc}\n")
     print(json.dumps(result, sort_keys=True))
 
