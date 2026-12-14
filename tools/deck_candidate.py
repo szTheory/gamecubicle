@@ -81,8 +81,8 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def assert_picture(path):
-    """Check guest palette counts independently of frontend screenshot pitch."""
+def read_png(path):
+    """Decode a bounded screenshot into width, height and rows of RGB bytes."""
     require(path.is_file() and 32 < path.stat().st_size <= 128 * 1024, "missing or oversized screenshot")
     png = path.read_bytes()
     require(png[:8] == b"\x89PNG\r\n\x1a\n", "screenshot is not PNG")
@@ -136,6 +136,13 @@ def assert_picture(path):
                 row[index] = (row[index] + predictor) & 255
         rows.append(row)
         previous = row
+    return width, height, rows
+
+
+def assert_picture(path):
+    """Check guest palette counts independently of frontend screenshot pitch."""
+    width, height, rows = read_png(path)
+    scale, stride = width // 32, width * 3
     # The guest ready field has a 104-pixel border, 6-pixel paddle and
     # 2-pixel ball. The callback replay separately verifies positions.
     samples = Counter(bytes(row[i:i + 3]) for row in rows for i in range(0, stride, 3))

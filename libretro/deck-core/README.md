@@ -7,8 +7,8 @@ exact files. The Linux x86-64 core requires glibc 2.34 or later.
 
 ## Install
 
-1. Compare the ZIP SHA-256 with the candidate receipt before copying or
-   extracting it.
+1. Before copying or extracting the ZIP, compare its SHA-256 with
+   `archive.sha256` in the `candidate.json` supplied beside it.
 2. Extract it, open a terminal in the extracted folder and check the files
    before installing:
 
