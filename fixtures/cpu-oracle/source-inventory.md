@@ -65,3 +65,26 @@ Its entry in `encodings.json` carries `origin` `manual` and `assembler_checked` 
 
 Rows with encoding `none` have no recorded word at all. Any word a model or a test uses for them is
 composed from the manuals and is outside the assembler check.
+
+## Author read list
+
+The model, vectors and known answers were written on 2026-12-14 by a separate agent in a fresh
+directory that held only these three inputs.
+
+| Input | SHA-256 |
+|---|---|
+| `inventory.tsv` | `58c155319122154412e53e9121472c016502acc232357ab0c52ee0c58c36bcdf` |
+| `ppc_750cl.pdf` | `56085281380c9613494d5a373c42977baf0c386785792cd2ca9c19e805977ecb` |
+| `MPCFPE32B.pdf` | `dabf57bb4a94349bd1d6247ddb703129ae7833db7f670880241e48e7ca7f94d5` |
+
+The author reported reading the three inputs and files it created, and opening no URL. It extracted
+text with `pdftotext -layout` and searched it with `grep`, `sed`, `awk` and small Python scripts.
+`tools/cpu_reference.py`, `vectors.txt` and `known-answers.txt` were first committed as the author's
+unmodified output. That the known answers were derived by hand is the author's claim and was not
+verified.
+
+Independence is partial. The author is the same model family as the implementer, its isolation was
+by instruction with no sandbox, and its context already held this project's instruction files and
+memory index, which it reported and said it did not act on. It also reported that it did not read
+every instruction page, so some plain logical and store rules rest on listings, summary sections and
+its background PowerPC knowledge.
