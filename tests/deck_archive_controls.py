@@ -33,6 +33,7 @@ CASES = frozenset((
     "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
     "prefix_bytes", "suffix_bytes", "member_tail_bytes", "excess_inflated_bytes", "directory_payload",
     "header_fields",
+    "manifest_not_canonical",
     "wrong_export_binding", "verify_without_build", "dol_argument", "changed_after_verification",
     "verify_export_binding",
     "setup_scripts", "preview_round_trip", "preview_changed_core",
@@ -346,6 +347,13 @@ class Controls:
             changed = bytearray(data)
             changed[offset] ^= 1
             self.refused(f"header-{offset}", bytes(changed), LAYOUT, material)
+
+        self.case("manifest_not_canonical")
+        rows = payloads["SHA256SUMS"].splitlines(keepends=True)
+        for label, manifest in (("cr", payloads["SHA256SUMS"].replace(b"\n", b"\r")),
+                                ("order", b"".join(reversed(rows)))):
+            self.refused(f"manifest-{label}", package.serialize(altered("SHA256SUMS", manifest), profile),
+                         "archive checksum manifest is not canonical", material)
 
         self.case("wrong_export_binding")
         self.record["source_export"] = {"inventory_sha256": "0" * 64}

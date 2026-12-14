@@ -133,6 +133,9 @@ def validate_members(payloads, build=None, profile=PREVIEW):
     actual_rows = payloads[MANIFEST].splitlines()
     require(sorted(actual_rows) == sorted(manifest(payloads, profile).splitlines()),
             "archive member checksum mismatch")
+    # sha256sum -c reads these bytes on the Deck. The v1.2 preview stays lenient.
+    require(profile.has_dol or payloads[MANIFEST] == manifest(payloads, profile),
+            "archive checksum manifest is not canonical")
     if profile.has_dol:
         require(identity(payloads[DOL]) == admitted_dol(), "DOL does not match the local admission")
     core = payloads[CORE]
