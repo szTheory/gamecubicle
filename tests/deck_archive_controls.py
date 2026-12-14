@@ -32,6 +32,7 @@ CASES = frozenset((
     "round_trip", "identical_bytes", "dol_member", "extra_member", "missing_member", "changed_core",
     "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
     "prefix_bytes", "suffix_bytes", "member_tail_bytes", "excess_inflated_bytes", "directory_payload",
+    "header_fields",
     "wrong_export_binding", "verify_without_build", "dol_argument", "changed_after_verification",
     "verify_export_binding",
     "setup_scripts", "preview_round_trip", "preview_changed_core",
@@ -337,6 +338,14 @@ class Controls:
         hidden = directory_payload(data, "GameCubicle Core Preview/", b"HIDDEN-IN-DIRECTORY" * 4096)
         readable(hidden, "directory payload")
         self.refused("directory", hidden, LAYOUT, material)
+
+        self.case("header_fields")
+        first = next(central_records(data))[0]
+        # Local version, time and date; central versions, time, date and attributes.
+        for offset in (4, 10, 12, *(first + field for field in (4, 6, 12, 14, 36, 38))):
+            changed = bytearray(data)
+            changed[offset] ^= 1
+            self.refused(f"header-{offset}", bytes(changed), LAYOUT, material)
 
         self.case("wrong_export_binding")
         self.record["source_export"] = {"inventory_sha256": "0" * 64}
