@@ -40,7 +40,7 @@ import game_package_proof
 
 BASE_CTEST_REQUIRED = {"native_api", "homebrew_api", "allocation_api", "harness_controls", "compiled_api",
                   "compiled_controls", "surface_api", "surface_controls", "forms_api", "time_mmio_api", "video_api",
-                  "ai_api", "game_admission", "game_dol_api"}
+                  "ai_api", "game_admission", "game_dol_api", "deck_archive_controls"}
 BASE_PACKAGE_REQUIRED = {"initial_consumer", "relocated_consumer", "archive_identity", "compiled_header_identity",
     "ambient_conflict", "wrong_prefix_refused", "no_producer_paths", "private_controls_excluded",
     "initial_dol", "initial_elf", "relocated_dol", "relocated_elf", "dol_fixture_identity", "elf_fixture_identity",

@@ -403,6 +403,9 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)
+  add_test(NAME deck_archive_controls COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/deck_archive_controls.py")
+  set_tests_properties(deck_archive_controls PROPERTIES TIMEOUT 30)
   add_test(NAME game_admission COMMAND "${Python3_EXECUTABLE}" -I
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_game.py" --offline-suite)
   set_tests_properties(game_admission PROPERTIES TIMEOUT 15)

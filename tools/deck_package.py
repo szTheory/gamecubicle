@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import zipfile
@@ -149,8 +150,50 @@ def validate_members(payloads, build=None, profile=PREVIEW):
                     f"archive member differs from the launch source: {name}")
 
 
+def check_layout(data):
+    """Refuse any byte that the member records do not account for.
+
+    zipfile itself skips prepended bytes and bytes after a member's deflate
+    stream, so a file could travel in either without being a member.
+    """
+    def expect(condition):
+        require(condition, "archive layout carries bytes outside its members")
+
+    end = len(data) - 22
+    expect(end >= 0)
+    signature, disk, start_disk, disk_count, count, size, directory, comment = struct.unpack(
+        "<4s4H2LH", data[end:])
+    expect(signature == b"PK\x05\x06" and disk == start_disk == comment == 0 and disk_count == count
+           and directory + size == end)
+    central, local = directory, 0
+    for _ in range(count):
+        expect(central + 46 <= end)
+        (signature, _, _, flags, method, _, _, crc, packed, unpacked, name_size, extra, comment,
+         disk, _, _, offset) = struct.unpack_from("<4s6H3L5H2L", data, central)
+        expect(signature == b"PK\x01\x02" and flags == extra == comment == disk == 0 and offset == local)
+        name = data[central + 46:central + 46 + name_size]
+        central += 46 + name_size
+        expect(central <= end and local + 30 + name_size <= directory)
+        header = struct.unpack_from("<4s5H3L2H", data, local)
+        expect(header[:4:2] == (b"PK\x03\x04", 0) and header[3] == method and
+               header[6:] == (crc, packed, unpacked, name_size, 0) and
+               data[local + 30:local + 30 + name_size] == name)
+        start = local + 30 + name_size
+        local = start + packed
+        expect(local <= directory)
+        if method == zipfile.ZIP_DEFLATED:
+            inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+            inflater.decompress(data[start:local], CORE_LIMIT + 1)
+            expect(inflater.eof and not inflater.unused_data)
+        else:
+            expect(method == zipfile.ZIP_STORED and packed == unpacked)
+    expect(central == end and local == directory)
+
+
 def read_archive(data, build=None, profile=PREVIEW):
     """Verify exact names and file data before creating any filesystem entries."""
+    if not profile.has_dol:
+        check_layout(data)
     with zipfile.ZipFile(BytesIO(data)) as archive:
         payloads = {}
         seen = set()

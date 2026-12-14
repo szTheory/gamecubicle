@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Refusal controls for the frozen source export and the core-only ZIP.
+
+Everything runs on synthetic bytes in temporary directories: no toolchain, no
+network and no Linux build. The export is made with the checkout's own tool and
+then imported from, so a read of anything outside the roster fails.
+"""
+
+from __future__ import annotations
+
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = frozenset((
+    "exact_roster", "export_missing", "export_extra_file", "export_extra_dir", "export_symlink",
+    "export_changed", "export_digest", "export_rewritten_inventory", "build_refuses_changed_export",
+    "round_trip", "identical_bytes", "dol_member", "extra_member", "missing_member", "changed_core",
+    "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
+    "prefix_bytes", "suffix_bytes", "member_tail_bytes",
+    "wrong_export_binding", "verify_without_build", "dol_argument",
+    "setup_scripts", "preview_round_trip", "preview_changed_core",
+))
+LAYOUT = "archive layout carries bytes outside its members"
+PREVIEW_MEMBERS = frozenset((
+    "LICENSE", "README.md", "es_systems.xml", "gamecubicle_libretro.info", "install-on-deck.sh",
+    "launch-retroarch.sh", "gamecubicle_libretro.so", "GameCubicle Paddle.dol",
+    "LIBRETRO-NOTICE.txt", "OPENSSL-NOTICE.txt", "SHA256SUMS",
+))
+HEADER = b"/*\n * Copyright (C) 2010-2024 The RetroArch team\n * synthetic notice line\n */\n"
+NOTICE = b"synthetic OpenSSL notice\n"
+CORE = (b"\x7fELF\x02\x01\x01".ljust(16, b"\0") + b"\x03\x00\x3e\x00").ljust(64, b"\0")
+DOL = b"synthetic DOL bytes\n"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def python(*args):
+    return subprocess.run([sys.executable, "-B", *map(str, args)], capture_output=True,
+                          text=True, timeout=30, check=False)
+
+
+def make_export(target):
+    result = python(ROOT / "tools/deck_export.py", "--output", target)
+    require(result.returncode == 0, f"export failed: {result.stderr}")
+    return json.loads(result.stdout)["inventory_sha256"]
+
+
+def expect(reason, call):
+    try:
+        call()
+    except ValueError as error:
+        require(reason in str(error), f"wrong refusal: {error}")
+    else:
+        raise ValueError(f"accepted: {reason}")
+
+
+class Controls:
+    def __init__(self, work):
+        self.work = work
+        self.ran = set()
+        self.failures = []
+        self.export = work / "export"
+        self.digest = make_export(self.export)
+        sys.path.insert(0, str(self.export / "tools"))
+        import deck_export
+        import deck_package
+        self.exporter = deck_export
+        self.package = deck_package
+        require(Path(deck_package.__file__).is_relative_to(self.export), "packager not from the export")
+        inputs = work / "inputs"
+        inputs.mkdir()
+        self.header = inputs / "libretro.h"
+        self.header.write_bytes(HEADER)
+        self.notice = inputs / "copyright"
+        self.notice.write_bytes(NOTICE)
+        self.dol = inputs / "synthetic.dol"
+        self.dol.write_bytes(DOL)
+        self.record = {
+            "libretro_header": deck_package.identity(HEADER),
+            "libretro_notice": deck_package.identity(deck_package.libretro_notice(HEADER)),
+            "openssl": {"notice": deck_package.identity(NOTICE)},
+            "source_export": {"inventory_sha256": self.digest},
+        }
+        # The real one needs readelf. Everything after it runs unchanged.
+        deck_package.build_material = lambda path: (self.record, CORE)
+
+    def case(self, name):
+        require(name in CASES and name not in self.ran, f"unexpected case: {name}")
+        self.ran.add(name)
+
+    def fresh(self, name):
+        copy = self.work / name
+        shutil.copytree(self.export, copy, symlinks=True)
+        return copy
+
+    def assemble(self):
+        return self.package.assemble(None, None, self.header, self.notice,
+                                     self.package.CORE_ONLY, self.digest)
+
+    def archive(self, name, payloads, material, profile):
+        return self.package.write_archive(self.work / name, payloads, material, profile)
+
+    def rewrite(self, payloads, rehash=False, profile=None):
+        """Write a ZIP with our own writer, so the verifier sees altered contents."""
+        profile = profile or self.package.CORE_ONLY
+        payloads = dict(payloads)
+        if rehash:
+            payloads["SHA256SUMS"] = self.package.manifest(payloads, profile)
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name in sorted(payloads):
+                entry = zipfile.ZipInfo(f"{profile.package_dir}/{name}")
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | self.package.mode_for(name)) << 16
+                archive.writestr(entry, payloads[name], compress_type=zipfile.ZIP_DEFLATED)
+        return buffer.getvalue()
+
+    def refused(self, name, data, reason, material, profile=None):
+        profile = profile or self.package.CORE_ONLY
+        target = self.work / f"extract-{name}"
+        try:
+            expect(reason, lambda: self.package.extract(
+                self.package.read_archive(data, material, profile), target, profile))
+            require(not os.path.lexists(target), "extraction began before refusal")
+        except (ValueError, zipfile.BadZipFile) as error:
+            self.failures.append(f"{name}: {error}")
+
+    def export_cases(self):
+        verify, digest = self.exporter.verify, self.digest
+
+        self.case("exact_roster")
+        present = {p.relative_to(self.export).as_posix() for p in self.export.rglob("*") if p.is_file()}
+        roster = set(self.exporter.export_roster(self.export))
+        require(present == roster | {"EXPORT-INVENTORY.json"}, "export differs from its roster")
+        require(set(verify(self.export, digest)) == roster and "src/machine.c" in roster,
+                "verified rows differ from the roster")
+        require(not any(p.split("/")[0] in (".git", ".planning", "fixtures") or p.lower().endswith(".dol")
+                        for p in present), "export holds excluded content")
+
+        self.case("export_missing")
+        copy = self.fresh("missing")
+        (copy / "LICENSE").unlink()
+        expect("export is missing a file: LICENSE", lambda: verify(copy, digest))
+
+        self.case("export_extra_file")
+        copy = self.fresh("extra-file")
+        (copy / "src/extra.c").write_bytes(b"int extra;\n")
+        expect("export has an extra file: src/extra.c", lambda: verify(copy, digest))
+
+        self.case("export_extra_dir")
+        copy = self.fresh("extra-dir")
+        (copy / "fixtures").mkdir()
+        expect("export has an extra directory: fixtures", lambda: verify(copy, digest))
+
+        self.case("export_symlink")
+        copy = self.fresh("symlink")
+        (copy / "LICENSE").unlink()
+        (copy / "LICENSE").symlink_to(self.export / "LICENSE")
+        expect("export contains a symlink: LICENSE", lambda: verify(copy, digest))
+        (copy / "LICENSE").unlink()
+        os.mkfifo(copy / "LICENSE")
+        expect("export has a non-regular entry: LICENSE", lambda: verify(copy, digest))
+
+        self.case("export_changed")
+        copy = self.fresh("changed")
+        with (copy / "src/machine.c").open("ab") as stream:
+            stream.write(b"\n")
+        expect("export file changed: src/machine.c", lambda: verify(copy, digest))
+
+        self.case("export_digest")
+        expect("export inventory digest mismatch", lambda: verify(self.export, "0" * 64))
+
+        self.case("export_rewritten_inventory")
+        copy = self.fresh("rewritten")
+        (copy / "LICENSE").write_bytes(b"another license\n")
+        inventory = json.loads((copy / "EXPORT-INVENTORY.json").read_bytes())
+        inventory["files"]["LICENSE"] = self.package.identity(b"another license\n")
+        (copy / "EXPORT-INVENTORY.json").write_text(json.dumps(inventory), encoding="utf-8")
+        expect("export inventory digest mismatch", lambda: verify(copy, digest))
+
+        self.case("build_refuses_changed_export")
+        copy = self.fresh("build-changed")
+        with (copy / "src/machine.c").open("ab") as stream:
+            stream.write(b"\n")
+        output = self.work / "refused-build"
+        result = python(copy / "tools/deck_build.py", "--libretro-header", self.header,
+                        "--output", output, "--export-sha256", digest)
+        require(result.returncode == 1 and "export file changed" in result.stderr,
+                f"changed export built: {result.stderr}")
+        require(not os.path.lexists(output), "refused build left an output directory")
+
+    def archive_cases(self):
+        package, profile = self.package, self.package.CORE_ONLY
+        payloads, material = self.assemble()
+        data = self.archive("core.zip", payloads, material, profile)
+
+        self.case("round_trip")
+        target = self.work / "round-trip"
+        package.extract(package.read_archive(data, material, profile), target, profile)
+        root = target / "GameCubicle Core Preview"
+        require(sorted(p.name for p in root.iterdir()) == sorted(payloads) and len(payloads) == 10,
+                "extracted member set differs")
+        require(all((root / name).read_bytes() == payloads[name] for name in payloads) and
+                payloads["gamecubicle_libretro.so"] == CORE, "extracted bytes differ")
+
+        self.case("identical_bytes")
+        other = self.work / "second export" / "nested"
+        other.parent.mkdir()
+        require(make_export(other) == self.digest, "inventory differs between exports")
+        require((other / "EXPORT-INVENTORY.json").read_bytes() ==
+                (self.export / "EXPORT-INVENTORY.json").read_bytes(), "inventory bytes differ")
+        for path in other.rglob("*"):
+            os.utime(path, (1_000_000_000, 1_000_000_000))
+        previous_root, previous_mask = package.ROOT, os.umask(0o077)
+        try:
+            package.ROOT = other
+            again, again_material = self.assemble()
+            reordered = dict(reversed(list(again.items())))
+            require(self.archive("core-again.zip", reordered, again_material, profile) == data,
+                    "ZIP bytes differ between runs")
+        finally:
+            package.ROOT = previous_root
+            os.umask(previous_mask)
+
+        def altered(name, value):
+            return payloads | {name: value}
+
+        flipped = CORE[:-1] + bytes([CORE[-1] ^ 1])
+        changed_notice = NOTICE + b"substituted\n"
+
+        self.case("dol_member")
+        self.refused("dol", self.rewrite(altered("GameCubicle Paddle.dol", DOL), rehash=True),
+                     "unexpected archive member: GameCubicle Core Preview/GameCubicle Paddle.dol", material)
+
+        self.case("extra_member")
+        self.refused("extra", self.rewrite(altered("extra.txt", b"unexpected"), rehash=True),
+                     "unexpected archive member", material)
+
+        self.case("missing_member")
+        remaining = {name: value for name, value in payloads.items() if name != "es_systems.xml"}
+        self.refused("missing", self.rewrite(remaining), "archive member inventory mismatch", material)
+
+        self.case("changed_core")
+        self.refused("core", self.rewrite(altered("gamecubicle_libretro.so", flipped)),
+                     "archive member checksum mismatch", material)
+
+        self.case("changed_core_rehashed")
+        self.refused("core-rehashed", self.rewrite(altered("gamecubicle_libretro.so", flipped), rehash=True),
+                     "archive core differs from the Linux build record", material)
+
+        self.case("changed_notice")
+        self.refused("notice", self.rewrite(altered("OPENSSL-NOTICE.txt", changed_notice)),
+                     "archive member checksum mismatch", material)
+
+        self.case("changed_notice_rehashed")
+        self.refused("notice-rehashed",
+                     self.rewrite(altered("OPENSSL-NOTICE.txt", changed_notice), rehash=True),
+                     "archive license notice differs from the Linux build record", material)
+
+        self.case("changed_setup_rehashed")
+        launcher = payloads["launch-retroarch.sh"] + b"\nsubstituted\n"
+        self.refused("setup", self.rewrite(altered("launch-retroarch.sh", launcher), rehash=True),
+                     "archive member differs from the launch source", material)
+
+        self.case("prefix_bytes")
+        self.refused("prefix", b"PREFIX-GARBAGE" + data, LAYOUT, material)
+
+        self.case("suffix_bytes")
+        self.refused("suffix", data + b"SUFFIX-GARBAGE", LAYOUT, material)
+
+        self.case("member_tail_bytes")
+        tailed = member_tail(data, b"HIDDEN-AFTER-DEFLATE")
+        with zipfile.ZipFile(BytesIO(tailed)) as archive:
+            require(archive.testzip() is None, "crafted member tail is not a readable ZIP")
+        self.refused("member-tail", tailed, LAYOUT, material)
+
+        self.case("wrong_export_binding")
+        self.record["source_export"] = {"inventory_sha256": "0" * 64}
+        try:
+            expect("build record does not come from this source export", self.assemble)
+        finally:
+            self.record["source_export"] = {"inventory_sha256": self.digest}
+
+        script = self.export / "tools/deck_package.py"
+
+        self.case("verify_without_build")
+        result = python(script, "--profile", "core-only", "--verify", self.work / "core.zip")
+        require(result.returncode != 0 and
+                "core-only verification requires the trusted --build directory" in result.stderr,
+                f"verified without a build record: {result.stderr}")
+
+        self.case("dol_argument")
+        refused = self.work / "with-dol.zip"
+        result = python(script, "--profile", "core-only", "--export-sha256", self.digest,
+                        "--build", self.work, "--dol", self.dol, "--libretro-header", self.header,
+                        "--openssl-notice", self.notice, "--output", refused)
+        require(result.returncode != 0 and "core-only packaging accepts no --dol" in result.stderr and
+                not os.path.lexists(refused), f"DOL argument accepted: {result.stderr}")
+
+    def setup_cases(self):
+        self.case("setup_scripts")
+        for name in ("install-on-deck.sh", "launch-retroarch.sh"):
+            path = self.export / "libretro/deck-core" / name
+            result = subprocess.run(["sh", "-n", str(path)], capture_output=True, timeout=10, check=False)
+            require(result.returncode == 0, f"shell syntax: {name}")
+            text = path.read_text(encoding="utf-8")
+            require("Paddle.dol" not in text and ".dol\"" not in text, f"{name} expects a bundled DOL")
+
+    def preview_cases(self):
+        package, profile = self.package, self.package.PREVIEW
+        previous = package.ROOT, package.admitted_dol
+        try:
+            package.ROOT = ROOT
+            package.admitted_dol = lambda: package.identity(DOL)
+            payloads, material = package.assemble(None, self.dol, self.header, self.notice)
+            data = self.archive("preview.zip", payloads, material, profile)
+
+            self.case("preview_round_trip")
+            target = self.work / "preview"
+            package.extract(package.read_archive(data, material), target)
+            require({p.name for p in (target / "GameCubicle Steam Deck Preview").iterdir()} == PREVIEW_MEMBERS,
+                    "v1.2 member set changed")
+
+            self.case("preview_changed_core")
+            changed = payloads | {"gamecubicle_libretro.so": CORE[:-1] + b"\x01"}
+            self.refused("preview-core", self.rewrite(changed, profile=profile),
+                         "archive member checksum mismatch", material, profile)
+        finally:
+            package.ROOT, package.admitted_dol = previous
+
+
+def member_tail(data, junk):
+    """Hide bytes after the last member's deflate stream and fix every offset."""
+    directory = struct.unpack("<L", data[-6:-2])[0]
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        last = max(archive.infolist(), key=lambda entry: entry.header_offset)
+    out = bytearray(data[:directory] + junk + data[directory:])
+    size = last.compress_size + len(junk)
+    struct.pack_into("<L", out, last.header_offset + 18, size)
+    position = directory + len(junk)
+    while struct.unpack_from("<L", out, position + 42)[0] != last.header_offset:
+        position += 46 + sum(struct.unpack_from("<3H", out, position + 28))
+    struct.pack_into("<L", out, position + 20, size)
+    struct.pack_into("<L", out, len(out) - 6, directory + len(junk))
+    return bytes(out)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-archive-controls-") as scratch:
+        controls = Controls(Path(scratch).resolve())
+        for group in (controls.export_cases, controls.archive_cases,
+                      controls.setup_cases, controls.preview_cases):
+            try:
+                group()
+            except ValueError as error:
+                controls.failures.append(f"{group.__name__}: {error}")
+        require(not controls.failures, "; ".join(controls.failures))
+        require(controls.ran == CASES, f"cases not run: {sorted(CASES - controls.ran)}")
+    print(f"deck_archive_controls_pass cases={len(controls.ran)}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"deck_archive_controls: {error}")
