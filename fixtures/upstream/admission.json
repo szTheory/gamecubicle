@@ -1,0 +1,241 @@
+{
+  "schema": "gamecubicle.upstream-admission.v1",
+  "local_use": true,
+  "redistribution_authorized": false,
+  "publication_authorized": false,
+  "upstreams": [
+    {
+      "name": "B-Con/crypto-algorithms",
+      "url": "https://github.com/B-Con/crypto-algorithms",
+      "commit": "cfbde48414baacf51fc7c74f275190881f037d32",
+      "tree": "1687dc2b1376a37730bb1b6536004b8fdf308166",
+      "license": {
+        "id": "LicenseRef-README-public-domain-dedication",
+        "evidence_file": "README.md",
+        "sha256": "e3e04bbc27f68266c02af3a3ef6cb5e1bd217a3c92f2893b66d9f2220f732460",
+        "notice": "This code is released into the public domain free of any restrictions. The author requests acknowledgement if the code is used, but does not require it."
+      },
+      "files": [
+        {
+          "path": "aes.c",
+          "bytes": 42361,
+          "sha256": "f59be01f535478a16264a82f304802a627362ca27328c35efd9af816ea0e0d45"
+        },
+        {
+          "path": "aes.h",
+          "bytes": 7589,
+          "sha256": "295eca4ebe89419c2d3fbd78e975aa800972986248989b6757f0a2211e21174a"
+        },
+        {
+          "path": "aes_test.c",
+          "bytes": 9981,
+          "sha256": "84c73636ee7bc0ee29215bbebd45400829b6ab13b0bab307e4a7ec748bf41849"
+        },
+        {
+          "path": "arcfour.c",
+          "bytes": 1351,
+          "sha256": "1ff12d57f47ea299ccdb51bec9b23166593866895e74ac3b17db328ff46ddeb8"
+        },
+        {
+          "path": "arcfour.h",
+          "bytes": 1237,
+          "sha256": "560dadb506ef6e388dccd282919c67c8ef06428d6474b8329168347a0b575776"
+        },
+        {
+          "path": "arcfour_test.c",
+          "bytes": 1632,
+          "sha256": "d3b699c77076633c7f1aa1c93aac233c9db7afd03954ee6365ebabd44f6ddc7a"
+        },
+        {
+          "path": "base64.c",
+          "bytes": 3936,
+          "sha256": "2c6c1eb346ec85ec7e21e1eeba1ed1a349e53692408ab6cdf6644c37c4daabd6"
+        },
+        {
+          "path": "base64.h",
+          "bytes": 1175,
+          "sha256": "f18434438b25705fd8dce08320b47dec2b7522855ba327c691accf7e0884a0f7"
+        },
+        {
+          "path": "base64_test.c",
+          "bytes": 2458,
+          "sha256": "7395d1d0ba14ff226285d1cd7cba552f2e3ac3f9de290bd45729fc635ee30491"
+        },
+        {
+          "path": "blowfish.c",
+          "bytes": 16451,
+          "sha256": "a096d3338a43b390f801516e1461bcbcdce434188176a3c138136826989c6de6"
+        },
+        {
+          "path": "blowfish.h",
+          "bytes": 1294,
+          "sha256": "44b4f981562d13a1f67600402285d81a1c0e63d0a82c8efa4279eb391aa1545d"
+        },
+        {
+          "path": "blowfish_test.c",
+          "bytes": 2633,
+          "sha256": "d62348325c7dc026b459522b64057ba5c58368b7cbaecd776b3f1c2e740615d6"
+        },
+        {
+          "path": "des.c",
+          "bytes": 12621,
+          "sha256": "a19af365968d4b5f4f99958b05ab50c8127e11b05e1d804a356be5a39dd1a29f"
+        },
+        {
+          "path": "des.h",
+          "bytes": 1484,
+          "sha256": "f5c76b3d45b2083d48040270cc2f94c07dada6caabf6d6836f958e3b134ead9f"
+        },
+        {
+          "path": "des_test.c",
+          "bytes": 3374,
+          "sha256": "e585947bed79509313cdb08c2b4a3f0ff8c58ad06d18816f71cb451a19d122ed"
+        },
+        {
+          "path": "md2.c",
+          "bytes": 3142,
+          "sha256": "b1c31c3fe5d28a65de8e33549956dfeba7dbd74eb265b8e3b25460a1457ca9a8"
+        },
+        {
+          "path": "md2.h",
+          "bytes": 1076,
+          "sha256": "e35ba4d34832ff54d0570e4262f6e3679978dbc9b6b48609df956e3a576adb0c"
+        },
+        {
+          "path": "md2_test.c",
+          "bytes": 2115,
+          "sha256": "8c79e70a376ccb3dffa80492330c8241e9a99d74d9cb618e5de26764249a660f"
+        },
+        {
+          "path": "md5.c",
+          "bytes": 5832,
+          "sha256": "c97df0fa155b7b421a9ea8815f0e6ff9c64b2a2096a3cfd445b7e288a126aa84"
+        },
+        {
+          "path": "md5.h",
+          "bytes": 1186,
+          "sha256": "374c758fcc838bb4c23f591e284be41bb67d059cfa0dbd65997d65fee81c3e07"
+        },
+        {
+          "path": "md5_test.c",
+          "bytes": 2097,
+          "sha256": "48a53ab398cb4dbe92e2f4bdbe9e13e8d19d1a7b8ec7def5c17ee2447ef39b9c"
+        },
+        {
+          "path": "rot-13.c",
+          "bytes": 1265,
+          "sha256": "5e5846d76e35d6db61d18226253868a13c2855842cc8e576b99790458bb47130"
+        },
+        {
+          "path": "rot-13.h",
+          "bytes": 761,
+          "sha256": "e424db1f39490d8e120ca566018d49e321ce6fabb096799904e9f6277270f63d"
+        },
+        {
+          "path": "rot-13_test.c",
+          "bytes": 1381,
+          "sha256": "c816b38c967db03cc86de01098681ec712bfd80700191dbd56370b3a2a4f3356"
+        },
+        {
+          "path": "sha1.c",
+          "bytes": 3941,
+          "sha256": "7e5965e83bcafc361e31aff99136ba5ebae338448d4d33496e11e071ec437029"
+        },
+        {
+          "path": "sha1.h",
+          "bytes": 1203,
+          "sha256": "b76cc80cfc7a760150f2d0047ad39673d472d09900115bf8361b4e30f398f5b8"
+        },
+        {
+          "path": "sha1_test.c",
+          "bytes": 2083,
+          "sha256": "29379697b92244ce246174461cf7e4ff6418861b2d9acc63236943295ebd0975"
+        },
+        {
+          "path": "sha256.c",
+          "bytes": 5263,
+          "sha256": "4cbc93d30c28cee2a056d6f52cbce6e66ff9450f1d712ee4f59761b9b4486fad"
+        },
+        {
+          "path": "sha256.h",
+          "bytes": 1215,
+          "sha256": "a946e621775fd8251624e77d19f25407c4b6074ab780027e5797b77c7acf79b5"
+        },
+        {
+          "path": "sha256_test.c",
+          "bytes": 2408,
+          "sha256": "26256d607df3798a111b81b3d504c7f6c4ed84edfbd66ab1a52f0fd4090f5569"
+        }
+      ],
+      "known_answer_source": "The published known-answer values in each *_test.c file at the pinned commit; the files are read, not built, by this record.",
+      "notes": "No LICENSE file and no formal fallback license; the dedication in README.md is the only license statement. The Copyright field in the source headers is empty."
+    },
+    {
+      "name": "mevdschee/2048.c",
+      "url": "https://github.com/mevdschee/2048.c",
+      "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+      "tree": "ecbf8d8df6f0a8793dfb6b75de69c1ab952a5938",
+      "license": {
+        "id": "MIT",
+        "evidence_file": "LICENSE",
+        "sha256": "593783abd95546a2817d104b2656dd985a979a9e90da895729f211fc844b6402",
+        "notice": "Copyright (c) 2024 Maurits van der Schee"
+      },
+      "files": [
+        {
+          "path": "2048.c",
+          "bytes": 12762,
+          "sha256": "90f794c675a696aa10980dd120d1f0503ee4ed33a61fef92c7df8f443f5b18a8"
+        }
+      ],
+      "known_answer_source": "The built-in test argument of 2048.c at the pinned commit.",
+      "notes": "Commit is tag v1.0.5."
+    },
+    {
+      "name": "atomicobject/heatshrink",
+      "url": "https://github.com/atomicobject/heatshrink",
+      "commit": "7d419e1fa4830d0b919b9b6a91fe2fb786cf3280",
+      "tree": "9fd4f6da9b3118e83a7a118944eb12b6cd667051",
+      "license": {
+        "id": "ISC",
+        "evidence_file": "LICENSE",
+        "sha256": "719955e6b3498b00d36046f19f4b785b238c65501bd009373b5af573912a7037",
+        "notice": "Copyright (c) 2013-2015, Scott Vokes"
+      },
+      "files": [
+        {
+          "path": "heatshrink_common.h",
+          "bytes": 501,
+          "sha256": "b64f5af3614f6f892d0e01cbe030bf13f1f781a018840a27b64ede82d6971ef3"
+        },
+        {
+          "path": "heatshrink_config.h",
+          "bytes": 761,
+          "sha256": "7e91307108451351dfe5631410c7344466ff153f3d2a2454dcf8d003325512ff"
+        },
+        {
+          "path": "heatshrink_decoder.c",
+          "bytes": 13337,
+          "sha256": "5ced6bb057741a5772edaf46f7c8466b5da1751d7e704ffdb79eedd5aadf7821"
+        },
+        {
+          "path": "heatshrink_decoder.h",
+          "bytes": 3849,
+          "sha256": "2678f67add847b08b5debd234e2435135f3b83c8e5cee565789cf9f8c4887096"
+        },
+        {
+          "path": "heatshrink_encoder.c",
+          "bytes": 20498,
+          "sha256": "67ec42bb911790cab8e2c2ec5f8d5f81d6feb3a121609d8e8fd1381706e5484c"
+        },
+        {
+          "path": "heatshrink_encoder.h",
+          "bytes": 3615,
+          "sha256": "941a4f89e29a774faf2d2ce3ef86a23e3fb7c42fb04dd9e68d0abb207ba9e950"
+        }
+      ],
+      "known_answer_source": "Host round trip and host-versus-guest output comparison from the same pinned sources; upstream publishes no fixed expected bytes that this record relies on.",
+      "notes": "The pinned commit is one after tag v0.4.1 and changes only LICENSE and heatshrink_common.h. Static allocation is selectable by defining HEATSHRINK_DYNAMIC_ALLOC as 0 without editing sources."
+    }
+  ]
+}
