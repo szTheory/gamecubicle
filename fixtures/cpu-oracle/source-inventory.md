@@ -66,6 +66,15 @@ Its entry in `encodings.json` carries `origin` `manual` and `assembler_checked` 
 Rows with encoding `none` have no recorded word at all. Any word a model or a test uses for them is
 composed from the manuals and is outside the assembler check.
 
+The assembler words in `encodings.json` cover the inventory samples only. `vectors.txt` and
+`known-answers.txt` also use other operand values of the same forms, and those words were composed by
+the model author. No gate assembles them. Once, before the freeze, the 655 distinct words of this
+kind were compared with the pinned assembler (each decoded by the model, or spelled by hand where the
+model refuses it, then assembled): 653 were equal. The other two, `7c6e42e6` and `7c6102e6` in the
+`mftb_other` refusal vectors, use the manual's `mftb` extended opcode (371), which the pinned
+assembler does not emit. They are not assembler-checked, and their vector lines carry no `origin`
+field because the row's encoding is `asm`.
+
 ## Author read list
 
 The model, vectors and known answers were written on 2026-12-14 by a separate agent in a fresh
