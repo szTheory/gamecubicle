@@ -1,0 +1,18 @@
+{
+  "cpu_model_version": 1,
+  "phase_start": "5dd3535a72e4a623bf630894ee6292194727b0cb",
+  "inputs_sha256": {
+    "fixtures/cpu-oracle/inventory.tsv": "a3d4442d66039a5983a5a54c379e1bf8de90ff1d1001fd8128a46951a47b3364",
+    "fixtures/cpu-oracle/manual-mnemonics.txt": "3344a59bea03b7e48016ea2e004c30201d9a7218f533ae0b9896633b3cc4e35d",
+    "fixtures/cpu-oracle/encodings.s": "388ba9162ccf9bff33ee49622d478edec0dd8682b02bada19bd4136aedfd8a25",
+    "fixtures/cpu-oracle/encodings.json": "2683cb89e7c1d60ae4c5b0a60c24e3c6a31a9b5230707eb297133d1737fd3e25",
+    "fixtures/cpu-oracle/vectors.txt": "5c4838438a2ee9fb4e9d778005411c651611fa65773e2884e6176fd35267faa6",
+    "fixtures/cpu-oracle/known-answers.txt": "711217f2eeb2ced621fd9d49e5c3fb2f993f2604381021dda31d699b0a63dc94",
+    "fixtures/cpu-oracle/source-inventory.md": "c01aad06948d899d6b3d1d1879ddd3aa4976b71ec3e3d83604a15a490b35b362",
+    "fixtures/upstream/admission.json": "6e8a1b3550c2d2dab45973c677e4fa632e6b25f47735b9938b7b8ecc4efbbfc6",
+    "tools/cpu_reference.py": "8aa0da69f60465f8856e0a4be6f101dfdf18983b9c1ee8a618b8e2a90e39028f",
+    "tools/cpu_bench_verdict.py": "ebb8dd2d58f9fb1cd4fc5c47b775c0e3c29812b09d1d8bfe86300f6abaace731",
+    "fixtures/cpu-oracle/bounds.json": "efad6e5f2419c8a170e765177867bc2b84c0824b2491b3f202f22f5faabb4874",
+    "fixtures/cpu-oracle/baseline.md": "d2a33cb5d4978d3321f3b8b310df3037315f40ae51eff2307c7839ba0493b60f"
+  }
+}
