@@ -67,7 +67,8 @@ EXCEPTION = 'Encoding exception: the pinned assembler does not produce or check 
 LABELS = ('project_unlisted_refused', 'project_invalid_form_refused', 'project_trap_refused',
           'project_divide_undefined', 'project_misaligned_single_ok',
           'project_multiple_align_fault', 'project_unmapped_fault', 'project_cache_noop_checked',
-          'project_sync_noop', 'project_dcbz_ram')
+          'project_sync_noop', 'project_dcbz_ram',
+          'project_proposed_xer_reserved_zero', 'project_proposed_bo_z_ignored')
 INHERITED = frozenset(('mfmsr', 'mtmsr', 'rfi', 'mfspr_srr0', 'mtspr_srr0', 'mfspr_srr1',
                        'mtspr_srr1', 'mfspr_dec', 'mtspr_dec', 'mftb_tbl', 'mftb_tbu'))
 CLASS_ROWS = ('invalid_form', 'illegal_word')

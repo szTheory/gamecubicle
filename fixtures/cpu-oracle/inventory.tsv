@@ -31,9 +31,11 @@
 # policy project_misaligned_single_ok: single-register loads and stores to cached RAM succeed misaligned.
 # policy project_multiple_align_fault: misaligned lmw and stmw fault.
 # policy project_unmapped_fault: any access with a byte outside RAM faults.
-# policy project_cache_noop_checked: dcbf dcbst dcbt dcbtst icbi only require the addressed byte to be mapped and change no data.
+# policy project_cache_noop_checked: dcbf dcbst icbi only require the addressed byte to be mapped and change no data; the touch hints dcbt dcbtst change nothing and never fault.
 # policy project_sync_noop: sync isync eieio change nothing.
 # policy project_dcbz_ram: RAM is treated as cacheable and unlocked and dcbz writes 32 zero bytes, namely the 32-byte block, aligned on a 32-byte boundary, that contains the effective address.
+# policy project_proposed_xer_reserved_zero: author-proposed, adopted by the project, not stated by the manual: a write to XER keeps only the bits in mask 0xE000FF7F (SO, OV, CA, XER bits 16 to 23, byte count); the rest read as zero.
+# policy project_proposed_bo_z_ignored: author-proposed, adopted by the project, not stated by the manual: a branch whose BO z bits are set executes with those bits ignored.
 #
 # Decode interface: decode(word) returns None for a word refused because of the word itself and
 # otherwise (form_id, operands), with operands as integers in the order and signedness written in
@@ -245,8 +247,8 @@ stmw	multiple	admit	asm	stmw 29,-16(4)	project_multiple_align_fault,project_unma
 dcbz	cache	admit	asm	dcbz 3,4	project_dcbz_ram,project_unmapped_fault
 dcbf	cache	admit	asm	dcbf 3,4	project_cache_noop_checked,project_unmapped_fault
 dcbst	cache	admit	asm	dcbst 3,4	project_cache_noop_checked,project_unmapped_fault
-dcbt	cache	admit	asm	dcbt 3,4	project_cache_noop_checked,project_unmapped_fault
-dcbtst	cache	admit	asm	dcbtst 3,4	project_cache_noop_checked,project_unmapped_fault
+dcbt	cache	admit	asm	dcbt 3,4	project_cache_noop_checked
+dcbtst	cache	admit	asm	dcbtst 3,4	project_cache_noop_checked
 icbi	cache	admit	asm	icbi 3,4	project_cache_noop_checked,project_unmapped_fault
 isync	sync	admit	asm	isync	project_sync_noop
 sync	sync	admit	asm	sync	project_sync_noop

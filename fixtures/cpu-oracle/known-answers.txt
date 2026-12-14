@@ -151,6 +151,7 @@ case=mcrxr/1 word=7e800400 label=- in:xer=e0000007 out:stop=GC_BUDGET_EXHAUSTED,
 # Special purpose registers.
 case=mfspr_xer/1 word=7c6102a6 label=- in:xer=a0000012 out:stop=GC_BUDGET_EXHAUSTED,r3=a0000012,pc=80010004 cite=PEM:8.2+PEM:4.2.5.2 edge=-
 case=mtspr_xer/1 word=7c6103a6 label=- in:r3=c000007f out:stop=GC_BUDGET_EXHAUSTED,xer=c000007f,pc=80010004 cite=PEM:8.2+PEM:2.1.5 edge=-
+case=mtspr_xer/2 word=7c6103a6 label=project_proposed_xer_reserved_zero in:r3=ffffffff out:stop=GC_BUDGET_EXHAUSTED,xer=e000ff7f,pc=80010004 cite=PEM:2.1.5+750CL:2.1.1 edge=-
 case=mfspr_lr/1 word=7c6802a6 label=- in:lr=80012345 out:stop=GC_BUDGET_EXHAUSTED,r3=80012345,pc=80010004 cite=PEM:8.2+PEM:4.2.5.2 edge=-
 case=mtspr_lr/1 word=7c6803a6 label=- in:r3=80023457 out:stop=GC_BUDGET_EXHAUSTED,lr=80023457,pc=80010004 cite=PEM:8.2+PEM:2.1.6 edge=-
 case=mfspr_ctr/1 word=7c6902a6 label=- in:ctr=00000123 out:stop=GC_BUDGET_EXHAUSTED,r3=00000123,pc=80010004 cite=PEM:8.2+PEM:4.2.5.2 edge=-
@@ -163,12 +164,14 @@ case=bl/1 word=4bfffff5 label=- in:- out:stop=GC_BUDGET_EXHAUSTED,lr=80010004,pc
 case=bla/1 word=48002403 label=- in:- out:stop=GC_BUDGET_EXHAUSTED,lr=80010004,pc=00002400 cite=PEM:8.2+PEM:4.2.4.3 edge=branch_taken
 case=bc/1 word=41820018 label=- in:cr=20000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010018 cite=PEM:8.2+PEM:4.2.4.2 edge=branch_taken
 case=bc/2 word=41820018 label=- in:cr=00000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.2.4.2 edge=branch_not_taken
+case=bc/3 word=41c20018 label=project_proposed_bo_z_ignored in:cr=20000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010018 cite=PEM:8.2+PEM:4.2.4.2 edge=branch_taken
 case=bca/1 word=408a1302 label=- in:cr=00000000 out:stop=GC_BUDGET_EXHAUSTED,pc=00001300 cite=PEM:8.2+PEM:4.2.4.1.4 edge=branch_taken
 case=bca/2 word=408a1302 label=- in:cr=00200000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.2.4.2 edge=branch_not_taken
 case=bcl/1 word=4205ffed label=- in:ctr=00000002 out:stop=GC_BUDGET_EXHAUSTED,ctr=00000001,lr=80010004,pc=8000ffec cite=PEM:8.2+PEM:4.2.4.2 edge=branch_taken
 case=bcl/2 word=4205ffed label=- in:ctr=00000001 out:stop=GC_BUDGET_EXHAUSTED,ctr=00000000,lr=80010004,pc=80010004 cite=PEM:4.2.4.2 edge=branch_not_taken
 case=bcla/1 word=41061403 label=- in:ctr=00000005,cr=02000000 out:stop=GC_BUDGET_EXHAUSTED,ctr=00000004,lr=80010004,pc=00001400 cite=PEM:8.2+PEM:4.2.4.2 edge=branch_taken
 case=bclr/1 word=4d820020 label=- in:cr=20000000,lr=80012347 out:stop=GC_BUDGET_EXHAUSTED,pc=80012344 cite=PEM:8.2+PEM:4.2.4.1.5 edge=branch_taken
+case=bclr/2 word=4ee00020 label=project_proposed_bo_z_ignored in:ctr=00000001,lr=80012347 out:stop=GC_BUDGET_EXHAUSTED,pc=80012344 cite=PEM:8.2+PEM:4.2.4.2 edge=branch_taken
 case=bclrl/1 word=4c890021 label=- in:lr=80020001 out:stop=GC_BUDGET_EXHAUSTED,lr=80010004,pc=80020000 cite=PEM:8.2+PEM:4.2.4.1.5 edge=branch_taken
 case=bcctr/1 word=4d860420 label=- in:cr=02000000,ctr=80030002 out:stop=GC_BUDGET_EXHAUSTED,pc=80030000 cite=PEM:8.2+PEM:4.2.4.1.6 edge=branch_taken
 case=bcctrl/1 word=4c890421 label=- in:ctr=80040003 out:stop=GC_BUDGET_EXHAUSTED,lr=80010004,pc=80040000 cite=PEM:8.2+PEM:4.2.4.1.6 edge=branch_taken
@@ -222,7 +225,9 @@ case=dcbz/2 word=7c0027ec label=project_dcbz_ram in:r0=12345678,r4=80100060,m@80
 case=dcbf/1 word=7c0320ac label=project_cache_noop_checked in:r3=80100000,r4=00000013,m@80100013=a5 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.3.3.1 edge=-
 case=dcbst/1 word=7c03206c label=project_cache_noop_checked in:r3=80100000,r4=00000013,m@80100013=a5 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.3.3.1 edge=-
 case=dcbt/1 word=7c03222c label=project_cache_noop_checked in:r3=80100000,r4=00000013 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.3.3.1 edge=-
+case=dcbt/2 word=7c03222c label=project_cache_noop_checked in:r3=81800000,r4=00000013 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+750CL:3.4.2.1 edge=-
 case=dcbtst/1 word=7c0321ec label=project_cache_noop_checked in:r3=80100000,r4=00000013 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.3.3.1 edge=-
+case=dcbtst/2 word=7c0321ec label=project_cache_noop_checked in:r3=a0000000,r4=00000013 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+750CL:3.4.2.1 edge=-
 case=icbi/1 word=7c0327ac label=project_cache_noop_checked in:r3=80100000,r4=00000013 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.3.3.1 edge=-
 case=isync/1 word=4c00012c label=project_sync_noop in:- out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.3.2 edge=-
 case=sync/1 word=7c0004ac label=project_sync_noop in:- out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=PEM:8.2+PEM:4.2.6 edge=-

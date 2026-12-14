@@ -33,8 +33,8 @@ MEMFAULT = "GC_MEMORY_FAULT"
 STOPS = (RETIRED, UNSUPPORTED, MEMFAULT)
 
 # XER bits.  PEM 2.1.5 (SO, OV, CA, byte count); 750CL 2.1 implementation note
-# (XER[16-23] is implemented).  Other bits are reserved; mtspr stores them as 0
-# (project_proposed_xer_reserved_zero, not exercised by any vector).
+# (XER[16-23] is implemented).  Other bits are reserved; a write to XER keeps
+# only this mask (policy project_proposed_xer_reserved_zero).
 XER_SO = 0x80000000
 XER_OV = 0x40000000
 XER_CA = 0x20000000
@@ -71,6 +71,7 @@ X_STORES = {215: "stbx", 247: "stbux", 407: "sthx", 439: "sthux",
 # Cache block operations, bits 6-10 and 31 reserved.  PEM 8.2.
 X_CACHE = {1014: "dcbz", 86: "dcbf", 54: "dcbst", 278: "dcbt",
            246: "dcbtst", 982: "icbi"}
+TOUCH_HINTS = ("dcbt", "dcbtst")
 # Ordering, all operand fields reserved.  PEM 8.2.
 SYNC_WORDS = {0x7C0004AC: "sync", 0x7C0006AC: "eieio", 0x4C00012C: "isync"}
 # XL-form CR logical, bit 31 reserved.  PEM 8.2.
@@ -149,7 +150,8 @@ def decode(word):
     if op == 18:
         suffix = ("l" if rc else "") + ("a" if word & 2 else "")
         return "b" + suffix, (signed(word & 0x03FFFFFC, 26),)
-    # bc family.  z and y bits of BO are ignored by the manual (PEM 4.2.4.2).
+    # bc family.  BO z bits are ignored (PEM 4.2.4.2; policy
+    # project_proposed_bo_z_ignored); the y hint has no architectural effect.
     if op == 16:
         suffix = ("l" if rc else "") + ("a" if word & 2 else "")
         return "bc" + suffix, (f1, f2, signed(word & 0xFFFC, 16))
@@ -670,7 +672,7 @@ def execute(name, ops, state):
         r[ops[0]] = state.lr
     elif name == "mfspr_ctr":  # PEM 8.2 mfspr.
         r[ops[0]] = state.ctr
-    elif name == "mtspr_xer":  # PEM 8.2 mtspr, 2.1.5; reserved bits zero.
+    elif name == "mtspr_xer":  # PEM 8.2 mtspr, 2.1.5; reserved bits read 0.
         state.xer = r[ops[1]] & XER_IMPLEMENTED
     elif name == "mtspr_lr":  # All 32 bits are held.  PEM 2.1.6.
         state.lr = r[ops[1]]
@@ -683,9 +685,10 @@ def execute(name, ops, state):
     elif name in X_CACHE.values():
         ra, rb = ops  # EA = (rA|0) + (rB).  PEM 8.2 dcbz and peers.
         ea = ((r[ra] if ra else 0) + r[rb]) & MASK32
-        # Addressed byte must be mapped: project_cache_noop_checked and
-        # project_unmapped_fault.  PEM 4.3.3.1.
-        if not state.mapped(ea, 1):
+        # The touch hints never fault; the others need the addressed byte
+        # mapped.  project_cache_noop_checked, project_unmapped_fault.
+        # PEM 8.2 dcbt, 750CL 3.4.2.1, PEM 4.3.3.1.
+        if name not in TOUCH_HINTS and not state.mapped(ea, 1):
             return MEMFAULT
         if name == "dcbz":  # project_dcbz_ram.  750CL 3.4.2.2.
             state.write(ea & ~31, bytes(32))
@@ -1249,6 +1252,21 @@ def gen_spr(builder):
                         _inputs({3: value}, **{key: 0xA0000013}))
         builder.add("mfspr_" + form, _spr(339, 31, number),
                     _inputs({31: 7}, **{key: 0x40000021}))
+    # Sources with reserved XER bits set.
+    for value in (0xFFFFFFFF, 0x1FFF0080, 0x5A5A5AA5):
+        builder.add("mtspr_xer", _spr(467, 3, 1),
+                    _inputs({3: value}, xer=0xA0000013),
+                    "project_proposed_xer_reserved_zero")
+
+
+def bo_z_set(bo):
+    """True if a z bit of BO is set.  PEM 4.2.4.2."""
+    z = {0x04: 0x02, 0x10: 0x08, 0x14: 0x0B}.get(bo & 0x14, 0)
+    return bool(bo & z)
+
+
+def bo_label(bo):
+    return "project_proposed_bo_z_ignored" if bo_z_set(bo) else "-"
 
 
 def gen_branches(builder):
@@ -1269,19 +1287,22 @@ def gen_branches(builder):
             disp = (24, -20, 0x7FFC, -32768)[n % 4]
             for cr, ctr in ((0, 1), (0x80000000 >> bi, 2), (0, 0)):
                 builder.add(form, _bc(bo, bi, disp, aa, lk),
-                            _inputs(cr=cr, ctr=ctr, lr=0x13572468))
+                            _inputs(cr=cr, ctr=ctr, lr=0x13572468),
+                            bo_label(bo))
     for form, lk in (("bclr", 0), ("bclrl", 1)):
         for n, bo in enumerate(bos):
             bi = (n * 7 + 3) % 32
             for cr, ctr in ((0, 1), (0x80000000 >> bi, 2)):
                 builder.add(form, _x(16, bo, bi, 0, lk, op=19),
-                            _inputs(cr=cr, ctr=ctr, lr=0x80020007))
+                            _inputs(cr=cr, ctr=ctr, lr=0x80020007),
+                            bo_label(bo))
     for form, lk in (("bcctr", 0), ("bcctrl", 1)):
         for n, bo in enumerate(b for b in bos if b & 4):
             bi = (n * 9 + 4) % 32
             for cr in (0, 0x80000000 >> bi):
                 builder.add(form, _x(528, bo, bi, 0, lk, op=19),
-                            _inputs(cr=cr, ctr=0x80030007, lr=0x13572468))
+                            _inputs(cr=cr, ctr=0x80030007, lr=0x13572468),
+                            bo_label(bo))
 
 
 def _load_store_words(name):
@@ -1422,7 +1443,9 @@ def gen_cache(builder):
                     label)
         for ea in (0x81800000, 0x9000001F, 0xBFFFFFFF):
             builder.add(name, _x(xo, 0, 3, 4),
-                        _inputs({3: ea - 4, 4: 4}), "project_unmapped_fault")
+                        _inputs({3: ea - 4, 4: 4}),
+                        label if name in TOUCH_HINTS
+                        else "project_unmapped_fault")
     for word, name in sorted(SYNC_WORDS.items()):
         builder.add(name, word, _inputs(), "project_sync_noop")
         builder.add(name, word,

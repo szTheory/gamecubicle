@@ -88,3 +88,23 @@ by instruction with no sandbox, and its context already held this project's inst
 memory index, which it reported and said it did not act on. It also reported that it did not read
 every instruction page, so some plain logical and store rules rest on listings, summary sections and
 its background PowerPC knowledge.
+
+## Author-proposed policies
+
+- `project_proposed_xer_reserved_zero`: XER keeps mask 0xE000FF7F (PEM 2.1.5 leaves reserved bits
+  implementation-dependent).
+- `project_proposed_bo_z_ignored`: BO z bits are ignored (PEM 4.2.4.2 says they should be clear).
+
+## Pre-freeze resolutions
+
+One correction round, on 2026-12-14. The inventory given to the author in this round has SHA-256
+`a3d4442d66039a5983a5a54c379e1bf8de90ff1d1001fd8128a46951a47b3364`.
+
+| Disagreement | Who was right | Section | Fix |
+|---|---|---|---|
+| The inventory made `dcbt` and `dcbtst` fault on an unmapped address. | Author | 750CL 3.4.2.1 and 750CL dcbt description: a no-op without a valid translation | Policy line and both rows changed |
+| LR is written by an untaken branch with LK set: the text says so, the pseudocode layout suggests otherwise. | Model, following the text | PEM 4.2.4.2 | None; treated as stated by the manual |
+| The manuals allow a misaligned or multiple access to be partly done at a protection boundary. | Inventory | PEM 3.1 | None; the contract already requires no change on a fault |
+
+The author reported that both manuals support the two alignment policy lines: 750CL 2.2.2, 2.3.4.3
+and 4.5.6; PEM 3.1.1 and 6.5.6.
