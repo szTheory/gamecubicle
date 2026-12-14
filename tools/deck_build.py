@@ -107,8 +107,9 @@ def inspect_core(path, *, env=None):
     }
 
 
-def snapshot_sources(source, target):
-    entries = (
+def source_roster(source):
+    """The closed list of files the candidate build reads from a source tree."""
+    return (
         "CMakeLists.txt",
         "cmake/GameCubicleConfig.cmake.in",
         "include/gamecubicle/gamecubicle.h",
@@ -120,8 +121,11 @@ def snapshot_sources(source, target):
         *(p.relative_to(source).as_posix() for p in sorted((source / "src").glob("*.c"))),
         *(p.relative_to(source).as_posix() for p in sorted((source / "src").glob("*.h"))),
     )
+
+
+def snapshot_sources(source, target):
     inputs = {}
-    for rel in entries:
+    for rel in source_roster(source):
         data = read_regular(source / rel, MAX_SOURCE_SIZE)
         file = target / rel
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -159,9 +163,13 @@ def packaged_openssl(crypto, notice, env):
     return {"package": package, "version": version, "notice": identity(read_regular(notice, MAX_SOURCE_SIZE))}
 
 
-def compile_candidate(work, header_bytes, header_record, openssl_notice):
+def compile_candidate(work, header_bytes, header_record, openssl_notice, exported=None):
     source = work / "source"
     inputs = snapshot_sources(ROOT, source)
+    if exported is not None:
+        for rel, row in inputs.items():
+            if exported.get(rel) != row:
+                raise ValueError(f"export file changed after verification: {rel}")
     pin = re.search(
         r'if\(NOT header_sha STREQUAL "([0-9a-f]{64})"\)',
         (source / "libretro/CMakeLists.txt").read_text(encoding="utf-8"),
@@ -233,6 +241,7 @@ def compile_candidate(work, header_bytes, header_record, openssl_notice):
                 "make": ["make", "--version"],
                 "readelf": ["readelf", "--version"],
                 "nm": ["nm", "--version"],
+                "libc6-dev": ["dpkg-query", "-W", "-f=${Version}", "libc6-dev:amd64"],
             }.items()
         },
         "abi": abi,
@@ -242,7 +251,12 @@ def compile_candidate(work, header_bytes, header_record, openssl_notice):
     return core_bytes, read_regular(smoke, MAX_BINARY_SIZE), record
 
 
-def build(header, output, openssl_notice=OPENSSL_NOTICE):
+def build(header, output, openssl_notice=OPENSSL_NOTICE, export_sha256=None):
+    exported = None
+    if export_sha256 is not None:
+        from deck_export import verify  # local import: deck_export imports this module
+
+        exported = verify(ROOT, export_sha256)
     if platform.system() != "Linux" or platform.machine() not in {"x86_64", "amd64"}:
         raise ValueError("candidate build requires Linux x86-64")
     if header.name != "libretro.h":
@@ -253,7 +267,10 @@ def build(header, output, openssl_notice=OPENSSL_NOTICE):
     header_bytes = read_regular(header, MAX_SOURCE_SIZE)
     with tempfile.TemporaryDirectory(prefix=".gamecubicle-deck-build-", dir=output.parent) as temporary:
         work = Path(temporary)
-        core, smoke, record = compile_candidate(work, header_bytes, identity(header_bytes), openssl_notice)
+        core, smoke, record = compile_candidate(
+            work, header_bytes, identity(header_bytes), openssl_notice, exported)
+        if exported is not None:
+            record["source_export"] = {"inventory_sha256": export_sha256}
         staging = work / "publish"
         staging.mkdir()
         (staging / CORE_NAME).write_bytes(core)
@@ -278,13 +295,18 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--inspect", type=Path, metavar="CORE")
     parser.add_argument("--openssl-notice", type=Path, default=OPENSSL_NOTICE)
+    parser.add_argument("--export-sha256", help="build from a verified source export")
     args = parser.parse_args()
-    if args.inspect is not None and (args.libretro_header is not None or args.output is not None):
+    if args.inspect is not None and (args.libretro_header is not None or args.output is not None
+                                     or args.export_sha256 is not None):
         parser.error("--inspect cannot be combined with build arguments")
     if args.inspect is None and (args.libretro_header is None or args.output is None):
         parser.error("build requires --libretro-header and --output")
     try:
-        result = inspect_core(args.inspect) if args.inspect is not None else build(args.libretro_header, args.output, args.openssl_notice)
+        if args.inspect is not None:
+            result = inspect_core(args.inspect)
+        else:
+            result = build(args.libretro_header, args.output, args.openssl_notice, args.export_sha256)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"deck build: {error}", file=sys.stderr)
         return 1
