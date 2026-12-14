@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import struct
 import sys
 import tempfile
 import zipfile
@@ -150,50 +149,26 @@ def validate_members(payloads, build=None, profile=PREVIEW):
                     f"archive member differs from the launch source: {name}")
 
 
-def check_layout(data):
-    """Refuse any byte that the member records do not account for.
-
-    zipfile itself skips prepended bytes and bytes after a member's deflate
-    stream, so a file could travel in either without being a member.
-    """
-    def expect(condition):
-        require(condition, "archive layout carries bytes outside its members")
-
-    end = len(data) - 22
-    expect(end >= 0)
-    signature, disk, start_disk, disk_count, count, size, directory, comment = struct.unpack(
-        "<4s4H2LH", data[end:])
-    expect(signature == b"PK\x05\x06" and disk == start_disk == comment == 0 and disk_count == count
-           and directory + size == end)
-    central, local = directory, 0
-    for _ in range(count):
-        expect(central + 46 <= end)
-        (signature, _, _, flags, method, _, _, crc, packed, unpacked, name_size, extra, comment,
-         disk, _, _, offset) = struct.unpack_from("<4s6H3L5H2L", data, central)
-        expect(signature == b"PK\x01\x02" and flags == extra == comment == disk == 0 and offset == local)
-        name = data[central + 46:central + 46 + name_size]
-        central += 46 + name_size
-        expect(central <= end and local + 30 + name_size <= directory)
-        header = struct.unpack_from("<4s5H3L2H", data, local)
-        expect(header[:4:2] == (b"PK\x03\x04", 0) and header[3] == method and
-               header[6:] == (crc, packed, unpacked, name_size, 0) and
-               data[local + 30:local + 30 + name_size] == name)
-        start = local + 30 + name_size
-        local = start + packed
-        expect(local <= directory)
-        if method == zipfile.ZIP_DEFLATED:
-            inflater = zlib.decompressobj(-zlib.MAX_WBITS)
-            inflater.decompress(data[start:local], CORE_LIMIT + 1)
-            expect(inflater.eof and not inflater.unused_data)
-        else:
-            expect(method == zipfile.ZIP_STORED and packed == unpacked)
-    expect(central == end and local == directory)
+def serialize(payloads, profile=PREVIEW):
+    """The one byte sequence this packager writes for these members."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name in sorted(payloads):
+            entry = zipfile.ZipInfo(f"{profile.package_dir}/{name}")
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | mode_for(name)) << 16
+            archive.writestr(entry, payloads[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return buffer.getvalue()
 
 
 def read_archive(data, build=None, profile=PREVIEW):
-    """Verify exact names and file data before creating any filesystem entries."""
-    if not profile.has_dol:
-        check_layout(data)
+    """Verify exact names and file data before creating any filesystem entries.
+
+    zipfile skips prepended bytes, ignores several header fields and stops
+    reading a stream at the declared size. A core-only archive must therefore be
+    exactly what serialize() writes for its verified members, which leaves no
+    byte unaccounted for. A zlib that deflates differently is refused.
+    """
     with zipfile.ZipFile(BytesIO(data)) as archive:
         payloads = {}
         seen = set()
@@ -218,6 +193,8 @@ def read_archive(data, build=None, profile=PREVIEW):
             require(len(payload) == entry.file_size, f"archive member size mismatch: {name}")
             payloads[name] = payload
     validate_members(payloads, build, profile)
+    if not profile.has_dol:
+        require(data == serialize(payloads, profile), "archive layout carries bytes outside its members")
     return payloads
 
 
@@ -240,17 +217,11 @@ def extract(payloads, target, profile=PREVIEW):
 def write_archive(path, payloads, build, profile=PREVIEW):
     """Publish the fully validated archive without overwriting an existing file."""
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".deck-package-") as temporary:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-            for name in sorted(payloads):
-                entry = zipfile.ZipInfo(f"{profile.package_dir}/{name}")
-                entry.create_system = 3
-                entry.external_attr = (stat.S_IFREG | mode_for(name)) << 16
-                archive.writestr(entry, payloads[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-        temporary.flush()
-        temporary.seek(0)
-        data = temporary.read(ARCHIVE_LIMIT + 1)
+        data = serialize(payloads, profile)
         require(len(data) <= ARCHIVE_LIMIT, "ZIP exceeds archive size bound")
         read_archive(data, build, profile)
+        temporary.write(data)
+        temporary.flush()
         os.link(temporary.name, path)
         return data
 
@@ -318,7 +289,7 @@ def main():
             payloads, material = assemble(args.build, args.dol, args.libretro_header, args.openssl_notice,
                                           profile, args.export_sha256)
             data = write_archive(args.output, payloads, material, profile)
-    except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
+    except (OSError, EOFError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
         parser.exit(1, f"Deck package refused: {error}\n")
     report = {**identity(data), "core": identity(payloads[CORE]), "members": sorted(payloads)}
     if profile.has_dol:

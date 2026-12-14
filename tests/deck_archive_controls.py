@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 sys.dont_write_bytecode = True
 
@@ -28,7 +29,7 @@ CASES = frozenset((
     "export_changed", "export_digest", "export_rewritten_inventory", "build_refuses_changed_export",
     "round_trip", "identical_bytes", "dol_member", "extra_member", "missing_member", "changed_core",
     "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
-    "prefix_bytes", "suffix_bytes", "member_tail_bytes",
+    "prefix_bytes", "suffix_bytes", "member_tail_bytes", "excess_inflated_bytes", "directory_payload",
     "wrong_export_binding", "verify_without_build", "dol_argument",
     "setup_scripts", "preview_round_trip", "preview_changed_core",
 ))
@@ -289,6 +290,18 @@ class Controls:
             require(archive.testzip() is None, "crafted member tail is not a readable ZIP")
         self.refused("member-tail", tailed, LAYOUT, material)
 
+        license_name = "GameCubicle Core Preview/LICENSE"
+
+        self.case("excess_inflated_bytes")
+        excess = restream(data, license_name, raw_deflate(payloads["LICENSE"] + bytes(1 << 20)))
+        readable(excess, "excess inflated output")
+        self.refused("excess", excess, LAYOUT, material)
+
+        self.case("directory_payload")
+        hidden = directory_payload(data, "GameCubicle Core Preview/", b"HIDDEN-IN-DIRECTORY" * 4096)
+        readable(hidden, "directory payload")
+        self.refused("directory", hidden, LAYOUT, material)
+
         self.case("wrong_export_binding")
         self.record["source_export"] = {"inventory_sha256": "0" * 64}
         try:
@@ -344,19 +357,72 @@ class Controls:
             package.ROOT, package.admitted_dol = previous
 
 
+def raw_deflate(data):
+    deflater = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    return deflater.compress(data) + deflater.flush()
+
+
+def readable(data, label):
+    """A crafted ZIP has to pass zipfile's own checks to be worth refusing."""
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        require(archive.testzip() is None, f"crafted {label} is not a readable ZIP")
+
+
+def central_records(data):
+    """Yield each central record's position, name and local header offset."""
+    count, _, position = struct.unpack("<HLL", data[-12:-2])
+    for _ in range(count):
+        name_size, extra, comment = struct.unpack_from("<3H", data, position + 28)
+        yield (position, data[position + 46:position + 46 + name_size].decode("ascii"),
+               struct.unpack_from("<L", data, position + 42)[0])
+        position += 46 + name_size + extra + comment
+
+
+def restream(data, filename, stream):
+    """Replace one member's compressed bytes and fix every size and offset."""
+    rows = {name: offset for _, name, offset in central_records(data)}
+    target = rows[filename]
+    old = struct.unpack_from("<L", data, target + 18)[0]
+    start = target + 30 + len(filename)
+    delta = len(stream) - old
+    out = bytearray(data[:start] + stream + data[start + old:])
+    struct.pack_into("<L", out, target + 18, len(stream))
+    directory = struct.unpack("<L", data[-6:-2])[0] + delta
+    struct.pack_into("<L", out, len(out) - 6, directory)
+    for position, name, offset in central_records(out):
+        if name == filename:
+            struct.pack_into("<L", out, position + 20, len(stream))
+        elif offset > target:
+            struct.pack_into("<L", out, position + 42, offset + delta)
+    return bytes(out)
+
+
 def member_tail(data, junk):
-    """Hide bytes after the last member's deflate stream and fix every offset."""
-    directory = struct.unpack("<L", data[-6:-2])[0]
+    """Hide bytes after the last member's deflate stream."""
     with zipfile.ZipFile(BytesIO(data)) as archive:
         last = max(archive.infolist(), key=lambda entry: entry.header_offset)
-    out = bytearray(data[:directory] + junk + data[directory:])
-    size = last.compress_size + len(junk)
-    struct.pack_into("<L", out, last.header_offset + 18, size)
-    position = directory + len(junk)
-    while struct.unpack_from("<L", out, position + 42)[0] != last.header_offset:
-        position += 46 + sum(struct.unpack_from("<3H", out, position + 28))
-    struct.pack_into("<L", out, position + 20, size)
-    struct.pack_into("<L", out, len(out) - 6, directory + len(junk))
+        payload = archive.read(last)
+    return restream(data, last.filename, raw_deflate(payload) + junk)
+
+
+def directory_payload(data, root, hidden):
+    """Add a root directory entry that declares no data but carries a stream."""
+    placeholder = root[:-1] + "#"
+    buffer = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(buffer, "w") as archive:
+        entry = zipfile.ZipInfo(placeholder)
+        entry.create_system = 3
+        entry.external_attr = (stat.S_IFDIR | 0o755) << 16
+        archive.writestr(entry, hidden, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        for member in source.infolist():
+            archive.writestr(member, source.read(member), compress_type=zipfile.ZIP_DEFLATED,
+                             compresslevel=9)
+    out = bytearray(buffer.getvalue().replace(placeholder.encode("ascii"), root.encode("ascii")))
+    struct.pack_into("<L", out, 14, 0)
+    struct.pack_into("<L", out, 22, 0)
+    position = next(position for position, name, _ in central_records(out) if name == root)
+    struct.pack_into("<L", out, position + 16, 0)
+    struct.pack_into("<L", out, position + 24, 0)
     return bytes(out)
 
 
