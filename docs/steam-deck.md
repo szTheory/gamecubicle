@@ -69,6 +69,7 @@ Its layout check requires the exact bytes the packager writes. A Python whose
 zlib compresses differently is refused.
 
 ```sh
+commit=$(git rev-parse HEAD)
 python3 -B tools/deck_export.py --output build/core-export
 ```
 
@@ -111,20 +112,21 @@ docker exec gamecubicle-core-preview sh -c '
   cmp /work/a/out/gamecubicle-core-preview-linux-x86_64.zip "/work/second run/out/gamecubicle-core-preview-linux-x86_64.zip"'
 ```
 
-Then observe the ZIP the first run built. Copy a `git archive` of the same
-commit into the container, because the observer is not part of the export, and
-supply the two exact local DOLs by path.
+Then observe the ZIP the first run built. Copy a `git archive` of the commit
+saved at export time into the container, because the observer is not part of
+the export, and supply the two exact local DOLs by path. `build/core-preview`
+must not already exist, or `docker cp` puts the results one level deeper.
 
 ```sh
 docker exec gamecubicle-core-preview mkdir /work/tree /work/dols
-git archive HEAD | docker exec -i gamecubicle-core-preview tar -xf - -C /work/tree
+git archive "$commit" | docker exec -i gamecubicle-core-preview tar -xf - -C /work/tree
 docker cp /path/to/paddle.dol gamecubicle-core-preview:/work/dols/paddle.dol
 docker cp /path/to/route.dol gamecubicle-core-preview:/work/dols/route.dol
 docker exec gamecubicle-core-preview python3 -B /work/tree/tools/deck_core_observe.py \
   --export /work/a/export --export-sha256 "$DIGEST" --build /work/a/out/build \
   --zip /work/a/out/gamecubicle-core-preview-linux-x86_64.zip \
   --paddle-dol /work/dols/paddle.dol --route-dol /work/dols/route.dol \
-  --commit "$(git rev-parse HEAD)" --output /work/a/observed
+  --commit "$commit" --output /work/a/observed
 docker cp gamecubicle-core-preview:/work/a/observed build/core-preview
 docker rm -f gamecubicle-core-preview
 ```
@@ -134,12 +136,16 @@ Route DOL, runs the installer in an isolated home, checks the launcher's
 RetroArch arguments, and starts each game with headless RetroArch. Each 32x12
 screenshot must equal, at every pixel, a screen taken from the frozen tests.
 `build/core-preview` then holds the ZIP with `candidate.json` beside it, which
-records the ZIP digest, the logs and the pictures.
+records the ZIP and picture digests. The logs and pictures are saved beside it.
+The observer refuses a tree whose exported files differ from the export. It
+cannot prove the commit: the receipt records it as `caller_commit`, with digests
+of the observer and its oracle sources to compare with that commit.
 `python3 -B tools/deck_core_observe.py --check-oracle` checks the comparison
 itself on any host.
 
 These checks cover headless Linux only. The screenshot is the frame RetroArch
-received from the core, not what a display showed. The physical Deck, the real
+received from the core, not what a display showed. The RetroArch runs show load
+and the first screen only, with no input or progression. The physical Deck, the real
 Flatpak runtime and the interactive ES-DE menu are unobserved.
 
 ## Run the local Route puzzle

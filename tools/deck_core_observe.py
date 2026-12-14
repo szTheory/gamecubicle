@@ -39,6 +39,16 @@ INFO = "gamecubicle_libretro.info"
 LAUNCHER = "launch-retroarch.sh"
 SETTINGS = "es_systems.xml"
 SMOKE = "libretro_smoke"
+# The observer's own inputs outside the export; the receipt records their bytes.
+OBSERVER_SOURCES = (
+    "tools/deck_core_observe.py",
+    "tools/deck_candidate.py",
+    "tests/desktop_guest.c",
+    "tests/route_guest.c",
+    "fixtures/game-desktop/admission.json",
+    "fixtures/game-desktop/expectations.json",
+    "fixtures/game-route/producer.json",
+)
 PADDLE_PASS = "libretro_smoke_pass frames=103 cue=4800 partial_batch=handled"
 ROUTE_PASS = "libretro_route_smoke_pass"
 # RetroArch 1.14.0 reads this key, not screenshot_gpu. With its default the PNG
@@ -179,6 +189,18 @@ def check_picture(path, oracle):
     return {"width": width, "height": height, "sha256": sha(path)}
 
 
+def observer_sources(rows, root):
+    """What can be proven about the observer's tree, which holds no commit.
+
+    Every exported file in it equals the verified export. The digests of the
+    observer and its oracle sources are returned for comparison with a commit.
+    """
+    for rel, row in sorted(rows.items()):
+        data = deck_export.read_regular(root / rel, deck_export.MAX_SOURCE_SIZE)
+        require(deck_export.identity(data) == row, f"observer tree differs from the export: {rel}")
+    return {rel: identity(read_input(root / rel, TEXT_LIMIT))["sha256"] for rel in OBSERVER_SOURCES}
+
+
 def bundle_members(extracted):
     return {path.relative_to(extracted).as_posix(): sha(path)
             for path in sorted((extracted / CORE_ONLY.package_dir).iterdir())}
@@ -211,26 +233,32 @@ def callback_replay(bundle, build, record, dols, work, env):
     return outputs, control
 
 
-def install_cases(bundle, work, env, dols):
-    """Run the bundle's installer and add each DOL the way a tester would."""
+def install_cases(bundle, work, env, dols, verified):
+    """Run the bundle's installer and add each DOL the way a tester would.
+
+    verified maps each member name to its digest, taken before any code from
+    the bundle ran. The installer can write to the bundle, so the files in it
+    are not a reference.
+    """
     home = Path(env["HOME"])
     esde, roms = home / "ES-DE data", home / "ROM Library"
     settings = esde / "custom_systems" / SETTINGS
     core_dir = home / ".local" / "share" / "gamecubicle"
-    installed = {core_dir / name: bundle / name for name in (CORE, INFO, LAUNCHER)}
-    installed[settings] = bundle / SETTINGS
+    installed = {core_dir / name: name for name in (CORE, INFO, LAUNCHER)}
+    installed[settings] = SETTINGS
     installer = ["/bin/sh", bundle / "install-on-deck.sh", esde, roms]
 
     def unchanged():
-        require(all(sha(dest) == sha(src) for dest, src in installed.items()),
-                "installer changed a bundled file")
+        require(all(sha(dest) == verified[name] for dest, name in installed.items()),
+                "installed file differs from the verified bytes")
 
-    missing = work / "missing source"
-    shutil.copytree(bundle, missing)
-    (missing / CORE).unlink()
-    command(["/bin/sh", missing / "install-on-deck.sh", esde, roms], work, env,
-            expect="Preview file missing")
-    require(not core_dir.exists() and not settings.exists(), "missing input left a partial install")
+    for name in (CORE, INFO, LAUNCHER, SETTINGS):
+        missing = work / f"missing {name}"
+        shutil.copytree(bundle, missing)
+        (missing / name).unlink()
+        command(["/bin/sh", missing / "install-on-deck.sh", esde, roms], work, env,
+                expect="Preview file missing")
+        require(not list(home.iterdir()), "missing input left a partial install")
 
     command(installer, work, env)
     unchanged()
@@ -266,6 +294,8 @@ def install_cases(bundle, work, env, dols):
             "installer overwrote existing ES-DE XML or omitted merge guidance")
     del installed[settings]
     untouched()
+    require({path.name: sha(path) for path in bundle.iterdir()} == verified,
+            "installer left the bundle changed")
     cases = ["missing_input", "fresh", "repeated", "keep_existing_xml", "paths_with_spaces"]
     return core_dir / LAUNCHER, core_dir / CORE, content, cases
 
@@ -320,7 +350,8 @@ def observe(args):
         oracles = {"Paddle": paddle_oracle(), "Route": route_oracle()}
 
         # The checkout vouches for the export before anything in it runs.
-        deck_export.verify(export, args.export_sha256)
+        rows = deck_export.verify(export, args.export_sha256)
+        sources = observer_sources(rows, ROOT)
         archive = work / args.zip.name
         archive.write_bytes(read_input(args.zip, ARCHIVE_LIMIT))
         record_path = work / "build.json"
@@ -340,7 +371,8 @@ def observe(args):
         require(bundle_members(extracted) == members, "replay left the bundle changed")
         mark = timed("callback_replay", mark)
 
-        launcher, core, content, installed_cases = install_cases(bundle, work, env, dols)
+        verified = {Path(name).name: digest for name, digest in members.items()}
+        launcher, core, content, installed_cases = install_cases(bundle, work, env, dols, verified)
         mark = timed("install", mark)
 
         observe_launchers(launcher, core, content["Paddle"], work, env)
@@ -365,7 +397,9 @@ def observe(args):
         timings["total"] = round(time.monotonic() - start, 3)
         receipt = {
             "status": "passed",
-            "commit": args.commit,
+            # The caller's word: nothing here can tie it to the export.
+            "caller_commit": args.commit,
+            "observer_sources_sha256": sources,
             "export_inventory_sha256": args.export_sha256,
             "archive": {key: report[key] for key in ("sha256", "size_bytes", "members")},
             "members_sha256": members,
@@ -401,7 +435,7 @@ def main():
         parser.add_argument("--zip", type=Path, help="core-only ZIP to install"),
         parser.add_argument("--paddle-dol", type=Path),
         parser.add_argument("--route-dol", type=Path),
-        parser.add_argument("--commit", help="commit the export came from"),
+        parser.add_argument("--commit", help="commit the caller says was used; recorded unverified"),
         parser.add_argument("--output", type=Path, help="new observation directory"),
     ]
     args = parser.parse_args()
