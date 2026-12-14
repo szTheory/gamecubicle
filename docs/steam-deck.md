@@ -35,6 +35,56 @@ For trusted extraction, supply the original build directory using `--build`
 and a new destination with `--extract-to`. The build checks the actual
 OpenSSL archive and notice against Debian package ownership.
 
+## Reproduce the core-only candidate
+
+The core-only ZIP holds the core, its setup files and notices, and no DOL.
+It is built from a frozen source export, is local and unpublished, and its
+installation and game replay are not yet checked.
+
+From a clean checkout, fetch the pinned header as above and write the export
+into a new directory. Keep the printed `inventory_sha256`: the build and the
+packager take it from you and refuse a missing, extra or changed file.
+
+```sh
+python3 -B tools/deck_export.py --output build/core-export
+```
+
+Create the build container, install the four packages and disconnect its
+network before building.
+
+```sh
+docker run -d --platform linux/amd64 --name gamecubicle-core-preview \
+  --label com.gamecubicle.project=gamecubicle \
+  --label com.gamecubicle.task=core-preview \
+  debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
+  sleep infinity
+docker exec gamecubicle-core-preview sh -c 'apt-get update && apt-get install -y \
+  --no-install-recommends build-essential cmake libssl-dev python3'
+docker network disconnect bridge gamecubicle-core-preview
+docker exec gamecubicle-core-preview mkdir -p /work/a "/work/second run/nested"
+docker cp build/core-export gamecubicle-core-preview:/work/a/export
+docker cp build/core-export "gamecubicle-core-preview:/work/second run/nested/export"
+docker cp build/libretro-api/libretro.h gamecubicle-core-preview:/work/libretro.h
+docker cp tools/deck_rehearse.sh gamecubicle-core-preview:/work/deck_rehearse.sh
+```
+
+Run the rehearsal twice in distinct directories, with `DIGEST` set to the
+printed inventory digest, and compare the results. Each run builds, packages,
+verifies and extracts, and ends with `deck_rehearse_pass`.
+
+```sh
+docker exec gamecubicle-core-preview sh /work/deck_rehearse.sh \
+  /work/a/export "$DIGEST" /work/libretro.h /work/a/out
+docker exec gamecubicle-core-preview sh /work/deck_rehearse.sh \
+  "/work/second run/nested/export" "$DIGEST" /work/libretro.h "/work/second run/out"
+docker exec gamecubicle-core-preview sh -c '
+  cmp /work/a/out/build/build.json "/work/second run/out/build/build.json" &&
+  cmp /work/a/out/build/gamecubicle_libretro.so "/work/second run/out/build/gamecubicle_libretro.so" &&
+  cmp /work/a/out/gamecubicle-core-preview-linux-x86_64.zip "/work/second run/out/gamecubicle-core-preview-linux-x86_64.zip"'
+docker cp gamecubicle-core-preview:/work/a/out build/core-preview
+docker rm -f gamecubicle-core-preview
+```
+
 ## Run the local Route puzzle
 
 Reproduce the admitted DOL on the host with the authenticated Zig archive
