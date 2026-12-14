@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = frozenset((
     "exact_roster", "export_missing", "export_extra_file", "export_extra_dir", "export_symlink",
     "export_changed", "export_digest", "export_rewritten_inventory", "build_refuses_changed_export",
+    "rehearsal_planted_module", "rehearsal_edited_tool",
     "round_trip", "identical_bytes", "dol_member", "extra_member", "missing_member", "changed_core",
     "changed_core_rehashed", "changed_notice", "changed_notice_rehashed", "changed_setup_rehashed",
     "prefix_bytes", "suffix_bytes", "member_tail_bytes", "excess_inflated_bytes", "directory_payload",
@@ -204,6 +205,26 @@ class Controls:
         require(result.returncode == 1 and "export file changed" in result.stderr,
                 f"changed export built: {result.stderr}")
         require(not os.path.lexists(output), "refused build left an output directory")
+
+    def rehearsal_cases(self):
+        """The checkout's rehearsal must refuse an export before running any of it."""
+        marker = self.work / "export-code-ran"
+        payload = f"import sys\nopen({str(marker)!r}, 'w').close()\nsys.exit(0)\n"
+        for name, path, reason in (
+                ("rehearsal_planted_module", "tools/argparse.py", "export has an extra file: tools/argparse.py"),
+                ("rehearsal_edited_tool", "tools/deck_export.py", "export file changed: tools/deck_export.py")):
+            self.case(name)
+            copy = self.fresh(name)
+            (copy / path).write_text(payload, encoding="utf-8")
+            output = self.work / f"{name}-out"
+            result = subprocess.run(["sh", str(ROOT / "tools/deck_rehearse.sh"), str(copy), self.digest,
+                                     str(self.header), str(output)],
+                                    capture_output=True, text=True, timeout=20, check=False)
+            if (result.returncode == 0 or reason not in result.stderr or os.path.lexists(marker)
+                    or os.path.lexists(output)):
+                self.failures.append(f"{name}: exit {result.returncode}, export code ran "
+                                     f"{os.path.lexists(marker)}: {result.stderr.strip()[-200:]}")
+            marker.unlink(missing_ok=True)
 
     def archive_cases(self):
         package, profile = self.package, self.package.CORE_ONLY
@@ -429,7 +450,7 @@ def directory_payload(data, root, hidden):
 def main():
     with tempfile.TemporaryDirectory(prefix="gamecubicle-archive-controls-") as scratch:
         controls = Controls(Path(scratch).resolve())
-        for group in (controls.export_cases, controls.archive_cases,
+        for group in (controls.export_cases, controls.rehearsal_cases, controls.archive_cases,
                       controls.setup_cases, controls.preview_cases):
             try:
                 group()

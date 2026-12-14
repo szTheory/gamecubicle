@@ -42,8 +42,25 @@ It is built from a frozen source export, is local and unpublished, and its
 installation and game replay are not yet checked.
 
 From a clean checkout, fetch the pinned header as above and write the export
-into a new directory. Keep the printed `inventory_sha256`: the build and the
-packager take it from you and refuse a missing, extra or changed file.
+into a new directory. Keep the printed `inventory_sha256`: the verifier, the
+build and the packager take it from you and refuse a missing, extra or changed
+file.
+
+Code inside an export cannot attest that export. The checks in the export's own
+`deck_build.py` and `deck_package.py` only catch accidental drift, because an
+altered export can replace them or plant a module beside them. Verify with the
+checkout's tools before running anything from the export. `deck_rehearse.sh`
+does this first, using the `deck_export.py` beside it, so run it from a copy of
+the checkout's tools and never from the export. To check an export by hand:
+
+```sh
+python3 -E -s -B tools/deck_export.py --verify /path/to/export \
+  --export-sha256 "$DIGEST"
+```
+
+This still trusts the checkout, the digest recorded from it, the build
+environment and its toolchain, and that nothing changes the export between the
+check and the build. A digest read from the export itself proves nothing.
 
 ```sh
 python3 -B tools/deck_export.py --output build/core-export
@@ -61,21 +78,25 @@ docker run -d --platform linux/amd64 --name gamecubicle-core-preview \
 docker exec gamecubicle-core-preview sh -c 'apt-get update && apt-get install -y \
   --no-install-recommends build-essential cmake libssl-dev python3'
 docker network disconnect bridge gamecubicle-core-preview
-docker exec gamecubicle-core-preview mkdir -p /work/a "/work/second run/nested"
+docker exec gamecubicle-core-preview mkdir -p /work/trusted/tools /work/a \
+  "/work/second run/nested"
 docker cp build/core-export gamecubicle-core-preview:/work/a/export
 docker cp build/core-export "gamecubicle-core-preview:/work/second run/nested/export"
 docker cp build/libretro-api/libretro.h gamecubicle-core-preview:/work/libretro.h
-docker cp tools/deck_rehearse.sh gamecubicle-core-preview:/work/deck_rehearse.sh
+for tool in deck_rehearse.sh deck_export.py deck_build.py bounded_process.py game_inputs.py; do
+  docker cp "tools/$tool" "gamecubicle-core-preview:/work/trusted/tools/$tool"
+done
 ```
 
 Run the rehearsal twice in distinct directories, with `DIGEST` set to the
-printed inventory digest, and compare the results. Each run builds, packages,
-verifies and extracts, and ends with `deck_rehearse_pass`.
+printed inventory digest, and compare the results. Each run checks the export
+with the trusted tools, then builds, packages, verifies and extracts, and ends
+with `deck_rehearse_pass`.
 
 ```sh
-docker exec gamecubicle-core-preview sh /work/deck_rehearse.sh \
+docker exec gamecubicle-core-preview sh /work/trusted/tools/deck_rehearse.sh \
   /work/a/export "$DIGEST" /work/libretro.h /work/a/out
-docker exec gamecubicle-core-preview sh /work/deck_rehearse.sh \
+docker exec gamecubicle-core-preview sh /work/trusted/tools/deck_rehearse.sh \
   "/work/second run/nested/export" "$DIGEST" /work/libretro.h "/work/second run/out"
 docker exec gamecubicle-core-preview sh -c '
   cmp /work/a/out/build/build.json "/work/second run/out/build/build.json" &&
