@@ -7,6 +7,8 @@
   python3 -I tools/cpu_oracle_check.py --check-encodings    the model decodes every frozen word
   python3 -I tools/cpu_oracle_check.py --check-vectors      vectors and known answers against the model
   python3 -I tools/cpu_oracle_check.py --check-public       no private locators in public files
+  python3 -I tools/cpu_oracle_check.py --check-history      frozen bytes and oracle-before-core order
+  python3 -I tools/cpu_oracle_check.py --check-runtime      model commands within their time bound
   python3 -I tools/cpu_oracle_check.py --assemble [--check] --archive PATH
 
 --assemble is a development step that runs the pinned compiler from the verified archive; it is
@@ -25,6 +27,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -554,8 +557,201 @@ def git_environment():
     return env
 
 
+def git_command(root, *args):
+    return subprocess.run(['git', '-C', str(root), *args], capture_output=True,
+                          env=git_environment())
+
+
+def git(root, *args):
+    result = git_command(root, *args)
+    require(not result.returncode, 'git %s failed: %s' %
+            (args[0], result.stderr.decode('ascii', 'replace').strip()))
+    return result.stdout
+
+
+def commits_of(root, *args):
+    ids = git(root, *args).decode('ascii').split()
+    require(all(re.fullmatch(r'[0-9a-f]{40}', item) for item in ids), 'invalid commit identity')
+    return ids
+
+
+def is_ancestor(root, older, newer):
+    relation = git_command(root, 'merge-base', '--is-ancestor', older, newer)
+    require(relation.returncode in (0, 1), 'cannot resolve required ancestry')
+    return relation.returncode == 0
+
+
+def blob(root, commit_id, path):
+    name = path.rsplit('/', 1)[-1]
+    entry = git(root, 'ls-tree', commit_id, '--', path).decode('ascii').splitlines()
+    require(len(entry) == 1, 'missing from a commit: ' + name)
+    mode, kind, identity_ = entry[0].split()[:3]
+    require(kind == 'blob' and mode in ('100644', '100755'), 'not a regular file: ' + name)
+    return git(root, 'cat-file', 'blob', identity_)
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def is_digest(value):
+    return type(value) is str and re.fullmatch(r'[0-9a-f]{64}', value) is not None
+
+
+def parse_amendments(data):
+    value = strict_json(data.decode('ascii'))
+    require(type(value) is dict and set(value) == {'amendments'} and
+            type(value['amendments']) is list, 'amendments.json shape')
+    for entry in value['amendments']:
+        require(type(entry) is dict and
+                set(entry) == {'reason', 'manual_section', 'inputs_sha256'} and
+                all(type(entry[key]) is str and entry[key].strip()
+                    for key in ('reason', 'manual_section')), 'amendment entry shape')
+        pins = entry['inputs_sha256']
+        require(type(pins) is dict and pins and set(pins) <= set(FROZEN) and
+                all(is_digest(pin) for pin in pins.values()), 'amendment pins')
+        require(not set(pins) & set(UNAMENDABLE), 'bounds.json and baseline.md may never be amended')
+    return value['amendments']
+
+
+def read_bytes(root, path):
+    require((root / path).is_file(), 'missing file: ' + path.rsplit('/', 1)[-1])
+    require((root / path).stat().st_size <= VECTOR_LIMIT, 'oversized file: ' + path)
+    return (root / path).read_bytes()
+
+
+def unavailable(root):
+    """The reason no history can be proved here, or None for a full checkout of `root`."""
+    top = git_command(root, 'rev-parse', '--show-toplevel')
+    here = not top.returncode and Path(top.stdout.decode().strip()).resolve() == root.resolve()
+    if not (root / '.git').exists() and not (root / '.git').is_symlink():
+        if not top.returncode and not here:
+            return 'nested_export'
+        if top.returncode == 128 and b'not a git repository' in top.stderr.lower():
+            return 'export'
+    require(here, 'cannot establish checkout identity')
+    shallow = git(root, 'rev-parse', '--is-shallow-repository').strip()
+    require(shallow in (b'true', b'false'), 'invalid shallow status')
+    return 'shallow' if shallow == b'true' else None
+
+
+def check_amendment(root, commit_id, earlier):
+    """One commit after the freeze that touches a pinned file or amendments.json."""
+    short = commit_id[:12]
+    subject = git(root, 'log', '-1', '--format=%s', commit_id).decode('utf-8', 'replace')
+    require(subject.startswith(PREFIX), 'change to a frozen input lacks the prefix: ' + short)
+    require(len(commits_of(root, 'rev-list', '--parents', '-n', '1', commit_id)) == 2,
+            'amendment is not a single-parent commit: ' + short)
+    changed = git(root, 'diff-tree', '-r', '--no-renames', '--no-commit-id', '--name-only', '-z',
+                  commit_id + '^', commit_id).decode('utf-8', 'replace').split('\0')
+    require(not any(path.split('/')[0] in PRODUCTION for path in changed),
+            'amendment touches src or include: ' + short)
+    require(not set(changed) & set(UNAMENDABLE), 'bounds.json and baseline.md may never be amended')
+    old = parse_amendments(blob(root, commit_id + '^', AMENDMENTS))
+    new = parse_amendments(blob(root, commit_id, AMENDMENTS))
+    require(old == earlier and new[:len(old)] == old, 'amendment rewrites an earlier entry: ' + short)
+    require(len(new) == len(old) + 1, 'amendment must append exactly one entry: ' + short)
+    expected = {path: sha256(blob(root, commit_id, path)) for path in changed if path in FROZEN}
+    require(new[-1]['inputs_sha256'] == expected,
+            'amendment entry differs from the changed files: ' + short)
+    return new
+
+
 def check_history(root):
-    raise ValueError('not implemented')
+    """Frozen bytes, then commit order. A shallow clone or export proves the bytes only."""
+    root = Path(root).resolve()
+    manifest_bytes = read_bytes(root, FREEZE)
+    manifest = strict_json(manifest_bytes.decode('ascii'))
+    require(type(manifest) is dict and
+            set(manifest) == {'cpu_model_version', 'phase_start', 'inputs_sha256'},
+            'freeze.json keys')
+    require(type(manifest['cpu_model_version']) is int and manifest['cpu_model_version'] == 1,
+            'freeze.json model version')
+    start, pins = manifest['phase_start'], manifest['inputs_sha256']
+    require(type(start) is str and re.fullmatch(r'[0-9a-f]{40}', start), 'freeze.json phase_start')
+    require(type(pins) is dict and set(pins) == set(FROZEN) and
+            all(is_digest(pin) for pin in pins.values()), 'freeze.json must pin the twelve inputs')
+    amendments_bytes = read_bytes(root, AMENDMENTS)
+    amendments = parse_amendments(amendments_bytes)
+    effective = dict(pins)
+    for entry in amendments:
+        effective.update(entry['inputs_sha256'])
+    for path in FROZEN:
+        require(sha256(read_bytes(root, path)) == effective[path], 'frozen input changed: ' + path)
+
+    counts = {'amendments': len(amendments), 'pinned': len(FROZEN)}
+    reason = unavailable(root)
+    if reason:
+        if reason == 'shallow':
+            require_clean_production(root)
+        return dict(status='history_unavailable', reason=reason, **counts)
+
+    # A legacy graft replaces the parent chain independently of replace refs.
+    grafts = root / git(root, 'rev-parse', '--git-path', 'info/grafts').decode().strip()
+    require(not (grafts.is_file() and grafts.stat().st_size), 'grafted Git ancestry')
+    introduced = commits_of(root, 'log', '--full-history', '--diff-filter=A', '--format=%H',
+                            'HEAD', '--', FREEZE)
+    require(len(introduced) == 1, 'expected exactly one commit adding freeze.json')
+    freeze = introduced[0]
+    require(not commits_of(root, 'rev-list', '--full-history', '--no-merges', freeze + '..HEAD',
+                           '--', FREEZE) and
+            blob(root, freeze, FREEZE) == manifest_bytes == blob(root, 'HEAD', FREEZE),
+            'freeze.json changed after its commit')
+    require(start != freeze and is_ancestor(root, start, freeze),
+            'phase_start must strictly precede the freeze')
+    require(not commits_of(root, 'rev-list', '--full-history', start + '..' + freeze, '--',
+                           *PRODUCTION),
+            'src or include changed between phase_start and the freeze')
+    require(parse_amendments(blob(root, freeze, AMENDMENTS)) == [],
+            'amendments.json is not empty at the freeze')
+    require(blob(root, 'HEAD', AMENDMENTS) == amendments_bytes, 'amendments.json is uncommitted')
+    for path in FROZEN:
+        require(sha256(blob(root, freeze, path)) == pins[path],
+                'freeze commit differs from its pin: ' + path)
+        require(sha256(blob(root, 'HEAD', path)) == effective[path],
+                'frozen input changed in HEAD: ' + path)
+
+    # --full-history also walks merged side branches, including changes later reverted. A merge
+    # is judged only by what differs from all of its parents; its parents are walked themselves.
+    watched = (FREEZE, AMENDMENTS) + FROZEN
+    for merge in commits_of(root, 'rev-list', '--merges', freeze + '..HEAD'):
+        own = git(root, 'diff-tree', '-c', '-r', '--no-commit-id', '--name-only', '-z', merge)
+        require(not set(own.decode('utf-8', 'replace').split('\0')) & set(watched),
+                'merge commit changes a frozen input: ' + merge[:12])
+    earlier = []
+    for commit_id in commits_of(root, 'rev-list', '--full-history', '--no-merges', '--reverse',
+                                '--topo-order', freeze + '..HEAD', '--', AMENDMENTS, *FROZEN):
+        earlier = check_amendment(root, commit_id, earlier)
+    require(earlier == amendments, 'amendments.json differs from its commit history')
+
+    require_clean_production(root)
+    changes = commits_of(root, 'rev-list', '--full-history', start + '..HEAD', '--', *PRODUCTION)
+    for commit_id in changes:
+        require(commit_id != freeze and is_ancestor(root, freeze, commit_id),
+                'production commit does not descend from the freeze: ' + commit_id[:12])
+    status = 'oracle_before_core_verified' if changes else 'oracle_frozen_awaiting_core'
+    return dict(status=status, **counts)
+
+
+def require_clean_production(root):
+    require(not git(root, 'status', '--porcelain', '--untracked-files=all', '--', *PRODUCTION),
+            'uncommitted src or include change has no verifiable ancestry')
+
+
+def check_runtime(root):
+    """Wall time of the model's two commands against the bound set before they existed."""
+    bound = strict_json(read_text(root / FIXTURES / 'bounds.json', INVENTORY_LIMIT))
+    bound = bound['runtime_seconds']['oracle_check_and_self_test']
+    total = 0.0
+    for mode in ('--check', '--self-test'):
+        started = time.monotonic()
+        result = subprocess.run([sys.executable, '-I', '-B', str(root / MODEL), mode],
+                                capture_output=True, timeout=300)
+        total += time.monotonic() - started
+        require(result.returncode == 0, 'model %s failed: %s' %
+                (mode, (result.stdout + result.stderr)[-2000:].decode('ascii', 'replace')))
+    require(total <= bound, 'runtime %.3f s exceeds the %s s bound' % (total, bound))
+    return {'seconds': '%.3f' % total, 'bound': bound}
 
 
 def sample_git(root, *args):
@@ -655,7 +851,19 @@ def history_self_test():
         production(root)
         put(root, '.git/info/grafts', sample_git(root, 'rev-parse', 'HEAD') + '\n')
 
+    def early_side_merge(root, inputs, evil=False):
+        sample_git(root, 'checkout', '-q', '-b', 'side', inputs)
+        put(root, 'notes.txt', 'side\n')
+        commit(root, 'unrelated early branch')
+        sample_git(root, 'checkout', '-q', 'main')
+        sample_git(root, 'merge', '-q', '--no-ff', '--no-commit', 'side')
+        if evil:  # a complete amendment inside the merge, so the bytes and the entry agree
+            amend(root, model)
+        else:
+            commit(root, 'merge side')
+
     passes = [
+        ('unrelated_merge', awaiting, 0, early_side_merge),
         ('freeze_then_core', verified, 0, lambda r, i: production(r)),
         ('no_core_commit', awaiting, 0, lambda r, i: None),
         ('labelled_amendment', awaiting, 1, lambda r, i: amend(r, model)),
@@ -663,6 +871,8 @@ def history_self_test():
     faults = [
         ('core_before_freeze', 'between phase_start and the freeze', None),
         ('core_on_side_branch', 'does not descend from the freeze', side_branch),
+        ('amendment_inside_a_merge', 'merge commit changes a frozen input',
+         lambda r, i: early_side_merge(r, i, evil=True)),
         ('input_changed_without_amendment', 'frozen input changed',
          lambda r, i: (append_to(r, VECTORS), commit(r, PREFIX + ' no entry'))),
         ('amendment_without_prefix', 'lacks the prefix',
@@ -1066,7 +1276,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('assemble', 'check-inventory', 'check-words', 'check-encodings', 'check-vectors',
-                 'check-public', 'self-test'):
+                 'check-public', 'check-history', 'check-runtime', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -1079,12 +1289,13 @@ def main():
             require(not args.archive and not args.check, '--archive and --check need --assemble')
             counts = {'check-inventory': check_inventory, 'check-words': check_words,
                       'check-encodings': check_encodings, 'check-vectors': check_vectors,
-                      'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
+                      'check-public': check_public, 'check-history': check_history,
+                      'check-runtime': check_runtime, 'self-test': self_test}[args.mode](ROOT)
     except Exception as error:  # a model under check may raise anything
         print('CPU_ORACLE_ERROR %s: %s' % (type(error).__name__, error))
         return 1
     print('CPU_ORACLE_PASS mode=%s %s' %
-          (args.mode, ' '.join('%s=%s' % item for item in counts.items() if item[1])))
+          (args.mode, ' '.join('%s=%s' % item for item in counts.items())))
     return 0
 
 
