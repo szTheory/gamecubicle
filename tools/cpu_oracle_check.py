@@ -14,12 +14,15 @@ never part of a gate. The other modes are offline and use the standard library o
 prints one CPU_ORACLE_PASS line with counts; a failure prints CPU_ORACLE_ERROR and exits 1.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 
@@ -534,6 +537,190 @@ def check_public(root):
     return {'files': len(files)}
 
 
+FREEZE = FIXTURES + '/freeze.json'
+AMENDMENTS = FIXTURES + '/amendments.json'
+PHASE_START = '5dd3535a72e4a623bf630894ee6292194727b0cb'
+UNAMENDABLE = (FIXTURES + '/bounds.json', FIXTURES + '/baseline.md')
+FROZEN = (INVENTORY, NAMES, SOURCE, WORDS, VECTORS, ANSWERS, FIXTURES + '/source-inventory.md',
+          'fixtures/upstream/admission.json', MODEL, 'tools/cpu_bench_verdict.py') + UNAMENDABLE
+PRODUCTION = ('src', 'include')
+PREFIX = 'model amendment:'
+
+
+def git_environment():
+    """No inherited GIT_ variable may point the proof at another repository or parent chain."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env.update(GIT_NO_REPLACE_OBJECTS='1', GIT_OPTIONAL_LOCKS='0', LC_ALL='C')
+    return env
+
+
+def check_history(root):
+    raise ValueError('not implemented')
+
+
+def sample_git(root, *args):
+    """Git in a self-test repository: a generic identity and no user or system configuration."""
+    env = git_environment()
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+    command = ['git', '-C', str(root), '-c', 'user.name=Self Test',
+               '-c', 'user.email=selftest@example.invalid', '-c', 'commit.gpgsign=false',
+               '-c', 'core.hooksPath=' + os.devnull] + list(args)
+    result = subprocess.run(command, capture_output=True, env=env)
+    require(result.returncode == 0, 'self-test git %s failed: %s' %
+            (args[0], result.stderr.decode('ascii', 'replace').strip()))
+    return result.stdout.decode('ascii').strip()
+
+
+def put(root, path, text):
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding='ascii')
+
+
+def append_to(root, path, text='changed\n'):
+    put(root, path, (root / path).read_text(encoding='ascii') + text
+        if (root / path).exists() else text)
+
+
+def commit(root, subject):
+    sample_git(root, 'add', '-A')
+    sample_git(root, 'commit', '-q', '-m', subject)
+    return sample_git(root, 'rev-parse', 'HEAD')
+
+
+def file_digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def sample_repository(root, early=False):
+    """phase start, frozen inputs, freeze. Returns (phase_start, inputs commit)."""
+    sample_git(root, 'init', '-q', '-b', 'main')
+    put(root, 'src/core.c', 'base\n')
+    put(root, 'include/core.h', 'base\n')
+    start = commit(root, 'phase start')
+    for path in FROZEN:
+        put(root, path, 'frozen ' + path + '\n')
+    inputs = commit(root, 'inputs')
+    if early:
+        append_to(root, 'src/core.c')
+        commit(root, 'production before the freeze')
+    put(root, FREEZE, json.dumps({'cpu_model_version': 1, 'phase_start': start,
+                                  'inputs_sha256': {p: file_digest(root / p) for p in FROZEN}}))
+    put(root, AMENDMENTS, '{"amendments": []}\n')
+    commit(root, 'freeze')
+    return start, inputs
+
+
+def amend(root, paths, subject=PREFIX + ' self-test', rewrite=False, also=None):
+    for path in paths:
+        append_to(root, path)
+    data = strict_json((root / AMENDMENTS).read_text(encoding='ascii'))
+    if rewrite:
+        data['amendments'][0]['reason'] = 'rewritten'
+    data['amendments'].append({'reason': 'self-test', 'manual_section': '750CL:12.2',
+                               'inputs_sha256': {p: file_digest(root / p) for p in paths}})
+    put(root, AMENDMENTS, json.dumps(data) + '\n')
+    if also:
+        append_to(root, also)
+    commit(root, subject)
+
+
+def production(root, path='src/core.c'):
+    append_to(root, path)
+    commit(root, 'production change')
+
+
+def side_branch(root, inputs):
+    sample_git(root, 'checkout', '-q', '-b', 'side', inputs)
+    production(root, 'src/side.c')
+    sample_git(root, 'checkout', '-q', 'main')
+    sample_git(root, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+
+
+def history_self_test():
+    verified, awaiting = 'oracle_before_core_verified', 'oracle_frozen_awaiting_core'
+    model = [MODEL]
+
+    def twice(root, inputs):
+        amend(root, model)
+        amend(root, [VECTORS], rewrite=True)
+
+    def unlabelled_then_reverted(root, inputs):
+        original = (root / MODEL).read_text(encoding='ascii')
+        append_to(root, MODEL)
+        commit(root, 'quiet change')
+        put(root, MODEL, original)
+        commit(root, 'quiet revert')
+
+    def grafted(root, inputs):
+        production(root)
+        put(root, '.git/info/grafts', sample_git(root, 'rev-parse', 'HEAD') + '\n')
+
+    passes = [
+        ('freeze_then_core', verified, 0, lambda r, i: production(r)),
+        ('no_core_commit', awaiting, 0, lambda r, i: None),
+        ('labelled_amendment', awaiting, 1, lambda r, i: amend(r, model)),
+    ]
+    faults = [
+        ('core_before_freeze', 'between phase_start and the freeze', None),
+        ('core_on_side_branch', 'does not descend from the freeze', side_branch),
+        ('input_changed_without_amendment', 'frozen input changed',
+         lambda r, i: (append_to(r, VECTORS), commit(r, PREFIX + ' no entry'))),
+        ('amendment_without_prefix', 'lacks the prefix',
+         lambda r, i: amend(r, model, subject='fix: model')),
+        ('unlabelled_change_reverted', 'lacks the prefix', unlabelled_then_reverted),
+        ('amendment_touches_core', 'amendment touches src or include',
+         lambda r, i: amend(r, model, also='src/core.c')),
+        ('earlier_amendment_rewritten', 'rewrites an earlier entry', twice),
+        ('bounds_amended', 'may never be amended', lambda r, i: amend(r, [UNAMENDABLE[0]])),
+        ('baseline_amended', 'may never be amended', lambda r, i: amend(r, [UNAMENDABLE[1]])),
+        ('freeze_edited', 'freeze.json changed after its commit',
+         lambda r, i: (append_to(r, FREEZE, '\n'), commit(r, PREFIX + ' freeze'))),
+        ('uncommitted_src', 'uncommitted', lambda r, i: append_to(r, 'src/core.c')),
+        ('uncommitted_include', 'uncommitted', lambda r, i: append_to(r, 'include/new.h')),
+        ('grafted_history', 'grafted', grafted),
+        ('missing_freeze', 'missing file: freeze.json', lambda r, i: (r / FREEZE).unlink()),
+    ]
+    caught, passed = [], []
+    for label, status, count, change in passes:
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
+            root = Path(name).resolve()
+            _, inputs = sample_repository(root)
+            change(root, inputs)
+            result = check_history(root)
+            require((result['status'], result['amendments']) == (status, count),
+                    'self-test %s: %s' % (label, result))
+        passed.append(label)
+    for label, diagnostic, change in faults:
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
+            root = Path(name).resolve()
+            _, inputs = sample_repository(root, early=change is None)
+            if change:
+                check_history(root)  # the good repository must pass first
+                change(root, inputs)
+            expect_failure(label, diagnostic, lambda: check_history(root))
+        caught.append(label)
+    for label, reason in (('shallow_clone', 'shallow'), ('export', 'export')):
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
+            base = Path(name).resolve()
+            source, copy = base / 'source', base / 'copy'
+            source.mkdir()
+            sample_repository(source)
+            production(source)
+            if reason == 'shallow':
+                sample_git(base, 'clone', '-q', '--depth', '1', source.as_uri(), str(copy))
+            else:
+                shutil.copytree(source, copy, ignore=shutil.ignore_patterns('.git'))
+            result = check_history(copy)
+            require((result['status'], result.get('reason')) == ('history_unavailable', reason),
+                    'self-test %s: %s' % (label, result))
+            append_to(copy, MODEL)
+            expect_failure(label + '_changed_input', 'frozen input changed',
+                           lambda: check_history(copy))
+        passed.append(label)
+        caught.append(label + '_changed_input')
+    return caught, passed
+
+
 def refuse_relocations(data):
     """data is a big-endian ELF32 object; a section of type RELA (4) or REL (9) is refused."""
     require(len(data) >= 52 and data[:6] == b'\x7fELF\x01\x02', 'object is not big-endian ELF32')
@@ -869,7 +1056,9 @@ def self_test(root):
     expect_failure('relocation_section', 'relocation section',
                    lambda: refuse_relocations(synthetic_object(4)))
     caught.append('relocation_section')
-    return {'cases': len(caught), 'caught': ','.join(caught)}
+    history_caught, passed = history_self_test()
+    caught += history_caught
+    return {'cases': len(caught), 'caught': ','.join(caught), 'history_passed': ','.join(passed)}
 
 
 def main():
