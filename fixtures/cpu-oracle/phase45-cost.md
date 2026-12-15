@@ -6,8 +6,14 @@ This record shows the cost added to the existing interpreter workloads by the
 ## What was measured
 
 - Baseline revision: `5dd3535a72e4a623bf630894ee6292194727b0cb`.
-- Candidate: the working tree at commit `d54d1ab` (core sources `src/` and
-  `include/` as of that commit).
+- Candidate: the working tree of the sitting, taken when `d54d1ab` was the
+  latest commit. The sitting did not record a tree hash or a clean-tree check, so
+  it is not claimed that the measured tree equalled `d54d1ab` byte for byte,
+  including any uncommitted edit. What is checked afterwards: `git diff
+  d54d1ab..f679261 -- src include` is empty, so the core sources at `d54d1ab` are
+  the core sources of the commit that recorded this verdict. Later review-fix
+  commits touch `src/` only in comments and one local variable of the `mulhw`
+  case, with no change of behavior; they were not re-measured.
 - Tools: `tools/bench.py` for the runs and `tools/cpu_bench_verdict.py` for the
   verdict, with the frozen bounds in [bounds.json](bounds.json). No bound or tool
   was edited.
