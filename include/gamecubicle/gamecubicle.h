@@ -28,6 +28,7 @@ typedef enum gc_status {
 #define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"
 #define GC_HOMEBREW_AUDIO_PROFILE "homebrew-audio-1"
 #define GC_HOMEBREW_GX_AUDIO_PROFILE "homebrew-gx-audio-1"
+#define GC_HOMEBREW_CPU_PROFILE "homebrew-cpu-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -38,7 +39,8 @@ typedef enum gc_profile_id {
     GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI, GC_PROFILE_HOMEBREW_SI,
     GC_PROFILE_HOMEBREW_INT, /* 4: homebrew-int-1 */
     GC_PROFILE_HOMEBREW_AUDIO, /* 5: homebrew-audio-1 */
-    GC_PROFILE_HOMEBREW_GX_AUDIO /* 6: homebrew-gx-audio-1 */
+    GC_PROFILE_HOMEBREW_GX_AUDIO, /* 6: homebrew-gx-audio-1 */
+    GC_PROFILE_HOMEBREW_CPU /* 7: homebrew-cpu-1 */
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */
@@ -66,6 +68,7 @@ typedef struct gc_profile_info {
 #define GC_CAP_MMIO UINT32_C(4096)
 #define GC_CAP_INTERRUPT UINT32_C(8192)
 #define GC_CAP_GX UINT32_C(16384)
+#define GC_CAP_CPU UINT32_C(32768)
 typedef enum gc_stop {
     GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT,
     GC_CLOCK_EXHAUSTED
@@ -81,6 +84,9 @@ typedef struct gc_registers {
 typedef struct gc_control_registers { uint32_t lr; } gc_control_registers;
 /* Additive inspector; existing register/control layouts remain unchanged. */
 typedef struct gc_count_registers { uint32_t ctr; } gc_count_registers;
+/* Additive inspector for XER (SO, OV, CA, bits 16 to 23 and the byte count). Only the
+ * homebrew-cpu-1 forms write it, so it reads zero on every earlier profile. */
+typedef struct gc_fixed_point_registers { uint32_t xer; } gc_fixed_point_registers;
 typedef struct gc_progress {
     gc_stop stop;
     uint32_t retired;
@@ -120,8 +126,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
 /* Options form of gc_create_homebrew that also selects the profile.
  * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
  * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
- * GC_PROFILE_HOMEBREW_SI, GC_PROFILE_HOMEBREW_INT, GC_PROFILE_HOMEBREW_AUDIO or
- * GC_PROFILE_HOMEBREW_GX_AUDIO returns
+ * GC_PROFILE_HOMEBREW_SI, GC_PROFILE_HOMEBREW_INT, GC_PROFILE_HOMEBREW_AUDIO,
+ * GC_PROFILE_HOMEBREW_GX_AUDIO or GC_PROFILE_HOMEBREW_CPU returns
  * GC_INVALID_ARGUMENT before any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
@@ -155,7 +161,10 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * accepts the bounded direct XY and flat opaque grayscale quad stream and a fixed 32-by-12
  * display copy. A complete copy writes guest RAM before VI can latch it at the same boundary.
  * gc_read_video retains its VI-latched XFB contract.
- * gc_load_homebrew accepts all six homebrew profiles and keeps the machine's profile. A successful
+ * GC_PROFILE_HOMEBREW_CPU ("homebrew-cpu-1", GC_HOMEBREW_CPU_PROFILE) keeps these devices and
+ * capabilities and adds GC_CAP_CPU: the XER moves, mtcrf and the carrying adds (addc forms), so far.
+ * It is spec-derived and hardware-unverified. Every earlier profile refuses these words.
+ * gc_load_homebrew accepts all seven homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
@@ -167,7 +176,8 @@ gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
  * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT; homebrew-int-1 adds INTERRUPT;
- * homebrew-audio-1 adds AUDIO. Capabilities are static per profile.
+ * homebrew-audio-1 adds AUDIO; homebrew-gx-audio-1 adds GX; homebrew-cpu-1 adds CPU. Capabilities
+ * are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
@@ -196,6 +206,7 @@ gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
 gc_status gc_read_registers(const gc_machine *machine, gc_registers *out);
 gc_status gc_read_control_registers(const gc_machine *machine, gc_control_registers *out);
 gc_status gc_read_count_registers(const gc_machine *machine, gc_count_registers *out);
+gc_status gc_read_fixed_point_registers(const gc_machine *machine, gc_fixed_point_registers *out);
 /* Additive inspector for the homebrew-vi-1 model clock; v1 layout is 32 bytes.
  * homebrew-vi-1 adds a deterministic model clock. Ticks advance by a fixed amount per retired
  * instruction (ticks_per_retired, versioned by model_version); they are never hardware cycles and

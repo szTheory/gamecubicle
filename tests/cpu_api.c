@@ -1,0 +1,526 @@
+/* homebrew-cpu-1 against the frozen CPU oracle, through the public API only.
+ *
+ * usage: cpu_api <inventory.tsv> <vectors.txt> <known-answers.txt>
+ *                [--only forms] [--class classes] [--wrong-result]
+ *
+ * Each case is one instruction at 0x80010000. The public API has no register or memory writes, so the
+ * starting state is built by guest instructions before that address and by DOL data sections, and it is read
+ * back and checked in full before the instruction under test runs. An unfiltered run takes every admit case
+ * outside the load, store, multiple and cache classes and every refuse case. --only and --class (comma lists;
+ * the class "refuse" selects every refuse row) narrow the run. --wrong-result corrupts one expected XER and
+ * exits 42 when exactly that difference is reported. */
+#include <gamecubicle/gamecubicle.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TEST_PC UINT32_C(0x80010000)
+#define LOW_WINDOW UINT32_C(0x80100000)
+#define HIGH_WINDOW UINT32_C(0x817FFF00)
+#define WINDOW_BYTES 256u
+#define MAX_LINE 1024u
+#define MAX_FORMS 512u
+#define MAX_MEM 8u
+#define MAX_MEM_BYTES 128u
+#define MAX_DATA 11u
+#define MAX_PROLOGUE 96u
+#define IMAGE_BYTES (256u + 4u * (MAX_PROLOGUE + 1u) + MAX_DATA * MAX_MEM_BYTES)
+#define EXPECT_ADMIT 1733u
+#define EXPECT_REFUSE 264u
+#define EXPECT_KNOWN 159u
+#define LEGACY_PROFILES 7u
+
+enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
+       DIFF_XER = 64, DIFF_MEMORY = 128, DIFF_CODE = 256, DIFF_RAM = 512 };
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "CPU_API_FAIL line=%d: %s\n", __LINE__, #x); exit(1); } } while (0)
+
+struct form { char name[32], klass[24]; int refuse, admit, scanned; };
+struct mem { uint32_t address; unsigned size; uint8_t bytes[MAX_MEM_BYTES]; };
+struct state { uint32_t gpr[32], cr, xer, lr, ctr, pc; unsigned mems; struct mem mem[MAX_MEM]; };
+struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; };
+struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
+
+static struct form forms[MAX_FORMS];
+static unsigned form_count;
+static const char *only_list, *class_list;
+static int wrong_result;
+static uint8_t *ram_actual, *ram_expected; /* one homebrew RAM each */
+
+/* ---- parsing ------------------------------------------------------------------------------------------ */
+
+static int read_line(FILE *f, char *line) {
+    if (!fgets(line, MAX_LINE, f)) { CHECK(!ferror(f)); return 0; }
+    const size_t n = strlen(line);
+    CHECK(n && line[n - 1] == '\n'); /* an overlong or unterminated line fails */
+    line[n - 1] = 0;
+    return 1;
+}
+
+static uint32_t hex32(const char *text) {
+    char *end;
+    CHECK(strlen(text) == 8 && strspn(text, "0123456789abcdefABCDEF") == 8);
+    const unsigned long v = strtoul(text, &end, 16);
+    CHECK(!*end);
+    return (uint32_t)v;
+}
+
+static unsigned nibble(char c) {
+    if (c >= '0' && c <= '9') return (unsigned)(c - '0');
+    CHECK(c >= 'a' && c <= 'f');
+    return (unsigned)(c - 'a') + 10u;
+}
+
+static void load_inventory(const char *path) {
+    char line[MAX_LINE];
+    FILE *f = fopen(path, "r");
+    CHECK(f);
+    while (read_line(f, line)) {
+        if (line[0] == '#' || !line[0] || !strncmp(line, "form_id\t", 8)) continue;
+        const char *column[3];
+        column[0] = strtok(line, "\t"); column[1] = strtok(NULL, "\t"); column[2] = strtok(NULL, "\t");
+        CHECK(column[0] && column[1] && column[2] && form_count < MAX_FORMS);
+        struct form *row = &forms[form_count++];
+        CHECK(strlen(column[0]) < sizeof(row->name) && strlen(column[1]) < sizeof(row->klass));
+        strcpy(row->name, column[0]);
+        strcpy(row->klass, column[1]);
+        row->refuse = !strcmp(column[2], "refuse");
+        row->admit = !strcmp(column[2], "admit");
+        CHECK(row->refuse || row->admit || !strcmp(column[2], "inherited"));
+    }
+    CHECK(!fclose(f) && form_count);
+}
+
+static struct form *find_form(const char *id) {
+    const char *slash = strrchr(id, '/');
+    CHECK(slash);
+    const size_t n = (size_t)(slash - id);
+    for (unsigned i = 0; i < form_count; ++i)
+        if (strlen(forms[i].name) == n && !memcmp(forms[i].name, id, n)) return &forms[i];
+    fprintf(stderr, "CPU_API_FAIL unknown form in case %s\n", id);
+    exit(1);
+}
+
+/* One key=value of an in: or out: list. */
+static void apply(struct state *s, const char *key, const char *value, int out) {
+    if (key[0] == 'm' && key[1] == '@') {
+        CHECK(s->mems < MAX_MEM);
+        struct mem *m = &s->mem[s->mems++];
+        m->address = hex32(key + 2);
+        const size_t n = strlen(value);
+        CHECK(n && !(n & 1u) && n / 2 <= MAX_MEM_BYTES);
+        m->size = (unsigned)(n / 2);
+        for (unsigned i = 0; i < m->size; ++i)
+            m->bytes[i] = (uint8_t)(nibble(value[2 * i]) << 4 | nibble(value[2 * i + 1]));
+        CHECK((m->address >= LOW_WINDOW && m->address - LOW_WINDOW + m->size <= WINDOW_BYTES) ||
+              (m->address >= HIGH_WINDOW && m->address - HIGH_WINDOW + m->size <= WINDOW_BYTES));
+        return;
+    }
+    const uint32_t v = hex32(value);
+    if (!strcmp(key, "cr")) s->cr = v;
+    else if (!strcmp(key, "xer")) s->xer = v;
+    else if (!strcmp(key, "lr")) s->lr = v;
+    else if (!strcmp(key, "ctr")) s->ctr = v;
+    else if (out && !strcmp(key, "pc")) s->pc = v;
+    else {
+        char *end;
+        CHECK(key[0] == 'r' && key[1] >= '0' && key[1] <= '9');
+        const unsigned long reg = strtoul(key + 1, &end, 10);
+        CHECK(!*end && reg < 32);
+        s->gpr[reg] = v;
+    }
+}
+
+static void parse_list(struct vcase *c, char *list, int out) {
+    struct state *s = out ? &c->out : &c->in;
+    int first = 1;
+    if (!out && !strcmp(list, "-")) return;
+    for (char *item = list, *next; item; item = next, first = 0) {
+        next = strchr(item, ',');
+        if (next) *next++ = 0;
+        char *equals = strchr(item, '=');
+        CHECK(equals);
+        *equals++ = 0;
+        if (out && first) {
+            CHECK(!strcmp(item, "stop"));
+            if (!strcmp(equals, "GC_BUDGET_EXHAUSTED")) c->stop = GC_BUDGET_EXHAUSTED;
+            else if (!strcmp(equals, "GC_UNSUPPORTED")) c->stop = GC_UNSUPPORTED;
+            else { CHECK(!strcmp(equals, "GC_MEMORY_FAULT")); c->stop = GC_MEMORY_FAULT; }
+        } else apply(s, item, equals, out);
+    }
+}
+
+static void parse_case(char *line, int known, struct vcase *c) {
+    char *field[8];
+    unsigned fields = 0, seen = 0;
+    for (char *f = strtok(line, " "); f; f = strtok(NULL, " ")) { CHECK(fields < 8); field[fields++] = f; }
+    memset(c, 0, sizeof(*c));
+    char *out = NULL;
+    for (unsigned i = 0; i < fields; ++i) {
+        char *f = field[i];
+        if (!strncmp(f, "case=", 5)) { CHECK(strlen(f + 5) < sizeof(c->id)); strcpy(c->id, f + 5); seen |= 1; }
+        else if (!strncmp(f, "word=", 5)) { c->word = hex32(f + 5); seen |= 2; }
+        else if (!strncmp(f, "label=", 6)) seen |= 4;
+        else if (!strncmp(f, "in:", 3)) { parse_list(c, f + 3, 0); seen |= 8; }
+        else if (!strncmp(f, "out:", 4)) { out = f + 4; seen |= 16; }
+        else if (!strncmp(f, "origin=", 7)) continue;
+        else if (known && !strncmp(f, "cite=", 5)) seen |= 32;
+        else if (known && !strncmp(f, "edge=", 5)) seen |= 64;
+        else { fprintf(stderr, "CPU_API_FAIL unknown field %s\n", f); exit(1); }
+    }
+    CHECK(seen == (known ? 127u : 31u));
+    /* The expected final state is the input state overlaid with the out entries. */
+    c->out = c->in;
+    c->out.pc = TEST_PC;
+    c->out.mems = 0;
+    parse_list(c, out, 1);
+}
+
+/* ---- image -------------------------------------------------------------------------------------------- */
+
+static void put(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+static size_t load32(uint32_t *w, size_t n, unsigned reg, uint32_t value) {
+    w[n++] = UINT32_C(0x3c000000) | reg << 21 | value >> 16;                /* lis */
+    w[n++] = UINT32_C(0x60000000) | reg << 21 | reg << 16 | (value & 0xffffu); /* ori */
+    return n;
+}
+
+/* XER, CR, LR and CTR go through r31, then the GPRs with r31 last; only nonzero values are written. */
+static size_t prologue(uint32_t *w, const struct state *in) {
+    static const uint32_t move[4] = {
+        UINT32_C(0x7fe103a6), /* mtxer 31 */
+        UINT32_C(0x7feff120), /* mtcrf 0xff,31 */
+        UINT32_C(0x7fe803a6), /* mtlr 31 */
+        UINT32_C(0x7fe903a6), /* mtctr 31 */
+    };
+    const uint32_t value[4] = {in->xer, in->cr, in->lr, in->ctr};
+    size_t n = 0;
+    int scratch = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (value[i]) { n = load32(w, n, 31, value[i]); w[n++] = move[i]; scratch = 1; }
+    for (unsigned reg = 0; reg < 31; ++reg)
+        if (in->gpr[reg]) n = load32(w, n, reg, in->gpr[reg]);
+    if (in->gpr[31] || scratch) n = load32(w, n, 31, in->gpr[31]);
+    return n;
+}
+
+/* A DOL with one text section ending just past TEST_PC and one data section per input memory entry. */
+static void build_image(struct image *im, const uint32_t *words, size_t count, const struct state *in) {
+    memset(im->bytes, 0, sizeof(im->bytes));
+    im->words = count;
+    im->entry = TEST_PC - 4u * (uint32_t)(count - 1);
+    for (size_t i = 0; i < count; ++i) put(im->bytes + 256 + 4 * i, words[i]);
+    put(im->bytes, 256);
+    put(im->bytes + 0x48, im->entry);
+    put(im->bytes + 0x90, (uint32_t)count * 4);
+    put(im->bytes + 0xe0, im->entry);
+    im->size = 256 + 4 * count;
+    CHECK(in->mems <= MAX_DATA);
+    for (unsigned i = 0; i < in->mems; ++i) {
+        const unsigned slot = 7 + i; /* data sections follow the seven text slots */
+        put(im->bytes + 4 * slot, (uint32_t)im->size);
+        put(im->bytes + 0x48 + 4 * slot, in->mem[i].address);
+        put(im->bytes + 0x90 + 4 * slot, in->mem[i].size);
+        memcpy(im->bytes + im->size, in->mem[i].bytes, in->mem[i].size);
+        im->size += in->mem[i].size;
+    }
+}
+
+/* ---- inspection --------------------------------------------------------------------------------------- */
+
+struct observed { gc_registers r; gc_control_registers lr; gc_count_registers ctr; gc_fixed_point_registers x; };
+
+static struct observed observe(const gc_machine *m) {
+    struct observed o;
+    CHECK(gc_read_registers(m, &o.r) == GC_OK && gc_read_control_registers(m, &o.lr) == GC_OK &&
+          gc_read_count_registers(m, &o.ctr) == GC_OK && gc_read_fixed_point_registers(m, &o.x) == GC_OK);
+    return o;
+}
+
+static unsigned compare_registers(const struct observed *o, const struct state *s) {
+    unsigned diff = 0;
+    for (unsigned i = 0; i < 32; ++i) if (o->r.gpr[i] != s->gpr[i]) diff |= DIFF_GPR;
+    if (o->r.cr != s->cr) diff |= DIFF_CR;
+    if (o->lr.lr != s->lr) diff |= DIFF_LR;
+    if (o->ctr.ctr != s->ctr) diff |= DIFF_CTR;
+    if (o->x.xer != s->xer) diff |= DIFF_XER;
+    if (o->r.pc != s->pc) diff |= DIFF_PROGRESS;
+    return diff;
+}
+
+static void overlay(uint8_t *window, uint32_t base, const struct state *s) {
+    for (unsigned i = 0; i < s->mems; ++i)
+        if (s->mem[i].address - base < WINDOW_BYTES)
+            memcpy(window + (s->mem[i].address - base), s->mem[i].bytes, s->mem[i].size);
+}
+
+/* Both vector windows: zeros, overlaid with the input entries and then, after the step, the out entries. */
+static unsigned compare_windows(const gc_machine *m, const struct state *in, const struct state *out) {
+    static const uint32_t base[2] = {LOW_WINDOW, HIGH_WINDOW};
+    unsigned diff = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint8_t expected[WINDOW_BYTES] = {0}, actual[WINDOW_BYTES];
+        overlay(expected, base[i], in);
+        if (out) overlay(expected, base[i], out);
+        CHECK(gc_read_memory(m, base[i], actual, sizeof(actual)) == GC_OK);
+        if (memcmp(expected, actual, sizeof(actual))) diff = DIFF_MEMORY;
+    }
+    return diff;
+}
+
+static unsigned compare_code(const gc_machine *m, const struct image *im) {
+    uint8_t actual[4 * (MAX_PROLOGUE + 1u)];
+    CHECK(gc_read_memory(m, im->entry, actual, 4 * im->words) == GC_OK);
+    return memcmp(actual, im->bytes + 256, 4 * im->words) ? DIFF_CODE : 0;
+}
+
+/* All of RAM against the loaded image (for a word that must change nothing). */
+static unsigned compare_ram(const gc_machine *m, const struct image *im, const struct state *in) {
+    CHECK(gc_read_memory(m, GC_HOMEBREW_RAM_BASE, ram_actual, GC_HOMEBREW_RAM_SIZE) == GC_OK);
+    memcpy(ram_expected + (im->entry - GC_HOMEBREW_RAM_BASE), im->bytes + 256, 4 * im->words);
+    for (unsigned i = 0; i < in->mems; ++i)
+        memcpy(ram_expected + (in->mem[i].address - GC_HOMEBREW_RAM_BASE), in->mem[i].bytes, in->mem[i].size);
+    const int differs = memcmp(ram_actual, ram_expected, GC_HOMEBREW_RAM_SIZE);
+    memset(ram_expected + (im->entry - GC_HOMEBREW_RAM_BASE), 0, 4 * im->words);
+    for (unsigned i = 0; i < in->mems; ++i)
+        memset(ram_expected + (in->mem[i].address - GC_HOMEBREW_RAM_BASE), 0, in->mem[i].size);
+    return differs ? DIFF_RAM : 0;
+}
+
+/* ---- one case ----------------------------------------------------------------------------------------- */
+
+static unsigned run_case(gc_machine *m, const struct vcase *c, int full_ram) {
+    static struct image im;
+    uint32_t words[MAX_PROLOGUE + 1u];
+    const size_t n = prologue(words, &c->in);
+    CHECK(n <= MAX_PROLOGUE);
+    words[n] = c->word;
+    build_image(&im, words, n + 1, &c->in);
+    CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, im.bytes, im.size) == GC_OK);
+
+    gc_progress p;
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK);
+    struct state before = c->in;
+    before.pc = TEST_PC;
+    struct observed o = observe(m);
+    if (p.stop != GC_BUDGET_EXHAUSTED || p.retired != n || compare_registers(&o, &before) ||
+        compare_windows(m, &c->in, NULL))
+        return DIFF_PRE; /* setup uses instructions under test, so it is checked before it is trusted */
+
+    CHECK(gc_advance(m, 1, &p) == GC_OK);
+    const int retired = c->stop == GC_BUDGET_EXHAUSTED;
+    o = observe(m);
+    unsigned diff = compare_registers(&o, &c->out);
+    if (p.stop != c->stop || p.retired != (retired ? 1u : 0u) || p.pc != c->out.pc ||
+        p.instruction != (retired ? 0u : c->word))
+        diff |= DIFF_PROGRESS;
+    diff |= compare_windows(m, &c->in, &c->out);
+    diff |= compare_code(m, &im);
+    if (full_ram) diff |= compare_ram(m, &im, &c->in);
+    return diff;
+}
+
+static int listed(const char *list, const char *name) {
+    const size_t n = strlen(name);
+    for (const char *at = list; at;) {
+        const char *comma = strchr(at, ',');
+        const size_t length = comma ? (size_t)(comma - at) : strlen(at);
+        if (length == n && !memcmp(at, name, n)) return 1;
+        at = comma ? comma + 1 : NULL;
+    }
+    return 0;
+}
+
+static int selected(const struct form *f) {
+    if (!only_list && !class_list)
+        return f->refuse || (strcmp(f->klass, "load") && strcmp(f->klass, "store") &&
+                             strcmp(f->klass, "multiple") && strcmp(f->klass, "cache"));
+    if (only_list && listed(only_list, f->name)) return 1;
+    return class_list && (listed(class_list, f->klass) || (f->refuse && listed(class_list, "refuse")));
+}
+
+/* Runs every selected line of one oracle file; returns the number of differing cases. */
+static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse) {
+    char line[MAX_LINE];
+    unsigned failures = 0;
+    static struct vcase c;
+    FILE *f = fopen(path, "r");
+    CHECK(f);
+    while (read_line(f, line)) {
+        if (line[0] == '#' || !line[0]) continue;
+        parse_case(line, known, &c);
+        struct form *form = find_form(c.id);
+        if (!selected(form)) continue;
+        if (wrong_result) {
+            if (form->refuse || c.stop != GC_BUDGET_EXHAUSTED) continue;
+            c.out.xer ^= 1u;
+            const unsigned diff = run_case(m, &c, 0);
+            if (diff == DIFF_XER) {
+                fprintf(stderr, "EXPECTED_CPU_API_WRONG_RESULT case=%s\n", c.id);
+                exit(42);
+            }
+            fprintf(stderr, "CPU_API_FAIL wrong-result control case=%s diff=0x%x\n", c.id, diff);
+            exit(1);
+        }
+        const int full_ram = form->refuse && !form->scanned; /* one full scan per refuse form */
+        form->scanned |= full_ram;
+        const unsigned diff = run_case(m, &c, full_ram);
+        if (diff && ++failures <= 20)
+            fprintf(stderr, "CPU_API_DIFF %s case=%s word=%08x diff=0x%x\n", known ? "known" : "vector", c.id,
+                    (unsigned)c.word, diff);
+        ++*(form->refuse ? refuse : admit);
+    }
+    CHECK(!fclose(f));
+    return failures;
+}
+
+/* ---- profile contract and legacy refusals ------------------------------------------------------------- */
+
+static gc_machine *create(gc_profile_id profile, const struct image *im) {
+    gc_machine *m = NULL;
+    const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&options, im->bytes, im->size, &m) == GC_OK);
+    return m;
+}
+
+static uint32_t xer_of(const gc_machine *m) {
+    gc_fixed_point_registers x = {UINT32_C(0xa5a5a5a5)};
+    CHECK(gc_read_fixed_point_registers(m, &x) == GC_OK);
+    return x.xer;
+}
+
+static void profile_contract(gc_machine *cpu) {
+    static struct image im;
+    const uint32_t words[] = {UINT32_C(0x3fe0c000), UINT32_C(0x63ff0000), UINT32_C(0x7fe103a6),
+                              UINT32_C(0x60000000)};
+    const struct state none = {0};
+    build_image(&im, words, 4, &none);
+    uint32_t caps = 0, gx_caps = 0;
+    gc_profile_info info;
+    gc_machine *gx = create(GC_PROFILE_HOMEBREW_GX_AUDIO, &im);
+    CHECK(gc_query_capabilities(gx, &gx_caps) == GC_OK && !(gx_caps & GC_CAP_CPU));
+    CHECK(gc_query_capabilities(cpu, &caps) == GC_OK && caps == (gx_caps | GC_CAP_CPU));
+    CHECK(gc_require_capabilities(cpu, GC_CAP_CPU) == GC_OK);
+    CHECK(gc_query_profile(cpu, &info) == GC_OK && info.id == GC_PROFILE_HOMEBREW_CPU &&
+          !strcmp(info.name, GC_HOMEBREW_CPU_PROFILE) && !strcmp(info.name, "homebrew-cpu-1"));
+    gc_destroy(gx);
+
+    gc_progress p;
+    CHECK(gc_load_homebrew(cpu, GC_CONTENT_DOL, im.bytes, im.size) == GC_OK && xer_of(cpu) == 0);
+    CHECK(gc_advance(cpu, 3, &p) == GC_OK && p.retired == 3 && xer_of(cpu) == UINT32_C(0xc0000000));
+    CHECK(gc_reset(cpu) == GC_OK && xer_of(cpu) == 0);
+    CHECK(gc_advance(cpu, 3, &p) == GC_OK && p.retired == 3 && xer_of(cpu) == UINT32_C(0xc0000000));
+    CHECK(gc_load_homebrew(cpu, GC_CONTENT_DOL, im.bytes, im.size) == GC_OK && xer_of(cpu) == 0);
+
+    gc_fixed_point_registers x = {UINT32_C(0xa5a5a5a5)};
+    CHECK(gc_read_fixed_point_registers(NULL, &x) == GC_INVALID_ARGUMENT && x.xer == UINT32_C(0xa5a5a5a5));
+    CHECK(gc_read_fixed_point_registers(cpu, NULL) == GC_INVALID_ARGUMENT);
+}
+
+/* One word of every new form, on every earlier profile: refused with nothing changed. */
+static unsigned legacy_refusals(void) {
+    static const uint32_t refused[] = {
+        UINT32_C(0x7c6ff120), /* mtcrf 0xff,3 */
+        UINT32_C(0x7c6103a6), /* mtxer 3 */
+        UINT32_C(0x7c6102a6), /* mfxer 3 */
+        UINT32_C(0x7c642814), /* addc 3,4,5 */
+        UINT32_C(0x7c642815), /* addc. */
+        UINT32_C(0x7c642c14), /* addco */
+        UINT32_C(0x7c642c15), /* addco. */
+    };
+    static struct image im;
+    unsigned count = 0;
+    for (unsigned profile = 0; profile < LEGACY_PROFILES; ++profile)
+        for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+            uint32_t words[16];
+            size_t n = 0;
+            n = load32(words, n, 3, UINT32_C(0x5a5a1234));
+            n = load32(words, n, 4, UINT32_C(0xffffffff));
+            n = load32(words, n, 5, UINT32_C(0x00000002));
+            words[n++] = UINT32_C(0x2c030001); /* cmpwi 3,1: a nonzero CR0 */
+            if (profile != GC_PROFILE_SYNTHETIC) {
+                words[n++] = UINT32_C(0x7c8803a6); /* mtlr 4 */
+                words[n++] = UINT32_C(0x7ca903a6); /* mtctr 5 */
+            }
+            words[n] = refused[i];
+            gc_machine *m = NULL;
+            if (profile == GC_PROFILE_SYNTHETIC) {
+                uint8_t small[sizeof(words)];
+                for (size_t w = 0; w <= n; ++w) put(small + 4 * w, words[w]);
+                CHECK(gc_create(small, 4 * (n + 1), &m) == GC_OK);
+            } else {
+                const struct state none = {0};
+                build_image(&im, words, n + 1, &none);
+                m = create((gc_profile_id)profile, &im);
+            }
+            CHECK(gc_require_capabilities(m, GC_CAP_CPU) == GC_UNSUPPORTED_CAPABILITY && xer_of(m) == 0);
+            gc_progress p;
+            gc_profile_info info;
+            CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+            CHECK(gc_query_profile(m, &info) == GC_OK && info.ram_size <= GC_HOMEBREW_RAM_SIZE);
+            const struct observed before = observe(m);
+            CHECK(before.r.cr && before.r.gpr[3] == UINT32_C(0x5a5a1234));
+            CHECK(gc_read_memory(m, info.ram_base, ram_expected, info.ram_size) == GC_OK);
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
+                      p.instruction == refused[i] && p.pc == before.r.pc);
+                const struct observed after = observe(m);
+                CHECK(!memcmp(&after.r, &before.r, sizeof(before.r)) && after.lr.lr == before.lr.lr &&
+                      after.ctr.ctr == before.ctr.ctr && after.x.xer == 0);
+                CHECK(gc_read_memory(m, info.ram_base, ram_actual, info.ram_size) == GC_OK &&
+                      !memcmp(ram_actual, ram_expected, info.ram_size));
+            }
+            memset(ram_expected, 0, info.ram_size);
+            gc_destroy(m);
+            ++count;
+        }
+    CHECK(count == LEGACY_PROFILES * 7u);
+    return count;
+}
+
+int main(int argc, char **argv) {
+    CHECK(argc >= 4);
+    for (int i = 4; i < argc; ++i) {
+        if (!strcmp(argv[i], "--wrong-result")) wrong_result = 1;
+        else if (!strcmp(argv[i], "--only") && i + 1 < argc) only_list = argv[++i];
+        else if (!strcmp(argv[i], "--class") && i + 1 < argc) class_list = argv[++i];
+        else { fprintf(stderr, "CPU_API_FAIL unknown argument %s\n", argv[i]); return 1; }
+    }
+    load_inventory(argv[1]);
+    ram_actual = malloc(GC_HOMEBREW_RAM_SIZE);
+    ram_expected = calloc(1, GC_HOMEBREW_RAM_SIZE);
+    CHECK(ram_actual && ram_expected);
+
+    static struct image first;
+    const uint32_t nop = UINT32_C(0x60000000);
+    const struct state none = {0};
+    build_image(&first, &nop, 1, &none);
+    gc_machine *cpu = create(GC_PROFILE_HOMEBREW_CPU, &first);
+    profile_contract(cpu);
+    const unsigned legacy = legacy_refusals();
+
+    unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0;
+    unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse);
+    failures += run_file(cpu, argv[3], 1, &known, &known_refuse);
+    known += known_refuse;
+    gc_destroy(cpu);
+    free(ram_actual);
+    free(ram_expected);
+
+    if (failures) {
+        fprintf(stderr, "CPU_API_FAIL differing=%u of %u\n", failures, admit + refuse + known);
+        return 1;
+    }
+    CHECK(!wrong_result); /* the control found no case to corrupt */
+    if (only_list || class_list) {
+        CHECK(admit + refuse + known);
+        printf("CPU_API_PARTIAL admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
+    } else {
+        CHECK(admit == EXPECT_ADMIT && refuse == EXPECT_REFUSE && known == EXPECT_KNOWN);
+        printf("CPU_API_PASS admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
+    }
+    return 0;
+}

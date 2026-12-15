@@ -54,10 +54,11 @@ struct gc_machine {
     gc_registers registers;
     uint32_t lr;
     uint32_t ctr;
+    uint32_t xer; /* written only by the ext decode forms */
     gc_stop terminal;
     uint32_t fault_instruction;
     /* Set once from the profile descriptor; behavior reads these flags, never profile ids. */
-    uint8_t timed, windows, input, has_intr;
+    uint8_t timed, windows, input, has_intr, ext;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
     gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
     /* Serial-interface register file and the private host pad store; both embedded, so the profile adds no
@@ -145,9 +146,10 @@ static uint32_t signed_immediate(uint32_t word) {
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
 static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
-/* One row per profile, indexed by gc_profile_id. The timed, windows, input and intr columns are copied into
+/* One row per profile, indexed by gc_profile_id. The timed, windows, input, intr and ext columns are copied into
  * the machine and are the only per-profile flags that behavior reads (time-base decode, the alias and
- * hardware windows, the VI beam, the input-gated region rows, the interrupt forms and delivery). The family column is read only by the constructor option
+ * hardware windows, the VI beam, the input-gated region rows, the interrupt forms and delivery, and the
+ * homebrew-cpu-1 decode forms; ext implies intr). The family column is read only by the constructor option
  * validation; the decode forms read homebrew_family(), which compares the profile id with the
  * synthetic profile. That id is also compared where the synthetic profile differs in storage or
  * completion: gc_destroy, gc_reset, gc_load, gc_load_homebrew and the two completion-pc tests in
@@ -155,24 +157,27 @@ static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFIL
 typedef struct gc_profile_desc {
     const char *name;
     uint32_t caps;
-    uint8_t family, timed, windows, input, intr;
+    uint8_t family, timed, windows, input, intr, ext;
 } gc_profile_desc;
 #define GC_BASE_CAPS (GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION)
 #define GC_HOMEBREW_CAPS (GC_BASE_CAPS | GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD)
 #define GC_SI_CAPS (GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO | GC_CAP_INPUT)
 static const gc_profile_desc profile_desc[] = {
-    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0, 0},
-    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0, 0},
-    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0, 0},
-    {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0},
-    {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1},
-    {GC_HOMEBREW_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO, 1, 1, 1, 1, 1},
-    {GC_HOMEBREW_GX_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX, 1, 1, 1, 1, 1},
+    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0, 0, 0},
+    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0, 0, 0},
+    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0, 0, 0},
+    {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0, 0},
+    {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1, 0},
+    {GC_HOMEBREW_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO, 1, 1, 1, 1, 1, 0},
+    {GC_HOMEBREW_GX_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX, 1, 1, 1, 1, 1, 0},
+    {GC_HOMEBREW_CPU_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU,
+     1, 1, 1, 1, 1, 1},
 };
 _Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO)==15991u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
                GC_PROFILE_HOMEBREW_INT == 4 && GC_PROFILE_HOMEBREW_AUDIO == 5 &&
                GC_PROFILE_HOMEBREW_GX_AUDIO == 6 && GC_CAP_GX == 16384u &&
-               sizeof(profile_desc) / sizeof(profile_desc[0]) == 7, "homebrew profile IDs or capabilities changed");
+               GC_PROFILE_HOMEBREW_CPU == 7 && GC_CAP_CPU == 32768u &&
+               sizeof(profile_desc) / sizeof(profile_desc[0]) == 8, "homebrew profile IDs or capabilities changed");
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
  * and the hardware window holds only the video-interface block. Both aliases show the same
@@ -449,6 +454,7 @@ static void reset_machine(gc_machine *m) {
     m->terminal = GC_BUDGET_EXHAUSTED;
     m->lr = 0;
     m->ctr = 0;
+    m->xer = 0;
     m->fault_instruction = 0;
     m->ticks = 0;
     vi_reset(&m->vi);
@@ -790,7 +796,7 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
         m->gx = gc_owned_malloc(sizeof(*m->gx));
         if (!m->gx) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
     }
-    m->timed=row->timed; m->windows=row->windows; m->input=row->input; m->has_intr=row->intr;
+    m->timed=row->timed; m->windows=row->windows; m->input=row->input; m->has_intr=row->intr; m->ext=row->ext;
     m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE;
     reset_machine(m); *out=m; return GC_OK;
@@ -883,7 +889,8 @@ static GC_ALWAYS_INLINE uint32_t pending_vector(gc_machine *m) {
  * then EE, then the sources by priority inside intr_pending. A call that ends exactly before delivery leaves
  * pc at the instruction preceding entry (delivery happens at the first fetch of the next call), and nothing
  * is delivered in a terminal state (the loop test). */
-static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uint32_t end, const int intr) {
+static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uint32_t end, const int intr,
+                                       const int ext) {
     while (progress->retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
         if (intr) {
@@ -895,7 +902,7 @@ static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uin
         if ((pc & 3u) || !mapped(m,pc, 4)) {
             if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
         } else word = read_word(m->ram + (pc - m->ram_base));
-        const int result = step(m, word, intr);
+        const int result = step(m, word, intr, ext);
         if (result != GC_BUDGET_EXHAUSTED) {
             if (result==GC_STEP_SCHEDULER_RECHECK) {
                 ++progress->retired;
@@ -916,7 +923,7 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
     if (!m || !out || budget > GC_MAX_BUDGET) return GC_INVALID_ARGUMENT;
     gc_progress progress = {GC_BUDGET_EXHAUSTED, 0, m->registers.pc, 0};
     if (!budget) { *out = progress; return GC_OK; }
-    const int intr = m->has_intr;
+    const int intr = m->has_intr, ext = m->ext;
     /* A slice ends at the instruction that reaches the next device deadline, or at the budget.
      * Instructions observe devices as of their start ticks. After a slice, settle AI compare,
      * capture the scheduled audio block, and then process the VI and SI boundary. */
@@ -940,8 +947,9 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
         if (clock_room < (uint64_t)work * GC_TICKS_PER_RETIRED)
             work = (uint32_t)(clock_room / GC_TICKS_PER_RETIRED);
         const uint32_t end = progress.retired + work;
-        if (intr) run_slice(m, &progress, end, 1);
-        else run_slice(m, &progress, end, 0);
+        if (ext) run_slice(m, &progress, end, 1, 1);
+        else if (intr) run_slice(m, &progress, end, 1, 0);
+        else run_slice(m, &progress, end, 0, 0);
 #ifdef GC_TEST_ALLOCATIONS
         if(m->profile==GC_PROFILE_HOMEBREW_AUDIO)++m->ai_scheduler_slices;
 #endif
@@ -1005,6 +1013,10 @@ gc_status gc_read_control_registers(const gc_machine *m, gc_control_registers *o
 gc_status gc_read_count_registers(const gc_machine *m, gc_count_registers *out) {
     if (!m || !out) return GC_INVALID_ARGUMENT;
     *out=(gc_count_registers){m->ctr}; return GC_OK;
+}
+gc_status gc_read_fixed_point_registers(const gc_machine *m, gc_fixed_point_registers *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    *out=(gc_fixed_point_registers){m->xer}; return GC_OK;
 }
 /* Refusal order: NULL arguments, then the capability (before out->struct_size is read, so
  * an uninitialised output is never inspected), then the caller-set size. */

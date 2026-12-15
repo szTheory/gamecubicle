@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(GameCubicle VERSION 0.0.0 LANGUAGES C)
 option(GAMECUBICLE_SANITIZERS "Instrument development checks with ASan and UBSan" OFF)
+option(GAMECUBICLE_CPU_TESTS "Register the homebrew-cpu-1 oracle vector test" OFF)
 
 # Darwin's install-time ranlib otherwise rewrites the archive index timestamp.
 # Scope deterministic archive metadata to archiver commands and installation.
@@ -248,6 +249,19 @@ if(BUILD_TESTING)
   target_compile_options(int_forms_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_forms_api COMMAND int_forms_api)
   set_tests_properties(int_forms_api PROPERTIES TIMEOUT 22)
+  # cpu_api: homebrew-cpu-1 against the frozen CPU oracle vectors, public API only. Always built; registered
+  # only on request until tools/check.py, which requires an exact CTest inventory, is next re-admitted.
+  add_executable(cpu_api tests/cpu_api.c)
+  target_link_libraries(cpu_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(cpu_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(cpu_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  if(GAMECUBICLE_CPU_TESTS)
+    add_test(NAME cpu_api COMMAND cpu_api
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/inventory.tsv"
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt"
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/known-answers.txt")
+    set_tests_properties(cpu_api PROPERTIES TIMEOUT 30)
+  endif()
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
   # 19d of the canonical gate.
@@ -498,7 +512,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -526,6 +540,7 @@ if(BUILD_TESTING)
       target_link_options(audio_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     endif()
     target_link_options(int_forms_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(cpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_delivery_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_split_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_dec_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)

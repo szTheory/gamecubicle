@@ -24,10 +24,20 @@ static void rotate_and_mask(uint32_t source, uint32_t word, uint32_t *rotated, u
  * always-inline and gc_advance instantiates it twice): a legacy profile executes the instantiation with
  * intr == 0, which contains no interrupt-only decode form and no test of the capability. The value passed is
  * always m->has_intr, so behavior is the one the flag selected before the split.
+ * `ext` is the homebrew-cpu-1 flag, a constant in the same way; ext implies intr.
  * Dispatch is a switch on the primary opcode with a nested switch on the extended opcode for 31 and 19.
  */
 enum { GC_STEP_SCHEDULER_RECHECK=256 };
-static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
+#define GC_XER_OV UINT32_C(0x40000000)
+#define GC_XER_SO UINT32_C(0x80000000)
+#define GC_XER_CA UINT32_C(0x20000000)
+#define GC_XER_WRITABLE UINT32_C(0xe000ff7f) /* project policy: reserved bits read as zero */
+/* CR0 of a record form: the signed view of the result without a signed conversion, then XER[SO]. */
+static inline void record_cr0(gc_machine *m, uint32_t result) {
+    const uint32_t condition=(result & UINT32_C(0x80000000) ? 8u : (result ? 4u : 2u)) | (m->xer >> 31);
+    m->registers.cr=(m->registers.cr & UINT32_C(0x0fffffff)) | (condition << 28);
+}
+static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, const int ext) {
     gc_registers *r = &m->registers;
     const unsigned op = word >> 26;
     const unsigned rt = (word >> 21) & 31u, ra = (word >> 16) & 31u;
@@ -126,6 +136,30 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
             if (!family || (word & UINT32_C(0x03e007ff))!=(86u << 1)) break;
             if (mem_probe(m,base+r->gpr[rb])) return GC_MEMORY_FAULT;
             goto retire;
+        case 10: /* addc and addc. */
+        case 522: { /* addco and addco. */
+            if (!ext) break;
+            const uint32_t a=r->gpr[ra], b=r->gpr[rb];
+            const uint64_t wide=(uint64_t)a + b;
+            const uint32_t result=(uint32_t)wide;
+            r->gpr[rt]=result;
+            m->xer=(m->xer & ~GC_XER_CA) | ((wide >> 32) ? GC_XER_CA : 0u);
+            if (word & UINT32_C(0x400)) { /* OE: OV follows this result, SO only accumulates */
+                m->xer&=~GC_XER_OV;
+                if ((~(a ^ b) & (a ^ result)) >> 31) m->xer|=GC_XER_OV | GC_XER_SO;
+            }
+            if (word & 1u) record_cr0(m,result);
+            goto retire;
+        }
+        case 144: {
+            /* mtcrf: CRM bit i selects the i-th CR field; bits 11, 20 and 31 are reserved. */
+            if (!ext || (word & UINT32_C(0x00100801))) break;
+            uint32_t mask=0;
+            for (unsigned field=0;field<8;++field)
+                if (word & (UINT32_C(0x80000) >> field)) mask|=UINT32_C(0xf0000000) >> (4u*field);
+            r->cr=(r->cr & ~mask) | (r->gpr[rt] & mask);
+            goto retire;
+        }
         case 266:
             /* add, accepted by every profile; the mask refuses Rc (OE is another case value). */
             if (word & 1u) break;
@@ -144,7 +178,12 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
             m->intr.msr=r->gpr[rt] & GC_MSR_STORABLE;
             goto retire;
         case 467:
-            /* mtspr. Exact SPR8 (LR) and SPR9 (CTR) moves; reserved/Rc bits are part of the mask. */
+            /* mtspr. Exact SPR8 (LR) and SPR9 (CTR) moves, and with ext SPR1 (XER); reserved/Rc bits are part
+             * of the mask. */
+            if (ext && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0103a6)) {
+                m->xer=r->gpr[rt] & GC_XER_WRITABLE;
+                goto retire;
+            }
             if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0803a6)) { m->lr=r->gpr[rt]; goto retire; }
             if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) { m->ctr=r->gpr[rt]; goto retire; }
             /* SPR 22, 26 and 27, under the same rules as their reads below. mtspr stores all 32 bits of SRR0
@@ -162,7 +201,8 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
             }
             break;
         case 339:
-            /* mfspr, in this order: SPR 8, then (intr) 22, 26 and 27, then (timed) 268 and 269. */
+            /* mfspr, in this order: (ext) SPR 1, SPR 8, then (intr) 22, 26 and 27, then (timed) 268 and 269. */
+            if (ext && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0102a6)) { r->gpr[rt]=m->xer; goto retire; }
             if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0802a6)) { r->gpr[rt]=m->lr; goto retire; }
             /* SPR 22 (the decrementer), 26 (SRR0) and 27 (SRR1) only; rD is free and every other bit is
              * pinned. The split field holds the low five bits of the number in the rA slot and the high five
