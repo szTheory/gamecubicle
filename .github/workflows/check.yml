@@ -13,14 +13,15 @@ concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CC: clang
+  # Hosted runners are slower than the development host, especially under ASan/UBSan.
+  GC_TEST_TIMEOUT_SCALE: "4"
+
 jobs:
   native:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CC: clang
-      # Per-test timeouts were measured on a fast host; hosted runners are slower, especially under ASan/UBSan.
-      GC_TEST_TIMEOUT_SCALE: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,5 +45,15 @@ jobs:
           GAMECUBICLE_REQUIRE_ADAPTER: "1"
           GAMECUBICLE_LIBRETRO_HEADER: ${{ runner.temp }}/libretro-api/libretro.h
         run: python3 tools/check.py --build-dir build
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The normal and sanitizer gates both require the oracle's Git history.
+          fetch-depth: 0
       - name: Instrumented native inputs and harness
         run: python3 tools/check.py --build-dir build-sanitizers --sanitizers
