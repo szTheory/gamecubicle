@@ -205,8 +205,8 @@ static int is_memory_form(uint32_t word) {
 static unsigned refused, faulted, retired, memory_forms, samples, compared;
 
 static void report(const char *what, unsigned index, uint32_t word, int planted) {
-    fprintf(stderr, "CPU_FUZZ_DIFF %s index=%u word=%08X%s\n", what, index, (unsigned)word, planted ? " (planted)" : "");
-    if (!planted) exit(1);
+    if (!planted) fprintf(stderr, "CPU_FUZZ_DIFF %s index=%u word=%08X\n", what, index, (unsigned)word);
+    if (!planted) exit(1); /* the planted control reports its one marker line only, at exit */
     ++leaks_detected;
 }
 
@@ -397,6 +397,7 @@ int main(int argc, char **argv) {
                     leaks_planted, leaks_detected);
             return 1;
         }
+        fprintf(stderr, "EXPECTED_CPU_FUZZ_WRONG_LEAK kind=%s\n", leak == LEAK_RAM ? "ram" : "window");
         return 42;
     }
     const unsigned faulted_total = faulted;
@@ -412,5 +413,16 @@ int main(int argc, char **argv) {
     printf("CPU_FUZZ_PASS words=%u refused=%u faulted=%u retired=%u memory_forms=%u partitions=%u rechecks=%u "
            "full_ram_samples=%u\n", compared, refused, faulted_total, retired, memory_forms, partitions, rechecks,
            samples);
+    /* The gate's case report; the counts are what ran, never larger. */
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("{\"ndebug\":%s,\"cases\":[{\"name\":\"cpu_fuzz_words\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"cpu_fuzz_partitions\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"cpu_fuzz_rechecks\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"cpu_fuzz_full_ram\",\"checks\":%u,\"status\":\"passed\"}]}\n",
+           ndebug, compared, partitions, rechecks, samples);
     return 0;
 }

@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(GameCubicle VERSION 0.0.0 LANGUAGES C)
 option(GAMECUBICLE_SANITIZERS "Instrument development checks with ASan and UBSan" OFF)
-option(GAMECUBICLE_CPU_TESTS "Register the homebrew-cpu-1 oracle vector test" OFF)
 
 # Darwin's install-time ranlib otherwise rewrites the archive index timestamp.
 # Scope deterministic archive metadata to archiver commands and installation.
@@ -249,54 +248,46 @@ if(BUILD_TESTING)
   target_compile_options(int_forms_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_forms_api COMMAND int_forms_api)
   set_tests_properties(int_forms_api PROPERTIES TIMEOUT 22)
-  # cpu_api: homebrew-cpu-1 against the frozen CPU oracle vectors, public API only. Always built; registered
-  # only on request until tools/check.py, which requires an exact CTest inventory, is next re-admitted.
+  # cpu_api: homebrew-cpu-1 against the frozen CPU oracle vectors, public API only. Always built and registered; its
+  # stage row in tools/check.py requires the case report and the exit-42 controls.
   add_executable(cpu_api tests/cpu_api.c)
   target_link_libraries(cpu_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(cpu_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(cpu_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  if(GAMECUBICLE_CPU_TESTS)
-    add_test(NAME cpu_api COMMAND cpu_api
-      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/inventory.tsv"
-      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt"
-      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/known-answers.txt")
-    set_tests_properties(cpu_api PROPERTIES TIMEOUT 30)
-  endif()
+  add_test(NAME cpu_api COMMAND cpu_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/inventory.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/known-answers.txt")
+  set_tests_properties(cpu_api PROPERTIES TIMEOUT 30)
   # cpu_sweep_api: decode accept/refuse sweep of homebrew-cpu-1 against the committed model verdicts (public API only).
-  # Always built; registered only on request, like cpu_api. It has its own runtime bound, separate from cpu_fuzz_api.
+  # Always built and registered, like cpu_api. It has its own runtime bound, separate from cpu_fuzz_api.
   add_executable(cpu_sweep_api tests/cpu_sweep_api.c)
   target_link_libraries(cpu_sweep_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(cpu_sweep_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(cpu_sweep_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  if(GAMECUBICLE_CPU_TESTS)
-    add_test(NAME cpu_sweep_api COMMAND cpu_sweep_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/sweep-verdicts.txt")
-    set_tests_properties(cpu_sweep_api PROPERTIES TIMEOUT 30)
-  endif()
+  add_test(NAME cpu_sweep_api COMMAND cpu_sweep_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/sweep-verdicts.txt")
+  set_tests_properties(cpu_sweep_api PROPERTIES TIMEOUT 30)
   # cpu_fuzz_api: seeded fuzz, bounded and sampled full-RAM state digests, partition independence and scheduler
-  # recheck of homebrew-cpu-1 (public API only). Always built, registered only on request; separate from cpu_sweep_api so
+  # recheck of homebrew-cpu-1 (public API only). Always built and registered; separate from cpu_sweep_api so
   # each has its own runtime bound.
   add_executable(cpu_fuzz_api tests/cpu_fuzz_api.c)
   target_link_libraries(cpu_fuzz_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(cpu_fuzz_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(cpu_fuzz_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  if(GAMECUBICLE_CPU_TESTS)
-    add_test(NAME cpu_fuzz_api COMMAND cpu_fuzz_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt")
-    set_tests_properties(cpu_fuzz_api PROPERTIES TIMEOUT 30)
-  endif()
+  add_test(NAME cpu_fuzz_api COMMAND cpu_fuzz_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt")
+  set_tests_properties(cpu_fuzz_api PROPERTIES TIMEOUT 30)
   # gcrun: the one-command developer runner (public API only; local use). Always built; its compiler-free controls are
-  # registered only on request, like cpu_api.
+  # always registered, like cpu_api.
   add_executable(gcrun tools/gcrun.c)
   target_link_libraries(gcrun PRIVATE GameCubicle::gamecubicle)
   set_target_properties(gcrun PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(gcrun PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  if(GAMECUBICLE_CPU_TESTS)
-    add_test(NAME runner_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/runner_controls.py" "$<TARGET_FILE:gcrun>")
-    set_tests_properties(runner_controls PROPERTIES TIMEOUT 30)
-    add_test(NAME devkit_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/devkit_controls.py" "$<TARGET_FILE:gcrun>")
-    set_tests_properties(devkit_controls PROPERTIES TIMEOUT 30)
-    add_test(NAME workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/workload_controls.py")
-    set_tests_properties(workload_controls PROPERTIES TIMEOUT 30)
-  endif()
+  add_test(NAME runner_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/runner_controls.py" "$<TARGET_FILE:gcrun>")
+  set_tests_properties(runner_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME devkit_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/devkit_controls.py" "$<TARGET_FILE:gcrun>")
+  set_tests_properties(devkit_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/workload_controls.py")
+  set_tests_properties(workload_controls PROPERTIES TIMEOUT 30)
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
   # 19d of the canonical gate.

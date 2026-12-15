@@ -167,25 +167,35 @@ int main(int argc, char **argv) {
             ++table_refused;
             if (entries[i].accept) { /* the table says this key is no instruction and the model file accepted it */
                 ++table_differing;
-                fprintf(stderr, "CPU_SWEEP_TABLE_DIFF word=%08X key table: refuse, model: accept\n",
+                if (!wrong_key_table) /* the planted control reports its one marker line only */
+                    fprintf(stderr, "CPU_SWEEP_TABLE_DIFF word=%08X key table: refuse, model: accept\n",
                         (unsigned)entries[i].word);
             }
         }
         if (accept != expected) {
             ++differing;
-            fprintf(stderr, "CPU_SWEEP_DIFF word=%08X machine=%s model=%s\n", (unsigned)entries[i].word,
+            if (!(wrong_verdict && i == 0)) /* the planted control reports its one marker line only */
+                fprintf(stderr, "CPU_SWEEP_DIFF word=%08X machine=%s model=%s\n", (unsigned)entries[i].word,
                     accept ? "accept" : "refuse", expected ? "accept" : "refuse");
         }
     }
     gc_destroy(m);
     if (table_differing) {
+        if (wrong_key_table) {
+            fprintf(stderr, "EXPECTED_CPU_SWEEP_WRONG_KEY_TABLE table_differing=%u\n", table_differing);
+            return 42;
+        }
         fprintf(stderr, "CPU_SWEEP_FAIL table_differing=%u of %u\n", table_differing, table_refused);
-        return wrong_key_table ? 42 : 1;
+        return 1;
     }
     CHECK(!wrong_key_table); /* the control deleted a key that no word in the file uses */
     if (differing) {
+        if (wrong_verdict && differing == 1) {
+            fprintf(stderr, "EXPECTED_CPU_SWEEP_WRONG_VERDICT differing=%u\n", differing);
+            return 42;
+        }
         fprintf(stderr, "CPU_SWEEP_FAIL differing=%u of %u\n", differing, compared);
-        return wrong_verdict && differing == 1 ? 42 : 1;
+        return 1;
     }
     CHECK(compared && !wrong_verdict);
     unsigned primaries = 0, extended = 0;
@@ -200,5 +210,16 @@ int main(int argc, char **argv) {
     }
     printf("CPU_SWEEP_PASS words=%u accept=%u refuse=%u retire=%u fault=%u table_refused=%u primaries=%u extended=%u\n",
            compared, accepted, refused, retired, faulted, table_refused, primaries, extended);
+    /* The gate's case report; the counts are what the loop above compared, never larger. */
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("{\"ndebug\":%s,\"cases\":[{\"name\":\"cpu_sweep_verdicts\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"cpu_sweep_primaries\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"cpu_sweep_extended\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"cpu_sweep_key_table\",\"checks\":%u,\"status\":\"passed\"}]}\n",
+           ndebug, compared, primaries, extended, table_refused);
     return 0;
 }

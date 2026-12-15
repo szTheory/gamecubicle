@@ -40,7 +40,7 @@ enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16,
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "CPU_API_FAIL line=%d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
-struct form { char name[32], klass[24]; int refuse, admit, scanned; };
+struct form { char name[32], klass[24]; int refuse, admit, scanned; unsigned executed; };
 struct named { const char *form; uint32_t word; };
 struct mem { uint32_t address; unsigned size; uint8_t bytes[MAX_MEM_BYTES]; };
 struct state { uint32_t gpr[32], cr, xer, lr, ctr, pc; unsigned mems; struct mem mem[MAX_MEM]; };
@@ -400,6 +400,7 @@ static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *a
             fprintf(stderr, "CPU_API_DIFF %s case=%s word=%08x diff=0x%x\n", known ? "known" : "vector", c.id,
                     (unsigned)c.word, diff);
         ++*(form->refuse ? refuse : admit);
+        ++form->executed;
     }
     CHECK(!fclose(f));
     return failures;
@@ -988,6 +989,7 @@ int main(int argc, char **argv) {
     legacy_cross_check();
     const unsigned legacy = legacy_refusals();
     CHECK(legacy_alignment() == LEGACY_PROFILES * 3u);
+    const unsigned alignment_checks = LEGACY_PROFILES * 3u;
     edge_table();
     CHECK(edge_cases == EXPECT_EDGES);
 
@@ -1011,6 +1013,30 @@ int main(int argc, char **argv) {
         CHECK(admit == EXPECT_ADMIT && refuse == EXPECT_REFUSE && known == EXPECT_KNOWN);
         for (unsigned i = 0; i < form_count; ++i) CHECK(!forms[i].refuse || forms[i].scanned);
         printf("CPU_API_PASS admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
+        /* The gate's case report: one case per instruction class that ran, plus the fixed checks. The counts are what
+         * ran (cases executed per class, edge rows, legacy words); a class that ran nothing is not reported. */
+#ifdef NDEBUG
+        const char *ndebug = "true";
+#else
+        const char *ndebug = "false";
+#endif
+        printf("{\"ndebug\":%s,\"cases\":[", ndebug);
+        printf("{\"name\":\"cpu_profile_contract\",\"checks\":1,\"status\":\"passed\"}");
+        printf(",{\"name\":\"cpu_legacy_refusals\",\"checks\":%u,\"status\":\"passed\"}", legacy);
+        printf(",{\"name\":\"cpu_legacy_alignment\",\"checks\":%u,\"status\":\"passed\"}", alignment_checks);
+        printf(",{\"name\":\"cpu_edge_table\",\"checks\":%u,\"status\":\"passed\"}", edge_cases);
+        printf(",{\"name\":\"cpu_known_answers\",\"checks\":%u,\"status\":\"passed\"}", known);
+        for (unsigned i = 0; i < form_count; ++i) {
+            unsigned total = 0;
+            int first = 1;
+            for (unsigned j = 0; j < form_count; ++j) {
+                if (strcmp(forms[j].klass, forms[i].klass)) continue;
+                if (j < i) first = 0;
+                total += forms[j].executed;
+            }
+            if (first && total) printf(",{\"name\":\"cpu_%s\",\"checks\":%u,\"status\":\"passed\"}", forms[i].klass, total);
+        }
+        puts("]}");
     }
     return 0;
 }
