@@ -24,6 +24,7 @@ static void rotate_and_mask(uint32_t source, uint32_t word, uint32_t *rotated, u
  * always-inline and gc_advance instantiates it twice): a legacy profile executes the instantiation with
  * intr == 0, which contains no interrupt-only decode form and no test of the capability. The value passed is
  * always m->has_intr, so behavior is the one the flag selected before the split.
+ * Dispatch is a switch on the primary opcode with a nested switch on the extended opcode for 31 and 19.
  */
 enum { GC_STEP_SCHEDULER_RECHECK=256 };
 static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
@@ -55,142 +56,165 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
         break;
     }
     case 31:
-        if (family && (word & UINT32_C(0x7ff))==(23u << 1)) {
-            if (word & 1u) return GC_UNSUPPORTED;
+        /* Extended opcode, bits 21-30 with OE. Each case re-checks the whole of its mask: a word that does not
+         * match breaks to the one refusal below this switch, and a retired one jumps to `retire`. */
+        switch ((word >> 1) & 0x3ffu) {
+        case 23: {
+            /* lwzx */
+            if (!family || (word & 1u)) break;
             const uint32_t address=(ra ? r->gpr[ra] : 0u) + r->gpr[rb];
             uint32_t value;
             if (mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
             r->gpr[rt]=value;
-            break;
+            goto retire;
         }
-        if (family && (word & UINT32_C(0x7ff))==(215u << 1)) {
+        case 215:
             /* stbx: reserved bit 31 must be zero; EA is (RA|0)+RB; stores rS[24:31] only. */
+            if (!family || (word & 1u)) break;
             if (mem_write8(m,base+r->gpr[rb],r->gpr[rt])) return GC_MEMORY_FAULT;
-            break;
-        }
-        if (family && (word & UINT32_C(0x7ff))==(55u << 1)) {
+            goto retire;
+        case 55: {
             /* lwzux: invalid for RA=0 or RA=RD; RA receives EA only after the load succeeded. */
+            if (!family || (word & 1u)) break;
             if (!ra || ra==rt) return GC_UNSUPPORTED;
             const uint32_t address=r->gpr[ra]+r->gpr[rb];
             uint32_t value;
             if (mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
             r->gpr[rt]=value; r->gpr[ra]=address;
-            break;
+            goto retire;
         }
-        if (family && (word & UINT32_C(0x7ff))==(183u << 1)) {
-            /* stwux rS,rA,rB: Rc is part of the mask (a set Rc falls through to the refusal below);
-             * invalid for RA=0. EA=RA+RB; a fault leaves RA and memory unchanged; RS is read before
-             * RA is replaced by EA, so RS=RA stores the old RA. */
+        case 183: {
+            /* stwux rS,rA,rB: Rc is part of the mask (a set Rc is refused); invalid for RA=0. EA=RA+RB; a
+             * fault leaves RA and memory unchanged; RS is read before RA is replaced by EA, so RS=RA stores
+             * the old RA. */
+            if (!family || (word & 1u)) break;
             if (!ra) return GC_UNSUPPORTED;
             const uint32_t address=r->gpr[ra]+r->gpr[rb];
             const int stored=mem_write32(m,address,r->gpr[rt]);
             if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;
             r->gpr[ra]=address;
             if (stored==GC_MEM32_SCHEDULER_RECHECK) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
-            break;
+            goto retire;
         }
-        if (family && (word & UINT32_C(0x7ff))==(40u << 1)) {
+        case 40:
             /* subf rD,rA,rB is rB-rA; the mask refuses OE and Rc (no XER, no CR1). */
+            if (!family || (word & 1u)) break;
             r->gpr[rt]=r->gpr[rb]-r->gpr[ra];
-            break;
-        }
-        if (family && (word & UINT32_C(0x7ff))==(444u << 1)) {
+            goto retire;
+        case 444:
             /* or rA,rS,rB: the destination is the rA slot and the source the rS slot. */
+            if (!family || (word & 1u)) break;
             r->gpr[ra]=r->gpr[rt] | r->gpr[rb];
-            break;
-        }
-        if (family && (word & UINT32_C(0x03e007ff))==(32u << 1)) {
+            goto retire;
+        case 32: {
             /* cmpl: CR0 only (crfD=0), L=0, reserved bits zero; unsigned compare, SO stays zero. */
+            if (!family || (word & UINT32_C(0x03e007ff))!=(32u << 1)) break;
             const uint32_t a=r->gpr[ra], b=r->gpr[rb];
             const uint32_t condition=a < b ? 8u : (a > b ? 4u : 2u);
             r->cr=(r->cr & UINT32_C(0x0fffffff)) | (condition << 28);
-            break;
+            goto retire;
         }
         /* Barriers retire as no-ops only as these exact words; every reserved bit refuses. */
-        if (family && (word==UINT32_C(0x7c0004ac) || word==UINT32_C(0x7c0006ac))) break;
-        if (family && (word & UINT32_C(0x03e007ff))==(86u << 1)) {
+        case 598: /* sync */
+            if (!family || word!=UINT32_C(0x7c0004ac)) break;
+            goto retire;
+        case 854: /* eieio */
+            if (!family || word!=UINT32_C(0x7c0006ac)) break;
+            goto retire;
+        case 86:
             /* dcbf: no cache model; the EA must be mapped for one byte, otherwise it faults. */
+            if (!family || (word & UINT32_C(0x03e007ff))!=(86u << 1)) break;
             if (mem_probe(m,base+r->gpr[rb])) return GC_MEMORY_FAULT;
-            break;
-        }
-        if ((word & UINT32_C(0x7ff)) == (266u << 1)) {
-            r->gpr[rt] = r->gpr[ra] + r->gpr[rb]; break;
-        }
-        /* Exact SPR8 moves; reserved/Rc bits are part of the mask. */
-        if (family &&
-            (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0802a6)) {
-            r->gpr[rt]=m->lr; break;
-        }
-        if (family &&
-            (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0803a6)) {
-            m->lr=r->gpr[rt]; break;
-        }
-        if (family &&
-            (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) {
-            m->ctr=r->gpr[rt]; break;
-        }
-        if (intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0000a6)) {
+            goto retire;
+        case 266:
+            /* add, accepted by every profile; the mask refuses Rc (OE is another case value). */
+            if (word & 1u) break;
+            r->gpr[rt] = r->gpr[ra] + r->gpr[rb];
+            goto retire;
+        case 83:
             /* mfmsr rD: rD is the only free field; the stored MSR always satisfies the storable invariant. */
+            if (!intr || (word & UINT32_C(0xfc1fffff))!=UINT32_C(0x7c0000a6)) break;
             r->gpr[rt]=m->intr.msr;
+            goto retire;
+        case 146:
+            /* mtmsr rS: rS is the only free field. A source naming any refused bit is refused before any
+             * mutation; otherwise reserved bits read as zero and only the storable bits are kept. */
+            if (!intr || (word & UINT32_C(0xfc1fffff))!=UINT32_C(0x7c000124)) break;
+            if (r->gpr[rt] & GC_MSR_REFUSED) return GC_UNSUPPORTED;
+            m->intr.msr=r->gpr[rt] & GC_MSR_STORABLE;
+            goto retire;
+        case 467:
+            /* mtspr. Exact SPR8 (LR) and SPR9 (CTR) moves; reserved/Rc bits are part of the mask. */
+            if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0803a6)) { m->lr=r->gpr[rt]; goto retire; }
+            if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0903a6)) { m->ctr=r->gpr[rt]; goto retire; }
+            /* SPR 22, 26 and 27, under the same rules as their reads below. mtspr stores all 32 bits of SRR0
+             * and SRR1 raw (the refusal of refused bits happens only at rfi). The decrementer write is refused
+             * with no mutation when the source has the sign bit set, else settles and re-anchors at the time
+             * base before this instruction. */
+            if (intr && (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0003a6)) {
+                const unsigned number=ra | (rb << 5);
+                if (number==GC_SPR_DEC) {
+                    if (!intr_dec_write(&m->intr,m->ticks / GC_TICKS_PER_TIMEBASE,r->gpr[rt])) return GC_UNSUPPORTED;
+                    goto retire;
+                }
+                if (number==26u) { m->intr.srr0=r->gpr[rt]; goto retire; }
+                if (number==27u) { m->intr.srr1=r->gpr[rt]; goto retire; }
+            }
             break;
-        }
-        if (intr &&
-            ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) || (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0003a6))) {
-            /* mfspr (XO 339) and mtspr (XO 467) of SPR 26 (SRR0) and 27 (SRR1) only; rD or rS is free and every
-             * other bit is pinned. The split field holds the low five bits of the number in the rA slot and the
-             * high five in the rB slot. mtspr stores all 32 bits raw (the refusal of refused bits happens only at
-             * rfi). This test comes before the time-base block, which refuses every other number itself.
-             * SPR 22 (the decrementer) rides the same exact masks: mfspr returns the closed form at the time base
-             * before this instruction (the same pre-instruction rule as the time-base read), mtspr is refused
-             * with no mutation when the source has the sign bit set, else settles and re-anchors at that time
-             * base (m->ticks is not yet advanced for this instruction). */
-            const unsigned number=ra | (rb << 5);
-            if (number==GC_SPR_DEC) {
-                const uint64_t tb=m->ticks / GC_TICKS_PER_TIMEBASE;
-                if ((word & UINT32_C(0x7ff))==(339u << 1)) r->gpr[rt]=intr_dec_read(&m->intr,tb);
-                else if (!intr_dec_write(&m->intr,tb,r->gpr[rt])) return GC_UNSUPPORTED;
-                break;
+        case 339:
+            /* mfspr, in this order: SPR 8, then (intr) 22, 26 and 27, then (timed) 268 and 269. */
+            if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0802a6)) { r->gpr[rt]=m->lr; goto retire; }
+            /* SPR 22 (the decrementer), 26 (SRR0) and 27 (SRR1) only; rD is free and every other bit is
+             * pinned. The split field holds the low five bits of the number in the rA slot and the high five
+             * in the rB slot. This test comes before the time-base block, which refuses every other number
+             * itself. mfspr of the decrementer returns the closed form at the time base before this
+             * instruction (the same pre-instruction rule as the time-base read; m->ticks is not yet advanced
+             * for this instruction). */
+            if (intr && (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6)) {
+                const unsigned number=ra | (rb << 5);
+                if (number==GC_SPR_DEC) {
+                    r->gpr[rt]=intr_dec_read(&m->intr,m->ticks / GC_TICKS_PER_TIMEBASE);
+                    goto retire;
+                }
+                if (number==26u) { r->gpr[rt]=m->intr.srr0; goto retire; }
+                if (number==27u) { r->gpr[rt]=m->intr.srr1; goto retire; }
             }
-            if (number==26u || number==27u) {
-                uint32_t *const reg_ref = number==26u ? &m->intr.srr0 : &m->intr.srr1;
-                if ((word & UINT32_C(0x7ff))==(339u << 1)) r->gpr[rt]=*reg_ref;
-                else *reg_ref=r->gpr[rt];
-                break;
-            }
-        }
-        if (m->timed &&
-            ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) ||
-             (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002e6))) {
+            /* fall through */
+        case 371:
             /* Time-base reads only: mfspr (XO 339) and mftb (XO 371) with TBR 268 (TBL) or 269 (TBU);
              * rD is free and every other bit is pinned. The low five bits of the register number sit
              * in the rA slot. The value is the time base as it stood before this instruction. */
-            const unsigned number=ra | (rb << 5);
-            const uint64_t timebase=m->ticks / GC_TICKS_PER_TIMEBASE;
-            if (number==268u) r->gpr[rt]=(uint32_t)timebase;
-            else if (number==269u) r->gpr[rt]=(uint32_t)(timebase >> 32);
-            else return GC_UNSUPPORTED;
+            if (m->timed &&
+                ((word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6) ||
+                 (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002e6))) {
+                const unsigned number=ra | (rb << 5);
+                const uint64_t timebase=m->ticks / GC_TICKS_PER_TIMEBASE;
+                if (number==268u) r->gpr[rt]=(uint32_t)timebase;
+                else if (number==269u) r->gpr[rt]=(uint32_t)(timebase >> 32);
+                else return GC_UNSUPPORTED;
+                goto retire;
+            }
             break;
-        }
-        if (intr && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c000124)) {
-            /* mtmsr rS: rS is the only free field. A source naming any refused bit is refused before any
-             * mutation; otherwise reserved bits read as zero and only the storable bits are kept. */
-            if (r->gpr[rt] & GC_MSR_REFUSED) return GC_UNSUPPORTED;
-            m->intr.msr=r->gpr[rt] & GC_MSR_STORABLE;
-            break;
+        default: break;
         }
         return GC_UNSUPPORTED;
     case 19:
-        if (intr && word==UINT32_C(0x4c000064)) {
-            /* rfi: refused before any mutation when SRR1 names a refused bit. */
+        switch ((word >> 1) & 0x3ffu) {
+        case 50:
+            /* rfi, the exact word only: refused before any mutation when SRR1 names a refused bit. */
+            if (!intr || word!=UINT32_C(0x4c000064)) return GC_UNSUPPORTED;
             if (!intr_rfi(&m->intr,&next)) return GC_UNSUPPORTED;
             break;
+        case 16:
+            if (!family) return GC_UNSUPPORTED;
+            if (word==UINT32_C(0x4e800020)) { next=m->lr & ~UINT32_C(3); break; }
+            /* Conditional bclr: BO 12 (branch when CR bit BI is set, CTR untouched), reserved and BH zero,
+             * LK zero; BI is the only free field (bits 11-15). Every other BO, BH or LK stays refused. */
+            if ((word & ~UINT32_C(0x001f0000))!=UINT32_C(0x4d800020)) return GC_UNSUPPORTED;
+            if ((r->cr >> (31u - ra)) & 1u) next=m->lr & ~UINT32_C(3);
+            break;
+        default: return GC_UNSUPPORTED;
         }
-        if (!family) return GC_UNSUPPORTED;
-        if (word==UINT32_C(0x4e800020)) { next=m->lr & ~UINT32_C(3); break; }
-        /* Conditional bclr: BO 12 (branch when CR bit BI is set, CTR untouched), reserved and BH zero,
-         * LK zero; BI is the only free field (bits 11-15). Every other BO, BH, LK or XO stays refused. */
-        if ((word & ~UINT32_C(0x001f0000))!=UINT32_C(0x4d800020)) return GC_UNSUPPORTED;
-        if ((r->cr >> (31u - ra)) & 1u) next=m->lr & ~UINT32_C(3);
         break;
     case 32:
     case 36:
@@ -284,6 +308,7 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr) {
     }
     default: return GC_UNSUPPORTED;
     }
+retire:
     r->pc = next;
     return GC_BUDGET_EXHAUSTED; /* Successful instruction, caller counts retirement. */
 }
