@@ -370,6 +370,13 @@ def local_controls(runner):
             code, out, err = run_cli(('sources', str(cache)), ('only', '2048'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
             assert code == 1 and 'name=2048 result=FAIL' in out, (code, out, err)
             print('LOCAL-CONTROL wrong 2048 log pattern makes it FAIL (exit 1) ok')
+            rec['products']['2048-O2'] = '0' * 64
+            shutil.rmtree(wl)
+            shutil.copytree(run_workloads.WORK, wl)
+            (wl / 'admission.json').write_text(json.dumps(rec))
+            code, out, err = run_cli(('sources', str(cache)), ('only', '2048'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
+            assert code == 1 and 'product digest mismatch for 2048-O2' in err, (code, out, err)
+            print('LOCAL-CONTROL tampered 2048 product digest exits 1 ok')
     return 0
 
 
