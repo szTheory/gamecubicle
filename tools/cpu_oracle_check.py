@@ -824,8 +824,37 @@ def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENT
 
 
 def require_clean_production(root):
+    """src and include on disk are exactly HEAD.
+
+    `git status` alone trusts index flags and exclude files, so the bytes are compared as well."""
+    message = 'uncommitted src or include change has no verifiable ancestry'
     require(not git(root, 'status', '--porcelain', '--untracked-files=all', '--', *PRODUCTION),
-            'uncommitted src or include change has no verifiable ancestry')
+            message)
+    committed = {}
+    for entry in git(root, 'ls-tree', '-r', '-z', 'HEAD', '--', *PRODUCTION).split(b'\0'):
+        if entry:
+            meta, path = entry.split(b'\t', 1)
+            mode, kind, identity_ = meta.decode('ascii').split()
+            require(kind == 'blob' and mode in ('100644', '100755'),
+                    'src or include holds something other than a regular file')
+            committed[os.fsdecode(path)] = identity_
+    present = []
+    for top in PRODUCTION:
+        require(not (root / top).is_symlink(), message)
+        for folder, folders, files in os.walk(root / top):
+            links = [name for name in folders if (Path(folder) / name).is_symlink()]
+            for name in files + links:
+                path = (Path(folder) / name).relative_to(root).as_posix()
+                if name == '.DS_Store' and path not in committed:
+                    continue  # macOS folder metadata; nothing compiles it
+                require(path in committed and not (root / path).is_symlink(),
+                        message + ': ' + path)
+                present.append(path)
+    require(sorted(present) == sorted(committed), message)
+    if present:
+        found = git(root, 'hash-object', '--no-filters', '--', *present).decode('ascii').split()
+        for path, identity_ in zip(present, found):
+            require(identity_ == committed[path], message + ': ' + path)
 
 
 def check_runtime(root):
@@ -969,6 +998,16 @@ def history_self_test():
         else:
             commit(root, 'merge side')
 
+    def hidden(flag):
+        def change(root, inputs):
+            sample_git(root, 'update-index', flag, 'src/core.c')
+            append_to(root, 'src/core.c')
+        return change
+
+    def excluded(root, inputs):
+        put(root, '.git/info/exclude', 'hidden.c\n')
+        put(root, 'src/hidden.c', 'quiet\n')
+
     def retuned(old, new):
         def change(root, inputs):
             edit(root, VERDICT, old, new)
@@ -1000,6 +1039,9 @@ def history_self_test():
          lambda r, i: (append_to(r, FREEZE, '\n'), commit(r, PREFIX + ' freeze'))),
         ('uncommitted_src', 'uncommitted', lambda r, i: append_to(r, 'src/core.c')),
         ('uncommitted_include', 'uncommitted', lambda r, i: append_to(r, 'include/new.h')),
+        ('assume_unchanged_src', 'uncommitted', hidden('--assume-unchanged')),
+        ('skip_worktree_src', 'uncommitted', hidden('--skip-worktree')),
+        ('excluded_src', 'uncommitted', excluded),
         ('grafted_history', 'grafted', grafted),
         ('missing_freeze', 'missing file: freeze.json', lambda r, i: (r / FREEZE).unlink()),
         ('amended_ratio', 'differs from bounds.json: RATIOS',
