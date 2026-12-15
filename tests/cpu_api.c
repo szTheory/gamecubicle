@@ -1,14 +1,15 @@
 /* homebrew-cpu-1 against the frozen CPU oracle, through the public API only.
  *
  * usage: cpu_api <inventory.tsv> <vectors.txt> <known-answers.txt>
- *                [--only forms] [--class classes] [--wrong-result]
+ *                [--only forms] [--class classes] [--wrong-result[=field]]
  *
  * Each case is one instruction at 0x80010000. The public API has no register or memory writes, so the
  * starting state is built by guest instructions before that address and by DOL data sections, and it is read
  * back and checked in full before the instruction under test runs. An unfiltered run takes every admit case
  * outside the load, store, multiple and cache classes and every refuse case. --only and --class (comma lists;
- * the class "refuse" selects every refuse row) narrow the run. --wrong-result corrupts one expected XER and
- * exits 42 when exactly that difference is reported. */
+ * the class "refuse" selects every refuse row) narrow the run. --wrong-result corrupts one field of the expected
+ * result of the first retiring admit case and exits 42 when exactly that field's difference is reported. The field
+ * is one of xer (the default), gpr, cr, lr, ctr, pc and mem, so each compared field class has its own control. */
 #include <gamecubicle/gamecubicle.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,7 @@ static struct form forms[MAX_FORMS];
 static unsigned form_count;
 static const char *only_list, *class_list;
 static int wrong_result;
+static unsigned wrong_diff; /* the one diff bit the selected --wrong-result field must produce */
 static uint8_t *ram_actual, *ram_expected; /* one homebrew RAM each */
 
 /* ---- parsing ------------------------------------------------------------------------------------------ */
@@ -353,6 +355,27 @@ static int selected(const struct form *f) {
     return class_list && listed(class_list, f->refuse ? "refuse" : f->klass);
 }
 
+/* The --wrong-result controls: one corruption of the expected result per compared field class. */
+static const struct { const char *field; unsigned diff; } wrong_fields[] = {
+    {"xer", DIFF_XER}, {"gpr", DIFF_GPR}, {"cr", DIFF_CR}, {"lr", DIFF_LR},
+    {"ctr", DIFF_CTR}, {"pc", DIFF_PROGRESS}, {"mem", DIFF_MEMORY}};
+
+static void corrupt(struct state *out) {
+    if (wrong_diff == DIFF_XER) out->xer ^= 1u;
+    else if (wrong_diff == DIFF_GPR) out->gpr[31] ^= 1u;
+    else if (wrong_diff == DIFF_CR) out->cr ^= 1u;
+    else if (wrong_diff == DIFF_LR) out->lr ^= 1u;
+    else if (wrong_diff == DIFF_CTR) out->ctr ^= 1u;
+    else if (wrong_diff == DIFF_PROGRESS) out->pc ^= 4u;
+    else {
+        CHECK(out->mems < MAX_MEM); /* the last byte of the low window holds zero unless a case set it */
+        struct mem *m = &out->mem[out->mems++];
+        m->address = LOW_WINDOW + WINDOW_BYTES - 1u;
+        m->size = 1;
+        m->bytes[0] = 0x5a;
+    }
+}
+
 /* Runs every selected line of one oracle file; returns the number of differing cases. */
 static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse,
                          unsigned *skipped) {
@@ -368,9 +391,9 @@ static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *a
         if (!selected(form)) { ++*skipped; continue; }
         if (wrong_result) {
             if (form->refuse || c.stop != GC_BUDGET_EXHAUSTED) continue;
-            c.out.xer ^= 1u;
+            corrupt(&c.out);
             const unsigned diff = run_case(m, &c, 0);
-            if (diff == DIFF_XER) {
+            if (diff == wrong_diff) {
                 fprintf(stderr, "EXPECTED_CPU_API_WRONG_RESULT case=%s\n", c.id);
                 exit(42);
             }
@@ -679,7 +702,13 @@ static unsigned legacy_refusals(void) {
 int main(int argc, char **argv) {
     CHECK(argc >= 4);
     for (int i = 4; i < argc; ++i) {
-        if (!strcmp(argv[i], "--wrong-result")) wrong_result = 1;
+        if (!strncmp(argv[i], "--wrong-result", 14) && (!argv[i][14] || argv[i][14] == '=')) {
+            const char *field = argv[i][14] ? argv[i] + 15 : "xer";
+            for (size_t k = 0; k < sizeof(wrong_fields) / sizeof(wrong_fields[0]); ++k)
+                if (!strcmp(field, wrong_fields[k].field)) wrong_diff = wrong_fields[k].diff;
+            if (!wrong_diff) { fprintf(stderr, "CPU_API_FAIL unknown wrong-result field %s\n", field); return 1; }
+            wrong_result = 1;
+        }
         else if (!strcmp(argv[i], "--only") && i + 1 < argc) only_list = argv[++i];
         else if (!strcmp(argv[i], "--class") && i + 1 < argc) class_list = argv[++i];
         else { fprintf(stderr, "CPU_API_FAIL unknown argument %s\n", argv[i]); return 1; }
