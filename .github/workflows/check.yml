@@ -13,14 +13,16 @@ concurrency:
   group: native-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CC: clang
+  CMAKE_BUILD_PARALLEL_LEVEL: "4"
+  # Hosted runners are slower than the development host, especially under ASan/UBSan.
+  GC_TEST_TIMEOUT_SCALE: "4"
+
 jobs:
   native:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CC: clang
-      # Per-test timeouts were measured on a fast host; hosted runners are slower, especially under ASan/UBSan.
-      GC_TEST_TIMEOUT_SCALE: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,5 +31,13 @@ jobs:
         run: python3 tools/planning.py check-tree
       - name: Native semantics and installed package
         run: python3 tools/check.py --build-dir build
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Instrumented native inputs and harness
         run: python3 tools/check.py --build-dir build-sanitizers --sanitizers
