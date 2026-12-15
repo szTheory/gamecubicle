@@ -1,0 +1,71 @@
+{
+  "allowed_optimization": [
+    "O2",
+    "Os"
+  ],
+  "claim": "Works with the pinned Zig producer; other LLVM builds are untested.",
+  "example_sources": [
+    "devkit/examples/sum.c",
+    "devkit/libc.c"
+  ],
+  "expected_result": "arithmetic: 1 to 100 sums to 5050; strlen of a six-character literal is 6",
+  "flags": {
+    "compile": [
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O{opt}",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-I",
+      "devkit/include"
+    ],
+    "link": [
+      "-nostdlib",
+      "-Wl,-T,devkit/link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4"
+    ]
+  },
+  "license": null,
+  "local_use": true,
+  "producer": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "release": "0.17.1"
+  },
+  "products": {
+    "sum.elf-O2": "703e3c135dc7211ded4660c1075535979b56569fa91eea4efd15b5084ba4430d",
+    "sum.elf-Os": "0b79aa3c622e4ce1787167dbc3b55f33d4061a68db5c1ea6adc3135b07fcfb74"
+  },
+  "products_are_hashes_only": true,
+  "profile_prerequisite": 7,
+  "rights": "All kit files are original project text; no SDK, CRT, libogc or devkitPPC. Local use; no license selected.",
+  "schema": "gamecubicle.devkit-admission.v1",
+  "sources": {
+    "devkit/examples/sum.c": "67e29734f46e1d03d64f6c8c42ff07533a1e0fc4830d497c9914670661b04eea",
+    "devkit/include/gc_result.h": "5205778aeefb3e766307e8a5ce838907e0b3f30c7eb3186b344e934e9be87998",
+    "devkit/include/stdbool.h": "e92ca71ece0eed54ed5c0d2812032f5d35860d59c9b951c1c37aa8b5c895d5b5",
+    "devkit/include/stddef.h": "48518eebd39099ce8fe1eedec9bc2c0c1774ed7fd8fd44b6dbbd1034fab8cc9b",
+    "devkit/include/stdint.h": "69930d8a36234a6dc81147239f377e829c18bde4cd5bb715cfdb9f7a501bfa1b",
+    "devkit/include/stdlib.h": "13169d95c2b92f2a20fe61b92b464eb56e92867b6ca9f734dddea4d400a40b57",
+    "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
+    "devkit/libc.c": "c5d283e8a6bceca2a3d8fdc4e4113f4e99284003cd280e6826d54afef470ee42",
+    "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
+    "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d"
+  }
+}
