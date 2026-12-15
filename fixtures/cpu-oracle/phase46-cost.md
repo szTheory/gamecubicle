@@ -28,7 +28,7 @@ against 1.15) therefore has no Phase 46 successor.
 
 host quiet: no (invalid-host)
 
-Quiet-host criterion, fixed before measuring: the one-minute load average is at
+Quiet-host criterion, fixed before measuring: the one-minute system load figure is at
 most one quarter of the logical CPU count at the start and end of every timed
 run. A 30 minute wait for that condition did not produce it, and every run of
 the sitting failed the criterion.
