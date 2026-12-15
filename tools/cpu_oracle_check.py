@@ -84,6 +84,10 @@ CLASS_ROWS = ('invalid_form', 'illegal_word')
 # Variant spellings of a listed name that have their own admit row.
 OVERFLOW = ('add', 'addc', 'adde', 'addme', 'addze', 'subf', 'subfc', 'subfe', 'subfme', 'subfze',
             'neg', 'mullw', 'divw', 'divwu')
+# Forms that read or write XER[CA], without their o and record suffixes.
+CARRY_FORMS = ('addc', 'adde', 'addme', 'addze', 'subfc', 'subfe', 'subfme', 'subfze', 'addic',
+               'subfic', 'sraw', 'srawi')
+XER_CA, XER_OV = 0x20000000, 0x40000000
 BRANCHES = {'ba': 'b', 'bl': 'b', 'bla': 'b', 'bca': 'bc', 'bcl': 'bc', 'bcla': 'bc',
             'bclrl': 'bclr', 'bcctrl': 'bcctr'}
 SPLIT = ('mfspr', 'mtspr', 'mftb')  # one row per register, named name_register
@@ -449,11 +453,16 @@ def register_fields(row, word):
 def tag_holds(tag, case, row):
     """A structural test, so a known answer cannot claim an edge it does not exercise."""
     form, word = case['form'], case['word']
+    before = case['inputs'].get('xer', 0)
+    either = before | case['changes'].get('xer', before)
     if tag == 'carry':
-        return 'xer' in case['inputs'] or 'xer' in case['changes']
+        base = form.rstrip('.')
+        if base not in CARRY_FORMS and base.endswith('o'):
+            base = base[:-1]
+        return base in CARRY_FORMS and bool(either & XER_CA)
     if tag == 'overflow':
         return (form.rstrip('.').endswith('o') and form.rstrip('.')[:-1] in OVERFLOW and
-                'xer' in case['changes'])
+                bool(either & XER_OV))
     if tag == 'record_cr0':
         return form.endswith('.') and 'cr' in case['changes']
     if tag == 'ra_zero':
@@ -1309,7 +1318,8 @@ def expect_failure(label, diagnostic, action):
 
 def tiny_set():
     """A small inventory with its cases, for the self-test only. The stub model is a table."""
-    rows = [('addo.', 'arithmetic', 'admit', 'asm', 'addo. 3,4,4', '-'),
+    rows = [('addco.', 'arithmetic', 'admit', 'asm', 'addco. 3,4,4', '-'),
+            ('and', 'logical', 'admit', 'asm', 'and 3,4,5', '-'),
             ('addi', 'arithmetic', 'admit', 'asm', 'addi 3,0,5', '-'),
             ('rlwinm', 'rotate_shift', 'admit', 'asm', 'rlwinm 3,4,0,20,10', '-'),
             ('bc', 'branch', 'admit', 'asm', 'bc 12,2,.+8', '-'),
@@ -1318,8 +1328,9 @@ def tiny_set():
             ('tw', 'trap', 'admit', 'asm', 'tw 4,3,5', 'project_trap_refused'),
             ('ps_add', 'paired_single', 'refuse', 'none', '-', '-')]
     next_pc = 'stop=GC_BUDGET_EXHAUSTED,pc=80010004'
-    lines = [('addo./1', '7c642615', '-', 'r4=80000000', next_pc + ',xer=c0000000,cr=50000000',
+    lines = [('addco./1', '7c642415', '-', 'r4=80000000', next_pc + ',xer=e0000000,cr=50000000',
               'carry,overflow,record_cr0,register_overlap'),
+             ('and/1', '7c832838', '-', 'xer=80000000', next_pc, '-'),
              ('addi/1', '38600005', '-', '-', next_pc + ',r3=00000005', 'ra_zero'),
              ('rlwinm/1', '54830514', '-', 'r4=ffffffff', next_pc + ',r3=ffe00fff',
               'rotate_wrap'),
@@ -1403,6 +1414,14 @@ def vector_faults():
          change('edge=rotate_wrap', 'edge=-', ANSWERS)),
         ('tag_structure_fails', 'edge tag does not hold',
          change('edge=branch_not_taken', 'edge=branch_not_taken,branch_taken', ANSWERS)),
+        ('carry_without_a_carry_form', 'edge tag does not hold: and/1 carry',
+         change('xer=80000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=750CL:12.2 edge=-',
+                'xer=a0000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004 cite=750CL:12.2 edge=carry',
+                ANSWERS)),
+        ('carry_without_a_carry_bit', 'edge tag does not hold: addco./1 carry',
+         change('xer=e0000000', 'xer=c0000000', ANSWERS)),
+        ('overflow_without_an_overflow_bit', 'edge tag does not hold: addco./1 overflow',
+         change('xer=e0000000', 'xer=a0000000', ANSWERS)),
         ('answer_without_cite', 'without a cite', change(' cite=750CL:12.2', '', ANSWERS)),
         ('answer_model_disagrees', 'disagrees with an expected result',
          change('r3=00000005', 'r3=00000006', ANSWERS)),
