@@ -92,4 +92,4 @@ ELF.
 - The decode sweep covers at most 12,288 fresh-image words and the seeded fuzz 8,192, not the originally discussed figure of about 100,000, because the per-case reset cost against the 5 s bound makes that infeasible.
 - Mutant detection for update-before-fault ordering (`stwux_update_order`): the indexed-form vectors alone do not detect it. The refused-access class (`forms_memory_refusals`, which checks that a faulting access leaves state unchanged) is what does, and it is named as that mutant's primary case.
 - Independence of the register-name key tables is text-only: the independent re-derivation compares tagged literals as text and does not execute a second implementation.
-- The gate admission was recorded twice, because the mutant primary was retargeted after the first record (see the mutant item above).
+- The gate admission was recorded three times: after the first record the mutant primary was retargeted (see the mutant item above), and then the stale-evidence probe was fixed for admission records that carry no rights block.

@@ -3831,8 +3831,11 @@ def package_stale_control(build, expected):
                         rights = value.get("rights")
                         if rights is None and isinstance(value.get("rights_decision"), dict):
                             rights = value["rights_decision"]
-                        key = next(key for key, item in rights.items() if isinstance(item, str))
-                        rights[key] += " Stale probe."
+                        if rights is None:
+                            value["stale_probe"] = True
+                        else:
+                            key = next(key for key, item in rights.items() if isinstance(item, str))
+                            rights[key] += " Stale probe."
                 elif target.name == "probe-report.json":
                     value["stale_probe"] = True
                 elif target.name in ("contract.json", "tape.json", "freeze.json"):
