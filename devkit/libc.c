@@ -52,6 +52,7 @@ int strcmp(const char *a, const char *b) {
 extern char gc_heap_start[], gc_heap_end[];
 static char *gc_heap_next;
 void *malloc(size_t n) {
+    if (n > (size_t)-1 - 15u) return NULL;
     if (!gc_heap_next) gc_heap_next = gc_heap_start;
     n = (n + 15u) & ~(size_t)15u;
     if (n > (size_t)(gc_heap_end - gc_heap_next)) return NULL;

@@ -49,8 +49,8 @@
     "release": "0.17.1"
   },
   "products": {
-    "sum.elf-O2": "703e3c135dc7211ded4660c1075535979b56569fa91eea4efd15b5084ba4430d",
-    "sum.elf-Os": "0b79aa3c622e4ce1787167dbc3b55f33d4061a68db5c1ea6adc3135b07fcfb74"
+    "sum.elf-O2": "b5874444e39e0326f1763fac4121d0baa280b0caf357415fa78886f3d064e3f3",
+    "sum.elf-Os": "c10749efaca50a3770d61c826e218d467db4689d9e4eb47acb6b563071cca836"
   },
   "products_are_hashes_only": true,
   "profile_prerequisite": 7,
@@ -64,7 +64,7 @@
     "devkit/include/stdint.h": "69930d8a36234a6dc81147239f377e829c18bde4cd5bb715cfdb9f7a501bfa1b",
     "devkit/include/stdlib.h": "13169d95c2b92f2a20fe61b92b464eb56e92867b6ca9f734dddea4d400a40b57",
     "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
-    "devkit/libc.c": "c5d283e8a6bceca2a3d8fdc4e4113f4e99284003cd280e6826d54afef470ee42",
+    "devkit/libc.c": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d"
   }
