@@ -5,11 +5,12 @@
  *
  * Each case is one instruction at 0x80010000. The public API has no register or memory writes, so the
  * starting state is built by guest instructions before that address and by DOL data sections, and it is read
- * back and checked in full before the instruction under test runs. An unfiltered run takes every admit case
- * outside the load, store, multiple and cache classes and every refuse case. --only and --class (comma lists;
+ * back and checked in full before the instruction under test runs. An unfiltered run takes every admit case and
+ * every refuse case, then the edge table. --only and --class (comma lists;
  * the class "refuse" selects every refuse row) narrow the run. --wrong-result corrupts one field of the expected
  * result of the first retiring admit case and exits 42 when exactly that field's difference is reported. The field
- * is one of xer (the default), gpr, cr, lr, ctr, pc and mem, so each compared field class has its own control. */
+ * is one of xer (the default), gpr, cr, lr, ctr, pc, mem and stop (the expected stop reason of the first selected case, a
+ * refusal included), so each compared field class has its own control. */
 #include <gamecubicle/gamecubicle.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@
 #define EXPECT_ADMIT 2225u
 #define EXPECT_REFUSE 264u
 #define EXPECT_KNOWN 207u
+#define EXPECT_EDGES 32u
 #define LEGACY_PROFILES 7u
 #define LEGACY_WORDS 160u
 #define LEGACY_ACCEPTED 27u
@@ -48,7 +50,7 @@ struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; }
 static struct form forms[MAX_FORMS];
 static unsigned form_count;
 static const char *only_list, *class_list;
-static int wrong_result;
+static int wrong_result, wrong_stop; /* wrong_stop: corrupt the expected stop reason, reachable on a refusal */
 static unsigned wrong_diff; /* the one diff bit the selected --wrong-result field must produce */
 static uint8_t *ram_actual, *ram_expected; /* one homebrew RAM each */
 
@@ -349,7 +351,7 @@ static int selected(const struct form *f) {
 /* The --wrong-result controls: one corruption of the expected result per compared field class. */
 static const struct { const char *field; unsigned diff; } wrong_fields[] = {
     {"xer", DIFF_XER}, {"gpr", DIFF_GPR}, {"cr", DIFF_CR}, {"lr", DIFF_LR},
-    {"ctr", DIFF_CTR}, {"pc", DIFF_PROGRESS}, {"mem", DIFF_MEMORY}};
+    {"ctr", DIFF_CTR}, {"pc", DIFF_PROGRESS}, {"mem", DIFF_MEMORY}, {"stop", DIFF_PROGRESS}};
 
 static void corrupt(struct state *out) {
     if (wrong_diff == DIFF_XER) out->xer ^= 1u;
@@ -380,8 +382,9 @@ static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *a
         struct form *form = find_form(c.id);
         if (!selected(form)) continue;
         if (wrong_result) {
-            if (form->refuse || c.stop != GC_BUDGET_EXHAUSTED) continue;
-            corrupt(&c.out);
+            if (!wrong_stop && (form->refuse || c.stop != GC_BUDGET_EXHAUSTED)) continue;
+            if (wrong_stop) c.stop = c.stop == GC_UNSUPPORTED ? GC_MEMORY_FAULT : GC_UNSUPPORTED;
+            else corrupt(&c.out);
             const unsigned diff = run_case(m, &c, 0);
             if (diff == wrong_diff) {
                 fprintf(stderr, "EXPECTED_CPU_API_WRONG_RESULT case=%s\n", c.id);
@@ -784,13 +787,186 @@ static unsigned legacy_alignment(void) {
     return count;
 }
 
+/* ---- edge table ---------------------------------------------------------------------------------------- */
+/* Hand-derived from the stated memory policy, not from the model or the vectors. Each case builds its registers by
+ * guest instructions on homebrew-cpu-1, retires every word but the last, and then steps the last word. A refusal or
+ * fault must leave registers, LR, CTR, XER, CR, PC, all of RAM and guest time exactly as they were and report the
+ * word. */
+struct regset { unsigned reg; uint32_t value; };
+struct edge_run { gc_machine *m; struct observed before, after; gc_guest_time tb, ta; gc_progress p; };
+static unsigned edge_cases;
+static uint8_t *edge_ram_before, *edge_ram_after;
+
+#define EDGE_CHECK(name, x) do { if (!(x)) { fprintf(stderr, "CPU_API_FAIL edge=%s line=%d: %s\n", name, __LINE__, #x); \
+    exit(1); } } while (0)
+
+static uint32_t dform(unsigned op, unsigned rt, unsigned ra, int d) {
+    return (uint32_t)op << 26 | rt << 21 | ra << 16 | ((uint32_t)d & 0xffffu);
+}
+static uint32_t xform(unsigned rt, unsigned ra, unsigned rb, unsigned xo) {
+    return UINT32_C(0x7c000000) | rt << 21 | ra << 16 | rb << 11 | xo << 1;
+}
+
+static void edge_run(struct edge_run *e, const char *name, const struct regset *regs, size_t nregs,
+                     const uint32_t *code, size_t ncode, gc_stop expect) {
+    static struct image im;
+    uint32_t words[64];
+    size_t n = 0;
+    for (size_t i = 0; i < nregs; ++i) n = load32(words, n, regs[i].reg, regs[i].value);
+    EDGE_CHECK(name, n + ncode <= 64);
+    for (size_t i = 0; i < ncode; ++i) words[n + i] = code[i];
+    const struct state none = {0};
+    build_image(&im, words, n + ncode, &none);
+    e->m = create(GC_PROFILE_HOMEBREW_CPU, &im);
+    gc_progress p;
+    EDGE_CHECK(name, gc_advance(e->m, (uint32_t)(n + ncode - 1), &p) == GC_OK && p.retired == n + ncode - 1 &&
+                         p.stop == GC_BUDGET_EXHAUSTED);
+    e->before = observe(e->m);
+    e->tb.struct_size = e->ta.struct_size = sizeof(e->tb);
+    EDGE_CHECK(name, gc_read_guest_time(e->m, &e->tb) == GC_OK);
+    EDGE_CHECK(name, gc_read_memory(e->m, GC_HOMEBREW_RAM_BASE, edge_ram_before, GC_HOMEBREW_RAM_SIZE) == GC_OK);
+    EDGE_CHECK(name, gc_advance(e->m, 1, &e->p) == GC_OK);
+    e->after = observe(e->m);
+    EDGE_CHECK(name, gc_read_guest_time(e->m, &e->ta) == GC_OK);
+    EDGE_CHECK(name, gc_read_memory(e->m, GC_HOMEBREW_RAM_BASE, edge_ram_after, GC_HOMEBREW_RAM_SIZE) == GC_OK);
+    EDGE_CHECK(name, e->p.stop == expect);
+    if (expect == GC_BUDGET_EXHAUSTED) {
+        EDGE_CHECK(name, e->p.retired == 1 && e->after.r.pc == e->before.r.pc + 4u);
+        EDGE_CHECK(name, e->ta.ticks - e->tb.ticks == e->ta.ticks_per_retired);
+        ++edge_cases;
+        return;
+    }
+    EDGE_CHECK(name, e->p.retired == 0 && e->p.instruction == code[ncode - 1] && e->p.pc == e->before.r.pc);
+    EDGE_CHECK(name, !memcmp(&e->after.r, &e->before.r, sizeof(e->before.r)) && e->after.lr.lr == e->before.lr.lr &&
+                         e->after.ctr.ctr == e->before.ctr.ctr && e->after.x.xer == e->before.x.xer);
+    EDGE_CHECK(name, !memcmp(edge_ram_after, edge_ram_before, GC_HOMEBREW_RAM_SIZE));
+    EDGE_CHECK(name, e->ta.ticks == e->tb.ticks);
+    ++edge_cases;
+}
+
+/* One instruction that must stop with nothing changed. r7 and r5 carry markers that a partial commit would show. */
+static void edge_stops(const char *name, uint32_t address, uint32_t word, gc_stop stop) {
+    const struct regset regs[] = {{5, UINT32_C(0x11223344)}, {6, address}, {7, UINT32_C(0x5a5a5a5a)},
+                                  {30, UINT32_C(0xa0a0a0a0)}, {31, UINT32_C(0xb1b1b1b1)}};
+    struct edge_run e;
+    edge_run(&e, name, regs, 5, &word, 1, stop);
+    gc_destroy(e.m);
+}
+
+/* Misaligned single accesses succeed in cached RAM and in the uncached alias: store a word at base+1, read it
+ * back, store and read a half and a reversed half; bytes in RAM are checked through the cached window. */
+static void edge_misaligned(const char *name, uint32_t base) {
+    const struct regset regs[] = {{5, UINT32_C(0x11223344)}, {6, base}, {11, base + 1u}};
+    const uint32_t code[] = {
+        dform(36, 5, 6, 1),        /* stw 5,1(6) */
+        dform(32, 7, 6, 1),        /* lwz 7,1(6) */
+        dform(40, 8, 6, 3),        /* lhz 8,3(6): bytes 3 and 4 of the word, 0x33 0x44 */
+        dform(44, 5, 6, 5),        /* sth 5,5(6): low half 0x3344 */
+        xform(10, 0, 11, 790),     /* lhbrx 10,0,11: bytes at 1 and 2, 0x11 0x22, reversed */
+        xform(12, 0, 11, 23),      /* lwzx 12,0,11 */
+    };
+    struct edge_run e;
+    edge_run(&e, name, regs, 3, code, 6, GC_BUDGET_EXHAUSTED);
+    EDGE_CHECK(name, e.after.r.gpr[7] == UINT32_C(0x11223344) && e.after.r.gpr[8] == 0x3344u &&
+                         e.after.r.gpr[10] == 0x2211u && e.after.r.gpr[12] == UINT32_C(0x11223344));
+    const uint32_t ram = (base & 0x3fffffffu) + 1u; /* offset of base+1 from the RAM base, for either window */
+    const uint8_t *p = edge_ram_after + (ram & 0x00ffffffu);
+    EDGE_CHECK(name, p[0] == 0x11 && p[1] == 0x22 && p[2] == 0x33 && p[3] == 0x44 && p[4] == 0x33 && p[5] == 0x44);
+    gc_destroy(e.m);
+}
+
+/* dcbz at an unaligned EA zeroes exactly its aligned 32-byte block. The words around it hold 0xff first. */
+static void edge_dcbz_block(const char *name) {
+    const struct regset regs[] = {{5, UINT32_C(0xffffffff)}, {6, UINT32_C(0x80100013)}, {7, UINT32_C(0x80100000)}};
+    uint32_t code[12];
+    size_t n = 0;
+    for (int d = -4; d <= 32; d += 4) code[n++] = dform(36, 5, 7, d); /* stw 5,d(7): ten words of 0xff */
+    code[n++] = xform(0, 0, 6, 1014);                                  /* dcbz 0,6 */
+    struct edge_run e;
+    edge_run(&e, name, regs, 3, code, n, GC_BUDGET_EXHAUSTED);
+    for (uint32_t i = 0; i < 40u; ++i) {
+        const uint8_t expect = (i >= 4u && i < 36u) ? 0u : 0xffu;
+        EDGE_CHECK(name, edge_ram_after[UINT32_C(0x100000) - 4u + i] == expect);
+    }
+    gc_destroy(e.m);
+}
+
+/* A word store whose device write asks for a scheduler recheck still retires and commits (AI control, offset 0). */
+static void edge_recheck(void) {
+    static const struct { const char *name; uint32_t word; int updates; } forms[] = {
+        {"recheck_stw", 0x90a60000u, 0},    /* stw 5,0(6) */
+        {"recheck_stwu", 0x94a60000u, 1},   /* stwu 5,0(6) */
+        {"recheck_stwx", 0x7ca0312eu, 0},   /* stwx 5,0,6 */
+        {"recheck_stwux", 0x7ca6396eu, 1},  /* stwux 5,6,7 with r7 = 0 */
+        {"recheck_stwbrx", 0x7ca0352cu, 0}, /* stwbrx 5,0,6 */
+        {"recheck_stmw", 0xbfe60000u, 0},   /* stmw 31,0(6) */
+    };
+    const struct regset regs[] = {{5, 1u}, {6, UINT32_C(0xcc006c00)}, {7, 0u}, {31, 1u}};
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); ++i) {
+        struct edge_run e;
+        edge_run(&e, forms[i].name, regs, 4, &forms[i].word, 1, GC_BUDGET_EXHAUSTED);
+        EDGE_CHECK(forms[i].name, e.after.r.gpr[6] == UINT32_C(0xcc006c00) && e.after.r.gpr[5] == 1u);
+        EDGE_CHECK(forms[i].name, !memcmp(edge_ram_after, edge_ram_before, GC_HOMEBREW_RAM_SIZE));
+        gc_destroy(e.m);
+    }
+}
+
+static void edge_table(void) {
+    edge_ram_before = malloc(GC_HOMEBREW_RAM_SIZE);
+    edge_ram_after = malloc(GC_HOMEBREW_RAM_SIZE);
+    CHECK(edge_ram_before && edge_ram_after);
+    const uint32_t lwz = dform(32, 7, 6, 0), lhz = dform(40, 7, 6, 0), stw = dform(36, 5, 6, 0);
+    edge_misaligned("misaligned_ram", UINT32_C(0x80100000));
+    edge_misaligned("misaligned_alias", UINT32_C(0xc0100000));
+    edge_stops("lwz_straddles_ram_end", UINT32_C(0x817ffffe), lwz, GC_MEMORY_FAULT);
+    edge_stops("lhz_last_byte_straddles", UINT32_C(0x817fffff), lhz, GC_MEMORY_FAULT);
+    edge_stops("stw_straddles_ram_end", UINT32_C(0x817ffffd), stw, GC_MEMORY_FAULT);
+    edge_stops("lwz_misaligned_hardware_window", UINT32_C(0xcc006c01), lwz, GC_MEMORY_FAULT);
+    edge_stops("lhz_misaligned_hardware_window", UINT32_C(0xcc002001), lhz, GC_MEMORY_FAULT);
+    edge_stops("stw_misaligned_hardware_window", UINT32_C(0xcc006c02), stw, GC_MEMORY_FAULT);
+    edge_stops("stw_ea_wrap", UINT32_C(0xffffffff), stw, GC_MEMORY_FAULT);
+    edge_stops("lmw_odd_address", UINT32_C(0x80100001), dform(46, 30, 6, 0), GC_MEMORY_FAULT);
+    edge_stops("lmw_straddles_ram_end", UINT32_C(0x817ffffc), dform(46, 30, 6, 0), GC_MEMORY_FAULT);
+    edge_stops("stmw_odd_address", UINT32_C(0x80100002), dform(47, 30, 6, 0), GC_MEMORY_FAULT);
+    edge_stops("stmw_straddles_ram_end", UINT32_C(0x817ffffc), dform(47, 30, 6, 0), GC_MEMORY_FAULT);
+    edge_stops("stmw_many_words_in_hardware_window", UINT32_C(0xcc006c00), dform(47, 30, 6, 0), GC_MEMORY_FAULT);
+    edge_stops("stmw_ea_wrap", UINT32_C(0xfffffffc), dform(47, 30, 6, 0), GC_MEMORY_FAULT);
+    edge_stops("lmw_ra_in_range", UINT32_C(0x80100000), dform(46, 5, 6, 0), GC_UNSUPPORTED); /* rA=6 >= rD=5 */
+    edge_stops("lmw_rd_zero", UINT32_C(0x80100000), dform(46, 0, 6, 0), GC_UNSUPPORTED);
+    edge_stops("dcbz_past_ram_end", UINT32_C(0x81800000), xform(0, 0, 6, 1014), GC_MEMORY_FAULT);
+    edge_stops("dcbz_hardware_window", UINT32_C(0xcc006c00), xform(0, 0, 6, 1014), GC_MEMORY_FAULT);
+    edge_stops("dcbf_unmapped", UINT32_C(0x81800000), xform(0, 0, 6, 86), GC_MEMORY_FAULT);
+    edge_stops("stwu_ra_zero", UINT32_C(0x80100000), dform(37, 5, 0, 0), GC_UNSUPPORTED);
+    edge_stops("lwzu_ra_is_rd", UINT32_C(0x80100000), dform(33, 6, 6, 0), GC_UNSUPPORTED);
+    edge_dcbz_block("dcbz_unaligned_block");
+    {
+        /* dcbt and dcbtst never fault, even at an unmapped or wrapped address; they change nothing. */
+        static const uint32_t at[] = {UINT32_C(0x81800000), UINT32_C(0xffffffff), UINT32_C(0xcc006c00)};
+        for (size_t i = 0; i < 3; ++i) {
+            const struct regset regs[] = {{6, at[i]}};
+            const uint32_t word = xform(0, 0, 6, i == 1 ? 246 : 278);
+            struct edge_run e;
+            edge_run(&e, "dcbt_unmapped", regs, 1, &word, 1, GC_BUDGET_EXHAUSTED);
+            EDGE_CHECK("dcbt_unmapped", !memcmp(edge_ram_after, edge_ram_before, GC_HOMEBREW_RAM_SIZE) &&
+                                              !memcmp(&e.after.r.gpr, &e.before.r.gpr, sizeof(e.before.r.gpr)));
+            gc_destroy(e.m);
+        }
+    }
+    edge_recheck();
+    free(edge_ram_before);
+    free(edge_ram_after);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc >= 4);
     for (int i = 4; i < argc; ++i) {
         if (!strncmp(argv[i], "--wrong-result", 14) && (!argv[i][14] || argv[i][14] == '=')) {
             const char *field = argv[i][14] ? argv[i] + 15 : "xer";
             for (size_t k = 0; k < sizeof(wrong_fields) / sizeof(wrong_fields[0]); ++k)
-                if (!strcmp(field, wrong_fields[k].field)) wrong_diff = wrong_fields[k].diff;
+                if (!strcmp(field, wrong_fields[k].field)) {
+                    wrong_diff = wrong_fields[k].diff;
+                    wrong_stop = !strcmp(field, "stop");
+                }
             if (!wrong_diff) { fprintf(stderr, "CPU_API_FAIL unknown wrong-result field %s\n", field); return 1; }
             wrong_result = 1;
         }
@@ -812,6 +988,8 @@ int main(int argc, char **argv) {
     legacy_cross_check();
     const unsigned legacy = legacy_refusals();
     CHECK(legacy_alignment() == LEGACY_PROFILES * 3u);
+    edge_table();
+    CHECK(edge_cases == EXPECT_EDGES);
 
     unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0;
     unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse);

@@ -164,9 +164,20 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * GC_PROFILE_HOMEBREW_CPU ("homebrew-cpu-1", GC_HOMEBREW_CPU_PROFILE) keeps these devices and
  * capabilities and adds GC_CAP_CPU: the integer arithmetic, logical, rotate, shift and compare forms, the CR
  * logical and move forms, the XER, LR and CTR moves, isync, tw and twi (a taken trap is refused) and every
- * BO, AA and LK form of the branches. It is spec-derived and hardware-unverified. Every earlier profile
- * refuses the words it adds. It adds no misaligned-access support; dcbf and memory faults behave as on
- * homebrew-gx-audio-1.
+ * BO, AA and LK form of the branches, and the single-register loads and stores (update, indexed and byte-reversed
+ * forms), lmw, stmw and the cache forms dcbz, dcbf, dcbst, dcbt, dcbtst and icbi. It is spec-derived and
+ * hardware-unverified. Every earlier profile refuses the words it adds, and keeps strict alignment. Memory policy
+ * (project policy, not a hardware claim): a halfword or word access at any alignment succeeds when all of its bytes
+ * lie in cached RAM or in the uncached alias; a range that straddles the end of either, wraps the address space or
+ * touches the hardware window faults with nothing changed, and an aligned device access behaves as on
+ * homebrew-gx-audio-1. Byte loads read RAM and the alias only. lmw and stmw need a word-aligned address and the
+ * whole 4*(32-rD) byte range in RAM or the alias, checked before any register or byte changes; lmw with rA inside
+ * the loaded range (or rD of 0) is refused; stmw of r31 alone is exactly stw and may reach a device. dcbz zeroes the
+ * aligned 32-byte block holding the address, as one write, in RAM or the alias only; dcbf, dcbst and icbi need the
+ * addressed byte mapped and change no data; dcbt and dcbtst change nothing and never fault. No cache, coherency or
+ * lock model is claimed. Each retired instruction, lmw, stmw and dcbz included, costs the same ticks_per_retired. A
+ * refused or faulting word changes no register, LR, CTR, XER, CR, PC, RAM or guest time and is reported in
+ * gc_progress.instruction.
  * gc_load_homebrew accepts all seven homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */
