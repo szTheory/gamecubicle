@@ -29,7 +29,7 @@
 #define EXPECT_REFUSE 264u
 #define EXPECT_KNOWN 159u
 #define LEGACY_PROFILES 7u
-#define LEGACY_WORDS 102u
+#define LEGACY_WORDS 131u
 
 enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
        DIFF_XER = 64, DIFF_MEMORY = 128, DIFF_CODE = 256, DIFF_RAM = 512 };
@@ -340,7 +340,7 @@ static int selected(const struct form *f) {
         return f->refuse || (strcmp(f->klass, "load") && strcmp(f->klass, "store") &&
                              strcmp(f->klass, "multiple") && strcmp(f->klass, "cache"));
     if (only_list && listed(only_list, f->name)) return 1;
-    return class_list && (listed(class_list, f->klass) || (f->refuse && listed(class_list, "refuse")));
+    return class_list && listed(class_list, f->refuse ? "refuse" : f->klass);
 }
 
 /* Runs every selected line of one oracle file; returns the number of differing cases. */
@@ -527,6 +527,36 @@ static unsigned legacy_refusals(void) {
         UINT32_C(0x7c832e31), /* sraw. 3,4,5 */
         UINT32_C(0x7c832e70), /* srawi 3,4,5 */
         UINT32_C(0x7c832e71), /* srawi. 3,4,5 */
+        /* Compare, CR, SPR, sync, trap and branch forms, in variants no earlier profile accepts. */
+        UINT32_C(0x7e832000), /* cmp 5,0,3,4 */
+        UINT32_C(0x2e83fff9), /* cmpi 5,0,3,-7 */
+        UINT32_C(0x7e832040), /* cmpl 5,0,3,4 */
+        UINT32_C(0x2a838001), /* cmpli 5,0,3,0x8001 */
+        UINT32_C(0x4c221a02), /* crand 1,2,3 */
+        UINT32_C(0x4c221902), /* crandc 1,2,3 */
+        UINT32_C(0x4c221a42), /* creqv 1,2,3 */
+        UINT32_C(0x4c2219c2), /* crnand 1,2,3 */
+        UINT32_C(0x4c221842), /* crnor 1,2,3 */
+        UINT32_C(0x4c221b82), /* cror 1,2,3 */
+        UINT32_C(0x4c221b42), /* crorc 1,2,3 */
+        UINT32_C(0x4c221982), /* crxor 1,2,3 */
+        UINT32_C(0x4e880000), /* mcrf 5,2 */
+        UINT32_C(0x7c600026), /* mfcr 3 */
+        UINT32_C(0x7ca00400), /* mcrxr 1 */
+        UINT32_C(0x7c6902a6), /* mfctr 3 */
+        UINT32_C(0x4c00012c), /* isync */
+        UINT32_C(0x7c832008), /* tw 4,3,4, untaken */
+        UINT32_C(0x0c830000), /* twi 4,3,0, untaken */
+        UINT32_C(0x48001202), /* ba 0x1200 */
+        UINT32_C(0x48002403), /* bla 0x2400 */
+        UINT32_C(0x41020018), /* bc 8,2,.+24 */
+        UINT32_C(0x408a1302), /* bca 4,10,0x1300 */
+        UINT32_C(0x40820019), /* bcl 4,2,.+24 */
+        UINT32_C(0x41061403), /* bcla 8,6,0x1400 */
+        UINT32_C(0x4c820020), /* bclr 4,2 */
+        UINT32_C(0x4c890021), /* bclrl 4,9 */
+        UINT32_C(0x4d860420), /* bcctr 12,6 */
+        UINT32_C(0x4c890421), /* bcctrl 4,9 */
     };
     static struct image im;
     unsigned count = 0;

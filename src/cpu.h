@@ -58,6 +58,36 @@ static inline uint32_t carry_of(const gc_machine *m) { return (m->xer & GC_XER_C
 static inline int64_t signed_value(uint32_t value) {
     return (int64_t)value - ((value & UINT32_C(0x80000000)) ? INT64_C(0x100000000) : 0);
 }
+static inline void set_cr_field(gc_machine *m, unsigned field, uint32_t value) {
+    const unsigned shift=28u - 4u*field;
+    m->registers.cr=(m->registers.cr & ~(UINT32_C(0xf) << shift)) | (value << shift);
+}
+/* A compare result in CR field `field`: LT, GT or EQ of two unsigned operands (the signed forms pass both
+ * biased by 0x80000000), then the XER[SO] copy, which only the ext instantiation can see set. */
+static GC_ALWAYS_INLINE void compare_to_cr(gc_machine *m, unsigned field, uint32_t a, uint32_t b, const int ext) {
+    set_cr_field(m,field,(a < b ? 8u : (a > b ? 4u : 2u)) | (ext ? m->xer >> 31 : 0u));
+}
+/* tw and twi: whether any condition selected by TO holds (signed less, signed greater, equal, unsigned less,
+ * unsigned greater). */
+static inline int trap_taken(unsigned to, uint32_t a, uint32_t b) {
+    const uint32_t x=a ^ UINT32_C(0x80000000), y=b ^ UINT32_C(0x80000000);
+    return ((to & 16u) && x < y) || ((to & 8u) && x > y) || ((to & 4u) && a==b) ||
+           ((to & 2u) && a < b) || ((to & 1u) && a > b);
+}
+/* The general BO/BI test of homebrew-cpu-1. The z and hint bits of BO do not take part. It commits the CTR
+ * decrement, so every refusal of the word must come before the call. */
+static inline int branch_condition(gc_machine *m, unsigned bo, unsigned bi) {
+    int taken=(bo & 16u) || ((m->registers.cr >> (31u - bi)) & 1u)==((bo >> 3) & 1u);
+    if (!(bo & 4u)) {
+        m->ctr-=1u;
+        if ((m->ctr != 0u)==((bo & 2u) != 0u)) taken=0;
+    }
+    return taken;
+}
+static inline uint32_t branch_displacement(uint32_t word) {
+    const uint32_t field=word & UINT32_C(0xfffc);
+    return (field & UINT32_C(0x8000)) ? field | UINT32_C(0xffff0000) : field;
+}
 static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, const int ext) {
     gc_registers *r = &m->registers;
     const unsigned op = word >> 26;
@@ -115,6 +145,9 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         if (!ext) return GC_UNSUPPORTED;
         r->gpr[ra]=r->gpr[rt] & (word << 16);
         record_cr0(m,r->gpr[ra]);
+        break;
+    case 3: /* twi: a taken trap is refused (project policy), an untaken one retires. */
+        if (!ext || trap_taken(rt,r->gpr[ra],signed_immediate(word))) return GC_UNSUPPORTED;
         break;
     case 31:
         /* Extended opcode, bits 21-30 with OE. Each case re-checks the whole of its mask: a word that does not
@@ -311,14 +344,27 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (word & 1u) record_cr0(m,value);
             goto retire;
         }
-        case 32: {
-            /* cmpl: CR0 only (crfD=0), L=0, reserved bits zero; unsigned compare, SO stays zero. */
-            if (!family || (word & UINT32_C(0x03e007ff))!=(32u << 1)) break;
-            const uint32_t a=r->gpr[ra], b=r->gpr[rb];
-            const uint32_t condition=a < b ? 8u : (a > b ? 4u : 2u);
-            r->cr=(r->cr & UINT32_C(0x0fffffff)) | (condition << 28);
+        case 0: /* cmp: L and the reserved bits are zero. */
+            if (!ext || (word & UINT32_C(0x00600001))) break;
+            compare_to_cr(m,rt >> 2,r->gpr[ra] ^ UINT32_C(0x80000000),r->gpr[rb] ^ UINT32_C(0x80000000),ext);
             goto retire;
-        }
+        case 32:
+            /* cmpl: L=0, reserved bits zero; unsigned compare. Without ext only CR0 (crfD=0). */
+            if (!family || (word & (ext ? UINT32_C(0x006007ff) : UINT32_C(0x03e007ff)))!=(32u << 1)) break;
+            compare_to_cr(m,rt >> 2,r->gpr[ra],r->gpr[rb],ext);
+            goto retire;
+        case 4: /* tw */
+            if (!ext || (word & 1u) || trap_taken(rt,r->gpr[ra],r->gpr[rb])) break;
+            goto retire;
+        case 19: /* mfcr */
+            if (!ext || (word & UINT32_C(0xfc1fffff))!=UINT32_C(0x7c000026)) break;
+            r->gpr[rt]=r->cr;
+            goto retire;
+        case 512: /* mcrxr: CR field crfD takes XER bits 0 to 3, which are then cleared. */
+            if (!ext || (word & ~UINT32_C(0x03800000))!=UINT32_C(0x7c000400)) break;
+            set_cr_field(m,rt >> 2,m->xer >> 28);
+            m->xer&=UINT32_C(0x0fffffff);
+            goto retire;
         /* Barriers retire as no-ops only as these exact words; every reserved bit refuses. */
         case 598: /* sync */
             if (!family || word!=UINT32_C(0x7c0004ac)) break;
@@ -376,9 +422,10 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             }
             break;
         case 339:
-            /* mfspr, in this order: (ext) SPR 1, SPR 8, then (intr) 22, 26 and 27, then (timed) 268 and 269. */
+            /* mfspr, in this order: (ext) SPR 1, SPR 8, (ext) SPR 9, then (intr) 22, 26 and 27, then (timed) 268 and 269. */
             if (ext && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0102a6)) { r->gpr[rt]=m->xer; goto retire; }
             if (family && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0802a6)) { r->gpr[rt]=m->lr; goto retire; }
+            if (ext && (word & UINT32_C(0xfc1fffff))==UINT32_C(0x7c0902a6)) { r->gpr[rt]=m->ctr; goto retire; }
             /* SPR 22 (the decrementer), 26 (SRR0) and 27 (SRR1) only; rD is free and every other bit is
              * pinned. The split field holds the low five bits of the number in the rA slot and the high five
              * in the rB slot. This test comes before the time-base block, which refuses every other number
@@ -420,8 +467,57 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (!intr || word!=UINT32_C(0x4c000064)) return GC_UNSUPPORTED;
             if (!intr_rfi(&m->intr,&next)) return GC_UNSUPPORTED;
             break;
+        case 0: { /* mcrf: only the two field numbers are free. */
+            if (!ext || (word & UINT32_C(0x0063f801))) return GC_UNSUPPORTED;
+            set_cr_field(m,rt >> 2,(r->cr >> (28u - 4u*(ra >> 2))) & 0xfu);
+            break;
+        }
+        /* The CR logical forms: bit rt takes the operation on bits ra and rb. */
+        case 33: /* crnor */
+        case 129: /* crandc */
+        case 193: /* crxor */
+        case 225: /* crnand */
+        case 257: /* crand */
+        case 289: /* creqv */
+        case 417: /* crorc */
+        case 449: { /* cror */
+            if (!ext || (word & 1u)) return GC_UNSUPPORTED;
+            const unsigned a=(r->cr >> (31u - ra)) & 1u, b=(r->cr >> (31u - rb)) & 1u;
+            unsigned value;
+            switch ((word >> 1) & 0x3ffu) {
+            case 33: value=!(a | b); break;
+            case 129: value=a & !b; break;
+            case 193: value=a ^ b; break;
+            case 225: value=!(a & b); break;
+            case 257: value=a & b; break;
+            case 289: value=!(a ^ b); break;
+            case 417: value=a | !b; break;
+            default: value=a | b; break;
+            }
+            const uint32_t bit=UINT32_C(0x80000000) >> rt;
+            r->cr=value ? r->cr | bit : r->cr & ~bit;
+            break;
+        }
+        case 150: /* isync, the exact word only */
+            if (!ext || word!=UINT32_C(0x4c00012c)) return GC_UNSUPPORTED;
+            break;
+        case 528: { /* bcctr and bcctrl: a CTR-decrementing BO is invalid and refused before any change. */
+            if (!ext || rb || !(rt & 4u)) return GC_UNSUPPORTED;
+            const uint32_t target=m->ctr & ~UINT32_C(3);
+            if (branch_condition(m,rt,ra)) next=target;
+            if (word & 1u) m->lr=r->pc+4u;
+            break;
+        }
         case 16:
             if (!family) return GC_UNSUPPORTED;
+            if (ext) {
+                /* bclr and bclrl: the target is read before LR is written, and LK writes LR taken or not. */
+                if (rb) return GC_UNSUPPORTED;
+                const uint32_t target=m->lr & ~UINT32_C(3);
+                if (branch_condition(m,rt,ra)) next=target;
+                if (word & 1u) m->lr=r->pc+4u;
+                break;
+            }
             if (word==UINT32_C(0x4e800020)) { next=m->lr & ~UINT32_C(3); break; }
             /* Conditional bclr: BO 12 (branch when CR bit BI is set, CTR untouched), reserved and BH zero,
              * LK zero; BI is the only free field (bits 11-15). Every other BO, BH or LK stays refused. */
@@ -474,33 +570,32 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         r->gpr[rt] = value;
         break;
     }
-    case 11: {
-        /* Only CR0, reserved bit zero, and L=0; XER/SO stays zero. */
-        if (word & UINT32_C(0x03e00000)) return GC_UNSUPPORTED;
-        uint32_t a = r->gpr[ra] ^ UINT32_C(0x80000000);
-        uint32_t b = signed_immediate(word) ^ UINT32_C(0x80000000);
-        uint32_t condition = a < b ? 8u : (a > b ? 4u : 2u);
-        r->cr = (r->cr & UINT32_C(0x0fffffff)) | (condition << 28);
+    case 11: /* cmpi: L=0 and the reserved bit zero. Without ext only CR0. */
+        if (word & (ext ? UINT32_C(0x00600000) : UINT32_C(0x03e00000))) return GC_UNSUPPORTED;
+        compare_to_cr(m,rt >> 2,r->gpr[ra] ^ UINT32_C(0x80000000),
+                      signed_immediate(word) ^ UINT32_C(0x80000000),ext);
         break;
-    }
-    case 10: {
-        if (!family || (word & UINT32_C(0x03e00000)))
+    case 10: /* cmpli */
+        if (!family || (word & (ext ? UINT32_C(0x00600000) : UINT32_C(0x03e00000))))
             return GC_UNSUPPORTED;
-        const uint32_t a=r->gpr[ra];
-        const uint32_t b=word & UINT32_C(0xffff);
-        const uint32_t condition=a < b ? 8u : (a > b ? 4u : 2u);
-        r->cr=(r->cr & UINT32_C(0x0fffffff)) | (condition << 28);
+        compare_to_cr(m,rt >> 2,r->gpr[ra],word & UINT32_C(0xffff),ext);
         break;
-    }
     case 18: {
-        if ((word & 2u) || ((word & 1u) && !family)) return GC_UNSUPPORTED;
+        /* AA (ext only) makes the target absolute. */
+        if ((!ext && (word & 2u)) || ((word & 1u) && !family)) return GC_UNSUPPORTED;
         uint32_t displacement = word & UINT32_C(0x03fffffc);
         if (displacement & UINT32_C(0x02000000)) displacement |= UINT32_C(0xfc000000);
-        next = r->pc + displacement;
+        next = ((word & 2u) ? 0u : r->pc) + displacement;
         if (word & 1u) m->lr=r->pc+4u;
         break;
     }
     case 16: {
+        if (ext) {
+            /* Every BO, with AA and LK. LK writes LR taken or not. */
+            if (branch_condition(m,rt,ra)) next=((word & 2u) ? 0u : r->pc) + branch_displacement(word);
+            if (word & 1u) m->lr=r->pc+4u;
+            break;
+        }
         if (family && rt==16u) {
             if (word & 3u) return GC_UNSUPPORTED;
             const uint32_t ctr=m->ctr-1u;
