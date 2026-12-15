@@ -99,6 +99,28 @@
       "test_file": "rot-13_test.c",
       "main_rename": "rot13_main",
       "warnings": []
+    },
+    {
+      "name": "sha1",
+      "set": "soak",
+      "sources": [
+        "sha1.c",
+        "sha1_test.c"
+      ],
+      "test_file": "sha1_test.c",
+      "main_rename": "sha1_main",
+      "warnings": []
+    },
+    {
+      "name": "sha256",
+      "set": "soak",
+      "sources": [
+        "sha256.c",
+        "sha256_test.c"
+      ],
+      "test_file": "sha256_test.c",
+      "main_rename": "sha256_main",
+      "warnings": []
     }
   ]
 }

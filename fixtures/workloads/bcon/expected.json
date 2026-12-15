@@ -43,6 +43,16 @@
       "test_file": "rot-13_test.c",
       "test_function": "rot13_test",
       "expected_return": 1
+    },
+    "sha1": {
+      "test_file": "sha1_test.c",
+      "test_function": "sha1_test",
+      "expected_return": 1
+    },
+    "sha256": {
+      "test_file": "sha256_test.c",
+      "test_function": "sha256_test",
+      "expected_return": 1
     }
   }
 }

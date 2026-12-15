@@ -21,14 +21,16 @@
     "des-O2": "c07e5a291c654f5e1bede38b720edbe3fde196de36bb13e3937d65a399db7451",
     "md2-O2": "95642e26b8ae5f54447d6ffc4b5a1836f225df3c90b43fd25c156c7dae0b2c6e",
     "md5-O2": "487ec35a877e1d1c2c25b93cca8d171665370ef21ab0d04af3a0967a0815f2a0",
-    "rot-13-O2": "d811dd0b6d0a395c2a5a35e1507670703269537fa82f06e5bfc553b796157b23"
+    "rot-13-O2": "d811dd0b6d0a395c2a5a35e1507670703269537fa82f06e5bfc553b796157b23",
+    "sha1-O2": "034c2b29be1e4c4c7b80deeb7bcb09c0878878874805ae68a4b56078275ca3cc",
+    "sha256-O2": "7db8204bbead6aade81a7d61f3ec720be37fb6a97abf4c9f31c7b7fc2f6f306a"
   },
   "project_files": {
-    "bcon/expected.json": "8a582fa412598cdc79414ce9198c3fe705e6f5217a24e7354cea227e08ebd94c",
+    "bcon/expected.json": "05464f49e6d4b9fbb5afd21e02082add9b24d0a79a87d90101d82ce7aff740bc",
     "bcon/harness.c": "f7d333627ffc28fca26adff2b743edc6cb3c83cd35636e9fe7ebfaa130973fb8",
     "bcon/include/memory.h": "6e2e6220a3012545d193185e1e2f6ad25140bcc9e5a6574c589dbfbb959888a2",
     "bcon/include/stdio.h": "7c6cbadf50698303312f2f27443a4b079cc1a600b59f2bfdae38e6663e6539c7",
-    "bcon/recipe.json": "e321984e2b3c2e19c1d63186dbfd0f29571001dc27d7d938a481ba34b9531084"
+    "bcon/recipe.json": "76851055cb556c1496e652902831e14744a5da8eab3d489e676038fa2799316b"
   },
   "publication_authorized": false,
   "redistribution_authorized": false,
@@ -53,7 +55,11 @@
         "md5.c",
         "md5_test.c",
         "rot-13.c",
-        "rot-13_test.c"
+        "rot-13_test.c",
+        "sha1.c",
+        "sha1_test.c",
+        "sha256.c",
+        "sha256_test.c"
       ],
       "key": "bcon",
       "license_id": "LicenseRef-README-public-domain-dedication",
