@@ -508,13 +508,13 @@ def check_vectors(root):
                     'word does not decode to its form: ' + case['id'])
         else:
             require(result is None, 'word of a refused form decodes: ' + case['id'])
-    for case in answers:
+    for case in cases + answers:
         text = model.expect(case['word'], case['in'])
         require(type(text) is str, 'model expect result: ' + case['id'])
         stop, changes = parse_out(text)
         require(final_state(case['inputs'], stop, changes) ==
                 final_state(case['inputs'], case['stop'], case['changes']),
-                'model disagrees with a known answer: ' + case['id'])
+                'model disagrees with an expected result: ' + case['id'])
     composed = {case['word'] for case in cases + answers if case['composed']}
     return {'cases': len(cases), 'forms': len(covered), 'known_answers': len(answers),
             'hand_composed_words': len(composed)}
@@ -1349,8 +1349,10 @@ def vector_faults():
         ('tag_structure_fails', 'edge tag does not hold',
          change('edge=branch_not_taken', 'edge=branch_not_taken,branch_taken', ANSWERS)),
         ('answer_without_cite', 'without a cite', change(' cite=750CL:12.2', '', ANSWERS)),
-        ('answer_model_disagrees', 'disagrees with a known answer',
+        ('answer_model_disagrees', 'disagrees with an expected result',
          change('r3=00000005', 'r3=00000006', ANSWERS)),
+        ('wrong_vector_output', 'disagrees with an expected result',
+         change('r3=00000005', 'r3=000000ff')),
         ('planted_private_path', 'private text', plant),
     ]
 
