@@ -416,6 +416,24 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (!family || (word & UINT32_C(0x03e007ff))!=(86u << 1)) break;
             if (mem_probe(m,base+r->gpr[rb])) return GC_MEMORY_FAULT;
             goto retire;
+        case 54: case 982:
+            /* dcbst and icbi: like dcbf, no cache model; the EA must be mapped for one byte. ext only. */
+            if (!ext || (word & UINT32_C(0x03e007ff))!=(((word >> 1) & 0x3ffu) << 1)) break;
+            if (mem_probe(m,base+r->gpr[rb])) return GC_MEMORY_FAULT;
+            goto retire;
+        case 278: case 246:
+            /* dcbt and dcbtst: touch hints, change nothing and never fault. */
+            if (!ext || (word & UINT32_C(0x03e007ff))!=(((word >> 1) & 0x3ffu) << 1)) break;
+            goto retire;
+        case 1014: {
+            /* dcbz: zero the aligned 32-byte block holding EA, as one real write. The whole block must be cached RAM
+             * or the uncached alias before any byte changes; a device address or an unmapped byte faults. */
+            if (!ext || (word & UINT32_C(0x03e007ff))!=(1014u << 1)) break;
+            uint8_t *block=ram_range(m,(base+r->gpr[rb]) & ~UINT32_C(31),32u);
+            if (!block) return GC_MEMORY_FAULT;
+            memset(block,0,32u);
+            goto retire;
+        }
         case 144: {
             /* mtcrf: CRM bit i selects the i-th CR field; bits 11, 20 and 31 are reserved. */
             if (!ext || (word & UINT32_C(0x00100801))) break;
@@ -581,6 +599,35 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         const int status=memory_transfer(m,next,rt,ra,base + signed_immediate(word),size,is_store,
                                          (op & 0xfeu)==42u,update,0,ext);
         if (status!=GC_BUDGET_EXHAUSTED) return status;
+        break;
+    }
+    case 46: {
+        /* lmw rD: loads rD..r31 from consecutive words at EA=(rA|0)+d. ext only. A form whose rA is a register inside
+         * the loaded range is refused. EA must be word aligned and all 4*(32-rD) bytes cached RAM or the uncached
+         * alias, checked as one range before any register changes. */
+        if (!ext || ra>=rt) return GC_UNSUPPORTED; /* rD=0 refuses even the literal-zero rA */
+        const uint32_t address=base + signed_immediate(word);
+        const uint8_t *p=(address & 3u) ? NULL : ram_range(m,address,4u*(32u-rt));
+        if (!p) return GC_MEMORY_FAULT;
+        for (unsigned i=rt;i<32u;++i,p+=4) r->gpr[i]=read_word(p);
+        break;
+    }
+    case 47: {
+        /* stmw rS: stores rS..r31. The range rules of lmw apply; the whole range is checked before any byte is
+         * written. A range that is not wholly RAM or alias is allowed only for the last register alone, which then is
+         * exactly stw (a device word store, a scheduler recheck counts as success). */
+        if (!ext) return GC_UNSUPPORTED;
+        const uint32_t address=base + signed_immediate(word);
+        if (address & 3u) return GC_MEMORY_FAULT;
+        uint8_t *p=ram_range(m,address,4u*(32u-rt));
+        if (p) {
+            for (unsigned i=rt;i<32u;++i,p+=4) write_word(p,r->gpr[i]);
+            break;
+        }
+        if (rt!=31u) return GC_MEMORY_FAULT;
+        int recheck=0;
+        if (store_word(m,address,r->gpr[31],&recheck,ext)) return GC_MEMORY_FAULT;
+        if (recheck) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
         break;
     }
     case 28: {

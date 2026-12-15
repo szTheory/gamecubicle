@@ -26,15 +26,12 @@
 #define MAX_DATA 11u
 #define MAX_PROLOGUE 96u
 #define IMAGE_BYTES (256u + 4u * (MAX_PROLOGUE + 1u) + MAX_DATA * MAX_MEM_BYTES)
-#define EXPECT_ADMIT 1733u
+#define EXPECT_ADMIT 2225u
 #define EXPECT_REFUSE 264u
-#define EXPECT_KNOWN 159u
+#define EXPECT_KNOWN 207u
 #define LEGACY_PROFILES 7u
-#define LEGACY_WORDS 153u
-#define LEGACY_ACCEPTED 26u
-/* Admit cases of the load, store, multiple and cache classes, not run here. */
-#define EXPECT_SKIPPED_ADMIT 492u
-#define EXPECT_SKIPPED_KNOWN 48u
+#define LEGACY_WORDS 160u
+#define LEGACY_ACCEPTED 27u
 
 enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
        DIFF_XER = 64, DIFF_MEMORY = 128, DIFF_CODE = 256, DIFF_RAM = 512 };
@@ -342,15 +339,9 @@ static int listed(const char *list, const char *name) {
     return 0;
 }
 
-/* The classes left to the load and store work. */
-static int deferred(const struct form *f) {
-    return !strcmp(f->klass, "load") || !strcmp(f->klass, "store") || !strcmp(f->klass, "multiple") ||
-           !strcmp(f->klass, "cache");
-}
-
 static int selected(const struct form *f) {
     if (!only_list && !class_list)
-        return f->refuse || (f->admit && !deferred(f));
+        return f->refuse || f->admit;
     if (only_list && listed(only_list, f->name)) return 1;
     return class_list && listed(class_list, f->refuse ? "refuse" : f->klass);
 }
@@ -377,8 +368,7 @@ static void corrupt(struct state *out) {
 }
 
 /* Runs every selected line of one oracle file; returns the number of differing cases. */
-static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse,
-                         unsigned *skipped) {
+static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse) {
     char line[MAX_LINE];
     unsigned failures = 0;
     static struct vcase c;
@@ -388,7 +378,7 @@ static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *a
         if (line[0] == '#' || !line[0]) continue;
         parse_case(line, known, &c);
         struct form *form = find_form(c.id);
-        if (!selected(form)) { ++*skipped; continue; }
+        if (!selected(form)) continue;
         if (wrong_result) {
             if (form->refuse || c.stop != GC_BUDGET_EXHAUSTED) continue;
             corrupt(&c.out);
@@ -610,6 +600,13 @@ static const struct named refused[] = {
     {"stwx", UINT32_C(0x7c64292e)}, /* stwx 3,4,5 */
     {"sthbrx", UINT32_C(0x7c642f2c)}, /* sthbrx 3,4,5 */
     {"stwbrx", UINT32_C(0x7c642d2c)}, /* stwbrx 3,4,5 */
+    {"lmw", UINT32_C(0xb8a60000)}, /* lmw 5,0(6) */
+    {"stmw", UINT32_C(0xbca60000)}, /* stmw 5,0(6) */
+    {"dcbz", UINT32_C(0x7c0037ec)}, /* dcbz 0,6 */
+    {"dcbst", UINT32_C(0x7c00306c)}, /* dcbst 0,6 */
+    {"dcbt", UINT32_C(0x7c00322c)}, /* dcbt 0,6 */
+    {"dcbtst", UINT32_C(0x7c0031ec)}, /* dcbtst 0,6 */
+    {"icbi", UINT32_C(0x7c0037ac)}, /* icbi 0,6 */
 };
 /* The other admit forms: words that earlier profiles already execute. */
 static const struct named legacy_accepted[] = {
@@ -627,6 +624,7 @@ static const struct named legacy_accepted[] = {
     {"mtspr_ctr", UINT32_C(0x7c6903a6)},
     {"sync", UINT32_C(0x7c0004ac)},
     {"eieio", UINT32_C(0x7c0006ac)},
+    {"dcbf", UINT32_C(0x7c0030ac)}, /* dcbf 0,6 */
     /* Memory forms of the homebrew family: each is addressed through r6, which the check sets first. */
     {"lhz", UINT32_C(0xa0a60000)}, /* lhz 5,0(6) */
     {"lwz", UINT32_C(0x80a60000)}, /* lwz 5,0(6) */
@@ -648,12 +646,7 @@ static unsigned named_in(const struct named *list, size_t n, const char *name) {
     return found;
 }
 
-/* The forms the legacy lists do not cover yet: lmw, stmw and the cache forms. */
-static int legacy_deferred(const struct form *f) {
-    return !strcmp(f->klass, "multiple") || !strcmp(f->klass, "cache");
-}
-
-/* Every admit form outside the deferred classes is in exactly one of the two lists, and the lists name nothing
+/* Every admit form is in exactly one of the two lists, and the lists name nothing
  * else. The accepted words are checked to retire on the newest earlier profile. */
 static void legacy_cross_check(void) {
     const size_t n = sizeof(refused) / sizeof(refused[0]);
@@ -661,7 +654,7 @@ static void legacy_cross_check(void) {
     CHECK(n == LEGACY_WORDS && a == LEGACY_ACCEPTED);
     unsigned forms_refused = 0, forms_accepted = 0;
     for (unsigned i = 0; i < form_count; ++i) {
-        if (!forms[i].admit || legacy_deferred(&forms[i])) continue;
+        if (!forms[i].admit) continue;
         const unsigned in_refused = named_in(refused, n, forms[i].name);
         const unsigned in_accepted = named_in(legacy_accepted, a, forms[i].name);
         if (in_refused + in_accepted != 1) {
@@ -820,9 +813,9 @@ int main(int argc, char **argv) {
     const unsigned legacy = legacy_refusals();
     CHECK(legacy_alignment() == LEGACY_PROFILES * 3u);
 
-    unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0, skipped = 0, skipped_known = 0;
-    unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse, &skipped);
-    failures += run_file(cpu, argv[3], 1, &known, &known_refuse, &skipped_known);
+    unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0;
+    unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse);
+    failures += run_file(cpu, argv[3], 1, &known, &known_refuse);
     known += known_refuse;
     gc_destroy(cpu);
     free(ram_actual);
@@ -838,7 +831,6 @@ int main(int argc, char **argv) {
         printf("CPU_API_PARTIAL admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
     } else {
         CHECK(admit == EXPECT_ADMIT && refuse == EXPECT_REFUSE && known == EXPECT_KNOWN);
-        CHECK(skipped == EXPECT_SKIPPED_ADMIT && skipped_known == EXPECT_SKIPPED_KNOWN);
         for (unsigned i = 0; i < form_count; ++i) CHECK(!forms[i].refuse || forms[i].scanned);
         printf("CPU_API_PASS admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
     }
