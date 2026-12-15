@@ -1,3 +1,11 @@
 {
-  "amendments": []
+  "amendments": [
+    {
+      "reason": "Review WR-02 and IN-02: the verdict tool refuses a repeated invocation and files from unlike toolchains or baseline work, and reads the pre-registered noise bound in both directions (A/A from 1/noise to noise). No numeric bound changes; the recorded baseline sitting still gives proceed.",
+      "manual_section": "none: verdict tool only, no instruction rule changes",
+      "inputs_sha256": {
+        "tools/cpu_bench_verdict.py": "20127adfc81abce3a5f6d4bf4ee2ed3bece9a4f7d484a7feda319d45ac26b872"
+      }
+    }
+  ]
 }

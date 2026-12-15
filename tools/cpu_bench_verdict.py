@@ -8,12 +8,14 @@ Usage: python3 -I tools/cpu_bench_verdict.py --aa FILE... --candidate FILE...
 --json-out F) and --candidate at least six candidate files (--rev R --tree . likewise), where R is
 the frozen baseline revision. Minima are pooled per side and workload. The A/A ratios are judged
 first, then candidate over baseline for each gating workload. int_guest is shown and not judged.
+An A/A ratio is noise in either direction, so it must lie from 1/noise to noise. All files are
+distinct invocations with one host, compiler, flag list and baseline work count.
 The last line is BENCH_VERDICT decision=NAME.
 
 Exit status:
   0  proceed          every ratio is within its bound at a valid noise level
   1  stop-regression  a candidate ratio is above its bound
-  4  invalid-noise    an A/A ratio is above the noise bound: no verdict is taken
+  4  invalid-noise    an A/A ratio is outside the noise bound: no verdict is taken
   2  refused input    (BENCH_VERDICT_ERROR on stderr)
 
 Standard library only. The constants below equal fixtures/cpu-oracle/bounds.json and are never
@@ -64,7 +66,14 @@ def frozen():
 
 def read_document(text, name):
     try:
-        return parse(text, name)
+        doc = parse(text, name)
+        raw = json.loads(text)
+        host, compiler, flags = (raw.get(key) for key in ('host', 'compiler', 'flags'))
+        if not (type(host) is str and host and type(compiler) is str and compiler and
+                type(flags) is list and all(type(flag) is str for flag in flags)):
+            refuse('%s: host, compiler or flags is missing' % name)
+        doc['toolchain'] = (host, compiler, tuple(flags))
+        return doc
     except VerdictError:
         raise
     except Exception as error:  # malformed structure of any kind
@@ -99,17 +108,32 @@ def check_set(docs, label, k, candidate):
             refuse('%s: retired_per_sample differs between side A and side B for %s' % (label, workload))
 
 
+def check_comparable(aa, cand):
+    """One sitting: twelve different invocations of one toolchain doing the same baseline work."""
+    seen = {}
+    for doc in aa + cand:
+        measured = (doc['trees']['A'], doc['trees']['B'], tuple(sorted(doc['rows'].items())))
+        if measured in seen:
+            refuse('%s: the same invocation is given twice (also %s)' % (doc['name'], seen[measured]))
+        seen[measured] = doc['name']
+        if doc['toolchain'] != aa[0]['toolchain']:
+            refuse('%s: host, compiler or flags differ from %s' % (doc['name'], aa[0]['name']))
+    for workload in GATING:
+        pooled(aa + cand, 'A', workload)  # refuses a baseline work count that differs between sets
+
+
 def judge(aa, cand, k):
     """Returns (decision, noise, ratio). Raises VerdictError on refused input."""
     check_set(aa, '--aa', k, False)
     check_set(cand, '--candidate', k, True)
+    check_comparable(aa, cand)
 
     def over_a(docs, workload):
         return Fraction(pooled(docs, 'B', workload)[0], pooled(docs, 'A', workload)[0])
 
     noise = {w: over_a(aa, w) for w in GATING}
     ratio = {w: over_a(cand, w) for w in GATING}
-    if not all(v <= k['NOISE_BOUND'] for v in noise.values()):
+    if not all(max(v, 1 / v) <= k['NOISE_BOUND'] for v in noise.values()):
         return 'invalid-noise', noise, ratio
     if not all(ratio[w] <= k[w] for w in GATING):
         return 'stop-regression', noise, ratio
@@ -138,7 +162,8 @@ SYNTH_BASE = 100000
 SYNTH_RETIRED = 4096
 
 
-def synth(trees, b_over_a=None, count=6, drop=None, retired=None, extra=None, samples=15):
+def synth(trees, b_over_a=None, count=6, drop=None, retired=None, extra=None, samples=15,
+          toolchain=None):
     """count documents; the pooled minima are those of file 0, B being A times b_over_a[workload]."""
     b_over_a = b_over_a or {}
     docs = []
@@ -158,7 +183,10 @@ def synth(trees, b_over_a=None, count=6, drop=None, retired=None, extra=None, sa
                 rows[workload] = {'min_ns': values[side], 'retired_per_sample': SYNTH_RETIRED}
             results[side] = rows
         docs.append(read_document(json.dumps({'trees': trees, 'rounds': 1, 'samples_per_round': samples,
-                                              'results': results}), 'synthetic-%d' % index))
+                                              'results': results,
+                                              **{'host': 'synthetic', 'compiler': 'synthetic',
+                                                 'flags': ['-O3'], **(toolchain or {})}}),
+                                  'synthetic-%d' % index))
     return docs
 
 
@@ -185,6 +213,11 @@ def boundary_suite(k):
                         judge(aa_docs({workload: NOISE_BOUND}), cand_docs(), k)[0] == 'proceed'))
         results.append((workload + ' noise over its bound',
                         judge(aa_docs({workload: NOISE_BOUND * just_over}), cand_docs(), k)[0] == 'invalid-noise'))
+        results.append((workload + ' noise at its lower bound',
+                        judge(aa_docs({workload: 1 / NOISE_BOUND}), cand_docs(), k)[0] == 'proceed'))
+        results.append((workload + ' noise under its lower bound',
+                        judge(aa_docs({workload: 1 / (NOISE_BOUND * just_over)}), cand_docs(), k)[0]
+                        == 'invalid-noise'))
     return results
 
 
@@ -263,7 +296,22 @@ def self_test():
     slow = cand_docs(extra={'int_guest': {'A': 100, 'B': 900}})
     require(judge(aa, slow, k)[0] == 'proceed', 'int_guest was judged')
 
+    halved = {'surface': Fraction(1, 2)}
+    require(judge(aa_docs(halved), cand_docs(halved), k)[0] == 'invalid-noise',
+            'an A/A speed-up hid a disturbed side')
+
     # Refusals.
+    require(refused(lambda: judge(aa[:1] * 6, cand, k), 'given twice'), 'one A/A run six times accepted')
+    require(refused(lambda: judge(aa, cand[:1] * 6, k), 'given twice'), 'one candidate run six times accepted')
+    require(refused(lambda: judge(aa, cand[:5] + cand[:1], k), 'given twice'), 'one repeated run accepted')
+    for key, value in (('host', 'other'), ('compiler', 'other'), ('flags', ['-O0'])):
+        require(refused(lambda: judge(aa, cand_docs(toolchain={key: value}), k), 'differ from'),
+                'candidate with another %s accepted' % key)
+        require(refused(lambda: aa_docs(toolchain={key: None}), 'is missing'), 'file without %s accepted' % key)
+    for workload in GATING:
+        more = {(side, workload): SYNTH_RETIRED + 1 for side in 'AB'}
+        require(refused(lambda: judge(aa, cand_docs(retired=more), k), 'differs between files'),
+                'sets with other baseline work accepted for ' + workload)
     wrong = 'rev 000000000000'
     require(refused(lambda: judge(aa_docs(tree=wrong), cand, k), 'frozen baseline'), 'wrong A/A baseline accepted')
     require(refused(lambda: judge(aa, cand_docs(tree=wrong), k), 'frozen baseline'), 'wrong candidate baseline accepted')

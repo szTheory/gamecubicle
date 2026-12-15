@@ -558,7 +558,7 @@ PHASE_START = '5dd3535a72e4a623bf630894ee6292194727b0cb'
 # A shallow clone or export has no history, so the two records that define the pins are anchored
 # here. freeze.json never changes. A model amendment updates AMENDMENTS_SHA256 in its own commit.
 FREEZE_SHA256 = '26307b758bc8801a3ba461aa7ded40abcb157e5729c32f7e08afdede0ad3a932'
-AMENDMENTS_SHA256 = 'c5457faf47c1d7aa22566d2c53bcd25591eec95358a6b926ce93ba0e2c635681'
+AMENDMENTS_SHA256 = '25974d8b3e63a6a22753b65028beea4b8c7670aa2703baba30976edf5443f5d0'
 BOUNDS = FIXTURES + '/bounds.json'
 VERDICT = 'tools/cpu_bench_verdict.py'
 UNAMENDABLE = (BOUNDS, FIXTURES + '/baseline.md')
