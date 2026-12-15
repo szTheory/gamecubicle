@@ -16,8 +16,11 @@ never part of a gate. The other modes are offline and use the standard library o
 prints one CPU_ORACLE_PASS line with counts; a failure prints CPU_ORACLE_ERROR and exits 1.
 """
 import argparse
+import contextlib
+from fractions import Fraction
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -547,9 +550,11 @@ PHASE_START = '5dd3535a72e4a623bf630894ee6292194727b0cb'
 # here. freeze.json never changes. A model amendment updates AMENDMENTS_SHA256 in its own commit.
 FREEZE_SHA256 = '26307b758bc8801a3ba461aa7ded40abcb157e5729c32f7e08afdede0ad3a932'
 AMENDMENTS_SHA256 = 'c5457faf47c1d7aa22566d2c53bcd25591eec95358a6b926ce93ba0e2c635681'
-UNAMENDABLE = (FIXTURES + '/bounds.json', FIXTURES + '/baseline.md')
+BOUNDS = FIXTURES + '/bounds.json'
+VERDICT = 'tools/cpu_bench_verdict.py'
+UNAMENDABLE = (BOUNDS, FIXTURES + '/baseline.md')
 FROZEN = (INVENTORY, NAMES, SOURCE, WORDS, VECTORS, ANSWERS, FIXTURES + '/source-inventory.md',
-          'fixtures/upstream/admission.json', MODEL, 'tools/cpu_bench_verdict.py') + UNAMENDABLE
+          'fixtures/upstream/admission.json', MODEL, VERDICT) + UNAMENDABLE
 PRODUCTION = ('src', 'include')
 PREFIX = 'model amendment:'
 
@@ -624,6 +629,82 @@ def read_bytes(root, path):
     return (root / path).read_bytes()
 
 
+def load_verdict(root):
+    saved = list(sys.path)
+    try:
+        spec = importlib.util.spec_from_file_location('cpu_verdict_under_check', root / VERDICT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as error:
+        raise ValueError('cannot load the verdict tool: %s' % error) from None
+    finally:
+        sys.path[:] = saved
+
+
+def probe_files(folder, bounds, label, trees, scaled=None, count=None, samples=None):
+    """Synthetic invocation files; side B is side A times scaled[workload], rounded up."""
+    paths = []
+    for index in range(bounds['min_files'] if count is None else count):
+        results = {}
+        for side in 'AB':
+            results[side] = {}
+            for workload in bounds['ratios']:
+                value = Fraction(1000000) * ((scaled or {}).get(workload, 1) if side == 'B' else 1)
+                results[side][workload] = {
+                    'min_ns': -(-value.numerator // value.denominator) + 7 * index,
+                    'retired_per_sample': 4096}
+        path = folder / ('%s-%d.json' % (label, index))
+        path.write_text(json.dumps({
+            'trees': trees, 'rounds': 1, 'host': 'probe', 'compiler': 'probe', 'flags': [],
+            'samples_per_round': bounds['min_samples'] if samples is None else samples,
+            'results': results}), encoding='ascii')
+        paths.append(str(path))
+    return paths
+
+
+def check_verdict(root):
+    """bounds.json cannot be amended but the verdict tool can, so the tool is held to the file.
+
+    The comparison and the boundary probes live here: an amended tool cannot redefine them."""
+    bounds = strict_json(read_text(root / BOUNDS, INVENTORY_LIMIT))
+    module = load_verdict(root)
+    ratios = {name: Fraction(value) for name, value in bounds['ratios'].items()}
+    noise = Fraction(bounds['noise'])
+    baseline = 'rev ' + bounds['baseline_revision'][:12]
+    for name, expected in (('RATIOS', ratios), ('NOISE_BOUND', noise),
+                           ('BASELINE_REVISION', bounds['baseline_revision']),
+                           ('BASELINE_TREE', baseline), ('MIN_FILES', bounds['min_files']),
+                           ('MIN_SAMPLES', bounds['min_samples'])):
+        require(getattr(module, name, None) == expected,
+                'verdict tool differs from bounds.json: ' + name)
+
+    over = Fraction('1.0001')
+    same, candidate = {'A': baseline, 'B': baseline}, {'A': baseline, 'B': 'working tree'}
+    probes = [('wrong baseline', 2, {}, {'trees': {'A': 'rev 000000000000', 'B': 'working tree'}}),
+              ('too few files', 2, {}, {'count': bounds['min_files'] - 1}),
+              ('too few samples', 2, {}, {'samples': bounds['min_samples'] - 1})]
+    for name, ratio in ratios.items():
+        probes += [(name + ' at its ratio', 0, {}, {'scaled': {name: ratio}}),
+                   (name + ' over its ratio', 1, {}, {'scaled': {name: ratio * over}}),
+                   (name + ' at the noise bound', 0, {'scaled': {name: noise}}, {}),
+                   (name + ' over the noise bound', 4, {'scaled': {name: noise * over}}, {})]
+    for label, expected, aa, cand in probes:
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-verdict-') as name:
+            folder = Path(name)
+            argv = ['--aa'] + probe_files(folder, bounds, 'aa', **dict({'trees': same}, **aa))
+            argv += ['--candidate'] + probe_files(folder, bounds, 'b',
+                                                  **dict({'trees': candidate}, **cand))
+            sink = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+                    status = module.main(argv)
+            except (Exception, SystemExit) as error:
+                raise ValueError('verdict tool failed on the probe "%s": %s' % (label, error)) from None
+        require(status == expected, 'verdict tool breaks bounds.json: %s gave exit %s' %
+                (label, status))
+
+
 def unavailable(root):
     """The reason no history can be proved here, or None for a full checkout of `root`."""
     top = git_command(root, 'rev-parse', '--show-toplevel')
@@ -685,6 +766,7 @@ def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENT
         effective.update(entry['inputs_sha256'])
     for path in FROZEN:
         require(sha256(read_bytes(root, path)) == effective[path], 'frozen input changed: ' + path)
+    check_verdict(root)
 
     counts = {'amendments': len(amendments), 'pinned': len(FROZEN)}
     reason = unavailable(root)
@@ -801,7 +883,8 @@ def sample_repository(root, early=False):
     put(root, 'include/core.h', 'base\n')
     start = commit(root, 'phase start')
     for path in FROZEN:
-        put(root, path, 'frozen ' + path + '\n')
+        put(root, path, (ROOT / path).read_text(encoding='ascii') if path in (BOUNDS, VERDICT)
+            else 'frozen ' + path + '\n')
     inputs = commit(root, 'inputs')
     if early:
         append_to(root, 'src/core.c')
@@ -880,6 +963,12 @@ def history_self_test():
         else:
             commit(root, 'merge side')
 
+    def retuned(old, new):
+        def change(root, inputs):
+            edit(root, VERDICT, old, new)
+            amend(root, [VERDICT])
+        return change
+
     passes = [
         ('unrelated_merge', awaiting, 0, early_side_merge),
         ('freeze_then_core', verified, 0, lambda r, i: production(r)),
@@ -907,6 +996,12 @@ def history_self_test():
         ('uncommitted_include', 'uncommitted', lambda r, i: append_to(r, 'include/new.h')),
         ('grafted_history', 'grafted', grafted),
         ('missing_freeze', 'missing file: freeze.json', lambda r, i: (r / FREEZE).unlink()),
+        ('amended_ratio', 'differs from bounds.json: RATIOS',
+         retuned("'surface': Fraction('1.15')", "'surface': Fraction('1.50')")),
+        ('amended_noise', 'differs from bounds.json: NOISE_BOUND',
+         retuned("NOISE_BOUND = Fraction('1.10')", "NOISE_BOUND = Fraction('2')")),
+        ('amended_judgement', 'breaks bounds.json: surface over its ratio',
+         retuned('ratio[w] <= k[w] for', 'ratio[w] <= 2 * k[w] for')),
     ]
     caught, passed = [], []
     for label, status, count, change in passes:
