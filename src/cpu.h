@@ -37,6 +37,27 @@ static inline void record_cr0(gc_machine *m, uint32_t result) {
     const uint32_t condition=(result & UINT32_C(0x80000000) ? 8u : (result ? 4u : 2u)) | (m->xer >> 31);
     m->registers.cr=(m->registers.cr & UINT32_C(0x0fffffff)) | (condition << 28);
 }
+/* XER[OV] follows an o form's own result; XER[SO] only accumulates. */
+static inline void set_overflow(gc_machine *m, int overflow) {
+    m->xer&=~GC_XER_OV;
+    if (overflow) m->xer|=GC_XER_OV | GC_XER_SO;
+}
+/* The one kernel of the add and subtract families: rD = x + y + carry_in. The subtract forms pass ~rA as x.
+ * set_ca, oe and rc are the form's XER[CA], OE and Rc; CR0 is recorded after any overflow update. */
+static GC_ALWAYS_INLINE void add_carry(gc_machine *m, unsigned rd, uint32_t x, uint32_t y, uint32_t carry_in,
+                                       int set_ca, int oe, int rc) {
+    const uint64_t wide=(uint64_t)x + y + carry_in;
+    const uint32_t result=(uint32_t)wide;
+    m->registers.gpr[rd]=result;
+    if (set_ca) m->xer=(m->xer & ~GC_XER_CA) | ((wide >> 32) ? GC_XER_CA : 0u);
+    if (oe) set_overflow(m,(int)((~(x ^ y) & (x ^ result)) >> 31));
+    if (rc) record_cr0(m,result);
+}
+static inline uint32_t carry_of(const gc_machine *m) { return (m->xer & GC_XER_CA) ? 1u : 0u; }
+/* The two's-complement value of a register, without an implementation-defined conversion. */
+static inline int64_t signed_value(uint32_t value) {
+    return (int64_t)value - ((value & UINT32_C(0x80000000)) ? INT64_C(0x100000000) : 0);
+}
 static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, const int ext) {
     gc_registers *r = &m->registers;
     const unsigned op = word >> 26;
@@ -49,22 +70,52 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
     case 14: r->gpr[rt] = base + signed_immediate(word); break;
     case 15: r->gpr[rt] = base + ((word & UINT32_C(0xffff)) << 16); break;
     case 24: r->gpr[ra] = r->gpr[rt] | (word & UINT32_C(0xffff)); break;
-    case 21: {
-        if (!family || (word & 1u)) return GC_UNSUPPORTED;
+    case 20:
+    case 21:
+    case 23: {
+        /* rlwimi (20), rlwinm (21) and rlwnm (23). rlwnm takes its shift from rB, so it goes through the same
+         * mask routine with that value in the SH field. rlwimi keeps the RA bits outside the mask (RA is a
+         * register here, never (RA|0)). Rc and rlwnm need ext. */
+        if (op==23 ? !ext : (!family || (!ext && (word & 1u)))) return GC_UNSUPPORTED;
+        const uint32_t shift=op==23 ? (word & ~UINT32_C(0xf800)) | ((r->gpr[rb] & 31u) << 11) : word;
         uint32_t rotated, mask;
-        rotate_and_mask(r->gpr[rt], word, &rotated, &mask);
-        r->gpr[ra]=rotated & mask;
+        rotate_and_mask(r->gpr[rt], shift, &rotated, &mask);
+        if (op==20) r->gpr[ra]=(rotated & mask) | (r->gpr[ra] & ~mask);
+        else r->gpr[ra]=rotated & mask;
+        if (word & 1u) record_cr0(m,r->gpr[ra]);
         break;
     }
-    case 20: {
-        /* rlwimi, Rc 0 only: insert the rotated rS under the mask; RA bits outside the mask are kept.
-         * RA is a register here, never (RA|0). */
-        if (!family || (word & 1u)) return GC_UNSUPPORTED;
-        uint32_t rotated, mask;
-        rotate_and_mask(r->gpr[rt], word, &rotated, &mask);
-        r->gpr[ra]=(rotated & mask) | (r->gpr[ra] & ~mask);
+    case 7:
+        /* mulli: the low word of the signed product is the low word of the unsigned one. */
+        if (!ext) return GC_UNSUPPORTED;
+        r->gpr[rt]=r->gpr[ra] * signed_immediate(word);
         break;
-    }
+    case 8: /* subfic */
+        if (!ext) return GC_UNSUPPORTED;
+        add_carry(m,rt,~r->gpr[ra],signed_immediate(word),1u,1,0,0);
+        break;
+    case 12: /* addic and addic.: rA is a register, never (RA|0). */
+    case 13:
+        if (!ext) return GC_UNSUPPORTED;
+        add_carry(m,rt,r->gpr[ra],signed_immediate(word),0u,1,0,op==13);
+        break;
+    case 25: /* oris, xori, xoris */
+        if (!ext) return GC_UNSUPPORTED;
+        r->gpr[ra]=r->gpr[rt] | (word << 16);
+        break;
+    case 26:
+        if (!ext) return GC_UNSUPPORTED;
+        r->gpr[ra]=r->gpr[rt] ^ (word & UINT32_C(0xffff));
+        break;
+    case 27:
+        if (!ext) return GC_UNSUPPORTED;
+        r->gpr[ra]=r->gpr[rt] ^ (word << 16);
+        break;
+    case 29: /* andis. */
+        if (!ext) return GC_UNSUPPORTED;
+        r->gpr[ra]=r->gpr[rt] & (word << 16);
+        record_cr0(m,r->gpr[ra]);
+        break;
     case 31:
         /* Extended opcode, bits 21-30 with OE. Each case re-checks the whole of its mask: a word that does not
          * match breaks to the one refusal below this switch, and a retired one jumps to `retire`. */
@@ -106,16 +157,160 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (stored==GC_MEM32_SCHEDULER_RECHECK) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
             goto retire;
         }
-        case 40:
-            /* subf rD,rA,rB is rB-rA; the mask refuses OE and Rc (no XER, no CR1). */
-            if (!family || (word & 1u)) break;
-            r->gpr[rt]=r->gpr[rb]-r->gpr[ra];
+        /* Add and subtract families. OE is part of the case value. add and subf are also accepted by earlier
+         * profiles, which refuse their OE and Rc; every other form needs ext. The one-operand forms reserve rB. */
+        case 266: /* add */
+        case 778:
+            if (!ext && (word & UINT32_C(0x401))) break;
+            add_carry(m,rt,r->gpr[ra],r->gpr[rb],0u,0,(word & UINT32_C(0x400)) != 0,word & 1u);
             goto retire;
-        case 444:
-            /* or rA,rS,rB: the destination is the rA slot and the source the rS slot. */
-            if (!family || (word & 1u)) break;
+        case 40: /* subf rD,rA,rB is rB-rA. */
+        case 552:
+            if (!family || (!ext && (word & UINT32_C(0x401)))) break;
+            add_carry(m,rt,~r->gpr[ra],r->gpr[rb],1u,0,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 10: /* addc */
+        case 522:
+            if (!ext) break;
+            add_carry(m,rt,r->gpr[ra],r->gpr[rb],0u,1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 8: /* subfc */
+        case 520:
+            if (!ext) break;
+            add_carry(m,rt,~r->gpr[ra],r->gpr[rb],1u,1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 138: /* adde */
+        case 650:
+            if (!ext) break;
+            add_carry(m,rt,r->gpr[ra],r->gpr[rb],carry_of(m),1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 136: /* subfe */
+        case 648:
+            if (!ext) break;
+            add_carry(m,rt,~r->gpr[ra],r->gpr[rb],carry_of(m),1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 234: /* addme */
+        case 746:
+            if (!ext || rb) break;
+            add_carry(m,rt,r->gpr[ra],UINT32_MAX,carry_of(m),1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 232: /* subfme */
+        case 744:
+            if (!ext || rb) break;
+            add_carry(m,rt,~r->gpr[ra],UINT32_MAX,carry_of(m),1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 202: /* addze */
+        case 714:
+            if (!ext || rb) break;
+            add_carry(m,rt,r->gpr[ra],0u,carry_of(m),1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 200: /* subfze */
+        case 712:
+            if (!ext || rb) break;
+            add_carry(m,rt,~r->gpr[ra],0u,carry_of(m),1,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 104: /* neg */
+        case 616:
+            if (!ext || rb) break;
+            add_carry(m,rt,~r->gpr[ra],0u,1u,0,(word & UINT32_C(0x400)) != 0,word & 1u);
+            goto retire;
+        case 235: /* mullw */
+        case 747: {
+            if (!ext) break;
+            const int64_t product=signed_value(r->gpr[ra]) * signed_value(r->gpr[rb]);
+            r->gpr[rt]=(uint32_t)product;
+            if (word & UINT32_C(0x400)) set_overflow(m,product < INT32_MIN || product > INT32_MAX);
+            if (word & 1u) record_cr0(m,r->gpr[rt]);
+            goto retire;
+        }
+        case 75: /* mulhw and mulhwu have no o form: a set OE bit is a different, refused, case value. */
+        case 11: {
+            if (!ext) break;
+            const uint64_t product=((word >> 1) & 0x3ffu)==75u
+                ? (uint64_t)(signed_value(r->gpr[ra]) * signed_value(r->gpr[rb]))
+                : (uint64_t)r->gpr[ra] * r->gpr[rb];
+            r->gpr[rt]=(uint32_t)(product >> 32);
+            if (word & 1u) record_cr0(m,r->gpr[rt]);
+            goto retire;
+        }
+        case 491: /* divw */
+        case 1003:
+        case 459: /* divwu */
+        case 971: {
+            /* Project policy: a zero divisor, and 0x80000000 / -1, write 0. The host divides only after that
+             * check, and the signed quotient is formed in 64 bits. */
+            if (!ext) break;
+            const uint32_t a=r->gpr[ra], b=r->gpr[rb];
+            const int is_signed=(word >> 1) & 32u; /* XO 491 has this bit, XO 459 does not */
+            const int invalid=!b || (is_signed && a==UINT32_C(0x80000000) && b==UINT32_MAX);
+            uint32_t quotient=0;
+            if (!invalid) quotient=is_signed ? (uint32_t)(signed_value(a) / signed_value(b)) : a / b;
+            r->gpr[rt]=quotient;
+            if (word & UINT32_C(0x400)) set_overflow(m,invalid);
+            if (word & 1u) record_cr0(m,quotient);
+            goto retire;
+        }
+        /* X-form logical and shift: the destination is the rA slot and the source the rS slot. */
+        case 444: /* or, also accepted by earlier profiles without Rc */
+            if (!family || (!ext && (word & 1u))) break;
             r->gpr[ra]=r->gpr[rt] | r->gpr[rb];
+            if (word & 1u) record_cr0(m,r->gpr[ra]);
             goto retire;
+        case 28: /* and */
+        case 60: /* andc */
+        case 124: /* nor */
+        case 284: /* eqv */
+        case 316: /* xor */
+        case 412: /* orc */
+        case 476: /* nand */
+        case 26: /* cntlzw */
+        case 922: /* extsh */
+        case 954: /* extsb */
+        case 24: /* slw */
+        case 536: /* srw */
+        case 792: /* sraw */
+        case 824: { /* srawi */
+            if (!ext) break;
+            const unsigned xo=(word >> 1) & 0x3ffu;
+            if (rb && (xo==26u || xo==922u || xo==954u)) break;
+            const uint32_t s=r->gpr[rt], b=r->gpr[rb];
+            uint32_t value=0;
+            switch (xo) {
+            case 28: value=s & b; break;
+            case 60: value=s & ~b; break;
+            case 124: value=~(s | b); break;
+            case 284: value=~(s ^ b); break;
+            case 316: value=s ^ b; break;
+            case 412: value=s | ~b; break;
+            case 476: value=~(s & b); break;
+            case 26:
+                while (value<32u && !(s & (UINT32_C(0x80000000) >> value))) ++value;
+                break;
+            case 922: value=(s & UINT32_C(0xffff)) | ((s & UINT32_C(0x8000)) ? UINT32_C(0xffff0000) : 0u); break;
+            case 954: value=(s & UINT32_C(0xff)) | ((s & UINT32_C(0x80)) ? UINT32_C(0xffffff00) : 0u); break;
+            /* Register shift counts are six bits; 32 to 63 shift everything out. */
+            case 24: value=(b & 32u) ? 0u : s << (b & 31u); break;
+            case 536: value=(b & 32u) ? 0u : s >> (b & 31u); break;
+            default: {
+                /* sraw and srawi (the count is the rB slot itself). CA is set only when a negative source
+                 * loses one bits. */
+                const unsigned n=xo==824u ? rb : b & 63u;
+                const uint32_t sign=s >> 31;
+                uint32_t lost;
+                if (n>31u) { value=sign ? UINT32_MAX : 0u; lost=s; }
+                else {
+                    value=s >> n;
+                    if (sign && n) value|=~(UINT32_MAX >> n);
+                    lost=s & ((UINT32_C(1) << n) - 1u);
+                }
+                m->xer=(m->xer & ~GC_XER_CA) | ((sign && lost) ? GC_XER_CA : 0u);
+                break;
+            }
+            }
+            r->gpr[ra]=value;
+            if (word & 1u) record_cr0(m,value);
+            goto retire;
+        }
         case 32: {
             /* cmpl: CR0 only (crfD=0), L=0, reserved bits zero; unsigned compare, SO stays zero. */
             if (!family || (word & UINT32_C(0x03e007ff))!=(32u << 1)) break;
@@ -136,21 +331,6 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (!family || (word & UINT32_C(0x03e007ff))!=(86u << 1)) break;
             if (mem_probe(m,base+r->gpr[rb])) return GC_MEMORY_FAULT;
             goto retire;
-        case 10: /* addc and addc. */
-        case 522: { /* addco and addco. */
-            if (!ext) break;
-            const uint32_t a=r->gpr[ra], b=r->gpr[rb];
-            const uint64_t wide=(uint64_t)a + b;
-            const uint32_t result=(uint32_t)wide;
-            r->gpr[rt]=result;
-            m->xer=(m->xer & ~GC_XER_CA) | ((wide >> 32) ? GC_XER_CA : 0u);
-            if (word & UINT32_C(0x400)) { /* OE: OV follows this result, SO only accumulates */
-                m->xer&=~GC_XER_OV;
-                if ((~(a ^ b) & (a ^ result)) >> 31) m->xer|=GC_XER_OV | GC_XER_SO;
-            }
-            if (word & 1u) record_cr0(m,result);
-            goto retire;
-        }
         case 144: {
             /* mtcrf: CRM bit i selects the i-th CR field; bits 11, 20 and 31 are reserved. */
             if (!ext || (word & UINT32_C(0x00100801))) break;
@@ -160,11 +340,6 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             r->cr=(r->cr & ~mask) | (r->gpr[rt] & mask);
             goto retire;
         }
-        case 266:
-            /* add, accepted by every profile; the mask refuses Rc (OE is another case value). */
-            if (word & 1u) break;
-            r->gpr[rt] = r->gpr[ra] + r->gpr[rb];
-            goto retire;
         case 83:
             /* mfmsr rD: rD is the only free field; the stored MSR always satisfies the storable invariant. */
             if (!intr || (word & UINT32_C(0xfc1fffff))!=UINT32_C(0x7c0000a6)) break;
@@ -274,12 +449,12 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         break;
     }
     case 28: {
-        /* andi. always records CR0 (SO stays zero); the unsigned 16-bit immediate clears the
-         * high half of the result, so LT cannot occur. */
+        /* andi. always records CR0; SO is the copy of XER[SO], which is zero without ext. The unsigned 16-bit
+         * immediate clears the high half of the result, so LT cannot occur. */
         if (!family) return GC_UNSUPPORTED;
         const uint32_t result=r->gpr[rt] & (word & UINT32_C(0xffff));
         r->gpr[ra]=result;
-        r->cr=(r->cr & UINT32_C(0x0fffffff)) | ((result ? 4u : 2u) << 28);
+        record_cr0(m,result);
         break;
     }
     case 38:

@@ -162,8 +162,9 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * display copy. A complete copy writes guest RAM before VI can latch it at the same boundary.
  * gc_read_video retains its VI-latched XFB contract.
  * GC_PROFILE_HOMEBREW_CPU ("homebrew-cpu-1", GC_HOMEBREW_CPU_PROFILE) keeps these devices and
- * capabilities and adds GC_CAP_CPU: the XER moves, mtcrf and the carrying adds (addc forms), so far.
- * It is spec-derived and hardware-unverified. Every earlier profile refuses these words.
+ * capabilities and adds GC_CAP_CPU: the XER moves, mtcrf and the integer arithmetic, logical, rotate and
+ * shift forms, so far. It is spec-derived and hardware-unverified. Every earlier profile refuses the
+ * words it adds.
  * gc_load_homebrew accepts all seven homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */

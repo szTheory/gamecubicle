@@ -29,6 +29,7 @@
 #define EXPECT_REFUSE 264u
 #define EXPECT_KNOWN 159u
 #define LEGACY_PROFILES 7u
+#define LEGACY_WORDS 102u
 
 enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
        DIFF_XER = 64, DIFF_MEMORY = 128, DIFF_CODE = 256, DIFF_RAM = 512 };
@@ -430,6 +431,102 @@ static unsigned legacy_refusals(void) {
         UINT32_C(0x7c642815), /* addc. */
         UINT32_C(0x7c642c14), /* addco */
         UINT32_C(0x7c642c15), /* addco. */
+        /* The arithmetic, logical and rotate/shift forms, in inventory order. */
+        UINT32_C(0x7c642a15), /* add. 3,4,5 */
+        UINT32_C(0x7c642e14), /* addo 3,4,5 */
+        UINT32_C(0x7c642e15), /* addo. 3,4,5 */
+        UINT32_C(0x7c642914), /* adde 3,4,5 */
+        UINT32_C(0x7c642915), /* adde. 3,4,5 */
+        UINT32_C(0x7c642d14), /* addeo 3,4,5 */
+        UINT32_C(0x7c642d15), /* addeo. 3,4,5 */
+        UINT32_C(0x7c6401d4), /* addme 3,4 */
+        UINT32_C(0x7c6401d5), /* addme. 3,4 */
+        UINT32_C(0x7c6405d4), /* addmeo 3,4 */
+        UINT32_C(0x7c6405d5), /* addmeo. 3,4 */
+        UINT32_C(0x7c640194), /* addze 3,4 */
+        UINT32_C(0x7c640195), /* addze. 3,4 */
+        UINT32_C(0x7c640594), /* addzeo 3,4 */
+        UINT32_C(0x7c640595), /* addzeo. 3,4 */
+        UINT32_C(0x7c642851), /* subf. 3,4,5 */
+        UINT32_C(0x7c642c50), /* subfo 3,4,5 */
+        UINT32_C(0x7c642c51), /* subfo. 3,4,5 */
+        UINT32_C(0x7c642810), /* subfc 3,4,5 */
+        UINT32_C(0x7c642811), /* subfc. 3,4,5 */
+        UINT32_C(0x7c642c10), /* subfco 3,4,5 */
+        UINT32_C(0x7c642c11), /* subfco. 3,4,5 */
+        UINT32_C(0x7c642910), /* subfe 3,4,5 */
+        UINT32_C(0x7c642911), /* subfe. 3,4,5 */
+        UINT32_C(0x7c642d10), /* subfeo 3,4,5 */
+        UINT32_C(0x7c642d11), /* subfeo. 3,4,5 */
+        UINT32_C(0x7c6401d0), /* subfme 3,4 */
+        UINT32_C(0x7c6401d1), /* subfme. 3,4 */
+        UINT32_C(0x7c6405d0), /* subfmeo 3,4 */
+        UINT32_C(0x7c6405d1), /* subfmeo. 3,4 */
+        UINT32_C(0x7c640190), /* subfze 3,4 */
+        UINT32_C(0x7c640191), /* subfze. 3,4 */
+        UINT32_C(0x7c640590), /* subfzeo 3,4 */
+        UINT32_C(0x7c640591), /* subfzeo. 3,4 */
+        UINT32_C(0x7c6400d0), /* neg 3,4 */
+        UINT32_C(0x7c6400d1), /* neg. 3,4 */
+        UINT32_C(0x7c6404d0), /* nego 3,4 */
+        UINT32_C(0x7c6404d1), /* nego. 3,4 */
+        UINT32_C(0x7c6429d6), /* mullw 3,4,5 */
+        UINT32_C(0x7c6429d7), /* mullw. 3,4,5 */
+        UINT32_C(0x7c642dd6), /* mullwo 3,4,5 */
+        UINT32_C(0x7c642dd7), /* mullwo. 3,4,5 */
+        UINT32_C(0x7c642bd6), /* divw 3,4,5 */
+        UINT32_C(0x7c642bd7), /* divw. 3,4,5 */
+        UINT32_C(0x7c642fd6), /* divwo 3,4,5 */
+        UINT32_C(0x7c642fd7), /* divwo. 3,4,5 */
+        UINT32_C(0x7c642b96), /* divwu 3,4,5 */
+        UINT32_C(0x7c642b97), /* divwu. 3,4,5 */
+        UINT32_C(0x7c642f96), /* divwuo 3,4,5 */
+        UINT32_C(0x7c642f97), /* divwuo. 3,4,5 */
+        UINT32_C(0x7c642896), /* mulhw 3,4,5 */
+        UINT32_C(0x7c642897), /* mulhw. 3,4,5 */
+        UINT32_C(0x7c642816), /* mulhwu 3,4,5 */
+        UINT32_C(0x7c642817), /* mulhwu. 3,4,5 */
+        UINT32_C(0x3064fffa), /* addic 3,4,-6 */
+        UINT32_C(0x3464fffa), /* addic. 3,4,-6 */
+        UINT32_C(0x2064fff9), /* subfic 3,4,-7 */
+        UINT32_C(0x1c64fff7), /* mulli 3,4,-9 */
+        UINT32_C(0x7c832838), /* and 3,4,5 */
+        UINT32_C(0x7c832839), /* and. 3,4,5 */
+        UINT32_C(0x7c832878), /* andc 3,4,5 */
+        UINT32_C(0x7c832879), /* andc. 3,4,5 */
+        UINT32_C(0x7c832b79), /* or. 3,4,5 */
+        UINT32_C(0x7c832b38), /* orc 3,4,5 */
+        UINT32_C(0x7c832b39), /* orc. 3,4,5 */
+        UINT32_C(0x7c832a78), /* xor 3,4,5 */
+        UINT32_C(0x7c832a79), /* xor. 3,4,5 */
+        UINT32_C(0x7c832bb8), /* nand 3,4,5 */
+        UINT32_C(0x7c832bb9), /* nand. 3,4,5 */
+        UINT32_C(0x7c8328f8), /* nor 3,4,5 */
+        UINT32_C(0x7c8328f9), /* nor. 3,4,5 */
+        UINT32_C(0x7c832a38), /* eqv 3,4,5 */
+        UINT32_C(0x7c832a39), /* eqv. 3,4,5 */
+        UINT32_C(0x74838001), /* andis. 3,4,0x8001 */
+        UINT32_C(0x64838001), /* oris 3,4,0x8001 */
+        UINT32_C(0x68838001), /* xori 3,4,0x8001 */
+        UINT32_C(0x6c838001), /* xoris 3,4,0x8001 */
+        UINT32_C(0x7c830774), /* extsb 3,4 */
+        UINT32_C(0x7c830775), /* extsb. 3,4 */
+        UINT32_C(0x7c830734), /* extsh 3,4 */
+        UINT32_C(0x7c830735), /* extsh. 3,4 */
+        UINT32_C(0x7c830034), /* cntlzw 3,4 */
+        UINT32_C(0x7c830035), /* cntlzw. 3,4 */
+        UINT32_C(0x5083298f), /* rlwimi. 3,4,5,6,7 */
+        UINT32_C(0x5483298f), /* rlwinm. 3,4,5,6,7 */
+        UINT32_C(0x5c83298e), /* rlwnm 3,4,5,6,7 */
+        UINT32_C(0x5c83298f), /* rlwnm. 3,4,5,6,7 */
+        UINT32_C(0x7c832830), /* slw 3,4,5 */
+        UINT32_C(0x7c832831), /* slw. 3,4,5 */
+        UINT32_C(0x7c832c30), /* srw 3,4,5 */
+        UINT32_C(0x7c832c31), /* srw. 3,4,5 */
+        UINT32_C(0x7c832e30), /* sraw 3,4,5 */
+        UINT32_C(0x7c832e31), /* sraw. 3,4,5 */
+        UINT32_C(0x7c832e70), /* srawi 3,4,5 */
+        UINT32_C(0x7c832e71), /* srawi. 3,4,5 */
     };
     static struct image im;
     unsigned count = 0;
@@ -477,7 +574,7 @@ static unsigned legacy_refusals(void) {
             gc_destroy(m);
             ++count;
         }
-    CHECK(count == LEGACY_PROFILES * 7u);
+    CHECK(count == LEGACY_PROFILES * LEGACY_WORDS);
     return count;
 }
 
