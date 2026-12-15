@@ -543,6 +543,10 @@ def check_public(root):
 FREEZE = FIXTURES + '/freeze.json'
 AMENDMENTS = FIXTURES + '/amendments.json'
 PHASE_START = '5dd3535a72e4a623bf630894ee6292194727b0cb'
+# A shallow clone or export has no history, so the two records that define the pins are anchored
+# here. freeze.json never changes. A model amendment updates AMENDMENTS_SHA256 in its own commit.
+FREEZE_SHA256 = '26307b758bc8801a3ba461aa7ded40abcb157e5729c32f7e08afdede0ad3a932'
+AMENDMENTS_SHA256 = 'c5457faf47c1d7aa22566d2c53bcd25591eec95358a6b926ce93ba0e2c635681'
 UNAMENDABLE = (FIXTURES + '/bounds.json', FIXTURES + '/baseline.md')
 FROZEN = (INVENTORY, NAMES, SOURCE, WORDS, VECTORS, ANSWERS, FIXTURES + '/source-inventory.md',
           'fixtures/upstream/admission.json', MODEL, 'tools/cpu_bench_verdict.py') + UNAMENDABLE
@@ -657,10 +661,11 @@ def check_amendment(root, commit_id, earlier):
     return new
 
 
-def check_history(root):
+def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENTS_SHA256):
     """Frozen bytes, then commit order. A shallow clone or export proves the bytes only."""
     root = Path(root).resolve()
     manifest_bytes = read_bytes(root, FREEZE)
+    require(sha256(manifest_bytes) == freeze_sha256, 'freeze.json differs from the recorded digest')
     manifest = strict_json(manifest_bytes.decode('ascii'))
     require(type(manifest) is dict and
             set(manifest) == {'cpu_model_version', 'phase_start', 'inputs_sha256'},
@@ -673,6 +678,8 @@ def check_history(root):
             all(is_digest(pin) for pin in pins.values()), 'freeze.json must pin the twelve inputs')
     amendments_bytes = read_bytes(root, AMENDMENTS)
     amendments = parse_amendments(amendments_bytes)
+    require(sha256(amendments_bytes) == amendments_sha256,
+            'amendments.json differs from the recorded digest')
     effective = dict(pins)
     for entry in amendments:
         effective.update(entry['inputs_sha256'])
@@ -832,6 +839,17 @@ def side_branch(root, inputs):
     sample_git(root, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
 
 
+def recorded(root):
+    """The anchors a checker committed beside this sample repository would hold."""
+    return {name: file_digest(root / path) if (root / path).is_file() else ''
+            for name, path in (('freeze_sha256', FREEZE), ('amendments_sha256', AMENDMENTS))}
+
+
+def checked(root):
+    """check_history with re-recorded anchors, so that a history rule is reached on its own."""
+    return check_history(root, **recorded(root))
+
+
 def history_self_test():
     verified, awaiting = 'oracle_before_core_verified', 'oracle_frozen_awaiting_core'
     model = [MODEL]
@@ -896,7 +914,7 @@ def history_self_test():
             root = Path(name).resolve()
             _, inputs = sample_repository(root)
             change(root, inputs)
-            result = check_history(root)
+            result = checked(root)
             require((result['status'], result['amendments']) == (status, count),
                     'self-test %s: %s' % (label, result))
         passed.append(label)
@@ -905,9 +923,9 @@ def history_self_test():
             root = Path(name).resolve()
             _, inputs = sample_repository(root, early=change is None)
             if change:
-                check_history(root)  # the good repository must pass first
+                checked(root)  # the good repository must pass first
                 change(root, inputs)
-            expect_failure(label, diagnostic, lambda: check_history(root))
+            expect_failure(label, diagnostic, lambda: checked(root))
         caught.append(label)
     for label, reason in (('shallow_clone', 'shallow'), ('export', 'export')):
         with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
@@ -915,20 +933,56 @@ def history_self_test():
             source, copy = base / 'source', base / 'copy'
             source.mkdir()
             sample_repository(source)
+            anchors = recorded(source)
             production(source)
             if reason == 'shallow':
                 sample_git(base, 'clone', '-q', '--depth', '1', source.as_uri(), str(copy))
             else:
                 shutil.copytree(source, copy, ignore=shutil.ignore_patterns('.git'))
-            result = check_history(copy)
+            result = check_history(copy, **anchors)
             require((result['status'], result.get('reason')) == ('history_unavailable', reason),
                     'self-test %s: %s' % (label, result))
             append_to(copy, MODEL)
             expect_failure(label + '_changed_input', 'frozen input changed',
-                           lambda: check_history(copy))
+                           lambda: check_history(copy, **anchors))
         passed.append(label)
         caught.append(label + '_changed_input')
+    caught += repinned_self_test()
     return caught, passed
+
+
+def repinned(root):
+    """Change the model and rewrite its digest in freeze.json, in one commit."""
+    append_to(root, MODEL)
+    manifest = strict_json((root / FREEZE).read_text(encoding='ascii'))
+    manifest['inputs_sha256'][MODEL] = file_digest(root / MODEL)
+    put(root, FREEZE, json.dumps(manifest))
+    commit(root, 'quiet re-pin')
+
+
+def repinned_self_test():
+    """A self-consistent change must fail where no history can show it."""
+    faults = (('repinned', 'freeze.json differs from the recorded digest', repinned),
+              ('unrecorded_amendment', 'amendments.json differs from the recorded digest',
+               lambda root: amend(root, [MODEL])))
+    caught = []
+    for fault, diagnostic, change in faults:
+        for kind in ('shallow', 'export'):
+            label = '%s_%s' % (kind, fault)
+            with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
+                base = Path(name).resolve()
+                source, copy = base / 'source', base / 'copy'
+                source.mkdir()
+                sample_repository(source)
+                anchors = recorded(source)
+                change(source)
+                if kind == 'shallow':
+                    sample_git(base, 'clone', '-q', '--depth', '1', source.as_uri(), str(copy))
+                else:
+                    shutil.copytree(source, copy, ignore=shutil.ignore_patterns('.git'))
+                expect_failure(label, diagnostic, lambda: check_history(copy, **anchors))
+            caught.append(label)
+    return caught
 
 
 def refuse_relocations(data):
