@@ -976,22 +976,25 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "CPU_API_FAIL unknown argument %s\n", argv[i]); return 1; }
     }
     load_inventory(argv[1]);
-    ram_actual = malloc(GC_HOMEBREW_RAM_SIZE);
-    ram_expected = calloc(1, GC_HOMEBREW_RAM_SIZE);
-    CHECK(ram_actual && ram_expected);
 
     static struct image first;
     const uint32_t nop = UINT32_C(0x60000000);
     const struct state none = {0};
     build_image(&first, &nop, 1, &none);
     gc_machine *cpu = create(GC_PROFILE_HOMEBREW_CPU, &first);
-    profile_contract(cpu);
-    legacy_cross_check();
-    const unsigned legacy = legacy_refusals();
-    CHECK(legacy_alignment() == LEGACY_PROFILES * 3u);
     const unsigned alignment_checks = LEGACY_PROFILES * 3u;
-    edge_table();
-    CHECK(edge_cases == EXPECT_EDGES);
+    unsigned legacy = 0;
+    if (!wrong_result) {
+        ram_actual = malloc(GC_HOMEBREW_RAM_SIZE);
+        ram_expected = calloc(1, GC_HOMEBREW_RAM_SIZE);
+        CHECK(ram_actual && ram_expected);
+        profile_contract(cpu);
+        legacy_cross_check();
+        legacy = legacy_refusals();
+        CHECK(legacy_alignment() == alignment_checks);
+        edge_table();
+        CHECK(edge_cases == EXPECT_EDGES);
+    }
 
     unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0;
     unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse);
