@@ -881,11 +881,11 @@ static GC_ALWAYS_INLINE uint32_t pending_vector(gc_machine *m) {
     return intr_select(s, m->ticks / GC_TICKS_PER_TIMEBASE, external_level(m));
 }
 /* The per-instruction slice loop, specialized on the interrupt capability. It is an always-inline body that
- * gc_advance instantiates twice with a constant `intr`, selected once per call from the machine's capability
- * byte: the legacy instantiation (intr == 0) has no delivery test in front of the fetch and no interrupt-only
+ * gc_advance instantiates three times with constant `intr` and `ext`, selected once per call from the machine's
+ * capability bytes: the legacy instantiation (intr == 0) has no delivery test in front of the fetch and no interrupt-only
  * decode form in step, because a legacy profile must not pay per instruction for a feature it does not have
- * (the pre-registered hot-loop rule measured that cost; see 20-BENCH.md). Two step() call sites exist now, one
- * per instantiation. Delivery point, before the fetch, in the locked order: capability here (the constant),
+ * (the pre-registered hot-loop rule measured that cost; see 20-BENCH.md). Three step() instantiations exist now, one
+ * per capability combination. Delivery point, before the fetch, in the locked order: capability here (the constant),
  * then EE, then the sources by priority inside intr_pending. A call that ends exactly before delivery leaves
  * pc at the instruction preceding entry (delivery happens at the first fetch of the next call), and nothing
  * is delivered in a terminal state (the loop test). */

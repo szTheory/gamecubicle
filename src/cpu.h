@@ -21,8 +21,8 @@ static void rotate_and_mask(uint32_t source, uint32_t word, uint32_t *rotated, u
 /* Validate a restricted instruction fully before changing its destination.
  * All guest arithmetic uses uint32_t modular operations, including EA and PC.
  * `intr` is the interrupt capability as a compile-time constant of the caller's instantiation (the body is
- * always-inline and gc_advance instantiates it twice): a legacy profile executes the instantiation with
- * intr == 0, which contains no interrupt-only decode form and no test of the capability. The value passed is
+ * always-inline and gc_advance instantiates it three times, once per (intr, ext) combination: (0, 0), (1, 0) and
+ * (1, 1)): a legacy profile executes the instantiation with intr == 0, which contains no interrupt-only decode form and no test of the capability. The value passed is
  * always m->has_intr, so behavior is the one the flag selected before the split.
  * `ext` is the homebrew-cpu-1 flag, a constant in the same way; ext implies intr.
  * Dispatch is a switch on the primary opcode with a nested switch on the extended opcode for 31 and 19.
