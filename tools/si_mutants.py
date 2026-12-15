@@ -93,8 +93,8 @@ MUTANTS = (
      "r->gpr[ra]=(rotated & mask);",
      "forms_logical", ("forms_api",)),
     ("stwux_update_order", "src/cpu.h",
-     "const int stored=mem_write32(m,address,r->gpr[rt]);\n            if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;\n            r->gpr[ra]=address;",
-     "r->gpr[ra]=address;\n            const int stored=mem_write32(m,address,r->gpr[rt]);\n            if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;",
+     "        int recheck = 0;\n        if (size == 4u) {\n            if (store_word(m,address,value,&recheck,ext)) return GC_MEMORY_FAULT;\n        } else if (size == 2u) {\n            if (misaligned ? mem_write_unaligned(m,address,2u,value) : mem_write16(m,address,value))\n                return GC_MEMORY_FAULT;\n        } else if (mem_write8(m,address,value)) return GC_MEMORY_FAULT;\n        if (update) r->gpr[ra]=address;",
+     "        int recheck = 0;\n        if (update) r->gpr[ra]=address;\n        if (size == 4u) {\n            if (store_word(m,address,value,&recheck,ext)) return GC_MEMORY_FAULT;\n        } else if (size == 2u) {\n            if (misaligned ? mem_write_unaligned(m,address,2u,value) : mem_write16(m,address,value))\n                return GC_MEMORY_FAULT;\n        } else if (mem_write8(m,address,value)) return GC_MEMORY_FAULT;",
      "forms_update_indexed", ("forms_api",)),
 )
 EXPECTED_PRIMARY = {row[0]: row[4] for row in MUTANTS}

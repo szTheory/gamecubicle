@@ -440,6 +440,42 @@ static int mem_read8(gc_machine *m, uint32_t ea, uint32_t *out) {
     }
     return mem_read8_slow(m, ea, out);
 }
+/* Single-register halfword and word accesses of homebrew-cpu-1 at any alignment (project policy
+ * project_misaligned_single_ok): the whole range must lie in cached RAM or in the uncached alias, checked as one
+ * range before anything is touched, so a range that straddles the end of either faults with nothing changed.
+ * The hardware window and the other devices have no misaligned access. Callers use these only for an access
+ * that is not naturally aligned; aligned accesses keep the accessors above. */
+static uint8_t *ram_range(gc_machine *m, uint32_t ea, uint32_t size) {
+    uint32_t off;
+    if (mapped(m, ea, size)) return m->ram + (ea - m->ram_base);
+    if (m->windows && alias_offset(ea, size, &off)) return m->ram + off;
+    return NULL;
+}
+static int mem_read_unaligned(gc_machine *m, uint32_t ea, uint32_t size, uint32_t *out) {
+    const uint8_t *p = ram_range(m, ea, size);
+    if (!p) return 1;
+    *out = size == 2u ? ((uint32_t)p[0] << 8) | (uint32_t)p[1] : read_word(p);
+    return 0;
+}
+static int mem_write_unaligned(gc_machine *m, uint32_t ea, uint32_t size, uint32_t value) {
+    uint8_t *p = ram_range(m, ea, size);
+    if (!p) return 1;
+    if (size == 2u) { p[0] = (uint8_t)(value >> 8); p[1] = (uint8_t)value; }
+    else write_word(p, value);
+    return 0;
+}
+/* The one word store of every word-store form. Returns nonzero only for a real fault; a device write that asks for
+ * a scheduler recheck is a success and sets *recheck, so the caller still commits before it ends the slice.
+ * misaligned_ok is the constant ext flag of the instantiation. */
+static GC_ALWAYS_INLINE int store_word(gc_machine *m, uint32_t ea, uint32_t value, int *recheck,
+                                       const int misaligned_ok) {
+    *recheck = 0;
+    if (misaligned_ok && (ea & 3u)) return mem_write_unaligned(m, ea, 4, value);
+    const int status = mem_write32(m, ea, value);
+    if (status == GC_MEM32_FAULT) return 1;
+    *recheck = status == GC_MEM32_SCHEDULER_RECHECK;
+    return 0;
+}
 /* Instruction fetch that missed the cached RAM test: only the uncached alias of RAM is fetchable,
  * and only on the windowed profile and word aligned. Returns nonzero (word untouched) otherwise;
  * the caller then records the fetch fault with instruction 0. The hardware window never fetches. */

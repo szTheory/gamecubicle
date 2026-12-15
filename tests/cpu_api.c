@@ -30,8 +30,8 @@
 #define EXPECT_REFUSE 264u
 #define EXPECT_KNOWN 159u
 #define LEGACY_PROFILES 7u
-#define LEGACY_WORDS 132u
-#define LEGACY_ACCEPTED 16u
+#define LEGACY_WORDS 153u
+#define LEGACY_ACCEPTED 26u
 /* Admit cases of the load, store, multiple and cache classes, not run here. */
 #define EXPECT_SKIPPED_ADMIT 492u
 #define EXPECT_SKIPPED_KNOWN 48u
@@ -589,6 +589,27 @@ static const struct named refused[] = {
     {"bcctr", UINT32_C(0x4d860420)}, /* bcctr 12,6 */
     {"bcctrl", UINT32_C(0x4c890421)}, /* bcctrl 4,9 */
     {"lbz", UINT32_C(0x88a6fff8)}, /* lbz 5,-8(6) */
+    {"lbzu", UINT32_C(0x8ca6fff8)}, /* lbzu 5,-8(6) */
+    {"lbzx", UINT32_C(0x7c6428ae)}, /* lbzx 3,4,5 */
+    {"lbzux", UINT32_C(0x7c6428ee)}, /* lbzux 3,4,5 */
+    {"lhzu", UINT32_C(0xa4a6fff8)}, /* lhzu 5,-8(6) */
+    {"lhzx", UINT32_C(0x7c642a2e)}, /* lhzx 3,4,5 */
+    {"lhzux", UINT32_C(0x7c642a6e)}, /* lhzux 3,4,5 */
+    {"lha", UINT32_C(0xa8a6fff8)}, /* lha 5,-8(6) */
+    {"lhau", UINT32_C(0xaca6fff8)}, /* lhau 5,-8(6) */
+    {"lhax", UINT32_C(0x7c642aae)}, /* lhax 3,4,5 */
+    {"lhaux", UINT32_C(0x7c642aee)}, /* lhaux 3,4,5 */
+    {"lwzu", UINT32_C(0x84a6fff8)}, /* lwzu 5,-8(6) */
+    {"lhbrx", UINT32_C(0x7c642e2c)}, /* lhbrx 3,4,5 */
+    {"lwbrx", UINT32_C(0x7c642c2c)}, /* lwbrx 3,4,5 */
+    {"stbu", UINT32_C(0x9ca6fff8)}, /* stbu 5,-8(6) */
+    {"stbux", UINT32_C(0x7c6429ee)}, /* stbux 3,4,5 */
+    {"sthu", UINT32_C(0xb4a6fff8)}, /* sthu 5,-8(6) */
+    {"sthx", UINT32_C(0x7c642b2e)}, /* sthx 3,4,5 */
+    {"sthux", UINT32_C(0x7c642b6e)}, /* sthux 3,4,5 */
+    {"stwx", UINT32_C(0x7c64292e)}, /* stwx 3,4,5 */
+    {"sthbrx", UINT32_C(0x7c642f2c)}, /* sthbrx 3,4,5 */
+    {"stwbrx", UINT32_C(0x7c642d2c)}, /* stwbrx 3,4,5 */
 };
 /* The other admit forms: words that earlier profiles already execute. */
 static const struct named legacy_accepted[] = {
@@ -606,6 +627,17 @@ static const struct named legacy_accepted[] = {
     {"mtspr_ctr", UINT32_C(0x7c6903a6)},
     {"sync", UINT32_C(0x7c0004ac)},
     {"eieio", UINT32_C(0x7c0006ac)},
+    /* Memory forms of the homebrew family: each is addressed through r6, which the check sets first. */
+    {"lhz", UINT32_C(0xa0a60000)}, /* lhz 5,0(6) */
+    {"lwz", UINT32_C(0x80a60000)}, /* lwz 5,0(6) */
+    {"lwzx", UINT32_C(0x7ca6002e)}, /* lwzx 5,6,0 */
+    {"lwzux", UINT32_C(0x7ca6006e)}, /* lwzux 5,6,0 */
+    {"stb", UINT32_C(0x98a60000)}, /* stb 5,0(6) */
+    {"stbx", UINT32_C(0x7ca601ae)}, /* stbx 5,6,0 */
+    {"sth", UINT32_C(0xb0a60000)}, /* sth 5,0(6) */
+    {"stw", UINT32_C(0x90a60000)}, /* stw 5,0(6) */
+    {"stwu", UINT32_C(0x94a60000)}, /* stwu 5,0(6) */
+    {"stwux", UINT32_C(0x7ca6016e)}, /* stwux 5,6,0 */
     {"b", UINT32_C(0x48000010)},
     {"bl", UINT32_C(0x48000011)},
 };
@@ -616,8 +648,10 @@ static unsigned named_in(const struct named *list, size_t n, const char *name) {
     return found;
 }
 
-/* The forms the legacy lists do not cover yet: the deferred classes minus the memory forms already built. */
-static int legacy_deferred(const struct form *f) { return deferred(f) && strcmp(f->name, "lbz"); }
+/* The forms the legacy lists do not cover yet: lmw, stmw and the cache forms. */
+static int legacy_deferred(const struct form *f) {
+    return !strcmp(f->klass, "multiple") || !strcmp(f->klass, "cache");
+}
 
 /* Every admit form outside the deferred classes is in exactly one of the two lists, and the lists name nothing
  * else. The accepted words are checked to retire on the newest earlier profile. */
@@ -643,10 +677,11 @@ static void legacy_cross_check(void) {
     static struct image im;
     const struct state none = {0};
     for (size_t i = 0; i < a; ++i) {
-        build_image(&im, &legacy_accepted[i].word, 1, &none);
+        const uint32_t words[2] = {UINT32_C(0x3cc08010), legacy_accepted[i].word}; /* lis 6,0x8010 */
+        build_image(&im, words, 2, &none);
         gc_machine *m = create(GC_PROFILE_HOMEBREW_GX_AUDIO, &im);
         gc_progress p;
-        CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1);
+        CHECK(gc_advance(m, 2, &p) == GC_OK && p.retired == 2);
         gc_destroy(m);
     }
 }
@@ -703,6 +738,59 @@ static unsigned legacy_refusals(void) {
     return count;
 }
 
+/* Profiles 0 to 6 keep strict alignment: a misaligned lwz, lhz and stw fault with nothing changed. The word that
+ * homebrew-cpu-1 accepts at any alignment is a fault here, not a refusal. The fixed synthetic profile refuses lhz. */
+static unsigned legacy_alignment(void) {
+    static const struct named probes[] = {
+        {"lwz", UINT32_C(0x80a60000)}, /* lwz 5,0(6) */
+        {"lhz", UINT32_C(0xa0a60000)}, /* lhz 5,0(6) */
+        {"stw", UINT32_C(0x90a60000)}, /* stw 5,0(6) */
+    };
+    static struct image im;
+    unsigned count = 0;
+    for (unsigned profile = 0; profile < LEGACY_PROFILES; ++profile)
+        for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); ++i) {
+            const int synthetic = profile == GC_PROFILE_SYNTHETIC;
+            const uint32_t base = (synthetic ? GC_RAM_BASE : GC_HOMEBREW_RAM_BASE) + UINT32_C(0x800);
+            uint32_t words[16];
+            size_t n = 0;
+            n = load32(words, n, 6, base + 1u); /* odd: misaligned for the half and the word */
+            n = load32(words, n, 5, UINT32_C(0xdeadbeef));
+            words[n] = probes[i].word;
+            gc_machine *m = NULL;
+            if (synthetic) {
+                uint8_t small[sizeof(words)];
+                for (size_t w = 0; w <= n; ++w) put(small + 4 * w, words[w]);
+                CHECK(gc_create(small, 4 * (n + 1), &m) == GC_OK);
+            } else {
+                const struct state none = {0};
+                build_image(&im, words, n + 1, &none);
+                m = create((gc_profile_id)profile, &im);
+            }
+            gc_progress p;
+            gc_profile_info info;
+            CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK && p.retired == n && p.stop == GC_BUDGET_EXHAUSTED);
+            CHECK(gc_query_profile(m, &info) == GC_OK && info.ram_size <= GC_HOMEBREW_RAM_SIZE);
+            const struct observed before = observe(m);
+            CHECK(before.r.gpr[6] == base + 1u && before.r.gpr[5] == UINT32_C(0xdeadbeef));
+            CHECK(gc_read_memory(m, info.ram_base, ram_expected, info.ram_size) == GC_OK);
+            const gc_stop expected = synthetic && i == 1 ? GC_UNSUPPORTED : GC_MEMORY_FAULT;
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == expected &&
+                      p.instruction == probes[i].word && p.pc == before.r.pc);
+                const struct observed after = observe(m);
+                CHECK(!memcmp(&after.r, &before.r, sizeof(before.r)));
+                CHECK(gc_read_memory(m, info.ram_base, ram_actual, info.ram_size) == GC_OK &&
+                      !memcmp(ram_actual, ram_expected, info.ram_size));
+            }
+            memset(ram_expected, 0, info.ram_size);
+            gc_destroy(m);
+            ++count;
+        }
+    CHECK(count == LEGACY_PROFILES * 3u);
+    return count;
+}
+
 int main(int argc, char **argv) {
     CHECK(argc >= 4);
     for (int i = 4; i < argc; ++i) {
@@ -730,6 +818,7 @@ int main(int argc, char **argv) {
     profile_contract(cpu);
     legacy_cross_check();
     const unsigned legacy = legacy_refusals();
+    CHECK(legacy_alignment() == LEGACY_PROFILES * 3u);
 
     unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0, skipped = 0, skipped_known = 0;
     unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse, &skipped);

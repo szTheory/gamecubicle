@@ -88,6 +88,46 @@ static inline uint32_t branch_displacement(uint32_t word) {
     const uint32_t field=word & UINT32_C(0xfffc);
     return (field & UINT32_C(0x8000)) ? field | UINT32_C(0xffff0000) : field;
 }
+static inline uint32_t swap16(uint32_t value) { return ((value & 0xffu) << 8) | ((value >> 8) & 0xffu); }
+static inline uint32_t swap32(uint32_t value) {
+    return (value << 24) | ((value & UINT32_C(0xff00)) << 8) | ((value >> 8) & UINT32_C(0xff00)) | (value >> 24);
+}
+/* One load or store of size 1, 2 or 4 bytes at address (the single-register forms, shared by the D and X forms).
+ * Order: transfer into a temporary, then rD or memory, then rA of an update form last; any fault returns before
+ * a register or memory byte changes. The caller has already refused the invalid update forms and computed the
+ * address in 32 bits. With ext a half or word needs no alignment; without it the strict accessors apply.
+ * Returns GC_BUDGET_EXHAUSTED when the caller retires, else the stop status. */
+static GC_ALWAYS_INLINE int memory_transfer(gc_machine *m, uint32_t next, unsigned rt, unsigned ra, uint32_t address,
+                                            unsigned size, int is_store, int algebraic, int update, int reversed,
+                                            const int ext) {
+    gc_registers *r = &m->registers;
+    const int misaligned = ext && size > 1u && (address & (size - 1u));
+    if (is_store) {
+        uint32_t value = r->gpr[rt];
+        if (reversed) value = size == 2u ? swap16(value) : swap32(value);
+        int recheck = 0;
+        if (size == 4u) {
+            if (store_word(m,address,value,&recheck,ext)) return GC_MEMORY_FAULT;
+        } else if (size == 2u) {
+            if (misaligned ? mem_write_unaligned(m,address,2u,value) : mem_write16(m,address,value))
+                return GC_MEMORY_FAULT;
+        } else if (mem_write8(m,address,value)) return GC_MEMORY_FAULT;
+        if (update) r->gpr[ra]=address;
+        if (recheck) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
+        return GC_BUDGET_EXHAUSTED;
+    }
+    uint32_t value;
+    if (size == 4u) {
+        if (misaligned ? mem_read_unaligned(m,address,4u,&value) : mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
+    } else if (size == 2u) {
+        if (misaligned ? mem_read_unaligned(m,address,2u,&value) : mem_read16(m,address,&value)) return GC_MEMORY_FAULT;
+    } else if (mem_read8(m,address,&value)) return GC_MEMORY_FAULT;
+    if (reversed) value = size == 2u ? swap16(value) : swap32(value);
+    if (algebraic && (value & 0x8000u)) value |= UINT32_C(0xffff0000);
+    r->gpr[rt]=value;
+    if (update) r->gpr[ra]=address;
+    return GC_BUDGET_EXHAUSTED;
+}
 static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, const int ext) {
     gc_registers *r = &m->registers;
     const unsigned op = word >> 26;
@@ -153,41 +193,39 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         /* Extended opcode, bits 21-30 with OE. Each case re-checks the whole of its mask: a word that does not
          * match breaks to the one refusal below this switch, and a retired one jumps to `retire`. */
         switch ((word >> 1) & 0x3ffu) {
-        case 23: {
-            /* lwzx */
-            if (!family || (word & 1u)) break;
-            const uint32_t address=(ra ? r->gpr[ra] : 0u) + r->gpr[rb];
-            uint32_t value;
-            if (mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
-            r->gpr[rt]=value;
-            goto retire;
-        }
-        case 215:
-            /* stbx: reserved bit 31 must be zero; EA is (RA|0)+RB; stores rS[24:31] only. */
-            if (!family || (word & 1u)) break;
-            if (mem_write8(m,base+r->gpr[rb],r->gpr[rt])) return GC_MEMORY_FAULT;
-            goto retire;
-        case 55: {
-            /* lwzux: invalid for RA=0 or RA=RD; RA receives EA only after the load succeeded. */
-            if (!family || (word & 1u)) break;
-            if (!ra || ra==rt) return GC_UNSUPPORTED;
-            const uint32_t address=r->gpr[ra]+r->gpr[rb];
-            uint32_t value;
-            if (mem_read32(m,address,&value)) return GC_MEMORY_FAULT;
-            r->gpr[rt]=value; r->gpr[ra]=address;
-            goto retire;
-        }
-        case 183: {
-            /* stwux rS,rA,rB: Rc is part of the mask (a set Rc is refused); invalid for RA=0. EA=RA+RB; a
-             * fault leaves RA and memory unchanged; RS is read before RA is replaced by EA, so RS=RA stores
-             * the old RA. */
-            if (!family || (word & 1u)) break;
-            if (!ra) return GC_UNSUPPORTED;
-            const uint32_t address=r->gpr[ra]+r->gpr[rb];
-            const int stored=mem_write32(m,address,r->gpr[rt]);
-            if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;
-            r->gpr[ra]=address;
-            if (stored==GC_MEM32_SCHEDULER_RECHECK) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
+        case 23: case 55: case 87: case 119: case 279: case 311: case 343: case 375: case 534: case 790:
+        case 151: case 183: case 215: case 247: case 407: case 439: case 662: case 918: {
+            /* The indexed, update and byte-reversed single-register loads and stores. Reserved bit 31 must be
+             * zero; EA is (rA|0)+rB for the plain forms and rA+rB for the update forms. An update form with rA=0
+             * (or, for a load, rA=rD) is refused, not faulted. rA receives EA only after the access succeeded, so a
+             * store with rS=rA stores the old rA. lwzx, lwzux, stbx and stwux are also accepted by earlier
+             * profiles; every other form needs ext. */
+            unsigned size=4, is_store=0, algebraic=0, update=0, reversed=0, legacy=0;
+            switch ((word >> 1) & 0x3ffu) {
+            case 23: legacy=1; break;                             /* lwzx */
+            case 55: update=1; legacy=1; break;                   /* lwzux */
+            case 87: size=1; break;                               /* lbzx */
+            case 119: size=1; update=1; break;                    /* lbzux */
+            case 279: size=2; break;                              /* lhzx */
+            case 311: size=2; update=1; break;                    /* lhzux */
+            case 343: size=2; algebraic=1; break;                 /* lhax */
+            case 375: size=2; algebraic=1; update=1; break;       /* lhaux */
+            case 534: reversed=1; break;                          /* lwbrx */
+            case 790: size=2; reversed=1; break;                  /* lhbrx */
+            case 151: is_store=1; break;                          /* stwx */
+            case 183: is_store=1; update=1; legacy=1; break;      /* stwux */
+            case 215: is_store=1; size=1; legacy=1; break;        /* stbx */
+            case 247: is_store=1; size=1; update=1; break;        /* stbux */
+            case 407: is_store=1; size=2; break;                  /* sthx */
+            case 439: is_store=1; size=2; update=1; break;        /* sthux */
+            case 662: is_store=1; reversed=1; break;              /* stwbrx */
+            default: is_store=1; size=2; reversed=1; break;       /* sthbrx (918) */
+            }
+            if (!(legacy ? family : ext) || (word & 1u)) break;
+            if (update && (!ra || (!is_store && ra==rt))) return GC_UNSUPPORTED;
+            const int status=memory_transfer(m,next,rt,ra,(update ? r->gpr[ra] : base)+r->gpr[rb],size,is_store,
+                                             algebraic,update,reversed,ext);
+            if (status!=GC_BUDGET_EXHAUSTED) return status;
             goto retire;
         }
         /* Add and subtract families. OE is part of the case value. add and subf are also accepted by earlier
@@ -528,29 +566,21 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         default: return GC_UNSUPPORTED;
         }
         break;
-    case 32:
-    case 36:
-    case 37: {
-        if (op==37 && (!family || !ra)) return GC_UNSUPPORTED;
-        uint32_t address = base + signed_immediate(word);
-        if (op == 32) {
-            uint32_t value;
-            if (mem_read32(m, address, &value)) return GC_MEMORY_FAULT;
-            r->gpr[rt] = value;
-        } else {
-            const int stored=mem_write32(m,address,r->gpr[rt]);
-            if (stored==GC_MEM32_FAULT) return GC_MEMORY_FAULT;
-            if (op==37) r->gpr[ra]=address;
-            if (stored==GC_MEM32_SCHEDULER_RECHECK) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
-        }
-        break;
-    }
-    case 34: {
-        /* lbz (ext): zero-extended byte; EA, then access, then the destination. */
-        if (!ext) return GC_UNSUPPORTED;
-        uint32_t value;
-        if (mem_read8(m,base + signed_immediate(word),&value)) return GC_MEMORY_FAULT;
-        r->gpr[rt]=value;
+    case 32: case 33: case 34: case 35: case 36: case 37: case 38: case 39:
+    case 40: case 41: case 42: case 43: case 44: case 45: {
+        /* D-form single-register loads and stores: lwz lwzu lbz lbzu stw stwu stb stbu lhz lhzu lha lhau sth
+         * sthu. The update forms are the odd opcodes. lwz and stw are accepted by every profile; stwu, stb,
+         * lhz and sth by the homebrew family; the rest need ext. An update form with rA=0 (or, for a load,
+         * rA=rD) is refused, not faulted. */
+        const int is_store = (op >= 36u && op <= 39u) || op >= 44u;
+        const int update = (int)(op & 1u);
+        if (!ext && !(op==32u || op==36u || (family && (op==37u || op==38u || op==40u || op==44u))))
+            return GC_UNSUPPORTED;
+        if (update && (!ra || (!is_store && ra==rt))) return GC_UNSUPPORTED;
+        const unsigned size = (op & 0xfeu)==32u || (op & 0xfeu)==36u ? 4u : (op >= 40u ? 2u : 1u);
+        const int status=memory_transfer(m,next,rt,ra,base + signed_immediate(word),size,is_store,
+                                         (op & 0xfeu)==42u,update,0,ext);
+        if (status!=GC_BUDGET_EXHAUSTED) return status;
         break;
     }
     case 28: {
@@ -560,23 +590,6 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         const uint32_t result=r->gpr[rt] & (word & UINT32_C(0xffff));
         r->gpr[ra]=result;
         record_cr0(m,result);
-        break;
-    }
-    case 38:
-    case 44: {
-        /* stb/sth: refuse, then EA, then access; a fault leaves every register unchanged. */
-        if (!family) return GC_UNSUPPORTED;
-        const uint32_t address = base + signed_immediate(word);
-        if (op==38 ? mem_write8(m,address,r->gpr[rt]) : mem_write16(m,address,r->gpr[rt]))
-            return GC_MEMORY_FAULT;
-        break;
-    }
-    case 40: {
-        /* lhz: zero-extended halfword; refuse, then EA, then access, then destination. */
-        if (!family) return GC_UNSUPPORTED;
-        uint32_t value;
-        if (mem_read16(m, base + signed_immediate(word), &value)) return GC_MEMORY_FAULT;
-        r->gpr[rt] = value;
         break;
     }
     case 11: /* cmpi: L=0 and the reserved bit zero. Without ext only CR0. */
