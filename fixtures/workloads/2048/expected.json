@@ -1,0 +1,20 @@
+{
+  "schema": "gamecubicle.workload-expected.v1",
+  "upstream": "mevdschee/2048.c",
+  "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+  "ancestry": "The known answers are the data table inside testSucceed() in 2048.c at the pinned commit (file 2048.c); none is retyped here. The expected value is EXIT_SUCCESS (0), which the upstream main returns for the argument \"test\" when testSucceed() is true.",
+  "programs": {
+    "2048": {
+      "test_file": "2048.c",
+      "test_function": "game2048_main",
+      "expected_return": 0,
+      "argv": [
+        "2048",
+        "test"
+      ],
+      "log_pattern": "All %u tests executed successfully",
+      "log_pattern_source_line": "printf(\"All %u tests executed successfully\\n\", tests);",
+      "log_pattern_note": "The platform layer logs the format string only, so the log shows the format text and not the number of tests; the count is not claimed from the log."
+    }
+  }
+}

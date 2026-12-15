@@ -298,6 +298,28 @@ def soak_bounds_stay_within_the_runner_maximum():
         assert 1 <= recipe['soak_bound'] <= 400000000 <= run_workloads.RUNNER_MAX
 
 
+@case
+def log_pattern_is_required_when_recorded():
+    _, _, exp = run_workloads.load_group('2048')
+    pat = exp['programs']['2048']['log_pattern']
+    good = {'log_hex': pat.encode().hex()}
+    assert run_workloads.log_ok(exp, '2048', good)
+    for bad in ({'log_hex': b'All tests executed'.hex()}, {'log_hex': ''}, {}, {'log_hex': 'zz'}):
+        assert not run_workloads.log_ok(exp, '2048', bad), bad
+    _, _, bcon = run_workloads.load_group('bcon')
+    assert run_workloads.log_ok(bcon, 'md5', {})  # no pattern recorded for B-Con
+
+
+@case
+def game_group_records_upstream_line_and_success_status():
+    d, recipe, exp = run_workloads.load_group('2048')
+    e = exp['programs']['2048']
+    assert e['expected_return'] == 0 and e['argv'] == ['2048', 'test']
+    assert e['log_pattern_source_line'] and e['log_pattern'] in e['log_pattern_source_line']
+    assert recipe['programs'][0]['main_rename'] == e['test_function']
+    assert exp['commit'] == uf.upstream_for('2048', uf.load_record())['commit']
+
+
 def local_controls(runner):
     """Controls that build and run (producer, runner and the fetched cache needed). Not part of the opt-in CTest."""
     import shutil
@@ -338,6 +360,16 @@ def local_controls(runner):
         code, out, err = run_cli(('sources', str(cache)), ('only', 'md5'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
         assert code == 1 and 'product digest mismatch for md5-O2' in err, (code, out, err)
         print('LOCAL-CONTROL tampered product digest exits 1 ok')
+        if (cache / '2048').is_dir():
+            shutil.rmtree(wl)
+            shutil.copytree(run_workloads.WORK, wl)
+            exp = json.loads((wl / '2048/expected.json').read_text())
+            exp['programs']['2048']['log_pattern'] = 'All tests executed successfully'
+            (wl / '2048/expected.json').write_text(json.dumps(exp))
+            (wl / 'admission.json').unlink()
+            code, out, err = run_cli(('sources', str(cache)), ('only', '2048'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
+            assert code == 1 and 'name=2048 result=FAIL' in out, (code, out, err)
+            print('LOCAL-CONTROL wrong 2048 log pattern makes it FAIL (exit 1) ok')
     return 0
 
 

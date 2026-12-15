@@ -2,7 +2,7 @@
   "allowed_optimization": [
     "O2"
   ],
-  "claim": "Third-party crypto logic with a project platform layer, not unmodified software. Products are hashes only.",
+  "claim": "Third-party crypto and game logic with a project platform layer, not unmodified software. Products are hashes only.",
   "committed_upstream_files": [],
   "local_use": true,
   "producer": {
@@ -14,6 +14,7 @@
     "release": "0.17.1"
   },
   "products": {
+    "2048-O2": "5921f2b8aadb85ecd932e41d7c0d381cc959f9d58ce20f42074e107cbe90baf2",
     "aes-O2": "67c68cfb5e40b168782acc2a43e736211b1890f452ea9200b155b9f6c32e0cef",
     "arcfour-O2": "75d0ab454a3f03ff9d6978f55ceeb64723959975a4b125d6caee5ffef3cd65bb",
     "base64-O2": "6810adbfdff8f2c666a532bd72418c4e1c423d7516597517ab2ec4afe56b8e55",
@@ -26,6 +27,14 @@
     "sha256-O2": "7db8204bbead6aade81a7d61f3ec720be37fb6a97abf4c9f31c7b7fc2f6f306a"
   },
   "project_files": {
+    "2048/expected.json": "1085de83b57f2d61631e5d2759f61b447d26f2435dc4d0b4e0d1bfcd2cf07266",
+    "2048/harness.c": "a9a5752ca241ff2118a60f3a7ebe8648a9c4b351975f283e7dc237e4fc8f0307",
+    "2048/include/signal.h": "fdab341bbf394e54a423b5a8eabd6c7237b9cb39b5243e90f23594ed54e0c3ea",
+    "2048/include/stdio.h": "5bdbcb612716693cefc7f17e74385d89feb732a284752dffc53e6d72da870334",
+    "2048/include/termios.h": "d4ee16a93d0289860674d7ab1ebd91f59ebb93920204f390f69ba29c27765ebd",
+    "2048/include/time.h": "396168bd01b9d3538ea51218efce7d78c92bb97504665d9f249e5acb07fba062",
+    "2048/include/unistd.h": "68c0fa1dce108ae779cf996fb270b0c3b92f72a8058abc3c46c0f6c3dc40b421",
+    "2048/recipe.json": "32d98553b406cb17d65de1ba5e65f42b94162dec6063f99794506fefadb4d415",
     "bcon/expected.json": "05464f49e6d4b9fbb5afd21e02082add9b24d0a79a87d90101d82ce7aff740bc",
     "bcon/harness.c": "f7d333627ffc28fca26adff2b743edc6cb3c83cd35636e9fe7ebfaa130973fb8",
     "bcon/include/memory.h": "6e2e6220a3012545d193185e1e2f6ad25140bcc9e5a6574c589dbfbb959888a2",
@@ -64,6 +73,15 @@
       "key": "bcon",
       "license_id": "LicenseRef-README-public-domain-dedication",
       "name": "B-Con/crypto-algorithms"
+    },
+    {
+      "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+      "files_used": [
+        "2048.c"
+      ],
+      "key": "2048",
+      "license_id": "MIT",
+      "name": "mevdschee/2048.c"
     }
   ]
 }

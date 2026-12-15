@@ -128,6 +128,20 @@ def run_elf(runner, elf, bound):
     return r.returncode, parse_report(r.stdout)
 
 
+def log_text(rep):
+    """The guest log from a runner report (log_hex holds the valid bytes), or '' when absent or malformed."""
+    try:
+        return bytes.fromhex(rep.get('log_hex', '')).decode('latin-1')
+    except ValueError:
+        return ''
+
+
+def log_ok(expected, name, rep):
+    """True when the program records no log pattern, or the pattern is found in the guest log."""
+    pat = expected['programs'][name].get('log_pattern')
+    return pat is None or re.search(re.escape(pat), log_text(rep)) is not None
+
+
 def product_check(rec, name, digest):
     """Fail on a product digest differing from the project record (toolchain drift); no record yet means no check."""
     if rec is None:
@@ -187,6 +201,7 @@ def cmd_run(a):
                     product_check(rec, '%s-O2' % prog['name'], digest)
                     code, rep = run_elf(runner, elf, bound)
                     ok = code == 0 and rep.get('outcome') == 'completed' and rep.get('result_status') == '0x00000000'
+                    ok = ok and log_ok(expected, prog['name'], rep)
                     mode = ' mode=soak' if soak else ''
                     print('WORKLOAD name=%s result=%s%s retired=%s product_sha256=%s' % (
                         prog['name'], 'PASS' if ok else 'FAIL', mode, rep.get('retired', '?'), digest), flush=True)
@@ -257,7 +272,7 @@ def build_record(products, work=WORK, upstream_path=upstream_fetch.RECORD):
         'redistribution_authorized': False,
         'publication_authorized': False,
         'committed_upstream_files': [],
-        'claim': 'Third-party crypto logic with a project platform layer, not unmodified software. Products are hashes only.',
+        'claim': 'Third-party crypto and game logic with a project platform layer, not unmodified software. Products are hashes only.',
     }
 
 
@@ -346,7 +361,9 @@ def validate(rec, work=WORK, upstream_path=upstream_fetch.RECORD, tracked=None, 
             for p in recipe['programs']:
                 e = expected['programs'][p['name']]
                 need(e['test_file'] == p['test_file'] and p['test_file'] in p['sources'], 'test file for ' + p['name'])
-                need(p['set'] in ('breadth', 'soak') and e['expected_return'] == 1, 'program fields for ' + p['name'])
+                need(p['set'] in ('breadth', 'soak') and e['expected_return'] == (0 if k == '2048' else 1), 'program fields for ' + p['name'])
+                need('log_pattern' not in e or (isinstance(e['log_pattern'], str) and e['log_pattern']
+                                                 and e.get('log_pattern_source_line')), 'log pattern record for ' + p['name'])
         except (Fail, KeyError, OSError, ValueError, upstream_fetch.Refused) as e:
             errs.append('group %s: %s' % (k, e))
     return errs
