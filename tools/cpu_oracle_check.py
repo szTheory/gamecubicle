@@ -915,11 +915,14 @@ def file_digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def sample_repository(root, early=False, later_start=False):
+def sample_repository(root, early=False, later_start=False, at_freeze=None, named_start=None,
+                      initialise=True):
     """phase start, frozen inputs, freeze. Returns (phase_start, inputs commit).
 
-    `later_start` writes a freeze.json that names a commit made after an early core change."""
-    sample_git(root, 'init', '-q', '-b', 'main')
+    `later_start` writes a freeze.json that names a commit made after an early core change.
+    `at_freeze` replaces files in the freeze commit, after freeze.json has pinned the originals."""
+    if initialise:
+        sample_git(root, 'init', '-q', '-b', 'main')
     put(root, 'src/core.c', 'base\n')
     put(root, 'include/core.h', 'base\n')
     start = commit(root, 'phase start')
@@ -927,14 +930,16 @@ def sample_repository(root, early=False, later_start=False):
         put(root, path, (ROOT / path).read_text(encoding='ascii') if path in (BOUNDS, VERDICT)
             else 'frozen ' + path + '\n')
     inputs = commit(root, 'inputs')
-    named = start
+    named = named_start or start
     if early:
         append_to(root, 'src/core.c')
         early_core = commit(root, 'production before the freeze')
-        named = early_core if later_start else start
+        named = early_core if later_start else named
     put(root, FREEZE, json.dumps({'cpu_model_version': 1, 'phase_start': named,
                                   'inputs_sha256': {p: file_digest(root / p) for p in FROZEN}}))
     put(root, AMENDMENTS, '{"amendments": []}\n')
+    for path, text in (at_freeze or {}).items():
+        put(root, path, text)
     commit(root, 'freeze')
     return start, inputs
 
@@ -977,6 +982,112 @@ def checked(root, start):
     return check_history(root, **recorded(root, start))
 
 
+def rewrite_json(root, path, change):
+    data = strict_json((root / path).read_text(encoding='ascii'))
+    change(data)
+    put(root, path, json.dumps(data) + '\n')
+
+
+def entry_for(root, paths):
+    return {'reason': 'self-test', 'manual_section': '750CL:12.2',
+            'inputs_sha256': {p: file_digest(root / p) for p in paths}}
+
+
+def record_rule_faults():
+    """One planted fault for each rule that no other rule backs up."""
+    def reshaped(path, change):
+        return lambda root, inputs: rewrite_json(root, path, change)
+
+    def added(**fields):
+        return lambda root, inputs: rewrite_json(root, AMENDMENTS, lambda data: data[
+            'amendments'].append(dict(entry_for(root, [MODEL]), **fields)))
+
+    def second_freeze(root, inputs):
+        original = (root / FREEZE).read_text(encoding='ascii')
+        (root / FREEZE).unlink()
+        commit(root, 'remove the freeze')
+        put(root, FREEZE, original)
+        commit(root, 'freeze again')
+
+    def changed_in_head(root, inputs):
+        original = (root / VECTORS).read_text(encoding='ascii')
+        append_to(root, VECTORS)
+        commit(root, PREFIX + ' committed')
+        put(root, VECTORS, original)
+
+    def reformatted(root, inputs):
+        append_to(root, AMENDMENTS, '\n')
+        commit(root, PREFIX + ' no entry')
+
+    def overstated(root, inputs):
+        append_to(root, MODEL)
+        rewrite_json(root, AMENDMENTS, lambda data: data['amendments'].append(
+            entry_for(root, [MODEL, VECTORS])))
+        commit(root, PREFIX + ' overstated')
+
+    def staged(root, inputs):
+        original = (root / 'src/core.c').read_text(encoding='ascii')
+        append_to(root, 'src/core.c')
+        sample_git(root, 'add', 'src/core.c')
+        put(root, 'src/core.c', original)
+
+    return [
+        ('freeze_extra_key', 'freeze.json keys', reshaped(FREEZE, lambda d: d.update(x=1))),
+        ('freeze_version', 'model version',
+         reshaped(FREEZE, lambda d: d.update(cpu_model_version=2))),
+        ('freeze_missing_pin', 'must pin the twelve inputs',
+         reshaped(FREEZE, lambda d: d['inputs_sha256'].pop(VECTORS))),
+        ('amendments_shape', 'amendments.json shape', reshaped(AMENDMENTS, lambda d: d.update(x=1))),
+        ('amendment_without_reason', 'amendment entry shape', added(reason=' ')),
+        ('amendment_of_an_unpinned_file', 'amendment pins',
+         added(inputs_sha256={'notes.txt': '0' * 64})),
+        ('second_freeze', 'exactly one commit adding', second_freeze),
+        ('frozen_input_changed_in_head', 'frozen input changed in HEAD', changed_in_head),
+        ('uncommitted_amendment', 'amendments.json is uncommitted', added()),
+        ('amendment_without_entry', 'append exactly one entry', reformatted),
+        ('amendment_overstated', 'differs from the changed files', overstated),
+        ('staged_src', 'uncommitted', staged),
+    ]
+
+
+def bad_freeze_self_test():
+    """Freeze commits that are wrong from the start."""
+    caught = []
+
+    def run(label, diagnostic, prepare):
+        with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
+            root = Path(name).resolve()
+            start = prepare(root)
+            expect_failure(label, diagnostic, lambda: checked(root, start))
+        caught.append(label)
+
+    def wrong_bytes(root):
+        start, _ = sample_repository(root, at_freeze={VECTORS: 'other\n'})
+        put(root, VECTORS, 'frozen ' + VECTORS + '\n')
+        commit(root, 'quiet restore')
+        return start
+
+    def entry_at_freeze(root):
+        entry = {'reason': 'self-test', 'manual_section': '750CL:12.2', 'inputs_sha256':
+                 {MODEL: hashlib.sha256(('frozen %s\n' % MODEL).encode('ascii')).hexdigest()}}
+        return sample_repository(root, at_freeze={
+            AMENDMENTS: json.dumps({'amendments': [entry]}) + '\n'})[0]
+
+    def unrelated_start(root):
+        sample_git(root, 'init', '-q', '-b', 'main')
+        put(root, 'notes.txt', 'side\n')
+        side = commit(root, 'side')
+        sample_git(root, 'checkout', '-q', '--orphan', 'other')
+        sample_git(root, 'rm', '-q', '-r', '-f', '.')
+        sample_repository(root, named_start=side, initialise=False)
+        return side
+
+    run('freeze_commit_differs_from_pin', 'freeze commit differs from its pin', wrong_bytes)
+    run('amendment_present_at_freeze', 'not empty at the freeze', entry_at_freeze)
+    run('phase_start_not_an_ancestor', 'strictly precede', unrelated_start)
+    return caught
+
+
 def history_self_test():
     verified, awaiting = 'oracle_before_core_verified', 'oracle_frozen_awaiting_core'
     model = [MODEL]
@@ -1012,6 +1123,16 @@ def history_self_test():
             sample_git(root, 'update-index', flag, 'src/core.c')
             append_to(root, 'src/core.c')
         return change
+
+    def hidden_deletion(root, inputs):
+        sample_git(root, 'update-index', '--assume-unchanged', 'src/core.c')
+        (root / 'src/core.c').unlink()
+
+    def hidden_symlink(root, inputs):
+        sample_git(root, 'update-index', '--assume-unchanged', 'src/core.c')
+        put(root, 'elsewhere.c', 'base\n')  # the same bytes, so only the link gives it away
+        (root / 'src/core.c').unlink()
+        (root / 'src/core.c').symlink_to(root / 'elsewhere.c')
 
     def excluded(root, inputs):
         put(root, '.git/info/exclude', 'hidden.c\n')
@@ -1051,7 +1172,10 @@ def history_self_test():
         ('assume_unchanged_src', 'uncommitted', hidden('--assume-unchanged')),
         ('skip_worktree_src', 'uncommitted', hidden('--skip-worktree')),
         ('excluded_src', 'uncommitted', excluded),
+        ('hidden_src_deletion', 'uncommitted', hidden_deletion),
+        ('hidden_src_symlink', 'uncommitted', hidden_symlink),
         ('grafted_history', 'grafted', grafted),
+        *record_rule_faults(),
         ('missing_freeze', 'missing file: freeze.json', lambda r, i: (r / FREEZE).unlink()),
         ('amended_ratio', 'differs from bounds.json: RATIOS',
          retuned("'surface': Fraction('1.15')", "'surface': Fraction('1.50')")),
@@ -1099,7 +1223,7 @@ def history_self_test():
                            lambda: check_history(copy, **anchors))
         passed.append(label)
         caught.append(label + '_changed_input')
-    caught += repinned_self_test()
+    caught += repinned_self_test() + bad_freeze_self_test()
     with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
         root = Path(name).resolve()
         start, _ = sample_repository(root, early=True, later_start=True)
