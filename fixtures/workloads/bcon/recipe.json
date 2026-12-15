@@ -4,10 +4,101 @@
   "key": "bcon",
   "harness": "harness.c",
   "include_dir": "include",
-  "kit_sources": ["devkit/libc.c"],
+  "kit_sources": [
+    "devkit/libc.c"
+  ],
   "breadth_bound": 200000000,
   "soak_bound": 400000000,
   "programs": [
-    {"name": "md5", "set": "breadth", "sources": ["md5.c", "md5_test.c"], "test_file": "md5_test.c", "main_rename": "md5_main", "warnings": []}
+    {
+      "name": "aes",
+      "set": "breadth",
+      "sources": [
+        "aes.c",
+        "aes_test.c"
+      ],
+      "test_file": "aes_test.c",
+      "main_rename": "aes_main",
+      "warnings": [
+        "-Wno-implicit-function-declaration"
+      ]
+    },
+    {
+      "name": "arcfour",
+      "set": "breadth",
+      "sources": [
+        "arcfour.c",
+        "arcfour_test.c"
+      ],
+      "test_file": "arcfour_test.c",
+      "main_rename": "arcfour_main",
+      "warnings": []
+    },
+    {
+      "name": "base64",
+      "set": "breadth",
+      "sources": [
+        "base64.c",
+        "base64_test.c"
+      ],
+      "test_file": "base64_test.c",
+      "main_rename": "base64_main",
+      "warnings": []
+    },
+    {
+      "name": "blowfish",
+      "set": "breadth",
+      "sources": [
+        "blowfish.c",
+        "blowfish_test.c"
+      ],
+      "test_file": "blowfish_test.c",
+      "main_rename": "blowfish_main",
+      "warnings": []
+    },
+    {
+      "name": "des",
+      "set": "breadth",
+      "sources": [
+        "des.c",
+        "des_test.c"
+      ],
+      "test_file": "des_test.c",
+      "main_rename": "des_main",
+      "warnings": []
+    },
+    {
+      "name": "md2",
+      "set": "breadth",
+      "sources": [
+        "md2.c",
+        "md2_test.c"
+      ],
+      "test_file": "md2_test.c",
+      "main_rename": "md2_main",
+      "warnings": []
+    },
+    {
+      "name": "md5",
+      "set": "breadth",
+      "sources": [
+        "md5.c",
+        "md5_test.c"
+      ],
+      "test_file": "md5_test.c",
+      "main_rename": "md5_main",
+      "warnings": []
+    },
+    {
+      "name": "rot-13",
+      "set": "breadth",
+      "sources": [
+        "rot-13.c",
+        "rot-13_test.c"
+      ],
+      "test_file": "rot-13_test.c",
+      "main_rename": "rot13_main",
+      "warnings": []
+    }
   ]
 }

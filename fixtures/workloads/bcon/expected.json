@@ -4,6 +4,45 @@
   "commit": "cfbde48414baacf51fc7c74f275190881f037d32",
   "ancestry": "The known answers are the byte arrays inside each upstream test file at the pinned commit; none is retyped here. The expected value is the return value the upstream test function itself documents (1 on pass).",
   "programs": {
-    "md5": {"test_file": "md5_test.c", "test_function": "md5_test", "expected_return": 1}
+    "aes": {
+      "test_file": "aes_test.c",
+      "test_function": "aes_test",
+      "expected_return": 1
+    },
+    "arcfour": {
+      "test_file": "arcfour_test.c",
+      "test_function": "rc4_test",
+      "expected_return": 1
+    },
+    "base64": {
+      "test_file": "base64_test.c",
+      "test_function": "base64_test",
+      "expected_return": 1
+    },
+    "blowfish": {
+      "test_file": "blowfish_test.c",
+      "test_function": "blowfish_test",
+      "expected_return": 1
+    },
+    "des": {
+      "test_file": "des_test.c",
+      "test_function": "des_test",
+      "expected_return": 1
+    },
+    "md2": {
+      "test_file": "md2_test.c",
+      "test_function": "md2_test",
+      "expected_return": 1
+    },
+    "md5": {
+      "test_file": "md5_test.c",
+      "test_function": "md5_test",
+      "expected_return": 1
+    },
+    "rot-13": {
+      "test_file": "rot-13_test.c",
+      "test_function": "rot13_test",
+      "expected_return": 1
+    }
   }
 }

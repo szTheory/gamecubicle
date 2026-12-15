@@ -5,6 +5,7 @@ Run as: python3 -I tests/workload_controls.py
 Every case builds its inputs in memory or in a temporary directory and prints one CONTROL line; any accepted bad input exits 1."""
 import argparse
 import contextlib
+import copy
 import io
 import json
 import os
@@ -199,8 +200,151 @@ def archive_url_shape():
         assert u.startswith('https://codeload.github.com/') and u.endswith('/tar.gz/' + up['commit'])
 
 
+def run_cli(*argv):
+    """run_workloads.cmd_run through its parser-free entry; returns (exit code, stdout, stderr)."""
+    ns = argparse.Namespace(sources=None, runner=sys.executable, only=None, soak=False,
+                            archive=str(run_workloads.devkit_build.DEFAULT_ARCHIVE), workloads=str(run_workloads.WORK))
+    for k, v in argv:
+        setattr(ns, k, v)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = run_workloads.cmd_run(ns)
+    return code, out.getvalue(), err.getvalue()
+
+
+@case
+def absent_sources_report_skipped_and_exit_75_never_zero():
+    with tempfile.TemporaryDirectory() as t:
+        for sources in (Path(t) / 'absent', Path(t)):  # missing directory and empty directory
+            code, out, _ = run_cli(('sources', str(sources)), ('only', 'bcon'))
+            assert code == run_workloads.SKIPPED_EXIT == 75 and 'WORKLOADS SKIPPED-sources-absent' in out, (code, out)
+            assert 'WORKLOADS PASS' not in out
+
+
+@case
+def tampered_or_incomplete_sources_exit_1_naming_the_file():
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t) / 'bcon'
+        d.mkdir()
+        (d / 'stray.txt').write_text('x')
+        code, out, err = run_cli(('sources', t), ('only', 'bcon'))
+        assert code == 1 and 'WORKLOADS FAIL' in out and 'aes.c' in err, (code, out, err)
+
+
+@case
+def unknown_program_and_missing_runner_are_usage_errors():
+    code, _, err = run_cli(('only', 'no-such-program'), ('sources', '/nonexistent'))
+    assert code == 2 and 'unknown' in err
+    code, _, err = run_cli(('only', 'bcon'), ('runner', str(ROOT / 'build/missing-runner')), ('sources', '/nonexistent'))
+    assert code == 2 and 'runner' in err
+
+
+@case
+def check_passes_offline_and_planted_upstream_digest_file_is_detected():
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert run_workloads.cmd_check() == 0
+    with tempfile.TemporaryDirectory() as t:
+        planted = Path(t) / 'planted.txt'
+        planted.write_bytes(b'pretend upstream text\n')
+        digest = run_workloads.sha_file(planted)
+        other = Path(t) / 'other.txt'
+        other.write_bytes(b'project text\n')
+        assert run_workloads.tracked_matches([planted, other], {digest}) == [str(planted)]
+        saved = run_workloads.pinned_digests
+        run_workloads.pinned_digests = lambda *a, **k: {digest}
+        try:
+            rec = json.loads((run_workloads.WORK / 'admission.json').read_text())
+            errs = run_workloads.validate(rec, tracked=[planted, other])
+        finally:
+            run_workloads.pinned_digests = saved
+        assert any('equals a pinned upstream file' in e for e in errs), errs
+        assert run_workloads.validate(rec, tracked=[other]) == []
+        elf = Path(t) / 'fixtures/workloads/x.elf'
+        elf.parent.mkdir(parents=True)
+        elf.write_bytes(b'\x7fELF')
+        assert any('built binary' in e for e in run_workloads.validate(rec, tracked=[elf]))
+
+
+@case
+def check_rejects_tampered_records():
+    rec = json.loads((run_workloads.WORK / 'admission.json').read_text())
+    for name, mut in (('digest', lambda r: r['project_files'].__setitem__('bcon/harness.c', '0' * 64)),
+                      ('commit', lambda r: r['upstreams'][0].__setitem__('commit', '1' * 40)),
+                      ('ledger', lambda r: r.__setitem__('committed_upstream_files', ['md5.c'])),
+                      ('rights', lambda r: r.__setitem__('publication_authorized', True))):
+        r = copy.deepcopy(rec)
+        mut(r)
+        assert run_workloads.validate(r, tracked=[]), name
+
+
+@case
+def product_digest_drift_is_refused():
+    run_workloads.product_check(None, 'md5-O2', 'a' * 64)  # no record: nothing to compare
+    run_workloads.product_check({'products': {'md5-O2': 'a' * 64}}, 'md5-O2', 'a' * 64)
+    for rec in ({'products': {'md5-O2': 'b' * 64}}, {'products': {}}):
+        try:
+            run_workloads.product_check(rec, 'md5-O2', 'a' * 64)
+        except run_workloads.Fail as e:
+            assert 'md5-O2' in str(e) and 'a' * 64 in str(e)
+        else:
+            raise AssertionError('digest drift accepted')
+
+
+@case
+def soak_bounds_stay_within_the_runner_maximum():
+    for k in run_workloads.groups_present():
+        _, recipe, _ = run_workloads.load_group(k)
+        assert 1 <= recipe['breadth_bound'] <= run_workloads.RUNNER_MAX
+        assert 1 <= recipe['soak_bound'] <= 400000000 <= run_workloads.RUNNER_MAX
+
+
+def local_controls(runner):
+    """Controls that build and run (producer, runner and the fetched cache needed). Not part of the opt-in CTest."""
+    import shutil
+    cache = ROOT / '.local/upstream'
+    if not (cache / 'bcon').is_dir():
+        print('LOCAL-CONTROL NOT-RUN: fetched sources absent (this is not a pass)')
+        return 1
+    with tempfile.TemporaryDirectory() as t:
+        src = Path(t) / 'src'
+        shutil.copytree(cache / 'bcon', src / 'bcon')
+        victim = src / 'bcon/md5.c'
+        data = bytearray(victim.read_bytes())
+        data[100] ^= 1
+        victim.write_bytes(bytes(data))
+        code, out, err = run_cli(('sources', str(src)), ('only', 'md5'), ('runner', runner))
+        assert code == 1 and 'md5.c' in err, (code, err)
+        print('LOCAL-CONTROL tampered source exits 1 naming md5.c ok')
+        wl = Path(t) / 'wl'
+        shutil.copytree(run_workloads.WORK, wl)
+        exp = json.loads((wl / 'bcon/expected.json').read_text())
+        exp['programs']['md5']['expected_return'] = 2
+        (wl / 'bcon/expected.json').write_text(json.dumps(exp))
+        (wl / 'admission.json').unlink()  # the digest check would catch this first; test the FAIL path itself
+        code, out, err = run_cli(('sources', str(cache)), ('only', 'md5'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
+        assert code == 1 and 'name=md5 result=FAIL' in out, (code, out, err)
+        print('LOCAL-CONTROL wrong expected value makes md5 FAIL (exit 1) ok')
+        shutil.copy(run_workloads.WORK / 'bcon/expected.json', wl / 'bcon/expected.json')
+        (wl / 'bcon/expected.json').write_text(json.dumps(exp))
+        shutil.copy(run_workloads.WORK / 'admission.json', wl / 'admission.json')
+        code, out, err = run_cli(('sources', str(cache)), ('only', 'md5'), ('runner', runner), ('workloads', str(wl)))
+        assert code == 1 and 'digest' in err, (code, err)
+        print('LOCAL-CONTROL a changed expected file is also caught by the product digest ok')
+        rec = json.loads((run_workloads.WORK / 'admission.json').read_text())
+        rec['products']['md5-O2'] = '0' * 64
+        shutil.rmtree(wl)
+        shutil.copytree(run_workloads.WORK, wl)
+        (wl / 'admission.json').write_text(json.dumps(rec))
+        code, out, err = run_cli(('sources', str(cache)), ('only', 'md5'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
+        assert code == 1 and 'product digest mismatch for md5-O2' in err, (code, out, err)
+        print('LOCAL-CONTROL tampered product digest exits 1 ok')
+    return 0
+
+
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--local', metavar='RUNNER', help='also run the controls that need the producer, the runner and the fetched cache')
+    args = ap.parse_args()
     real_connect = socket.socket.connect
 
     def no_socket(*a, **k):
@@ -220,6 +364,8 @@ def main():
     if failed:
         sys.exit(1)
     print('WORKLOAD_CONTROLS_PASS cases=%d' % len(CASES))
+    if args.local:
+        sys.exit(local_controls(args.local))
 
 
 if __name__ == '__main__':
