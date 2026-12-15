@@ -1,0 +1,9 @@
+{
+  "schema": "gamecubicle.workload-expected.v1",
+  "upstream": "B-Con/crypto-algorithms",
+  "commit": "cfbde48414baacf51fc7c74f275190881f037d32",
+  "ancestry": "The known answers are the byte arrays inside each upstream test file at the pinned commit; none is retyped here. The expected value is the return value the upstream test function itself documents (1 on pass).",
+  "programs": {
+    "md5": {"test_file": "md5_test.c", "test_function": "md5_test", "expected_return": 1}
+  }
+}

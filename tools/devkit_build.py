@@ -121,10 +121,12 @@ def run(argv, cwd, env):
     return text.decode(errors='replace')
 
 
-def build(zig, env, work, kit, srcs, out, opt, defines=(), includes=(), define_for=()):
+def build(zig, env, work, kit, srcs, out, opt, defines=(), includes=(), define_for=(), warnings=()):
     """Compile each source to an object then link with the kit start file and link script. kit is the kit root
     (the directory holding devkit/)."""
     require(opt in OPTS, 'only -O2 and -Os are accepted (-O0 does not link under the pinned producer)')
+    for w in warnings:
+        require(w.startswith('-Wno-') and w.isascii() and ' ' not in w, 'only -Wno-* warning flags are accepted: ' + w)
     for a in list(defines) + list(includes):
         require(a not in FORBIDDEN_FLAGS and not a.startswith('-O') and a != '-msoft-float', 'refused flag ' + a)
     per_file = {}
@@ -144,7 +146,7 @@ def build(zig, env, work, kit, srcs, out, opt, defines=(), includes=(), define_f
         inc += ['-I', str(d)]
     objs = []
     for i, s in enumerate([kit / 'devkit/start.s'] + [Path(x) for x in srcs]):
-        extra = []
+        extra = list(warnings)
         for d in defines:
             extra.append('-D' + d)
         key = str(s)

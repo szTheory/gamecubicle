@@ -1,0 +1,13 @@
+{
+  "schema": "gamecubicle.workload-recipe.v1",
+  "upstream": "B-Con/crypto-algorithms",
+  "key": "bcon",
+  "harness": "harness.c",
+  "include_dir": "include",
+  "kit_sources": ["devkit/libc.c"],
+  "breadth_bound": 200000000,
+  "soak_bound": 400000000,
+  "programs": [
+    {"name": "md5", "set": "breadth", "sources": ["md5.c", "md5_test.c"], "test_file": "md5_test.c", "main_rename": "md5_main", "warnings": []}
+  ]
+}
