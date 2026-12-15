@@ -25,6 +25,7 @@
 #
 # Project policies:
 # policy project_unlisted_refused: unlisted words are refused.
+# inherited words: the words recorded for mftb_tbl and mftb_tbu are the mfspr spelling with SPR 268 and 269. Those words are inherited time-base reads for every destination register, so they are not mfspr_other and are not refused.
 # policy project_invalid_form_refused: forms the manual calls invalid and words with a nonzero reserved field are refused.
 # policy project_trap_refused: a taken tw or twi is refused; an untaken one retires.
 # policy project_divide_undefined: divide by zero, and 0x80000000 divided by -1 (signed), write 0, set OV and SO only in the o forms, and record forms set CR0 from the written 0 (project-defined, taken from no emulator).

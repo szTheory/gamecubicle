@@ -2333,7 +2333,7 @@ case=ecowx/1 word=7c642b6c label=- in:r3=80100010,r4=80100020,r5=00000008,cr=135
 case=mftb_other/1 word=7c6e42e6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
 case=mfspr_other/1 word=7c70faa6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
 case=mtspr_other/1 word=7c70fba6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
-case=mfspr_other/2 word=7c6c42a6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
+case=mfspr_other/2 word=7c7c42a6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
 case=mfspr_other/3 word=7c7f42a6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
 case=mtspr_other/2 word=7c6c43a6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED
 case=mftb_other/2 word=7c6102e6 label=- in:r3=80100010,r4=80100020,r5=00000008,cr=13579bdf,xer=20000000,m@80100010=8a1b2c3d4e5f60718293a4b5c6d7e8f9 out:stop=GC_UNSUPPORTED

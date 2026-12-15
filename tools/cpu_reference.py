@@ -229,7 +229,10 @@ def _decode_31(word, f1, f2, f3):
     if xo == 339 and not rc:  # mfspr.  PEM 8.2; 750CL 4.5.7.
         spr = f2 | (f3 << 5)
         names = {1: "mfspr_xer", 8: "mfspr_lr", 9: "mfspr_ctr",
-                 22: "mfspr_dec", 26: "mfspr_srr0", 27: "mfspr_srr1"}
+                 22: "mfspr_dec", 26: "mfspr_srr0", 27: "mfspr_srr1",
+                 # mfspr spelling of the inherited time-base reads, per the
+                 # inventory "inherited words" line.  750CL 2.3.4.6.
+                 268: "mftb_tbl", 269: "mftb_tbu"}
         return (names[spr], (f1, spr)) if spr in names else None
     if xo == 467 and not rc:  # mtspr.  PEM 8.2; 750CL 4.5.7.
         spr = f2 | (f3 << 5)
@@ -1559,7 +1562,7 @@ def refused_words():
     add("mftb_other", _spr(371, 3, 270))
     add("mfspr_other", _spr(339, 3, 1008))
     add("mtspr_other", _spr(467, 3, 1008))
-    add("mfspr_other", _spr(339, 3, 268))
+    add("mfspr_other", _spr(339, 3, 284))
     add("mfspr_other", _spr(339, 3, 287))
     add("mtspr_other", _spr(467, 3, 268))
     add("mftb_other", _spr(371, 3, 1))

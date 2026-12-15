@@ -6,6 +6,15 @@
       "inputs_sha256": {
         "tools/cpu_bench_verdict.py": "20127adfc81abce3a5f6d4bf4ee2ed3bece9a4f7d484a7feda319d45ac26b872"
       }
+    },
+    {
+      "reason": "The mftb_tbl and mftb_tbu words are the mfspr spelling with SPR 268 and 269. A refusal vector composed by the author used SPR 268 as mfspr_other and contradicted the inherited rows. The inventory now says so, and the isolated author changed the model and that one vector.",
+      "manual_section": "750CL mftb instruction page and section 12.2; the pinned assembler spelling recorded in source-inventory.md",
+      "inputs_sha256": {
+        "fixtures/cpu-oracle/inventory.tsv": "fa9597a02ef8a06b27559cdbc47aac72cf141b19a919d2965525ae5bffc95fc4",
+        "fixtures/cpu-oracle/vectors.txt": "b05148da64434988d926bb474e9d20a9f9f28eac6caf470742f134293033b991",
+        "tools/cpu_reference.py": "44d0ce7c5a25b1da19e92b92562d615b8cdb8b87656c23397ec419f1b03d6632"
+      }
     }
   ]
 }
