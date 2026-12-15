@@ -15,6 +15,14 @@
 
 #define TEST_PC UINT32_C(0x80010000)
 #define MAX_WORDS 12288u
+/* Non-vacuity floors, fixed before the first full run and never lowered to pass: words, keys covered, and stop
+ * classes. A run under any floor fails, as does a class with no word. */
+#define FLOOR_WORDS 8000u
+#define FLOOR_PRIMARY 64u
+#define FLOOR_EXT 2048u /* all 1024 extended opcodes under each of 19 and 31 */
+#define FLOOR_RETIRE 400u
+#define FLOOR_FAULT 20u
+#define FLOOR_REFUSE 6000u
 #define MAX_PROLOGUE 40u
 #define IMAGE_BYTES (256u + 4u * (MAX_PROLOGUE + 1u))
 
@@ -58,6 +66,8 @@ struct entry { uint32_t word; int accept; };
 static struct entry entries[MAX_WORDS];
 static unsigned entry_count;
 static int wrong_verdict, wrong_key_table;
+static uint8_t primary_seen[64];
+static uint8_t ext_seen[2][1024];
 
 static void put(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
@@ -144,12 +154,18 @@ int main(int argc, char **argv) {
         int expected = entries[i].accept;
         if (wrong_verdict && i == 0) expected = !expected;
         ++compared;
+        {
+            const unsigned op = words[n] >> 26, ext = (words[n] >> 1) & 0x3ffu;
+            primary_seen[op] = 1;
+            if (op == 19) ext_seen[0][ext] = 1;
+            if (op == 31) ext_seen[1][ext] = 1;
+        }
         if (accept) ++accepted; else ++refused;
         if (p.stop == GC_BUDGET_EXHAUSTED && p.retired == 1) ++retired;
         if (p.stop == GC_MEMORY_FAULT) ++faulted;
         if (!table_has(entries[i].word)) {
             ++table_refused;
-            if (expected) { /* the table says this key is no instruction and the model file accepted it */
+            if (entries[i].accept) { /* the table says this key is no instruction and the model file accepted it */
                 ++table_differing;
                 fprintf(stderr, "CPU_SWEEP_TABLE_DIFF word=%08X key table: refuse, model: accept\n",
                         (unsigned)entries[i].word);
@@ -172,7 +188,17 @@ int main(int argc, char **argv) {
         return wrong_verdict && differing == 1 ? 42 : 1;
     }
     CHECK(compared && !wrong_verdict);
-    printf("CPU_SWEEP_PASS words=%u accept=%u refuse=%u retire=%u fault=%u table_refused=%u\n", compared, accepted,
-           refused, retired, faulted, table_refused);
+    unsigned primaries = 0, extended = 0;
+    for (unsigned k = 0; k < 64; ++k) primaries += primary_seen[k];
+    for (unsigned k = 0; k < 1024; ++k) extended += ext_seen[0][k] + ext_seen[1][k];
+    if (compared < FLOOR_WORDS || primaries < FLOOR_PRIMARY || extended < FLOOR_EXT || retired < FLOOR_RETIRE ||
+        faulted < FLOOR_FAULT || refused < FLOOR_REFUSE || !accepted) {
+        fprintf(stderr, "CPU_SWEEP_FAIL below a floor: words=%u/%u primaries=%u/%u extended=%u/%u retire=%u/%u "
+                        "fault=%u/%u refuse=%u/%u\n", compared, FLOOR_WORDS, primaries, FLOOR_PRIMARY, extended,
+                FLOOR_EXT, retired, FLOOR_RETIRE, faulted, FLOOR_FAULT, refused, FLOOR_REFUSE);
+        return 1;
+    }
+    printf("CPU_SWEEP_PASS words=%u accept=%u refuse=%u retire=%u fault=%u table_refused=%u primaries=%u extended=%u\n",
+           compared, accepted, refused, retired, faulted, table_refused, primaries, extended);
     return 0;
 }

@@ -34,7 +34,7 @@ import cpu_oracle_check as oracle  # noqa: E402
 OUTPUT = ROOT / 'fixtures' / 'cpu-oracle' / 'sweep-verdicts.txt'
 MODEL_PATH = ROOT / oracle.MODEL
 NAME = 'cpu_sweep_gen.py'
-SET_NAME = 'tracer'
+SET_NAME = 'full'
 
 
 def primary_patterns(op):
@@ -79,7 +79,15 @@ def tracer_words():
 
 
 def word_set():
-    return tracer_words()
+    words = set()
+    for op in range(64):
+        if op in (19, 31):
+            for xo in range(1024):
+                words.update(no_trap(w) for w in extended_patterns(op, xo))
+        else:
+            words.update(no_trap(w) for w in primary_patterns(op))
+    words.update(tracer_words())
+    return words
 
 
 def model_digest():
