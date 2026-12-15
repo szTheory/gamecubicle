@@ -165,7 +165,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * capabilities and adds GC_CAP_CPU: the integer arithmetic, logical, rotate, shift and compare forms, the CR
  * logical and move forms, the XER, LR and CTR moves, isync, tw and twi (a taken trap is refused) and every
  * BO, AA and LK form of the branches. It is spec-derived and hardware-unverified. Every earlier profile
- * refuses the words it adds.
+ * refuses the words it adds. It adds no misaligned-access support; dcbf and memory faults behave as on
+ * homebrew-gx-audio-1.
  * gc_load_homebrew accepts all seven homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */

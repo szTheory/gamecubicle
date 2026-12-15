@@ -30,6 +30,10 @@
 #define EXPECT_KNOWN 159u
 #define LEGACY_PROFILES 7u
 #define LEGACY_WORDS 131u
+#define LEGACY_ACCEPTED 16u
+/* Admit cases of the load, store, multiple and cache classes, not run here. */
+#define EXPECT_SKIPPED_ADMIT 492u
+#define EXPECT_SKIPPED_KNOWN 48u
 
 enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
        DIFF_XER = 64, DIFF_MEMORY = 128, DIFF_CODE = 256, DIFF_RAM = 512 };
@@ -37,6 +41,7 @@ enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16,
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "CPU_API_FAIL line=%d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
 struct form { char name[32], klass[24]; int refuse, admit, scanned; };
+struct named { const char *form; uint32_t word; };
 struct mem { uint32_t address; unsigned size; uint8_t bytes[MAX_MEM_BYTES]; };
 struct state { uint32_t gpr[32], cr, xer, lr, ctr, pc; unsigned mems; struct mem mem[MAX_MEM]; };
 struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; };
@@ -335,16 +340,22 @@ static int listed(const char *list, const char *name) {
     return 0;
 }
 
+/* The classes left to the load and store work. */
+static int deferred(const struct form *f) {
+    return !strcmp(f->klass, "load") || !strcmp(f->klass, "store") || !strcmp(f->klass, "multiple") ||
+           !strcmp(f->klass, "cache");
+}
+
 static int selected(const struct form *f) {
     if (!only_list && !class_list)
-        return f->refuse || (strcmp(f->klass, "load") && strcmp(f->klass, "store") &&
-                             strcmp(f->klass, "multiple") && strcmp(f->klass, "cache"));
+        return f->refuse || (f->admit && !deferred(f));
     if (only_list && listed(only_list, f->name)) return 1;
     return class_list && listed(class_list, f->refuse ? "refuse" : f->klass);
 }
 
 /* Runs every selected line of one oracle file; returns the number of differing cases. */
-static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse) {
+static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse,
+                         unsigned *skipped) {
     char line[MAX_LINE];
     unsigned failures = 0;
     static struct vcase c;
@@ -354,7 +365,7 @@ static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *a
         if (line[0] == '#' || !line[0]) continue;
         parse_case(line, known, &c);
         struct form *form = find_form(c.id);
-        if (!selected(form)) continue;
+        if (!selected(form)) { ++*skipped; continue; }
         if (wrong_result) {
             if (form->refuse || c.stop != GC_BUDGET_EXHAUSTED) continue;
             c.out.xer ^= 1u;
@@ -421,147 +432,204 @@ static void profile_contract(gc_machine *cpu) {
     CHECK(gc_read_fixed_point_registers(cpu, NULL) == GC_INVALID_ARGUMENT);
 }
 
-/* One word of every new form, on every earlier profile: refused with nothing changed. */
+/* One word of each form an earlier profile must refuse, in a variant none of them accepts. */
+static const struct named refused[] = {
+    {"mtcrf", UINT32_C(0x7c6ff120)}, /* mtcrf 0xff,3 */
+    {"mtspr_xer", UINT32_C(0x7c6103a6)}, /* mtxer 3 */
+    {"mfspr_xer", UINT32_C(0x7c6102a6)}, /* mfxer 3 */
+    {"addc", UINT32_C(0x7c642814)}, /* addc 3,4,5 */
+    {"addc.", UINT32_C(0x7c642815)}, /* addc. */
+    {"addco", UINT32_C(0x7c642c14)}, /* addco */
+    {"addco.", UINT32_C(0x7c642c15)}, /* addco. */
+    {"add.", UINT32_C(0x7c642a15)}, /* add. 3,4,5 */
+    {"addo", UINT32_C(0x7c642e14)}, /* addo 3,4,5 */
+    {"addo.", UINT32_C(0x7c642e15)}, /* addo. 3,4,5 */
+    {"adde", UINT32_C(0x7c642914)}, /* adde 3,4,5 */
+    {"adde.", UINT32_C(0x7c642915)}, /* adde. 3,4,5 */
+    {"addeo", UINT32_C(0x7c642d14)}, /* addeo 3,4,5 */
+    {"addeo.", UINT32_C(0x7c642d15)}, /* addeo. 3,4,5 */
+    {"addme", UINT32_C(0x7c6401d4)}, /* addme 3,4 */
+    {"addme.", UINT32_C(0x7c6401d5)}, /* addme. 3,4 */
+    {"addmeo", UINT32_C(0x7c6405d4)}, /* addmeo 3,4 */
+    {"addmeo.", UINT32_C(0x7c6405d5)}, /* addmeo. 3,4 */
+    {"addze", UINT32_C(0x7c640194)}, /* addze 3,4 */
+    {"addze.", UINT32_C(0x7c640195)}, /* addze. 3,4 */
+    {"addzeo", UINT32_C(0x7c640594)}, /* addzeo 3,4 */
+    {"addzeo.", UINT32_C(0x7c640595)}, /* addzeo. 3,4 */
+    {"subf.", UINT32_C(0x7c642851)}, /* subf. 3,4,5 */
+    {"subfo", UINT32_C(0x7c642c50)}, /* subfo 3,4,5 */
+    {"subfo.", UINT32_C(0x7c642c51)}, /* subfo. 3,4,5 */
+    {"subfc", UINT32_C(0x7c642810)}, /* subfc 3,4,5 */
+    {"subfc.", UINT32_C(0x7c642811)}, /* subfc. 3,4,5 */
+    {"subfco", UINT32_C(0x7c642c10)}, /* subfco 3,4,5 */
+    {"subfco.", UINT32_C(0x7c642c11)}, /* subfco. 3,4,5 */
+    {"subfe", UINT32_C(0x7c642910)}, /* subfe 3,4,5 */
+    {"subfe.", UINT32_C(0x7c642911)}, /* subfe. 3,4,5 */
+    {"subfeo", UINT32_C(0x7c642d10)}, /* subfeo 3,4,5 */
+    {"subfeo.", UINT32_C(0x7c642d11)}, /* subfeo. 3,4,5 */
+    {"subfme", UINT32_C(0x7c6401d0)}, /* subfme 3,4 */
+    {"subfme.", UINT32_C(0x7c6401d1)}, /* subfme. 3,4 */
+    {"subfmeo", UINT32_C(0x7c6405d0)}, /* subfmeo 3,4 */
+    {"subfmeo.", UINT32_C(0x7c6405d1)}, /* subfmeo. 3,4 */
+    {"subfze", UINT32_C(0x7c640190)}, /* subfze 3,4 */
+    {"subfze.", UINT32_C(0x7c640191)}, /* subfze. 3,4 */
+    {"subfzeo", UINT32_C(0x7c640590)}, /* subfzeo 3,4 */
+    {"subfzeo.", UINT32_C(0x7c640591)}, /* subfzeo. 3,4 */
+    {"neg", UINT32_C(0x7c6400d0)}, /* neg 3,4 */
+    {"neg.", UINT32_C(0x7c6400d1)}, /* neg. 3,4 */
+    {"nego", UINT32_C(0x7c6404d0)}, /* nego 3,4 */
+    {"nego.", UINT32_C(0x7c6404d1)}, /* nego. 3,4 */
+    {"mullw", UINT32_C(0x7c6429d6)}, /* mullw 3,4,5 */
+    {"mullw.", UINT32_C(0x7c6429d7)}, /* mullw. 3,4,5 */
+    {"mullwo", UINT32_C(0x7c642dd6)}, /* mullwo 3,4,5 */
+    {"mullwo.", UINT32_C(0x7c642dd7)}, /* mullwo. 3,4,5 */
+    {"divw", UINT32_C(0x7c642bd6)}, /* divw 3,4,5 */
+    {"divw.", UINT32_C(0x7c642bd7)}, /* divw. 3,4,5 */
+    {"divwo", UINT32_C(0x7c642fd6)}, /* divwo 3,4,5 */
+    {"divwo.", UINT32_C(0x7c642fd7)}, /* divwo. 3,4,5 */
+    {"divwu", UINT32_C(0x7c642b96)}, /* divwu 3,4,5 */
+    {"divwu.", UINT32_C(0x7c642b97)}, /* divwu. 3,4,5 */
+    {"divwuo", UINT32_C(0x7c642f96)}, /* divwuo 3,4,5 */
+    {"divwuo.", UINT32_C(0x7c642f97)}, /* divwuo. 3,4,5 */
+    {"mulhw", UINT32_C(0x7c642896)}, /* mulhw 3,4,5 */
+    {"mulhw.", UINT32_C(0x7c642897)}, /* mulhw. 3,4,5 */
+    {"mulhwu", UINT32_C(0x7c642816)}, /* mulhwu 3,4,5 */
+    {"mulhwu.", UINT32_C(0x7c642817)}, /* mulhwu. 3,4,5 */
+    {"addic", UINT32_C(0x3064fffa)}, /* addic 3,4,-6 */
+    {"addic.", UINT32_C(0x3464fffa)}, /* addic. 3,4,-6 */
+    {"subfic", UINT32_C(0x2064fff9)}, /* subfic 3,4,-7 */
+    {"mulli", UINT32_C(0x1c64fff7)}, /* mulli 3,4,-9 */
+    {"and", UINT32_C(0x7c832838)}, /* and 3,4,5 */
+    {"and.", UINT32_C(0x7c832839)}, /* and. 3,4,5 */
+    {"andc", UINT32_C(0x7c832878)}, /* andc 3,4,5 */
+    {"andc.", UINT32_C(0x7c832879)}, /* andc. 3,4,5 */
+    {"or.", UINT32_C(0x7c832b79)}, /* or. 3,4,5 */
+    {"orc", UINT32_C(0x7c832b38)}, /* orc 3,4,5 */
+    {"orc.", UINT32_C(0x7c832b39)}, /* orc. 3,4,5 */
+    {"xor", UINT32_C(0x7c832a78)}, /* xor 3,4,5 */
+    {"xor.", UINT32_C(0x7c832a79)}, /* xor. 3,4,5 */
+    {"nand", UINT32_C(0x7c832bb8)}, /* nand 3,4,5 */
+    {"nand.", UINT32_C(0x7c832bb9)}, /* nand. 3,4,5 */
+    {"nor", UINT32_C(0x7c8328f8)}, /* nor 3,4,5 */
+    {"nor.", UINT32_C(0x7c8328f9)}, /* nor. 3,4,5 */
+    {"eqv", UINT32_C(0x7c832a38)}, /* eqv 3,4,5 */
+    {"eqv.", UINT32_C(0x7c832a39)}, /* eqv. 3,4,5 */
+    {"andis.", UINT32_C(0x74838001)}, /* andis. 3,4,0x8001 */
+    {"oris", UINT32_C(0x64838001)}, /* oris 3,4,0x8001 */
+    {"xori", UINT32_C(0x68838001)}, /* xori 3,4,0x8001 */
+    {"xoris", UINT32_C(0x6c838001)}, /* xoris 3,4,0x8001 */
+    {"extsb", UINT32_C(0x7c830774)}, /* extsb 3,4 */
+    {"extsb.", UINT32_C(0x7c830775)}, /* extsb. 3,4 */
+    {"extsh", UINT32_C(0x7c830734)}, /* extsh 3,4 */
+    {"extsh.", UINT32_C(0x7c830735)}, /* extsh. 3,4 */
+    {"cntlzw", UINT32_C(0x7c830034)}, /* cntlzw 3,4 */
+    {"cntlzw.", UINT32_C(0x7c830035)}, /* cntlzw. 3,4 */
+    {"rlwimi.", UINT32_C(0x5083298f)}, /* rlwimi. 3,4,5,6,7 */
+    {"rlwinm.", UINT32_C(0x5483298f)}, /* rlwinm. 3,4,5,6,7 */
+    {"rlwnm", UINT32_C(0x5c83298e)}, /* rlwnm 3,4,5,6,7 */
+    {"rlwnm.", UINT32_C(0x5c83298f)}, /* rlwnm. 3,4,5,6,7 */
+    {"slw", UINT32_C(0x7c832830)}, /* slw 3,4,5 */
+    {"slw.", UINT32_C(0x7c832831)}, /* slw. 3,4,5 */
+    {"srw", UINT32_C(0x7c832c30)}, /* srw 3,4,5 */
+    {"srw.", UINT32_C(0x7c832c31)}, /* srw. 3,4,5 */
+    {"sraw", UINT32_C(0x7c832e30)}, /* sraw 3,4,5 */
+    {"sraw.", UINT32_C(0x7c832e31)}, /* sraw. 3,4,5 */
+    {"srawi", UINT32_C(0x7c832e70)}, /* srawi 3,4,5 */
+    {"srawi.", UINT32_C(0x7c832e71)}, /* srawi. 3,4,5 */
+    {"cmp", UINT32_C(0x7e832000)}, /* cmp 5,0,3,4 */
+    {"cmpi", UINT32_C(0x2e83fff9)}, /* cmpi 5,0,3,-7 */
+    {"cmpl", UINT32_C(0x7e832040)}, /* cmpl 5,0,3,4 */
+    {"cmpli", UINT32_C(0x2a838001)}, /* cmpli 5,0,3,0x8001 */
+    {"crand", UINT32_C(0x4c221a02)}, /* crand 1,2,3 */
+    {"crandc", UINT32_C(0x4c221902)}, /* crandc 1,2,3 */
+    {"creqv", UINT32_C(0x4c221a42)}, /* creqv 1,2,3 */
+    {"crnand", UINT32_C(0x4c2219c2)}, /* crnand 1,2,3 */
+    {"crnor", UINT32_C(0x4c221842)}, /* crnor 1,2,3 */
+    {"cror", UINT32_C(0x4c221b82)}, /* cror 1,2,3 */
+    {"crorc", UINT32_C(0x4c221b42)}, /* crorc 1,2,3 */
+    {"crxor", UINT32_C(0x4c221982)}, /* crxor 1,2,3 */
+    {"mcrf", UINT32_C(0x4e880000)}, /* mcrf 5,2 */
+    {"mfcr", UINT32_C(0x7c600026)}, /* mfcr 3 */
+    {"mcrxr", UINT32_C(0x7ca00400)}, /* mcrxr 1 */
+    {"mfspr_ctr", UINT32_C(0x7c6902a6)}, /* mfctr 3 */
+    {"isync", UINT32_C(0x4c00012c)}, /* isync */
+    {"tw", UINT32_C(0x7c832008)}, /* tw 4,3,4, untaken */
+    {"twi", UINT32_C(0x0c830000)}, /* twi 4,3,0, untaken */
+    {"ba", UINT32_C(0x48001202)}, /* ba 0x1200 */
+    {"bla", UINT32_C(0x48002403)}, /* bla 0x2400 */
+    {"bc", UINT32_C(0x41020018)}, /* bc 8,2,.+24 */
+    {"bca", UINT32_C(0x408a1302)}, /* bca 4,10,0x1300 */
+    {"bcl", UINT32_C(0x40820019)}, /* bcl 4,2,.+24 */
+    {"bcla", UINT32_C(0x41061403)}, /* bcla 8,6,0x1400 */
+    {"bclr", UINT32_C(0x4c820020)}, /* bclr 4,2 */
+    {"bclrl", UINT32_C(0x4c890021)}, /* bclrl 4,9 */
+    {"bcctr", UINT32_C(0x4d860420)}, /* bcctr 12,6 */
+    {"bcctrl", UINT32_C(0x4c890421)}, /* bcctrl 4,9 */
+};
+/* The other admit forms: words that earlier profiles already execute. */
+static const struct named legacy_accepted[] = {
+    {"add", UINT32_C(0x7c642a14)},
+    {"subf", UINT32_C(0x7c642850)},
+    {"or", UINT32_C(0x7c832b78)},
+    {"andi.", UINT32_C(0x70830001)},
+    {"addi", UINT32_C(0x38640001)},
+    {"addis", UINT32_C(0x3c640001)},
+    {"ori", UINT32_C(0x60830001)},
+    {"rlwimi", UINT32_C(0x5083298e)},
+    {"rlwinm", UINT32_C(0x5483298e)},
+    {"mfspr_lr", UINT32_C(0x7c6802a6)},
+    {"mtspr_lr", UINT32_C(0x7c6803a6)},
+    {"mtspr_ctr", UINT32_C(0x7c6903a6)},
+    {"sync", UINT32_C(0x7c0004ac)},
+    {"eieio", UINT32_C(0x7c0006ac)},
+    {"b", UINT32_C(0x48000010)},
+    {"bl", UINT32_C(0x48000011)},
+};
+
+static unsigned named_in(const struct named *list, size_t n, const char *name) {
+    unsigned found = 0;
+    for (size_t i = 0; i < n; ++i) found += !strcmp(list[i].form, name);
+    return found;
+}
+
+/* Every admit form outside the deferred classes is in exactly one of the two lists, and the lists name nothing
+ * else. The accepted words are checked to retire on the newest earlier profile. */
+static void legacy_cross_check(void) {
+    const size_t n = sizeof(refused) / sizeof(refused[0]);
+    const size_t a = sizeof(legacy_accepted) / sizeof(legacy_accepted[0]);
+    CHECK(n == LEGACY_WORDS && a == LEGACY_ACCEPTED);
+    unsigned forms_refused = 0, forms_accepted = 0;
+    for (unsigned i = 0; i < form_count; ++i) {
+        if (!forms[i].admit || deferred(&forms[i])) continue;
+        const unsigned in_refused = named_in(refused, n, forms[i].name);
+        const unsigned in_accepted = named_in(legacy_accepted, a, forms[i].name);
+        if (in_refused + in_accepted != 1) {
+            fprintf(stderr, "CPU_API_FAIL legacy lists: form %s listed %u times\n", forms[i].name,
+                    in_refused + in_accepted);
+            exit(1);
+        }
+        forms_refused += in_refused;
+        forms_accepted += in_accepted;
+    }
+    CHECK(forms_refused == LEGACY_WORDS && forms_accepted == LEGACY_ACCEPTED);
+
+    static struct image im;
+    const struct state none = {0};
+    for (size_t i = 0; i < a; ++i) {
+        build_image(&im, &legacy_accepted[i].word, 1, &none);
+        gc_machine *m = create(GC_PROFILE_HOMEBREW_GX_AUDIO, &im);
+        gc_progress p;
+        CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1);
+        gc_destroy(m);
+    }
+}
+
+/* Each listed word on every earlier profile: refused with nothing changed. */
 static unsigned legacy_refusals(void) {
-    static const uint32_t refused[] = {
-        UINT32_C(0x7c6ff120), /* mtcrf 0xff,3 */
-        UINT32_C(0x7c6103a6), /* mtxer 3 */
-        UINT32_C(0x7c6102a6), /* mfxer 3 */
-        UINT32_C(0x7c642814), /* addc 3,4,5 */
-        UINT32_C(0x7c642815), /* addc. */
-        UINT32_C(0x7c642c14), /* addco */
-        UINT32_C(0x7c642c15), /* addco. */
-        /* The arithmetic, logical and rotate/shift forms, in inventory order. */
-        UINT32_C(0x7c642a15), /* add. 3,4,5 */
-        UINT32_C(0x7c642e14), /* addo 3,4,5 */
-        UINT32_C(0x7c642e15), /* addo. 3,4,5 */
-        UINT32_C(0x7c642914), /* adde 3,4,5 */
-        UINT32_C(0x7c642915), /* adde. 3,4,5 */
-        UINT32_C(0x7c642d14), /* addeo 3,4,5 */
-        UINT32_C(0x7c642d15), /* addeo. 3,4,5 */
-        UINT32_C(0x7c6401d4), /* addme 3,4 */
-        UINT32_C(0x7c6401d5), /* addme. 3,4 */
-        UINT32_C(0x7c6405d4), /* addmeo 3,4 */
-        UINT32_C(0x7c6405d5), /* addmeo. 3,4 */
-        UINT32_C(0x7c640194), /* addze 3,4 */
-        UINT32_C(0x7c640195), /* addze. 3,4 */
-        UINT32_C(0x7c640594), /* addzeo 3,4 */
-        UINT32_C(0x7c640595), /* addzeo. 3,4 */
-        UINT32_C(0x7c642851), /* subf. 3,4,5 */
-        UINT32_C(0x7c642c50), /* subfo 3,4,5 */
-        UINT32_C(0x7c642c51), /* subfo. 3,4,5 */
-        UINT32_C(0x7c642810), /* subfc 3,4,5 */
-        UINT32_C(0x7c642811), /* subfc. 3,4,5 */
-        UINT32_C(0x7c642c10), /* subfco 3,4,5 */
-        UINT32_C(0x7c642c11), /* subfco. 3,4,5 */
-        UINT32_C(0x7c642910), /* subfe 3,4,5 */
-        UINT32_C(0x7c642911), /* subfe. 3,4,5 */
-        UINT32_C(0x7c642d10), /* subfeo 3,4,5 */
-        UINT32_C(0x7c642d11), /* subfeo. 3,4,5 */
-        UINT32_C(0x7c6401d0), /* subfme 3,4 */
-        UINT32_C(0x7c6401d1), /* subfme. 3,4 */
-        UINT32_C(0x7c6405d0), /* subfmeo 3,4 */
-        UINT32_C(0x7c6405d1), /* subfmeo. 3,4 */
-        UINT32_C(0x7c640190), /* subfze 3,4 */
-        UINT32_C(0x7c640191), /* subfze. 3,4 */
-        UINT32_C(0x7c640590), /* subfzeo 3,4 */
-        UINT32_C(0x7c640591), /* subfzeo. 3,4 */
-        UINT32_C(0x7c6400d0), /* neg 3,4 */
-        UINT32_C(0x7c6400d1), /* neg. 3,4 */
-        UINT32_C(0x7c6404d0), /* nego 3,4 */
-        UINT32_C(0x7c6404d1), /* nego. 3,4 */
-        UINT32_C(0x7c6429d6), /* mullw 3,4,5 */
-        UINT32_C(0x7c6429d7), /* mullw. 3,4,5 */
-        UINT32_C(0x7c642dd6), /* mullwo 3,4,5 */
-        UINT32_C(0x7c642dd7), /* mullwo. 3,4,5 */
-        UINT32_C(0x7c642bd6), /* divw 3,4,5 */
-        UINT32_C(0x7c642bd7), /* divw. 3,4,5 */
-        UINT32_C(0x7c642fd6), /* divwo 3,4,5 */
-        UINT32_C(0x7c642fd7), /* divwo. 3,4,5 */
-        UINT32_C(0x7c642b96), /* divwu 3,4,5 */
-        UINT32_C(0x7c642b97), /* divwu. 3,4,5 */
-        UINT32_C(0x7c642f96), /* divwuo 3,4,5 */
-        UINT32_C(0x7c642f97), /* divwuo. 3,4,5 */
-        UINT32_C(0x7c642896), /* mulhw 3,4,5 */
-        UINT32_C(0x7c642897), /* mulhw. 3,4,5 */
-        UINT32_C(0x7c642816), /* mulhwu 3,4,5 */
-        UINT32_C(0x7c642817), /* mulhwu. 3,4,5 */
-        UINT32_C(0x3064fffa), /* addic 3,4,-6 */
-        UINT32_C(0x3464fffa), /* addic. 3,4,-6 */
-        UINT32_C(0x2064fff9), /* subfic 3,4,-7 */
-        UINT32_C(0x1c64fff7), /* mulli 3,4,-9 */
-        UINT32_C(0x7c832838), /* and 3,4,5 */
-        UINT32_C(0x7c832839), /* and. 3,4,5 */
-        UINT32_C(0x7c832878), /* andc 3,4,5 */
-        UINT32_C(0x7c832879), /* andc. 3,4,5 */
-        UINT32_C(0x7c832b79), /* or. 3,4,5 */
-        UINT32_C(0x7c832b38), /* orc 3,4,5 */
-        UINT32_C(0x7c832b39), /* orc. 3,4,5 */
-        UINT32_C(0x7c832a78), /* xor 3,4,5 */
-        UINT32_C(0x7c832a79), /* xor. 3,4,5 */
-        UINT32_C(0x7c832bb8), /* nand 3,4,5 */
-        UINT32_C(0x7c832bb9), /* nand. 3,4,5 */
-        UINT32_C(0x7c8328f8), /* nor 3,4,5 */
-        UINT32_C(0x7c8328f9), /* nor. 3,4,5 */
-        UINT32_C(0x7c832a38), /* eqv 3,4,5 */
-        UINT32_C(0x7c832a39), /* eqv. 3,4,5 */
-        UINT32_C(0x74838001), /* andis. 3,4,0x8001 */
-        UINT32_C(0x64838001), /* oris 3,4,0x8001 */
-        UINT32_C(0x68838001), /* xori 3,4,0x8001 */
-        UINT32_C(0x6c838001), /* xoris 3,4,0x8001 */
-        UINT32_C(0x7c830774), /* extsb 3,4 */
-        UINT32_C(0x7c830775), /* extsb. 3,4 */
-        UINT32_C(0x7c830734), /* extsh 3,4 */
-        UINT32_C(0x7c830735), /* extsh. 3,4 */
-        UINT32_C(0x7c830034), /* cntlzw 3,4 */
-        UINT32_C(0x7c830035), /* cntlzw. 3,4 */
-        UINT32_C(0x5083298f), /* rlwimi. 3,4,5,6,7 */
-        UINT32_C(0x5483298f), /* rlwinm. 3,4,5,6,7 */
-        UINT32_C(0x5c83298e), /* rlwnm 3,4,5,6,7 */
-        UINT32_C(0x5c83298f), /* rlwnm. 3,4,5,6,7 */
-        UINT32_C(0x7c832830), /* slw 3,4,5 */
-        UINT32_C(0x7c832831), /* slw. 3,4,5 */
-        UINT32_C(0x7c832c30), /* srw 3,4,5 */
-        UINT32_C(0x7c832c31), /* srw. 3,4,5 */
-        UINT32_C(0x7c832e30), /* sraw 3,4,5 */
-        UINT32_C(0x7c832e31), /* sraw. 3,4,5 */
-        UINT32_C(0x7c832e70), /* srawi 3,4,5 */
-        UINT32_C(0x7c832e71), /* srawi. 3,4,5 */
-        /* Compare, CR, SPR, sync, trap and branch forms, in variants no earlier profile accepts. */
-        UINT32_C(0x7e832000), /* cmp 5,0,3,4 */
-        UINT32_C(0x2e83fff9), /* cmpi 5,0,3,-7 */
-        UINT32_C(0x7e832040), /* cmpl 5,0,3,4 */
-        UINT32_C(0x2a838001), /* cmpli 5,0,3,0x8001 */
-        UINT32_C(0x4c221a02), /* crand 1,2,3 */
-        UINT32_C(0x4c221902), /* crandc 1,2,3 */
-        UINT32_C(0x4c221a42), /* creqv 1,2,3 */
-        UINT32_C(0x4c2219c2), /* crnand 1,2,3 */
-        UINT32_C(0x4c221842), /* crnor 1,2,3 */
-        UINT32_C(0x4c221b82), /* cror 1,2,3 */
-        UINT32_C(0x4c221b42), /* crorc 1,2,3 */
-        UINT32_C(0x4c221982), /* crxor 1,2,3 */
-        UINT32_C(0x4e880000), /* mcrf 5,2 */
-        UINT32_C(0x7c600026), /* mfcr 3 */
-        UINT32_C(0x7ca00400), /* mcrxr 1 */
-        UINT32_C(0x7c6902a6), /* mfctr 3 */
-        UINT32_C(0x4c00012c), /* isync */
-        UINT32_C(0x7c832008), /* tw 4,3,4, untaken */
-        UINT32_C(0x0c830000), /* twi 4,3,0, untaken */
-        UINT32_C(0x48001202), /* ba 0x1200 */
-        UINT32_C(0x48002403), /* bla 0x2400 */
-        UINT32_C(0x41020018), /* bc 8,2,.+24 */
-        UINT32_C(0x408a1302), /* bca 4,10,0x1300 */
-        UINT32_C(0x40820019), /* bcl 4,2,.+24 */
-        UINT32_C(0x41061403), /* bcla 8,6,0x1400 */
-        UINT32_C(0x4c820020), /* bclr 4,2 */
-        UINT32_C(0x4c890021), /* bclrl 4,9 */
-        UINT32_C(0x4d860420), /* bcctr 12,6 */
-        UINT32_C(0x4c890421), /* bcctrl 4,9 */
-    };
     static struct image im;
     unsigned count = 0;
     for (unsigned profile = 0; profile < LEGACY_PROFILES; ++profile)
-        for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i) {
+        for (unsigned i = 0; i < LEGACY_WORDS; ++i) {
             uint32_t words[16];
             size_t n = 0;
             n = load32(words, n, 3, UINT32_C(0x5a5a1234));
@@ -572,7 +640,7 @@ static unsigned legacy_refusals(void) {
                 words[n++] = UINT32_C(0x7c8803a6); /* mtlr 4 */
                 words[n++] = UINT32_C(0x7ca903a6); /* mtctr 5 */
             }
-            words[n] = refused[i];
+            words[n] = refused[i].word;
             gc_machine *m = NULL;
             if (profile == GC_PROFILE_SYNTHETIC) {
                 uint8_t small[sizeof(words)];
@@ -593,7 +661,7 @@ static unsigned legacy_refusals(void) {
             CHECK(gc_read_memory(m, info.ram_base, ram_expected, info.ram_size) == GC_OK);
             for (unsigned pass = 0; pass < 2; ++pass) {
                 CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
-                      p.instruction == refused[i] && p.pc == before.r.pc);
+                      p.instruction == refused[i].word && p.pc == before.r.pc);
                 const struct observed after = observe(m);
                 CHECK(!memcmp(&after.r, &before.r, sizeof(before.r)) && after.lr.lr == before.lr.lr &&
                       after.ctr.ctr == before.ctr.ctr && after.x.xer == 0);
@@ -627,11 +695,12 @@ int main(int argc, char **argv) {
     build_image(&first, &nop, 1, &none);
     gc_machine *cpu = create(GC_PROFILE_HOMEBREW_CPU, &first);
     profile_contract(cpu);
+    legacy_cross_check();
     const unsigned legacy = legacy_refusals();
 
-    unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0;
-    unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse);
-    failures += run_file(cpu, argv[3], 1, &known, &known_refuse);
+    unsigned admit = 0, refuse = 0, known = 0, known_refuse = 0, skipped = 0, skipped_known = 0;
+    unsigned failures = run_file(cpu, argv[2], 0, &admit, &refuse, &skipped);
+    failures += run_file(cpu, argv[3], 1, &known, &known_refuse, &skipped_known);
     known += known_refuse;
     gc_destroy(cpu);
     free(ram_actual);
@@ -647,6 +716,8 @@ int main(int argc, char **argv) {
         printf("CPU_API_PARTIAL admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
     } else {
         CHECK(admit == EXPECT_ADMIT && refuse == EXPECT_REFUSE && known == EXPECT_KNOWN);
+        CHECK(skipped == EXPECT_SKIPPED_ADMIT && skipped_known == EXPECT_SKIPPED_KNOWN);
+        for (unsigned i = 0; i < form_count; ++i) CHECK(!forms[i].refuse || forms[i].scanned);
         printf("CPU_API_PASS admit=%u refuse=%u known=%u legacy_refusals=%u\n", admit, refuse, known, legacy);
     }
     return 0;
