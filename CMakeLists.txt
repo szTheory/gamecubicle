@@ -292,6 +292,8 @@ if(BUILD_TESTING)
   if(GAMECUBICLE_CPU_TESTS)
     add_test(NAME runner_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/runner_controls.py" "$<TARGET_FILE:gcrun>")
     set_tests_properties(runner_controls PROPERTIES TIMEOUT 30)
+    add_test(NAME devkit_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/devkit_controls.py" "$<TARGET_FILE:gcrun>")
+    set_tests_properties(devkit_controls PROPERTIES TIMEOUT 30)
   endif()
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
