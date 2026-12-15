@@ -107,7 +107,7 @@ MUTANTS = (
      "            if (vector && m->intr.dec_armed) { m->intr.dec_armed = 0; deliver_exception(m, vector); }\n"
      "            else m->intr.dec_armed = vector != 0;\n",
      "irq_unit_ee_set_with_pending", UNIT + ("int_delivery_api",)),
-    ("refused_state_leak", "src/machine.c",
+    ("refused_state_leak", "src/cpu.h",
      "        return GC_UNSUPPORTED;\n    case 19:\n",
      "        r->gpr[0] += 1u;\n        return GC_UNSUPPORTED;\n    case 19:\n",
      "irq_unit_wrong_profile_refusal", UNIT + ("int_lifecycle_api",)),
