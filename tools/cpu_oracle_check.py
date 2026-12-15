@@ -742,7 +742,8 @@ def check_amendment(root, commit_id, earlier):
     return new
 
 
-def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENTS_SHA256):
+def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENTS_SHA256,
+                  phase_start=PHASE_START):
     """Frozen bytes, then commit order. A shallow clone or export proves the bytes only."""
     root = Path(root).resolve()
     manifest_bytes = read_bytes(root, FREEZE)
@@ -754,7 +755,7 @@ def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENT
     require(type(manifest['cpu_model_version']) is int and manifest['cpu_model_version'] == 1,
             'freeze.json model version')
     start, pins = manifest['phase_start'], manifest['inputs_sha256']
-    require(type(start) is str and re.fullmatch(r'[0-9a-f]{40}', start), 'freeze.json phase_start')
+    require(start == phase_start, 'freeze.json phase_start differs')
     require(type(pins) is dict and set(pins) == set(FROZEN) and
             all(is_digest(pin) for pin in pins.values()), 'freeze.json must pin the twelve inputs')
     amendments_bytes = read_bytes(root, AMENDMENTS)
@@ -876,8 +877,10 @@ def file_digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def sample_repository(root, early=False):
-    """phase start, frozen inputs, freeze. Returns (phase_start, inputs commit)."""
+def sample_repository(root, early=False, later_start=False):
+    """phase start, frozen inputs, freeze. Returns (phase_start, inputs commit).
+
+    `later_start` writes a freeze.json that names a commit made after an early core change."""
     sample_git(root, 'init', '-q', '-b', 'main')
     put(root, 'src/core.c', 'base\n')
     put(root, 'include/core.h', 'base\n')
@@ -886,10 +889,12 @@ def sample_repository(root, early=False):
         put(root, path, (ROOT / path).read_text(encoding='ascii') if path in (BOUNDS, VERDICT)
             else 'frozen ' + path + '\n')
     inputs = commit(root, 'inputs')
+    named = start
     if early:
         append_to(root, 'src/core.c')
-        commit(root, 'production before the freeze')
-    put(root, FREEZE, json.dumps({'cpu_model_version': 1, 'phase_start': start,
+        early_core = commit(root, 'production before the freeze')
+        named = early_core if later_start else start
+    put(root, FREEZE, json.dumps({'cpu_model_version': 1, 'phase_start': named,
                                   'inputs_sha256': {p: file_digest(root / p) for p in FROZEN}}))
     put(root, AMENDMENTS, '{"amendments": []}\n')
     commit(root, 'freeze')
@@ -922,15 +927,16 @@ def side_branch(root, inputs):
     sample_git(root, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
 
 
-def recorded(root):
+def recorded(root, start):
     """The anchors a checker committed beside this sample repository would hold."""
-    return {name: file_digest(root / path) if (root / path).is_file() else ''
-            for name, path in (('freeze_sha256', FREEZE), ('amendments_sha256', AMENDMENTS))}
+    anchors = {name: file_digest(root / path) if (root / path).is_file() else ''
+               for name, path in (('freeze_sha256', FREEZE), ('amendments_sha256', AMENDMENTS))}
+    return dict(anchors, phase_start=start)
 
 
-def checked(root):
-    """check_history with re-recorded anchors, so that a history rule is reached on its own."""
-    return check_history(root, **recorded(root))
+def checked(root, start):
+    """check_history with re-recorded digests, so that a history rule is reached on its own."""
+    return check_history(root, **recorded(root, start))
 
 
 def history_self_test():
@@ -1007,28 +1013,28 @@ def history_self_test():
     for label, status, count, change in passes:
         with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
             root = Path(name).resolve()
-            _, inputs = sample_repository(root)
+            start, inputs = sample_repository(root)
             change(root, inputs)
-            result = checked(root)
+            result = checked(root, start)
             require((result['status'], result['amendments']) == (status, count),
                     'self-test %s: %s' % (label, result))
         passed.append(label)
     for label, diagnostic, change in faults:
         with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
             root = Path(name).resolve()
-            _, inputs = sample_repository(root, early=change is None)
+            start, inputs = sample_repository(root, early=change is None)
             if change:
-                checked(root)  # the good repository must pass first
+                checked(root, start)  # the good repository must pass first
                 change(root, inputs)
-            expect_failure(label, diagnostic, lambda: checked(root))
+            expect_failure(label, diagnostic, lambda: checked(root, start))
         caught.append(label)
     for label, reason in (('shallow_clone', 'shallow'), ('export', 'export')):
         with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
             base = Path(name).resolve()
             source, copy = base / 'source', base / 'copy'
             source.mkdir()
-            sample_repository(source)
-            anchors = recorded(source)
+            start, _ = sample_repository(source)
+            anchors = recorded(source, start)
             production(source)
             if reason == 'shallow':
                 sample_git(base, 'clone', '-q', '--depth', '1', source.as_uri(), str(copy))
@@ -1043,6 +1049,13 @@ def history_self_test():
         passed.append(label)
         caught.append(label + '_changed_input')
     caught += repinned_self_test()
+    with tempfile.TemporaryDirectory(prefix='cpu-oracle-history-') as name:
+        root = Path(name).resolve()
+        start, _ = sample_repository(root, early=True, later_start=True)
+        later = strict_json((root / FREEZE).read_text(encoding='ascii'))['phase_start']
+        checked(root, later)  # nothing but the recorded phase start tells them apart
+        expect_failure('later_phase_start', 'phase_start differs', lambda: checked(root, start))
+    caught.append('later_phase_start')
     return caught, passed
 
 
@@ -1068,8 +1081,8 @@ def repinned_self_test():
                 base = Path(name).resolve()
                 source, copy = base / 'source', base / 'copy'
                 source.mkdir()
-                sample_repository(source)
-                anchors = recorded(source)
+                start, _ = sample_repository(source)
+                anchors = recorded(source, start)
                 change(source)
                 if kind == 'shallow':
                     sample_git(base, 'clone', '-q', '--depth', '1', source.as_uri(), str(copy))
