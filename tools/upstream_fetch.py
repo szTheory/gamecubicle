@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 
@@ -155,15 +156,20 @@ def cmd_fetch(a, fetcher=download):
     for key in keys_for(a.only):
         up = upstream_for(key, rec)
         target = dest / key
+        require(not target.is_symlink(), 'symlink destination refused: ' + key)
         if target.exists() and any(target.iterdir()):
             n = verify_dir(target, up)  # a non-empty directory must already verify, or it is refused
             print('FETCH key=%s files=%d already-verified' % (key, n))
             continue
         files = extract_verified(fetcher(archive_url(up)), up)
-        for rel, body in files.items():
-            q = target / rel
-            q.parent.mkdir(parents=True, exist_ok=True)
-            q.write_bytes(body)
+        dest.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.upstream-fetch-', dir=dest) as work:
+            staged = Path(work) / key
+            for rel, body in files.items():
+                q = staged / rel
+                q.parent.mkdir(parents=True, exist_ok=True)
+                q.write_bytes(body)
+            staged.rename(target)
         print('FETCH key=%s files=%d verified' % (key, len(files)))
 
 

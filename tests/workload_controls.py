@@ -172,21 +172,31 @@ def fetch_writes_only_admitted_files_is_idempotent_and_refuses_tamper():
     uf.load_record = patched_record(up)
     try:
         with tempfile.TemporaryDirectory() as t:
-            ns = argparse.Namespace(dest=t, only='bcon')
+            dest = Path(t) / 'cache'
+            dest.mkdir()
+            target = dest / 'bcon'
+            outside = Path(t) / 'outside'
+            outside.mkdir()
+            target.symlink_to(outside, target_is_directory=True)
+            ns = argparse.Namespace(dest=dest, only='bcon')
+            assert refused(uf.cmd_fetch, ns, fetcher=lambda url: data)
+            assert list(outside.iterdir()) == []
+            target.unlink()
+            target.mkdir()  # An existing empty cache is a valid destination.
             with contextlib.redirect_stdout(io.StringIO()):
                 uf.cmd_fetch(ns, fetcher=lambda url: data)
                 uf.cmd_fetch(ns, fetcher=lambda url: data)  # second run: already verified
-                uf.cmd_verify(argparse.Namespace(dir=t, only='bcon'))
-            got = sorted(p.name for p in (Path(t) / 'bcon').iterdir())
+                uf.cmd_verify(argparse.Namespace(dir=dest, only='bcon'))
+            got = sorted(p.name for p in target.iterdir())
             assert got == ['LICENSE', 'a.c', 'b.h'], got
-            (Path(t) / 'bcon/a.c').write_bytes(b'int z;\n')
+            (target / 'a.c').write_bytes(b'int z;\n')
             assert refused(uf.cmd_fetch, ns, fetcher=lambda url: data)
-            assert refused(uf.cmd_verify, argparse.Namespace(dir=t, only='bcon'))
-            (Path(t) / 'bcon/a.c').write_bytes(allfiles['a.c'])
-            (Path(t) / 'bcon/b.h').unlink()
-            assert refused(uf.cmd_verify, argparse.Namespace(dir=t, only='bcon'))
-            (Path(t) / 'bcon/b.h').symlink_to(Path(t) / 'bcon/a.c')
-            assert refused(uf.cmd_verify, argparse.Namespace(dir=t, only='bcon'))
+            assert refused(uf.cmd_verify, argparse.Namespace(dir=dest, only='bcon'))
+            (target / 'a.c').write_bytes(allfiles['a.c'])
+            (target / 'b.h').unlink()
+            assert refused(uf.cmd_verify, argparse.Namespace(dir=dest, only='bcon'))
+            (target / 'b.h').symlink_to(target / 'a.c')
+            assert refused(uf.cmd_verify, argparse.Namespace(dir=dest, only='bcon'))
     finally:
         uf.load_record = saved
 
