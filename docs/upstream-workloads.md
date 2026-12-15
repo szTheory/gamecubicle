@@ -14,7 +14,14 @@ commands, and what is not claimed.
   `main` renamed, and run with the argument `test`. It passes when it returns its own success status and its own
   all-tests-passed summary line is found in the guest log. The platform layer logs a format string only, so the log
   shows the format text and not the number of tests. The count is not claimed from the log.
-- heatshrink: the entry is added by a later plan and is not claimed here.
+- heatshrink: a second third-party library (compression), built with its static configuration (input buffer 32,
+  window bits 8, lookahead bits 4). Five seeded inputs (empty, one byte, a 512-byte run, 512 pseudo-random bytes and
+  1,024 bytes of text-like data) are compressed and decompressed by one shared project runner. The guest builds at
+  `-O2` and `-Os` and the host builds at `-O0`, `-O2` and with ASan and UBSan must all print identical text: the
+  compressed bytes, the round-trip result and the decoded length. Every decode must equal its own input. This shows
+  guest-host agreement and absence of host-specific behavior, not independent correctness of the compressor. No
+  literal upstream vectors are used: the frozen record does not name upstream's dynamic test file, and those vectors
+  use a runtime window and lookahead that the static build cannot run.
 
 These results are local evidence on the machine model. The programs retire instructions on the model; the counts are
 model time in slices, not hardware cycles. Nothing here is hardware verification, and nothing is a claim about
@@ -29,7 +36,7 @@ copied into this repository.
 | -------- | ------------- | --- | ------------------- |
 | B-Con/crypto-algorithms | `cfbde48414baacf51fc7c74f275190881f037d32` | none | No LICENSE file. The only statement is the README dedication, recorded with an evidence digest; the Copyright field in the source headers is empty. |
 | mevdschee/2048.c | `90343eb209e84fa9687d596f5d5eecfdf7d4df51` | v1.0.5 | MIT, from the LICENSE file (copyright holder as named there), recorded with an evidence digest. |
-| atomicobject/heatshrink | `7d419e1fa4830d0b919b9b6a91fe2fb786cf3280` | one commit after v0.4.1 | ISC, from the LICENSE file, recorded with an evidence digest. Not yet run here. |
+| atomicobject/heatshrink | `7d419e1fa4830d0b919b9b6a91fe2fb786cf3280` | one commit after v0.4.1 | ISC, from the LICENSE file, recorded with an evidence digest. Run here as the guest-versus-host comparison above. |
 
 Local use only. Redistribution and publication are not authorized, so no upstream file, no built ELF and no built DOL
 is committed. The project record (`fixtures/workloads/admission.json`) holds hashes and identifiers only, and its
@@ -45,6 +52,7 @@ python3 -I tools/upstream_fetch.py fetch --dest .local/upstream      # hash-veri
 python3 -I tools/upstream_fetch.py verify --dir .local/upstream
 python3 -I tools/run_workloads.py run --sources .local/upstream --runner build/gcrun
 python3 -I tools/run_workloads.py run --only 2048 ...                # one group or one program
+python3 -I tools/run_workloads.py run --only heatshrink ...          # guest -O2/-Os against host -O0/-O2/ASan+UBSan
 python3 -I tools/run_workloads.py run --soak ...                     # adds the SHA-1 and SHA-256 soak
 python3 -I tools/run_workloads.py check                              # offline record and tree checks
 python3 -I tools/run_workloads.py --self-test
