@@ -95,7 +95,7 @@ MUTANTS = (
     ("stwux_update_order", "src/cpu.h",
      "        int recheck = 0;\n        if (size == 4u) {\n            if (store_word(m,address,value,&recheck,ext)) return GC_MEMORY_FAULT;\n        } else if (size == 2u) {\n            if (misaligned ? mem_write_unaligned(m,address,2u,value) : mem_write16(m,address,value))\n                return GC_MEMORY_FAULT;\n        } else if (mem_write8(m,address,value)) return GC_MEMORY_FAULT;\n        if (update) r->gpr[ra]=address;",
      "        int recheck = 0;\n        if (update) r->gpr[ra]=address;\n        if (size == 4u) {\n            if (store_word(m,address,value,&recheck,ext)) return GC_MEMORY_FAULT;\n        } else if (size == 2u) {\n            if (misaligned ? mem_write_unaligned(m,address,2u,value) : mem_write16(m,address,value))\n                return GC_MEMORY_FAULT;\n        } else if (mem_write8(m,address,value)) return GC_MEMORY_FAULT;",
-     "forms_update_indexed", ("forms_api",)),
+     "forms_memory_refusals", ("forms_api",)),
 )
 EXPECTED_PRIMARY = {row[0]: row[4] for row in MUTANTS}
 

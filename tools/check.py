@@ -175,7 +175,7 @@ SI_PRIMARY = {
     "latch_point": "pad_set_contract", "ge_vs_gt": "pad_set_refusals", "port_stride": "si_status_w1c",
     "stick_xy_swap": "pad_set_contract", "trigger_vs_click": "pad_set_contract", "rumble_polarity": "pad_port_isolation",
     "write1_clear": "si_status_w1c", "region_fall_through": "si_region_seam", "bclr_bo12": "forms_compare_record",
-    "rlwimi_merge": "forms_logical", "stwux_update_order": "forms_update_indexed",
+    "rlwimi_merge": "forms_logical", "stwux_update_order": "forms_memory_refusals",
 }
 SI_MUTANT_REQUIRED = {"unmutated_control"} | set(SI_PRIMARY)
 SI_PAD_PACKAGE = ("initial_pad", "relocated_pad", "pad_native_inventory", "pad_offline_generation",
