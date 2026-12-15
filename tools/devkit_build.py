@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Developer kit compile recipe over the pinned Zig producer, plus the offline admission check.
 
-  compile SRC... --out FILE.elf [--opt O2|Os] [-D NAME[=VAL]] [-I DIR] [--define-for PATH=NAME[=VAL]]
+  compile SRC... --out FILE.elf [--dol FILE.dol] [--opt O2|Os] [-D NAME[=VAL]] [-I DIR] [--define-for PATH=NAME[=VAL]]
   verify-example   local; rebuilds the example at both levels from two working directories (needs the producer)
   check            offline; verifies recorded source digests, flags and producer identity (no producer)
   --self-test      offline; proves check fails on tampered records
@@ -10,6 +10,9 @@ The producer is the pinned Zig only; digests are read from fixtures/compiled/adm
 The producer is never a gate dependency: only check and --self-test belong in the gate."""
 import argparse, contextlib, copy, hashlib, json, os, shutil, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import devkit_dol, devkit_scan  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILED = ROOT / 'fixtures/compiled'
@@ -167,9 +170,22 @@ def cmd_compile(a):
         define_for.append(str(Path(path).resolve()) + '=' + d)
     out = Path(a.out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    with producer(a.archive) as (zig, env, work):
-        digest = build(zig, env, work, ROOT, srcs, out, a.opt, a.define, a.include, define_for)
-    print('%s sha256=%s' % (out.name, digest))
+    part = out.with_name(out.name + '.part')
+    try:
+        with producer(a.archive) as (zig, env, work):
+            digest = build(zig, env, work, ROOT, srcs, part, a.opt, a.define, a.include, define_for)
+        # A program the opcode scan rejects is never written; a DOL is written only from a scanned ELF.
+        try:
+            words = devkit_scan.scan_file(part)
+            dol = devkit_dol.convert(part.read_bytes())[0] if a.dol else None
+        except (devkit_scan.Refused, devkit_dol.Refused) as e:
+            fail('refused: ' + str(e))
+        os.replace(part, out)
+        if dol is not None:
+            Path(a.dol).resolve().write_bytes(dol)
+    finally:
+        part.unlink(missing_ok=True)
+    print('%s sha256=%s scanned_words=%d' % (out.name, digest, words))
 
 
 def copy_kit(dst):
@@ -315,6 +331,7 @@ def main():
     c = sub.add_parser('compile')
     c.add_argument('src', nargs='+')
     c.add_argument('--out', required=True)
+    c.add_argument('--dol', help='also write the converted DOL here')
     c.add_argument('--opt', default='O2')
     c.add_argument('-D', dest='define', action='append', default=[])
     c.add_argument('-I', dest='include', action='append', default=[])
