@@ -259,7 +259,8 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         case 75: /* mulhw and mulhwu have no o form: a set OE bit is a different, refused, case value. */
         case 11: {
             if (!ext) break;
-            const uint64_t product=((word >> 1) & 0x3ffu)==75u
+            const int is_signed=(word >> 1 & 0x3ffu)==75u; /* 75 is mulhw, 11 is mulhwu: the two labels above */
+            const uint64_t product=is_signed
                 ? (uint64_t)(signed_value(r->gpr[ra]) * signed_value(r->gpr[rb]))
                 : (uint64_t)r->gpr[ra] * r->gpr[rb];
             r->gpr[rt]=(uint32_t)(product >> 32);
