@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -155,8 +156,127 @@ def products_expected(work=WORK):
     names = []
     for k in groups_present(work):
         _, recipe, _ = load_group(k, work)
-        names += ['%s-O2' % p['name'] for p in recipe['programs']]
+        if recipe.get('kind') == 'roundtrip':
+            names += ['%s-%s' % (p['name'], lv) for p in recipe['programs'] for lv in recipe['guest_levels']]
+        else:
+            names += ['%s-O2' % p['name'] for p in recipe['programs']]
     return sorted(names)
+
+
+# ---- heatshrink: guest versus host round trip -----------------------------------------------------------------------
+
+HOST_TIMEOUT = 300
+CASE_BITS = {'empty': 1, 'one': 2, 'run': 4, 'random': 8, 'text': 16}
+LINE_RE = re.compile(r'^case=(\w+) in=(\d+) comp=(\d+) dec=(\d+) rt=([01]) comp_hex=([0-9a-f]*)$')
+
+
+def cases_mask(cases, names):
+    """Bit mask for a comma list of case names (None means all); the bit order is the order of the recipe names."""
+    if cases is None:
+        return (1 << len(names)) - 1
+    mask = 0
+    for c in cases.split(','):
+        need(c in names, 'unknown heatshrink case ' + repr(c))
+        mask |= 1 << names.index(c)
+    return mask
+
+
+def first_difference(guest, host):
+    """None when the two texts are identical, else (guest line, host line) of the first line that differs."""
+    g, h = guest.split('\n'), host.split('\n')
+    for i in range(max(len(g), len(h))):
+        a = g[i] if i < len(g) else '<missing>'
+        b = h[i] if i < len(h) else '<missing>'
+        if a != b:
+            return a, b
+    return None
+
+
+def parse_lines(text):
+    out = {}
+    for ln in text.splitlines():
+        m = LINE_RE.match(ln)
+        need(m is not None, 'malformed output line: %r' % ln[:80])
+        name, n_in, comp, dec, rt, hx = m.groups()
+        need(name not in out, 'duplicate case ' + name)
+        need(len(hx) == 2 * int(comp), 'compressed length differs from its hex for ' + name)
+        out[name] = (int(n_in), int(comp), int(dec), rt == '1', hx)
+    return out
+
+
+def check_lines(text, names):
+    """Round-trip and input-shape assertions on one output text; the sanity of the inputs comes from the output itself."""
+    lines = parse_lines(text)
+    need(text.endswith('\n') or text == '', 'output does not end in a newline')
+    order = [n for n in names if n in lines]
+    need(list(lines) == order, 'case order differs from the recipe')
+    for name, (n_in, comp, dec, rt, _) in lines.items():
+        need(rt and dec == n_in, 'case %s did not round-trip (in=%d dec=%d rt=%d)' % (name, n_in, dec, rt))
+    if 'run' in lines:
+        need(lines['run'][1] < lines['run'][0], 'the run case did not compress')
+    if 'random' in lines:
+        need(lines['random'][1] >= lines['random'][0], 'the random case shrank')
+    return lines
+
+
+def host_build_and_run(d, base, recipe, variant, mask, tmp):
+    cc = shutil.which('cc')
+    need(cc is not None, 'no host C compiler (cc)')
+    flags = {'O0': ['-O0'], 'O2': ['-O2'],
+             'asan-ubsan': ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']}[variant]
+    exe = Path(tmp) / ('host-' + variant)
+    srcs = [str(base / s) for s in recipe['programs'][0]['sources']] + [str(d / recipe['runner_source']), str(d / recipe['host_main'])]
+    cmd = [cc] + flags + ['-D' + x for x in recipe['defines']] + ['-DRT_MASK=%du' % mask,
+                                                                     '-I', str(base), '-I', str(d)] + srcs + ['-o', str(exe)]
+    b = subprocess.run(cmd, capture_output=True, text=True, timeout=HOST_TIMEOUT)
+    need(b.returncode == 0, 'host build %s failed: %s' % (variant, b.stderr[:300]))
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=HOST_TIMEOUT)
+    need(r.returncode == 0 and not r.stderr, 'host run %s exited %d%s' % (variant, r.returncode, (': ' + r.stderr[:300]) if r.stderr else ''))
+    return r.stdout
+
+
+def run_roundtrip(zig, env, work, key, d, recipe, expected, prog, src_dir, tmp, runner, bound, rec, cases):
+    """Build and run heatshrink on the guest at -O2 and -Os and on the host in three variants; require identical text."""
+    names = recipe['case_names']
+    mask = cases_mask(cases, names)
+    base = (Path(src_dir) / key).resolve()
+    srcs = [base / s for s in prog['sources']] + [(d / recipe['runner_source']).resolve()]
+    kit = [devkit_build.ROOT / s for s in recipe['kit_sources']]
+    defines = list(recipe['defines']) + (['RT_MASK=%du' % mask] if cases is not None else [])
+    texts = {}
+    digests = {}
+    retired = '?'
+    for level in recipe['guest_levels']:
+        out = Path(tmp) / ('heatshrink-%s.elf' % level)
+        digests[level] = devkit_build.build(zig, env, work, devkit_build.ROOT,
+                                            srcs + [(d / recipe['harness']).resolve()] + kit, out, level,
+                                            defines=defines, includes=[str(base), str(d.resolve())],
+                                            warnings=prog.get('warnings', []))
+        try:
+            devkit_scan.scan_file(out)
+        except devkit_scan.Refused as e:
+            raise Fail('opcode scan refused heatshrink-%s: %s' % (level, e))
+        if cases is None:
+            product_check(rec, 'heatshrink-' + level, digests[level])
+        code, rep = run_elf(runner, out, bound)
+        need(code == 0 and rep.get('outcome') == 'completed' and rep.get('result_status') == '0x00000000',
+             'guest %s did not complete with status 0 (outcome=%s exit=%d status=%s)' % (
+                 level, rep.get('outcome'), code, rep.get('result_status')))
+        texts['guest-' + level] = log_text(rep)
+        if level == 'O2':
+            retired = rep.get('retired', '?')
+    for variant in recipe['host_variants']:
+        texts['host-' + variant] = host_build_and_run(d, base, recipe, variant, mask, tmp)
+    return texts, digests, retired, mask
+
+
+def compare_texts(texts):
+    """Raise Fail naming the first differing line when any variant differs from the first."""
+    ref_name = next(iter(texts))
+    for name, text in texts.items():
+        diff = first_difference(texts[ref_name], text)
+        need(diff is None, 'variant %s differs from %s: first differing line guest/ref=%r other=%r' % (
+            name, ref_name, diff[0][:100] if diff else '', diff[1][:100] if diff else ''))
 
 
 def cmd_run(a):
@@ -190,6 +310,20 @@ def cmd_run(a):
                 d, recipe, expected = load_group(k, work_dir)
                 for prog in recipe['programs']:
                     if prog_name and prog['name'] != prog_name:
+                        continue
+                    if recipe.get('kind') == 'roundtrip':
+                        bound = recipe['breadth_bound']
+                        need(1 <= bound <= RUNNER_MAX, 'bound outside the runner range')
+                        texts, digests, retired, mask = run_roundtrip(zig, env, work, k, d, recipe, expected, prog,
+                                                                      src_dir, tmp, runner, bound, rec, getattr(a, 'cases', None))
+                        compare_texts(texts)
+                        lines = check_lines(texts['guest-O2'], recipe['case_names'])
+                        need(len(lines) == bin(mask).count('1'), 'case count differs from the selection')
+                        print('WORKLOAD name=%s result=PASS cases=%d variants=%d retired=%s product_sha256_O2=%s '
+                              'product_sha256_Os=%s' % (prog['name'], len(lines), len(texts), retired, digests['O2'],
+                                                         digests['Os']), flush=True)
+                        sets.add('breadth')
+                        results.append(True)
                         continue
                     soak = prog['set'] == 'soak'
                     if soak and not a.soak:
@@ -267,12 +401,12 @@ def build_record(products, work=WORK, upstream_path=upstream_fetch.RECORD):
         'project_files': project_files(work),
         'producer': devkit_build.pinned(),
         'products': dict(sorted(products.items())),
-        'allowed_optimization': ['O2'],
+        'allowed_optimization': ['O2', 'Os'],
         'local_use': True,
         'redistribution_authorized': False,
         'publication_authorized': False,
         'committed_upstream_files': [],
-        'claim': 'Third-party crypto and game logic with a project platform layer, not unmodified software. Products are hashes only.',
+        'claim': 'Third-party crypto, game logic and compression with a project platform layer, not unmodified software. Products are hashes only. The heatshrink entry shows guest and host agreement, not independent correctness.',
     }
 
 
@@ -332,7 +466,7 @@ def validate(rec, work=WORK, upstream_path=upstream_fetch.RECORD, tracked=None, 
     if not (isinstance(prods, dict) and sorted(prods) == products_expected(work)
             and all(isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v) for v in prods.values())):
         errs.append('product digests')
-    if rec.get('allowed_optimization') != ['O2']:
+    if rec.get('allowed_optimization') != ['O2', 'Os']:
         errs.append('allowed optimization')
     if rec.get('local_use') is not True or rec.get('redistribution_authorized') is not False \
             or rec.get('publication_authorized') is not False:
@@ -353,12 +487,22 @@ def validate(rec, work=WORK, upstream_path=upstream_fetch.RECORD, tracked=None, 
         try:
             d, recipe, expected = load_group(k, work)
             need(recipe['soak_bound'] <= RUNNER_MAX and recipe['breadth_bound'] <= RUNNER_MAX, 'bound over the runner maximum')
-            need((d / recipe['harness']).is_file() and (d / recipe['include_dir']).is_dir(), 'harness or shim directory missing')
+            rt_kind = recipe.get('kind') == 'roundtrip'
+            need((d / recipe['harness']).is_file() and (rt_kind or (d / recipe['include_dir']).is_dir()), 'harness or shim directory missing')
+            if rt_kind:
+                need((d / recipe['runner_source']).is_file() and (d / recipe['host_main']).is_file(), 'round-trip sources missing')
+                need(expected.get('kind') == 'roundtrip' and sorted(expected['upstream_files']) == sorted(
+                    f['path'] for f in upstream_fetch.upstream_for(k, frozen)['files'] if f['path'] != 'LICENSE'),
+                     'expected.json upstream files differ from the frozen record')
+                need('not independent correctness' in expected['claim'] and expected.get('why_no_upstream_vectors'),
+                     'the limit statement is missing from expected.json')
+                need(expected['seed'] == '0x46485331' and list(expected['cases']) == recipe['case_names'], 'seed or cases')
+                need(recipe['guest_levels'] == ['O2', 'Os'] and 'asan-ubsan' in recipe['host_variants'], 'matrix incomplete')
             need(expected['commit'] == upstream_fetch.upstream_for(k, frozen)['commit'], 'expected.json commit differs from the pin')
             names = [p['name'] for p in recipe['programs']]
             need(sorted(names) == sorted(expected['programs']) and len(set(names)) == len(names),
                  'recipe and expected.json list different programs')
-            for p in recipe['programs']:
+            for p in recipe['programs'] if not rt_kind else []:
                 e = expected['programs'][p['name']]
                 need(e['test_file'] == p['test_file'] and p['test_file'] in p['sources'], 'test file for ' + p['name'])
                 need(p['set'] in ('breadth', 'soak') and e['expected_return'] == (0 if k == '2048' else 1), 'program fields for ' + p['name'])
@@ -389,6 +533,16 @@ def cmd_record(a):
             verify_sources(src_dir, k)
             d, recipe, expected = load_group(k, work_dir)
             for prog in recipe['programs']:
+                if recipe.get('kind') == 'roundtrip':
+                    base = (Path(src_dir) / k).resolve()
+                    srcs = [base / x for x in prog['sources']] + [(d / recipe['runner_source']).resolve(),
+                                                                  (d / recipe['harness']).resolve()]
+                    kit = [devkit_build.ROOT / x for x in recipe['kit_sources']]
+                    for level in recipe['guest_levels']:
+                        products['%s-%s' % (prog['name'], level)] = devkit_build.build(
+                            zig, env, work, devkit_build.ROOT, srcs + kit, Path(tmp) / ('rt-%s.elf' % level), level,
+                            defines=list(recipe['defines']), includes=[str(base), str(d.resolve())])
+                    continue
                 _, digest = build_program(zig, env, work, k, d, recipe, expected, prog, src_dir, tmp)
                 products['%s-O2' % prog['name']] = digest
     rec = build_record(products, work_dir)
@@ -434,6 +588,7 @@ def main():
         if name == 'run':
             r.add_argument('--runner', default=str(DEFAULT_RUNNER))
             r.add_argument('--only')
+            r.add_argument('--cases', help='heatshrink only: comma list of cases (tracer use); the product digests are not checked')
             r.add_argument('--soak', action='store_true')
     sub.add_parser('check')
     a = p.parse_args()

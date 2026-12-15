@@ -320,6 +320,69 @@ def game_group_records_upstream_line_and_success_status():
     assert exp['commit'] == uf.upstream_for('2048', uf.load_record())['commit']
 
 
+GOOD_HS = ('case=empty in=0 comp=0 dec=0 rt=1 comp_hex=\n'
+           'case=one in=1 comp=2 dec=1 rt=1 comp_hex=e480\n'
+           'case=run in=512 comp=54 dec=512 rt=1 comp_hex=' + 'ad' * 54 + '\n'
+           'case=random in=512 comp=574 dec=512 rt=1 comp_hex=' + 'e4' * 574 + '\n')
+HS_NAMES = ['empty', 'one', 'run', 'random', 'text']
+
+
+@case
+def heatshrink_output_checks_accept_good_and_reject_bad_text():
+    rw = run_workloads
+    assert rw.check_lines(GOOD_HS, HS_NAMES)
+    bad = {
+        'round trip failed': GOOD_HS.replace('one in=1 comp=2 dec=1 rt=1', 'one in=1 comp=2 dec=1 rt=0'),
+        'decoded length differs': GOOD_HS.replace('dec=512 rt=1 comp_hex=ad', 'dec=511 rt=1 comp_hex=ad'),
+        'run did not compress': GOOD_HS.replace('run in=512 comp=54', 'run in=512 comp=600').replace('ad' * 54, 'ad' * 600),
+        'random shrank': GOOD_HS.replace('random in=512 comp=574', 'random in=512 comp=100').replace('e4' * 574, 'e4' * 100),
+        'hex length differs from comp': GOOD_HS.replace('comp_hex=e480', 'comp_hex=e4'),
+        'case order': 'case=one in=1 comp=2 dec=1 rt=1 comp_hex=e480\ncase=empty in=0 comp=0 dec=0 rt=1 comp_hex=\n',
+        'malformed': GOOD_HS + 'garbage\n',
+    }
+    for name, text in bad.items():
+        try:
+            rw.check_lines(text, HS_NAMES)
+        except rw.Fail:
+            continue
+        raise AssertionError('accepted: ' + name)
+
+
+@case
+def heatshrink_guest_host_comparison_rejects_flip_truncation_and_one_byte_difference():
+    rw = run_workloads
+    rw.compare_texts({'guest-O2': GOOD_HS, 'host-O0': GOOD_HS})
+    flipped = GOOD_HS.replace('comp_hex=e480', 'comp_hex=e481')  # one bit of one compressed byte
+    truncated = GOOD_HS[:len(GOOD_HS) - 40]
+    one_extra = GOOD_HS + 'x'
+    for name, other in (('flipped bit', flipped), ('truncated log', truncated), ('one byte more', one_extra)):
+        try:
+            rw.compare_texts({'guest-O2': GOOD_HS, 'host-O2': other})
+        except rw.Fail as e:
+            assert 'host-O2' in str(e), name
+            continue
+        raise AssertionError('accepted: ' + name)
+    assert rw.first_difference(GOOD_HS, flipped) == ('case=one in=1 comp=2 dec=1 rt=1 comp_hex=e480',
+                                                     'case=one in=1 comp=2 dec=1 rt=1 comp_hex=e481')
+    assert rw.first_difference(GOOD_HS, GOOD_HS) is None
+
+
+@case
+def heatshrink_case_selection_and_record_limit():
+    rw = run_workloads
+    assert rw.cases_mask(None, HS_NAMES) == 31 and rw.cases_mask('one', HS_NAMES) == 2 and rw.cases_mask('run,text', HS_NAMES) == 20
+    try:
+        rw.cases_mask('nope', HS_NAMES)
+    except rw.Fail:
+        pass
+    else:
+        raise AssertionError('unknown case accepted')
+    d, recipe, exp = rw.load_group('heatshrink')
+    assert 'not independent correctness' in exp['claim'] and exp['why_no_upstream_vectors']
+    assert exp['commit'] == uf.upstream_for('heatshrink', uf.load_record())['commit']
+    assert recipe['guest_levels'] == ['O2', 'Os'] and recipe['host_variants'] == ['O0', 'O2', 'asan-ubsan']
+
+
 def local_controls(runner):
     """Controls that build and run (producer, runner and the fetched cache needed). Not part of the opt-in CTest."""
     import shutil
@@ -377,6 +440,24 @@ def local_controls(runner):
             code, out, err = run_cli(('sources', str(cache)), ('only', '2048'), ('runner', runner), ('workloads', str(wl)), ('archive', str(run_workloads.devkit_build.DEFAULT_ARCHIVE)))
             assert code == 1 and 'product digest mismatch for 2048-O2' in err, (code, out, err)
             print('LOCAL-CONTROL tampered 2048 product digest exits 1 ok')
+
+    if (cache / 'heatshrink').is_dir():
+        saved = run_workloads.host_build_and_run
+
+        def planted(*a, **k):
+            text = saved(*a, **k)
+            i = text.index('comp_hex=') + 9
+            return text[:i] + ('0' if text[i] != '0' else '1') + text[i + 1:]
+        run_workloads.host_build_and_run = planted
+        try:
+            code, out, err = run_cli(('sources', str(cache)), ('only', 'heatshrink'), ('runner', runner), ('cases', 'one'))
+        finally:
+            run_workloads.host_build_and_run = saved
+        assert code == 1 and 'differs' in err and 'WORKLOADS PASS' not in out, (code, out, err)
+        print('LOCAL-CONTROL planted one-byte host difference exits 1 naming the differing line ok')
+        code, out, err = run_cli(('sources', str(cache)), ('only', 'heatshrink'), ('runner', runner), ('cases', 'one'))
+        assert code == 0 and 'cases=1' in out, (code, out, err)
+        print('LOCAL-CONTROL heatshrink one-case tracer passes unplanted ok')
     return 0
 
 

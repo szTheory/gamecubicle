@@ -1,0 +1,45 @@
+{
+  "schema": "gamecubicle.workload-recipe.v1",
+  "kind": "roundtrip",
+  "upstream": "atomicobject/heatshrink",
+  "key": "heatshrink",
+  "harness": "guest_main.c",
+  "host_main": "host_main.c",
+  "runner_source": "roundtrip.c",
+  "kit_sources": [
+    "devkit/libc.c"
+  ],
+  "defines": [
+    "HEATSHRINK_DYNAMIC_ALLOC=0"
+  ],
+  "guest_levels": [
+    "O2",
+    "Os"
+  ],
+  "host_variants": [
+    "O0",
+    "O2",
+    "asan-ubsan"
+  ],
+  "case_names": [
+    "empty",
+    "one",
+    "run",
+    "random",
+    "text"
+  ],
+  "breadth_bound": 200000000,
+  "soak_bound": 400000000,
+  "programs": [
+    {
+      "name": "heatshrink",
+      "set": "breadth",
+      "sources": [
+        "heatshrink_encoder.c",
+        "heatshrink_decoder.c"
+      ],
+      "test_file": "heatshrink_encoder.c",
+      "warnings": []
+    }
+  ]
+}

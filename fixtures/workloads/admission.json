@@ -1,8 +1,9 @@
 {
   "allowed_optimization": [
-    "O2"
+    "O2",
+    "Os"
   ],
-  "claim": "Third-party crypto and game logic with a project platform layer, not unmodified software. Products are hashes only.",
+  "claim": "Third-party crypto, game logic and compression with a project platform layer, not unmodified software. Products are hashes only. The heatshrink entry shows guest and host agreement, not independent correctness.",
   "committed_upstream_files": [],
   "local_use": true,
   "producer": {
@@ -20,6 +21,8 @@
     "base64-O2": "6810adbfdff8f2c666a532bd72418c4e1c423d7516597517ab2ec4afe56b8e55",
     "blowfish-O2": "1208ee63b0d28cfe2ff6b369c02fc49fa2f20a9f1bb364dba8a973abc1d0c7ab",
     "des-O2": "c07e5a291c654f5e1bede38b720edbe3fde196de36bb13e3937d65a399db7451",
+    "heatshrink-O2": "ceaaaa9badbc315b0425f48198be64dadf8db8211a495f9c351daeec0a551b51",
+    "heatshrink-Os": "b5dfadbb4d6b1fa505af40e45f119b64ffeee70ebdd79e3c393ca9cb9f519337",
     "md2-O2": "95642e26b8ae5f54447d6ffc4b5a1836f225df3c90b43fd25c156c7dae0b2c6e",
     "md5-O2": "487ec35a877e1d1c2c25b93cca8d171665370ef21ab0d04af3a0967a0815f2a0",
     "rot-13-O2": "d811dd0b6d0a395c2a5a35e1507670703269537fa82f06e5bfc553b796157b23",
@@ -39,7 +42,13 @@
     "bcon/harness.c": "f7d333627ffc28fca26adff2b743edc6cb3c83cd35636e9fe7ebfaa130973fb8",
     "bcon/include/memory.h": "6e2e6220a3012545d193185e1e2f6ad25140bcc9e5a6574c589dbfbb959888a2",
     "bcon/include/stdio.h": "7c6cbadf50698303312f2f27443a4b079cc1a600b59f2bfdae38e6663e6539c7",
-    "bcon/recipe.json": "76851055cb556c1496e652902831e14744a5da8eab3d489e676038fa2799316b"
+    "bcon/recipe.json": "76851055cb556c1496e652902831e14744a5da8eab3d489e676038fa2799316b",
+    "heatshrink/expected.json": "c110c290b1aead33cdd22cb7a643769148e80251992cf6a19649ab1d19dd40f3",
+    "heatshrink/guest_main.c": "17667528c9ea59c7029fb07991328838e87ee3d3a5a535882f9c649607d5ff67",
+    "heatshrink/host_main.c": "f24c99cfb5e2331624443520c631e9890366673bb68cacf9c2bdc86018eaf44f",
+    "heatshrink/recipe.json": "a5431d51ae13a6fc909998e69ea37f7e9580ded4488ef98e373a00a702e25ff2",
+    "heatshrink/roundtrip.c": "8ce6837e1d45ac6420d29a868a86ef815890d91635f03e08c17a537b801d149c",
+    "heatshrink/roundtrip.h": "71f14c5e6585391621e5bd900542a83e563382d98cc5fa388d91aad9ad2fff33"
   },
   "publication_authorized": false,
   "redistribution_authorized": false,
@@ -82,6 +91,16 @@
       "key": "2048",
       "license_id": "MIT",
       "name": "mevdschee/2048.c"
+    },
+    {
+      "commit": "7d419e1fa4830d0b919b9b6a91fe2fb786cf3280",
+      "files_used": [
+        "heatshrink_decoder.c",
+        "heatshrink_encoder.c"
+      ],
+      "key": "heatshrink",
+      "license_id": "ISC",
+      "name": "atomicobject/heatshrink"
     }
   ]
 }
