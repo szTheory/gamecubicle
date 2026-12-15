@@ -898,7 +898,7 @@ def sample_repository(root, early=False):
 
 def amend(root, paths, subject=PREFIX + ' self-test', rewrite=False, also=None):
     for path in paths:
-        append_to(root, path)
+        append_to(root, path, '# changed\n')  # the verdict tool must stay loadable
     data = strict_json((root / AMENDMENTS).read_text(encoding='ascii'))
     if rewrite:
         data['amendments'][0]['reason'] = 'rewritten'
