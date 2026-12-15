@@ -425,6 +425,21 @@ static int mem_write8(gc_machine *m, uint32_t ea, uint32_t value) {
     }
     return mem_write8_slow(m, ea, value);
 }
+/* Byte loads read cached RAM or the uncached alias only: there is no read side for the GX FIFO or the hardware
+ * window. Nonzero return, output untouched, for any other address. */
+static GC_NOINLINE int mem_read8_slow(gc_machine *m, uint32_t ea, uint32_t *out) {
+    uint32_t off;
+    if (!m->windows || !alias_offset(ea, 1, &off)) return 1;
+    *out = m->ram[off];
+    return 0;
+}
+static int mem_read8(gc_machine *m, uint32_t ea, uint32_t *out) {
+    if (mapped(m, ea, 1)) {
+        *out = m->ram[ea - m->ram_base];
+        return 0;
+    }
+    return mem_read8_slow(m, ea, out);
+}
 /* Instruction fetch that missed the cached RAM test: only the uncached alias of RAM is fetchable,
  * and only on the windowed profile and word aligned. Returns nonzero (word untouched) otherwise;
  * the caller then records the fetch fault with instruction 0. The hardware window never fetches. */

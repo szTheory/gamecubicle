@@ -30,7 +30,7 @@
 #define EXPECT_REFUSE 264u
 #define EXPECT_KNOWN 159u
 #define LEGACY_PROFILES 7u
-#define LEGACY_WORDS 131u
+#define LEGACY_WORDS 132u
 #define LEGACY_ACCEPTED 16u
 /* Admit cases of the load, store, multiple and cache classes, not run here. */
 #define EXPECT_SKIPPED_ADMIT 492u
@@ -588,6 +588,7 @@ static const struct named refused[] = {
     {"bclrl", UINT32_C(0x4c890021)}, /* bclrl 4,9 */
     {"bcctr", UINT32_C(0x4d860420)}, /* bcctr 12,6 */
     {"bcctrl", UINT32_C(0x4c890421)}, /* bcctrl 4,9 */
+    {"lbz", UINT32_C(0x88a6fff8)}, /* lbz 5,-8(6) */
 };
 /* The other admit forms: words that earlier profiles already execute. */
 static const struct named legacy_accepted[] = {
@@ -615,6 +616,9 @@ static unsigned named_in(const struct named *list, size_t n, const char *name) {
     return found;
 }
 
+/* The forms the legacy lists do not cover yet: the deferred classes minus the memory forms already built. */
+static int legacy_deferred(const struct form *f) { return deferred(f) && strcmp(f->name, "lbz"); }
+
 /* Every admit form outside the deferred classes is in exactly one of the two lists, and the lists name nothing
  * else. The accepted words are checked to retire on the newest earlier profile. */
 static void legacy_cross_check(void) {
@@ -623,7 +627,7 @@ static void legacy_cross_check(void) {
     CHECK(n == LEGACY_WORDS && a == LEGACY_ACCEPTED);
     unsigned forms_refused = 0, forms_accepted = 0;
     for (unsigned i = 0; i < form_count; ++i) {
-        if (!forms[i].admit || deferred(&forms[i])) continue;
+        if (!forms[i].admit || legacy_deferred(&forms[i])) continue;
         const unsigned in_refused = named_in(refused, n, forms[i].name);
         const unsigned in_accepted = named_in(legacy_accepted, a, forms[i].name);
         if (in_refused + in_accepted != 1) {

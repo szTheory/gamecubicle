@@ -545,6 +545,14 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         }
         break;
     }
+    case 34: {
+        /* lbz (ext): zero-extended byte; EA, then access, then the destination. */
+        if (!ext) return GC_UNSUPPORTED;
+        uint32_t value;
+        if (mem_read8(m,base + signed_immediate(word),&value)) return GC_MEMORY_FAULT;
+        r->gpr[rt]=value;
+        break;
+    }
     case 28: {
         /* andi. always records CR0; SO is the copy of XER[SO], which is zero without ext. The unsigned 16-bit
          * immediate clears the high half of the result, so LT cannot occur. */
