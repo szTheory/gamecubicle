@@ -217,7 +217,8 @@ SI_CLOSED_PREFIX = SI_V06_TABLE + IRQ_TABLE
 HISTORICAL_PIN = ("16a", "16b", "17", "18g", "18m", "18") + IRQ_TABLE
 AUDIO_ORDER = ("22o", "22p", "23d", "24a", "25g", "25m", "25d", "27g", "28g", "28p")
 GAME_GX_STAGE = "31g"
-EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,)
+CPU_STAGE_ORDER = ("46c", "46s", "46f", "46o", "46r")
+EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -226,7 +227,7 @@ GAME_GX_CTEST_TIMEOUT = 30
 GAME_GX_PACKAGE = ("initial_game_gx", "relocated_game_gx", "game_gx_fixture_identity", "game_gx_output_identity")
 GAME_GX_ADMISSION = "fixtures/game-gx/admission.json"
 GAME_GX_SOURCES = (
-    "CMakeLists.txt", "include/gamecubicle/gamecubicle.h", "src/machine.c", "src/gx.h", "src/si.h", "src/test_si.h",
+    "CMakeLists.txt", "include/gamecubicle/gamecubicle.h", "src/machine.c", "src/cpu.h", "src/gx.h", "src/si.h", "src/test_si.h",
     "src/test_ai.h",
     "src/vi.h", "src/ai.h", "src/audio_ring.h", "tests/gx_api.c", "tests/int_api.c", "tools/check.py",
     "tools/check_game_gx.py", "tools/game_gx_package_proof.py", "tools/package_check.py", "tools/build_game_gx.py",
@@ -419,6 +420,50 @@ def audio_probe_sample(verdict):
         paths += (AI_FALLBACK,)
     return dict(status="passed", guest_producer_invocations=0, cut_verdict=verdict, selected_route=route,
                 bindings_sha256={path: "a" * 64 for path in paths})
+
+
+
+# Phase 46 rows (QUAL-01): the homebrew-cpu-1 native tests, the offline oracle checks and the developer-kit and workload
+# controls. Each native test prints one pass line and one JSON report line; the report is parsed with cpu_report_json.
+CPU_ORACLE_FILES = tuple("fixtures/cpu-oracle/" + name for name in (
+    "inventory.tsv", "vectors.txt", "known-answers.txt", "sweep-verdicts.txt", "encodings.json", "encodings.s",
+    "manual-mnemonics.txt", "freeze.json", "amendments.json", "bounds.json", "baseline.md", "source-inventory.md"))
+CPU_COMMON_SOURCES = ("CMakeLists.txt", "include/gamecubicle/gamecubicle.h", "src/cpu.h", "src/machine.c")
+CPU_ORACLE_SCRIPT = "tools/cpu_oracle_check.py"
+CPU_SWEEP_SCRIPT = "tools/cpu_sweep_gen.py"
+CPU_MODEL_SCRIPT = "tools/cpu_reference.py"
+CPU_HISTORY_VERIFIED = "oracle_before_core_verified"
+CPU_API_CASES = Floor((
+    "cpu_profile_contract", "cpu_legacy_refusals", "cpu_legacy_alignment", "cpu_edge_table", "cpu_known_answers",
+    "cpu_arithmetic", "cpu_logical", "cpu_rotate_shift", "cpu_compare", "cpu_cr", "cpu_spr", "cpu_branch",
+    "cpu_load", "cpu_multiple", "cpu_store", "cpu_cache", "cpu_sync", "cpu_trap", "cpu_system", "cpu_time_base",
+    "cpu_float", "cpu_paired_single", "cpu_mmu", "cpu_string", "cpu_atomic", "cpu_external", "cpu_other"))
+CPU_API_FIELDS = ("xer", "gpr", "cr", "lr", "ctr", "pc", "mem", "stop")
+CPU_SWEEP_CASES = Floor(("cpu_sweep_verdicts", "cpu_sweep_primaries", "cpu_sweep_extended", "cpu_sweep_key_table"))
+CPU_FUZZ_CASES = Floor(("cpu_fuzz_words", "cpu_fuzz_partitions", "cpu_fuzz_rechecks", "cpu_fuzz_full_ram"))
+# Native tests whose pass line precedes one JSON report line, and the fixture arguments their exit-42 controls need.
+CPU_REPORT_PASS = {"cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ", "cpu_fuzz_api": "CPU_FUZZ_PASS "}
+CPU_CONTROL_ARGS = {
+    "cpu_api": tuple("fixtures/cpu-oracle/" + name for name in ("inventory.tsv", "vectors.txt", "known-answers.txt")),
+    "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
+    "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",)}
+CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls"})
+CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
+
+
+def cpu_hook(script, args, tag, sample):
+    # An offline checker hook: one pass line made of the tag and positive counts or names.
+    pattern = re.compile(re.escape(tag) + r"(?: [a-z_]+=(?:[1-9][0-9]*|[a-z_]+))*")
+    return dict(script=script, when="self_test", isolated=True, args=args, pattern=pattern, sample=sample,
+                exact_line=True)
+
+
+def cpu_exact_controls(exe, flags_and_markers):
+    return tuple({"exe": exe, "flag": flag, "mode": "exact", "text": marker} for flag, marker in flags_and_markers)
+
+
+def cpu_stage_sources(*names):
+    return CPU_COMMON_SOURCES + tuple(names)
 
 
 
@@ -634,7 +679,7 @@ SI_STAGES = (
                       "fixtures/game-probe/guest.c", "fixtures/game-probe/probe-report.json",
                       "docs/homebrew-audio-profile.md", "docs/homebrew-si-profile.md",
                       "include/gamecubicle/gamecubicle.h", "src/vi.h", "src/si.h", "src/ai.h",
-                      "src/audio_ring.h", "src/machine.c"),
+                      "src/audio_ring.h", "src/machine.c", "src/cpu.h"),
              artifacts=("game_guest_api", "generated/game_replay_fixture.h")),
     si_stage("28g", "tests/game_output_api.c", requires="27g", ctest=("game_output_api",),
              inventories={"game_output_api": {"game_output_replay", "game_output_malformed_elf",
@@ -656,7 +701,7 @@ SI_STAGES = (
                       "fixtures/game-probe/guest.c", "fixtures/game-probe/probe-report.json",
                       "docs/homebrew-audio-profile.md", "docs/homebrew-si-profile.md",
                       "include/gamecubicle/gamecubicle.h", "src/vi.h", "src/si.h", "src/ai.h",
-                      "src/audio_ring.h", "src/machine.c"),
+                      "src/audio_ring.h", "src/machine.c", "src/cpu.h"),
              artifacts=("game_output_api", "generated/game-expectations.bin")),
     si_stage("28p", "tools/game_package_proof.py", requires="28g",
              sources=("tools/game_package_proof.py", "consumer/CMakeLists.txt", "consumer/main.c",
@@ -678,6 +723,52 @@ SI_STAGES = (
              sources=GAME_GX_SOURCES, artifacts=GAME_GX_ARTIFACTS,
              private_symbols=("gc_test_gx_snapshot", "gc_test_si_port0_reply"),
              package=GAME_GX_PACKAGE, receipt_keys=("game_gx_output",)),
+    si_stage("46c", "tests/cpu_api.c", requires=GAME_GX_STAGE, ctest=("cpu_api",),
+             inventories={"cpu_api": CPU_API_CASES},
+             exit42=cpu_exact_controls("cpu_api", (("--wrong-result" + ("" if field == "xer" else "=" + field),
+                                                    "EXPECTED_CPU_API_WRONG_RESULT case=subfc/1")
+                                                   for field in CPU_API_FIELDS)),
+             sources=cpu_stage_sources("tests/cpu_api.c", "fixtures/cpu-oracle/inventory.tsv",
+                                       "fixtures/cpu-oracle/vectors.txt", "fixtures/cpu-oracle/known-answers.txt"),
+             artifacts=("cpu_api",)),
+    si_stage("46s", "tests/cpu_sweep_api.c", requires="46c", ctest=("cpu_sweep_api",),
+             inventories={"cpu_sweep_api": CPU_SWEEP_CASES},
+             exit42=si_regex_controls(("cpu_sweep_api", "--wrong-verdict", "CPU_SWEEP_WRONG_VERDICT"),
+                                      ("cpu_sweep_api", "--wrong-key-table", "CPU_SWEEP_WRONG_KEY_TABLE")),
+             sources=cpu_stage_sources("tests/cpu_sweep_api.c", CPU_SWEEP_SCRIPT, CPU_MODEL_SCRIPT,
+                                       "fixtures/cpu-oracle/sweep-verdicts.txt"),
+             artifacts=("cpu_sweep_api",),
+             hooks=(cpu_hook(CPU_SWEEP_SCRIPT, ("--check",), "CPU_SWEEP_GEN_PASS", "CPU_SWEEP_GEN_PASS words=8750"),
+                    cpu_hook(CPU_SWEEP_SCRIPT, ("--self-test",), "CPU_SWEEP_GEN_SELFTEST_PASS",
+                             "CPU_SWEEP_GEN_SELFTEST_PASS"))),
+    si_stage("46f", "tests/cpu_fuzz_api.c", requires="46s", ctest=("cpu_fuzz_api",),
+             inventories={"cpu_fuzz_api": CPU_FUZZ_CASES},
+             exit42=si_regex_controls(("cpu_fuzz_api", "--wrong-leak", "CPU_FUZZ_WRONG_LEAK"),
+                                      ("cpu_fuzz_api", "--wrong-leak=ram", "CPU_FUZZ_WRONG_LEAK")),
+             sources=cpu_stage_sources("tests/cpu_fuzz_api.c", "fixtures/cpu-oracle/vectors.txt"),
+             artifacts=("cpu_fuzz_api",)),
+    si_stage("46o", CPU_ORACLE_SCRIPT, requires="46f", sources=(CPU_ORACLE_SCRIPT, CPU_MODEL_SCRIPT) + CPU_ORACLE_FILES,
+             hooks=tuple(cpu_hook(CPU_ORACLE_SCRIPT, (flag,), "CPU_ORACLE_PASS mode=" + flag[2:],
+                                  "CPU_ORACLE_PASS mode=%s rows=1" % flag[2:])
+                         for flag in ("--check-inventory", "--check-words", "--check-encodings", "--check-vectors",
+                                      "--check-public"))),
+    si_stage("46r", "tests/runner_controls.py", requires="46o",
+             ctest=("runner_controls", "devkit_controls", "workload_controls"),
+             sources=("CMakeLists.txt", "tests/runner_controls.py", "tests/devkit_controls.py",
+                      "tests/workload_controls.py", "tools/gcrun.c", "tools/devkit_scan.py", "tools/devkit_dol.py",
+                      "tools/devkit_build.py", "tools/upstream_fetch.py", "tools/run_workloads.py",
+                      "fixtures/upstream/admission.json", "fixtures/workloads/admission.json"),
+             hooks=(cpu_hook("tools/devkit_scan.py", ("--self-test",), "DEVKIT_SCAN_SELF_TEST_PASS",
+                             "DEVKIT_SCAN_SELF_TEST_PASS keys=117"),
+                    cpu_hook("tools/devkit_dol.py", ("--self-test",), "DEVKIT_DOL_SELF_TEST_PASS",
+                             "DEVKIT_DOL_SELF_TEST_PASS"),
+                    cpu_hook("tools/devkit_build.py", ("check",), "DEVKIT_CHECK_PASS", "DEVKIT_CHECK_PASS sources=10"),
+                    cpu_hook("tools/devkit_build.py", ("--self-test",), "DEVKIT_SELF_TEST_PASS", "DEVKIT_SELF_TEST_PASS"),
+                    cpu_hook("tools/upstream_fetch.py", ("--self-test",), "UPSTREAM_SELF_TEST_PASS",
+                             "UPSTREAM_SELF_TEST_PASS cases=8"),
+                    cpu_hook("tools/run_workloads.py", ("check",), "WORKLOADS_CHECK_PASS", "WORKLOADS_CHECK_PASS programs=13"),
+                    cpu_hook("tools/run_workloads.py", ("--self-test",), "WORKLOADS_SELF_TEST_PASS",
+                             "WORKLOADS_SELF_TEST_PASS cases=13"))),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -903,6 +994,17 @@ def si_tag_value(group, tag):
     raise ValueError("independent SI tag missing: " + tag)
 
 
+def cpu_report_json(output, name):
+    # A cpu test prints its pass line and then exactly one JSON report line; anything else is refused.
+    lines = output.splitlines() if isinstance(output, str) else []
+    reports = [line for line in lines if line.startswith("{")]
+    others = [line for line in lines if not line.startswith("{")]
+    if (len(reports) != 1 or len(others) != 1 or not others[0].startswith(CPU_REPORT_PASS[name])
+            or lines[-1] != reports[0]):
+        raise ValueError("cpu test output is not one pass line and one report line: " + name)
+    return reports[0]
+
+
 def validate_si_exit42(result, entry):
     # Exit 42, an empty stdout and the exact stderr marker (the tag-derived marker for mode id_word).
     line = result.stderr.strip() if isinstance(result.stderr, str) else None
@@ -1117,7 +1219,7 @@ def validate_si_hook(result, hook):
     pattern = hook.get("pattern")
     match = pattern.fullmatch(lines[-1]) if pattern is not None and lines else None
     ok = (match is not None and result.returncode == 0 and not (result.stderr or "").strip())
-    if ok and hook.get("single_line"):
+    if ok and (hook.get("single_line") or hook.get("exact_line")):
         ok = len(lines) == 1
     if ok and hook.get("payload") is not None:
         ok = si_hook_payload_ok(match, hook["payload"], exact=hook.get("single_line", False))
@@ -2468,7 +2570,7 @@ def game_output_stage_valid(stage):
         "fixtures/game/fixture.elf", "fixtures/game/admission.json", "fixtures/game-oracle/contract.json",
         "fixtures/game-oracle/tape.json", "fixtures/game-oracle/oracle.json", "fixtures/game-oracle/freeze.json",
         "include/gamecubicle/gamecubicle.h", "src/vi.h", "src/si.h", "src/ai.h", "src/audio_ring.h",
-        "src/machine.c",
+        "src/machine.c", "src/cpu.h",
     }
     return (stage.get("id") == "28g" and stage.get("requires") == "27g" and
             stage.get("marker") == "tests/game_output_api.c" and stage.get("ctest") == ("game_output_api",) and
@@ -3519,30 +3621,33 @@ def si_glob_sources(globs, root=ROOT, explicit=()):
     return sorted(found)
 
 
+PRODUCER_SOURCES = ("CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c", "src/cpu.h",
+           "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
+           "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
+           "fixtures/original-sum.json", "src/dol.c", "src/load_plan.h", "tests/homebrew_api.c",
+           "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
+           "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h",
+           "src/test_alloc.h", "tests/allocation_api.c", "README.md", "docs/qualification.md",
+           ".github/workflows/check.yml", "tools/regression.json",
+           "tools/build_compiled.py", "tests/compiled_api.c", "tests/compiled_controls.py",
+           "fixtures/compiled/start.s", "fixtures/compiled/caller.c", "fixtures/compiled/callee.c",
+           "fixtures/compiled/link.ld", "fixtures/compiled/recipe.json", "fixtures/compiled/admission.json",
+           "fixtures/compiled/oracle.json", "fixtures/compiled/fixture.elf",
+           "tools/build_surface.py", "tests/surface_api.c", "tests/surface_controls.py",
+           "tests/forms_api.c", "src/vi.h", "tests/time_mmio_api.c", "tools/time_reference.py",
+           "docs/homebrew-vi-profile.md",
+           "fixtures/surface/surface.c", "fixtures/surface/start.s", "fixtures/surface/link.ld",
+           "fixtures/surface/recipe.json", "fixtures/surface/admission.json",
+           "fixtures/surface/oracle.json", "fixtures/surface/fixture.elf",
+           "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "tools/probe_vi.py",
+           "tools/producer.py", "tools/forms_reference.py", "fixtures/vi-probe/probe-report.json",
+           "fixtures/vi/vi_guest.c", "fixtures/vi/start.s", "fixtures/vi/link.ld", "fixtures/vi/recipe.json",
+           "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
+
+
 def producer_evidence(build):
     # Bind local test evidence to the actual inputs and outputs, not timestamps.
-    sources = ("CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c",
-               "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
-               "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
-               "fixtures/original-sum.json", "src/dol.c", "src/load_plan.h", "tests/homebrew_api.c",
-               "tools/build_dol.py", "fixtures/original-dol.s", "fixtures/original-dol-golden.json",
-               "fixtures/original-dol.json", "docs/homebrew-profile.md", "src/elf.c", "tests/homebrew_support.h",
-               "src/test_alloc.h", "tests/allocation_api.c", "README.md", "docs/qualification.md",
-               ".github/workflows/check.yml", "tools/regression.json",
-               "tools/build_compiled.py", "tests/compiled_api.c", "tests/compiled_controls.py",
-               "fixtures/compiled/start.s", "fixtures/compiled/caller.c", "fixtures/compiled/callee.c",
-               "fixtures/compiled/link.ld", "fixtures/compiled/recipe.json", "fixtures/compiled/admission.json",
-               "fixtures/compiled/oracle.json", "fixtures/compiled/fixture.elf",
-               "tools/build_surface.py", "tests/surface_api.c", "tests/surface_controls.py",
-               "tests/forms_api.c", "src/vi.h", "tests/time_mmio_api.c", "tools/time_reference.py",
-               "docs/homebrew-vi-profile.md",
-               "fixtures/surface/surface.c", "fixtures/surface/start.s", "fixtures/surface/link.ld",
-               "fixtures/surface/recipe.json", "fixtures/surface/admission.json",
-               "fixtures/surface/oracle.json", "fixtures/surface/fixture.elf",
-               "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "tools/probe_vi.py",
-               "tools/producer.py", "tools/forms_reference.py", "fixtures/vi-probe/probe-report.json",
-               "fixtures/vi/vi_guest.c", "fixtures/vi/start.s", "fixtures/vi/link.ld", "fixtures/vi/recipe.json",
-               "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
+    sources = PRODUCER_SOURCES
     merged = si_requirements()
     sources = tuple(dict.fromkeys(sources + SI_BASE_SOURCES + tuple(merged["sources"])))
     if "22p" in merged["ids"] and (ROOT / AI_FALLBACK).is_file():
@@ -3596,7 +3701,8 @@ def producer_evidence_controls(expected):
             except ValueError:
                 continue
             raise ValueError("producer evidence reader accepted " + label)
-    for category, name in (("sources", "src/machine.c"), ("sources", "include/gamecubicle/gamecubicle.h"),
+    for category, name in (("sources", "src/machine.c"), ("sources", "src/cpu.h"),
+                           ("sources", "include/gamecubicle/gamecubicle.h"),
                            ("sources", "src/dol.c"), ("sources", "src/load_plan.h"), ("sources", "tools/build_dol.py"),
                            ("sources", "src/elf.c"), ("sources", "tests/homebrew_support.h"),
                            ("artifacts", "generated/original-homebrew.elf"), ("artifacts", "generated/original_elf.h"),
@@ -4046,7 +4152,12 @@ def canonical(build, sanitizers=False):
     provenance(build); docs(); docs_controls()
     ctest_jobs_controls(); si_stage_controls()
     si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
+    cpu_wiring_controls()
     history = oracle_history(ROOT, "23d" in landed) if "22o" in landed else None
+    cpu_history = cpu_oracle_history(ROOT) if "46o" in landed else None
+    if cpu_history is not None:
+        # Measured over 30 s (plan 46-11 record), so the checker's own self-test is a named CI step, not a gate stage.
+        print("CPU_ORACLE_SELFTEST status=SKIPPED reason=separate-ci-step")
     stamp = time.perf_counter()
     forms_reference = forms_reference_stage()
     timings["forms_reference_seconds"] = time.perf_counter() - stamp
@@ -4093,7 +4204,7 @@ def canonical(build, sanitizers=False):
     if sanitizers:
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
                       ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api",
-                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(si["ctest"]))]
+                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(set(si["ctest"]) - CPU_PYTHON_CTEST))]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")
@@ -4200,7 +4311,8 @@ def canonical(build, sanitizers=False):
             si_inventories[name] = len(gx_native["cases"])
             observed_cases[name] = set(gx_native["cases"])
             continue
-        si_report = strict_json(next(c for c in cases if c.get("name") == name).findtext("system-out", ""))
+        output = next(c for c in cases if c.get("name") == name).findtext("system-out", "")
+        si_report = strict_json(cpu_report_json(output, name) if name in CPU_REPORT_PASS else output)
         validate_report(si_report, required); report_controls(si_report, required)
         si_inventories[name] = len(si_report["cases"])
         observed_cases[name] = {case["name"] for case in si_report["cases"]}
@@ -4246,6 +4358,8 @@ def canonical(build, sanitizers=False):
         if si_case["exe"] == "game_output_api":
             command = [build / si_case["exe"], ROOT / "fixtures/game/fixture.elf",
                        build / "generated/game-expectations.bin", si_case["flag"]]
+        elif si_case["exe"] in CPU_CONTROL_ARGS:
+            command = [build / si_case["exe"], *(ROOT / name for name in CPU_CONTROL_ARGS[si_case["exe"]]), si_case["flag"]]
         negative = run_process(command, timeout=10, separate_stderr=True)
         validate_si_exit42(negative, si_case)
         if si_case["exe"] == "game_guest_api":
@@ -4300,6 +4414,7 @@ def canonical(build, sanitizers=False):
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
     si_campaigns = run_si_campaigns(build, si, si_case_names(si), observed=observed_cases)
+    adapter = adapter_stage(build) if "46c" in landed and not sanitizers else None
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -4362,6 +4477,11 @@ def canonical(build, sanitizers=False):
         receipt["audio_hooks"] = audio_hooks
     if gx_on:
         receipt["game_gx_api"] = gx_native
+    if cpu_history is not None:
+        receipt["cpu_oracle_history"] = cpu_history
+        receipt["cpu_oracle_self_test"] = {"status": "SKIPPED", "reason": "separate-ci-step"}
+    if adapter is not None:
+        receipt["adapter_compile"] = adapter
     receipt.update(si_campaigns)
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
@@ -4379,6 +4499,213 @@ def canonical(build, sanitizers=False):
     else: print("PASS: independent installed/relocated consumer and package identity controls")
     print("PASS: exact admitted compiler ELF, independent C/CPU semantics and offline provenance/report controls")
     print("PASS: measured local stage and build-count receipt recorded")
+
+
+# ---- Phase 46 gate wiring (QUAL-01): cpu.h rosters, oracle history, adapter compile stage, CI workflow ------------------
+
+CPU_HISTORY_LINE = re.compile(r"CPU_ORACLE_PASS mode=check-history status=([a-z_]+)(?: [a-z_]+=[0-9a-z_]+)*")
+ADAPTER_HEADER_SHA256 = "bd3398d29c3763d18617087020ff56b5450a48a63123403a4b674f8e79947acb"
+ADAPTER_HEADER_URL = ("https://raw.githubusercontent.com/libretro/RetroArch/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/"
+                      "libretro-common/include/libretro.h")
+ADAPTER_PIN_FILE = "libretro/CMakeLists.txt"
+ADAPTER_REASONS = ("host-not-linux-x86_64", "libretro-header-absent")
+ADAPTER_LINE = re.compile(r"ADAPTER_COMPILE status=(PASS|SKIPPED)(?: reason=(host-not-linux-x86_64|libretro-header-absent))?")
+CPU_WORKFLOW_FRAGMENTS = (
+    "fetch-depth: 0", "persist-credentials: false", "GAMECUBICLE_REQUIRE_ADAPTER", "GAMECUBICLE_LIBRETRO_HEADER",
+    ADAPTER_HEADER_URL, ADAPTER_HEADER_SHA256, "sha256sum -c", "name: CPU oracle checker self-test",
+    "python3 -I tools/cpu_oracle_check.py --self-test")
+
+
+def cpu_roster_problems(rosters):
+    # Every roster that names src/machine.c must also name src/cpu.h: an edit to the CPU header must fail the gate.
+    return ["roster without src/cpu.h: " + name for name, roster in rosters.items()
+            if "src/machine.c" in roster and "src/cpu.h" not in roster]
+
+
+def cpu_rosters():
+    rosters = {"GAME_GX_SOURCES": GAME_GX_SOURCES, "PRODUCER_SOURCES": PRODUCER_SOURCES}
+    rosters.update({"stage " + stage["id"]: stage["sources"] for stage in SI_STAGES})
+    return rosters
+
+
+def cpu_roster_controls():
+    c = ControlCounter("cpu roster")
+    c.expect("every roster that names src/machine.c names src/cpu.h", cpu_roster_problems(cpu_rosters()) == [])
+    c.expect("rosters are not vacuous", sum("src/machine.c" in r for r in cpu_rosters().values()) >= 4)
+    for name, roster in cpu_rosters().items():
+        if "src/cpu.h" in roster:
+            damaged = dict(cpu_rosters())
+            damaged[name] = tuple(item for item in roster if item != "src/cpu.h")
+            c.expect("removal from %s is reported" % name,
+                     cpu_roster_problems(damaged) == ["roster without src/cpu.h: " + name])
+    stage = next(row for row in SI_STAGES if row["id"] == "28g")
+    c.expect("game output stage validator accepts the real row", game_output_stage_valid(stage))
+    c.expect("game output stage validator refuses a row without src/cpu.h", not game_output_stage_valid(
+        dict(stage, sources=tuple(item for item in stage["sources"] if item != "src/cpu.h"))))
+    return c.checks
+
+
+def cpu_history_required(environ):
+    return environ.get("GAMECUBICLE_REQUIRE_HISTORY") == "1" or environ.get("GITHUB_ACTIONS") == "true"
+
+
+def cpu_history_result(result, mode, required):
+    # The only pass is status=oracle_before_core_verified on a full checkout. A lane without full history is a named,
+    # visible gap (never a pass), and a failure where history is required. The checker itself exits 0 when history is
+    # unavailable, so its exit status alone is never read as a pass.
+    if mode != "full":
+        if required:
+            raise ValueError("CPU oracle history is required but unavailable: " + mode)
+        return {"status": "history_unavailable", "reason": mode}
+    lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
+    match = CPU_HISTORY_LINE.fullmatch(lines[0]) if len(lines) == 1 else None
+    if result.returncode != 0 or (result.stderr or "").strip() or match is None:
+        raise ValueError("CPU oracle history check did not pass")
+    if match[1] != CPU_HISTORY_VERIFIED:
+        raise ValueError("CPU oracle history status is not " + CPU_HISTORY_VERIFIED + ": " + match[1])
+    return {"status": match[1], "reason": None}
+
+
+def cpu_oracle_history(root=ROOT, environ=None):
+    environ = os.environ if environ is None else environ
+    root = Path(root).resolve()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0", LC_ALL="C")
+    mode = history_checkout(root, env)
+    result = None
+    if mode == "full":
+        result = run_process([sys.executable, "-I", root / CPU_ORACLE_SCRIPT, "--check-history"], env=env,
+                             separate_stderr=True)
+    report = cpu_history_result(result, mode, cpu_history_required(environ))
+    print("CPU_ORACLE_HISTORY status=%s%s" % (report["status"], " reason=" + report["reason"] if report["reason"] else ""))
+    return report
+
+
+def cpu_history_controls():
+    c = ControlCounter("cpu history")
+    good = si_completed(0, "", "CPU_ORACLE_PASS mode=check-history status=oracle_before_core_verified amendments=2 pinned=12\n")
+    c.expect("verified status on a full checkout", cpu_history_result(good, "full", True)["status"] == CPU_HISTORY_VERIFIED)
+    unavailable = si_completed(0, "", "CPU_ORACLE_PASS mode=check-history status=history_unavailable reason=shallow\n")
+    c.expect_error("unavailable status on a full checkout", lambda: cpu_history_result(unavailable, "full", False),
+                   "CPU oracle history status is not oracle_before_core_verified: history_unavailable")
+    c.expect_error("other status", lambda: cpu_history_result(si_completed(
+        0, "", "CPU_ORACLE_PASS mode=check-history status=oracle_after_core\n"), "full", False),
+        "CPU oracle history status is not oracle_before_core_verified: oracle_after_core")
+    for label, result in (("nonzero exit", si_completed(1, "", good.stdout)), ("stderr", si_completed(0, "warn", good.stdout)),
+                          ("no status", si_completed(0, "", "CPU_ORACLE_PASS mode=check-history\n")),
+                          ("two lines", si_completed(0, "", good.stdout + good.stdout)), ("empty", si_completed(0, "", ""))):
+        c.expect_error(label, lambda: cpu_history_result(result, "full", False), "CPU oracle history check did not pass")
+    gap = cpu_history_result(None, "shallow", False)
+    c.expect("a shallow lane is a named gap, not a pass", gap == {"status": "history_unavailable", "reason": "shallow"})
+    c.expect_error("a shallow lane where history is required", lambda: cpu_history_result(None, "shallow", True),
+                   "CPU oracle history is required but unavailable: shallow")
+    c.expect("required on CI", cpu_history_required({"GITHUB_ACTIONS": "true"}) and cpu_history_required(
+        {"GAMECUBICLE_REQUIRE_HISTORY": "1"}) and not cpu_history_required({}))
+    return c.checks
+
+
+def adapter_decision(environ, system, machine, read_header):
+    # ("RUN", header path) or ("SKIPPED", reason). A skip is a named gap; with GAMECUBICLE_REQUIRE_ADAPTER=1 (the CI Linux
+    # lane) anything but a compile is a failure. A header whose digest differs from the pin is always a failure.
+    required = environ.get("GAMECUBICLE_REQUIRE_ADAPTER") == "1"
+    header = environ.get("GAMECUBICLE_LIBRETRO_HEADER")
+    if system != "Linux" or machine not in ("x86_64", "amd64"):
+        decision = ("SKIPPED", "host-not-linux-x86_64")
+    elif not header or not Path(header).is_file():
+        decision = ("SKIPPED", "libretro-header-absent")
+    else:
+        if digest(read_header(Path(header))) != ADAPTER_HEADER_SHA256:
+            raise ValueError("libretro.h differs from the reviewed libretro API pin")
+        decision = ("RUN", header)
+    if required and decision[0] != "RUN":
+        raise ValueError("adapter compile is required but skipped: " + decision[1])
+    return decision
+
+
+def adapter_stage(build, environ=None):
+    environ = os.environ if environ is None else environ
+    kind, detail = adapter_decision(environ, platform.system(), platform.machine(),
+                                    lambda path: path.read_bytes())
+    if kind == "SKIPPED":
+        print("ADAPTER_COMPILE status=SKIPPED reason=" + detail)
+        return {"status": "SKIPPED", "reason": detail}
+    output = build / "adapter-candidate"
+    if output.exists():
+        shutil.rmtree(output)
+    result = run_process([sys.executable, ROOT / "tools/deck_build.py", "--libretro-header", detail, "--output", output],
+                         timeout=900, separate_stderr=True)
+    if result.returncode:
+        raise ValueError("adapter compile failed: " + (result.stderr or result.stdout).strip()[-300:])
+    record = strict_json(result.stdout)
+    if (type(record) is not dict or record.get("libretro_header", {}).get("sha256") != ADAPTER_HEADER_SHA256
+            or "core" not in record or "abi" not in record):
+        raise ValueError("adapter compile record malformed")
+    print("ADAPTER_COMPILE status=PASS")
+    return {"status": "PASS", "reason": None}
+
+
+def adapter_controls():
+    c = ControlCounter("adapter")
+    good = b"pinned"
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-adapter-controls-") as directory:
+        header = Path(directory) / "libretro.h"
+        header.write_bytes(good)
+        reader = lambda path: path.read_bytes()
+        global ADAPTER_HEADER_SHA256
+        saved = ADAPTER_HEADER_SHA256
+        ADAPTER_HEADER_SHA256 = digest(good)
+        try:
+            env = {"GAMECUBICLE_LIBRETRO_HEADER": str(header)}
+            c.expect("linux x86-64 with the pinned header runs", adapter_decision(env, "Linux", "x86_64", reader) == ("RUN", str(header)))
+            c.expect("macOS is a named skip", adapter_decision(env, "Darwin", "arm64", reader) == ("SKIPPED", "host-not-linux-x86_64"))
+            c.expect("linux arm64 is a named skip", adapter_decision(env, "Linux", "aarch64", reader) == ("SKIPPED", "host-not-linux-x86_64"))
+            c.expect("absent header is a named skip", adapter_decision({}, "Linux", "x86_64", reader) == ("SKIPPED", "libretro-header-absent"))
+            c.expect("missing header file is a named skip", adapter_decision(
+                {"GAMECUBICLE_LIBRETRO_HEADER": str(header) + ".none"}, "Linux", "x86_64", reader) == ("SKIPPED", "libretro-header-absent"))
+            required = dict(env, GAMECUBICLE_REQUIRE_ADAPTER="1")
+            c.expect("required and compiled passes", adapter_decision(required, "Linux", "x86_64", reader)[0] == "RUN")
+            c.expect_error("required on a non-linux host", lambda: adapter_decision(required, "Darwin", "arm64", reader),
+                           "adapter compile is required but skipped: host-not-linux-x86_64")
+            c.expect_error("required without a header", lambda: adapter_decision(
+                {"GAMECUBICLE_REQUIRE_ADAPTER": "1"}, "Linux", "x86_64", reader),
+                "adapter compile is required but skipped: libretro-header-absent")
+            c.expect_error("wrong header digest", lambda: adapter_decision(env, "Linux", "x86_64", lambda path: b"other"),
+                           "libretro.h differs from the reviewed libretro API pin")
+            c.expect_error("wrong header digest, skip not required", lambda: adapter_decision(
+                dict(env, GAMECUBICLE_REQUIRE_ADAPTER="0"), "Linux", "x86_64", lambda path: b"other"),
+                "libretro.h differs from the reviewed libretro API pin")
+        finally:
+            ADAPTER_HEADER_SHA256 = saved
+    pin = re.search(r'if\(NOT header_sha STREQUAL "([0-9a-f]{64})"\)', (ROOT / ADAPTER_PIN_FILE).read_text(encoding="utf-8"))
+    c.expect("the gate pin equals the adapter build pin", pin is not None and pin[1] == ADAPTER_HEADER_SHA256)
+    for line in ("ADAPTER_COMPILE status=PASS", "ADAPTER_COMPILE status=SKIPPED reason=host-not-linux-x86_64",
+                 "ADAPTER_COMPILE status=SKIPPED reason=libretro-header-absent"):
+        c.expect("named line " + line, ADAPTER_LINE.fullmatch(line) is not None)
+    c.expect("an unnamed skip reason is refused", ADAPTER_LINE.fullmatch("ADAPTER_COMPILE status=SKIPPED reason=other") is None)
+    return c.checks
+
+
+def workflow_problems(text):
+    problems = ["workflow lacks: " + fragment for fragment in CPU_WORKFLOW_FRAGMENTS if fragment not in text]
+    if re.search(r"(?m)^\s*-\s*uses:\s*actions/checkout@(?![0-9a-f]{40}\b)", text):
+        problems.append("workflow checkout is not pinned by commit")
+    return problems
+
+
+def ci_workflow_controls():
+    c = ControlCounter("CI workflow")
+    text = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
+    c.expect("the workflow carries every required fragment", workflow_problems(text) == [])
+    for fragment in CPU_WORKFLOW_FRAGMENTS:
+        c.expect("removing a fragment is reported: " + fragment, workflow_problems(text.replace(fragment, "")) ==
+                 ["workflow lacks: " + fragment])
+    c.expect("an unpinned checkout is reported", workflow_problems(text.replace(
+        "actions/checkout@", "actions/checkout@v7 #", 1)) != [])
+    return c.checks
+
+
+def cpu_wiring_controls():
+    return cpu_roster_controls() + cpu_history_controls() + adapter_controls() + ci_workflow_controls()
 
 
 def main():
@@ -4403,6 +4730,7 @@ def main():
     elif args.stage_controls:
         mutation_anchor_controls()
         si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
+        cpu_wiring_controls()
         game_replay_receipt_controls()
         game_output_api_receipt_controls()
         print("PASS: stage controls")
