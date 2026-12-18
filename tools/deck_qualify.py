@@ -182,7 +182,7 @@ def output_dir(path):
 
 def configure(build, sanitizers, bounds):
     args = ["cmake", "-S", str(ROOT), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release",
-            "-DBUILD_TESTING=ON", "-DGAMECUBICLE_CPU_TESTS=ON"]
+            "-DBUILD_TESTING=ON"]
     if sanitizers:
         args.append("-DGAMECUBICLE_SANITIZERS=ON")
     env = dict(os.environ, GC_TEST_TIMEOUT_SCALE=str(bounds["ctest_timeout_scale"]))

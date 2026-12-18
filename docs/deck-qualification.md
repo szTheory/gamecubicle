@@ -57,6 +57,19 @@ git status --porcelain          # must be empty
 cc --version | head -1
 ```
 
+If the GCC build fails under `-Werror`, use clang for the whole run. The
+script and `tools/bench.py` both invoke `cc`, so point `cc` at clang once and
+do not change it mid-run:
+
+```sh
+sudo apt-get install -y clang
+mkdir -p ~/bin
+printf '#!/bin/sh\nexec clang "$@"\n' > ~/bin/cc
+chmod +x ~/bin/cc
+export PATH="$HOME/bin:$PATH"
+cc --version | head -1
+```
+
 The checkout must contain the pre-registration commit and the frozen baseline
 revision. The script refuses a dirty tree, a missing `5dd3535`, or a non-Linux
 x86-64 host.
