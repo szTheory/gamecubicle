@@ -1,0 +1,29 @@
+{
+  "schema": "gamecubicle.deck-bounds.v1",
+  "host_class": "steam-deck-zen2-4c8t-linux-x86_64",
+  "recorded": "2026-12-18",
+  "status": "frozen-before-measurement",
+  "basis": "The macOS arm64 development-host bounds in fixtures/cpu-oracle/bounds.json multiplied by four, recorded before any Steam Deck measurement. The Deck's 4-core/8-thread Zen 2 at a 15 W envelope is treated as at most four times slower in test throughput than the 18-core Apple silicon host; CTest runs at most four jobs on both, so the factor covers single-core throughput rather than core count. The factor also matches the existing hosted-runner CTest scale. The cost ratios and the A/A noise bound are host-independent and remain those frozen in fixtures/cpu-oracle/bounds.json; this file does not restate or change them.",
+  "runtime_seconds": {
+    "oracle_check_and_self_test": 20,
+    "integer_ctest_normal": 20,
+    "integer_ctest_sanitizer": 80,
+    "ctest_timeout": 120
+  },
+  "ctest_timeout_scale": 4,
+  "quiet": "The 1-minute load average is at most one quarter of the logical CPU count at the start and end of every timed run, with no other build or test running.",
+  "budgets": {
+    "total_seconds": 10800,
+    "quiet_wait_seconds": 900,
+    "runtime_lane_attempts": 3,
+    "cost_sittings": 3,
+    "bench_timeout_seconds": 1200,
+    "ctest_process_timeout_seconds": 600
+  },
+  "cost": {
+    "bounds_source": "fixtures/cpu-oracle/bounds.json",
+    "baseline_revision": "5dd3535a72e4a623bf630894ee6292194727b0cb",
+    "note": "tools/cpu_bench_verdict.py reads the frozen ratios, A/A noise bound and file floors directly; this file only supplies the Deck host class, its absolute runtime bounds and the sitting budgets."
+  },
+  "note": "Recorded before any Deck measurement and never edited afterwards. A miss on verified-quiet readings is recorded, not edited away. Runtime and relative-cost verdicts are reported separately."
+}
