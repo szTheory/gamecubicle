@@ -29,9 +29,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARIES = ("ai_device_api", "audio_api", "audio_guest_api")
-BUILD_TIMEOUT = 120
-RUN_TIMEOUT = 45
-GLOBAL_BUDGET = 840
+
+
+def timeout_scale(environ=None):
+    """Honor the CTest timeout scale on slower hosts; a malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_TEST_TIMEOUT_SCALE") or "1"
+    if not re.fullmatch(r"[1-9][0-9]?", raw):
+        raise ValueError("GC_TEST_TIMEOUT_SCALE must be 1-99")
+    return int(raw)
+
+
+SCALE = timeout_scale()
+# check.yml gives the whole job 20 minutes. The campaign runs late in the gate, so its own ceiling leaves room
+# for the remaining stages instead of consuming the job timeout.
+CAMPAIGN_BUDGET_CAP = 600
+BUILD_TIMEOUT = 120 * SCALE
+RUN_TIMEOUT = 45 * SCALE
+GLOBAL_BUDGET = min(840 * SCALE, CAMPAIGN_BUDGET_CAP)
 MAX_JOBS = 4
 SOURCE_ROOTS = ("src/", "include/", "tests/", "tools/", "consumer/", "CMakeLists.txt", "fixtures/si-stages.txt")
 
@@ -155,7 +169,21 @@ def replacement(text, mutant):
     return text.replace(needle, substitute, 1)
 
 
+def timeout_scale_controls():
+    if timeout_scale({}) != 1 or timeout_scale({"GC_TEST_TIMEOUT_SCALE": "4"}) != 4:
+        raise Fault("timeout scale control failed")
+    for bad in ("0", "-1", "100", " 1", "x", "1.0"):
+        try:
+            timeout_scale({"GC_TEST_TIMEOUT_SCALE": bad})
+        except ValueError as error:
+            if str(error) != "GC_TEST_TIMEOUT_SCALE must be 1-99":
+                raise Fault("timeout scale control rejected for wrong reason: " + bad)
+        else:
+            raise Fault("timeout scale accepted a malformed value: " + bad)
+
+
 def validate_mutation_table(root=ROOT):
+    timeout_scale_controls()
     for mutant in MUTANTS:
         relative = mutant[1]
         replacement((Path(root) / relative).read_text(encoding="utf-8"), mutant)
@@ -209,6 +237,12 @@ class Campaign:
         self.config = config
         self.env = dict(os.environ)
         self.env.update(HOME=str(self.scratch / "home"), TMPDIR=str(self.scratch / "tmp"))
+        # This is a semantic-detection run. A deliberate mutation can leak on its failing path, and
+        # LeakSanitizer's exit report would replace the case report; the unmutated CTest lane still checks
+        # leaks with the full sanitizer configuration.
+        options = self.env.get("ASAN_OPTIONS", "")
+        if "detect_leaks=" not in options:
+            self.env["ASAN_OPTIONS"] = (options + ":detect_leaks=0").lstrip(":")
         (self.scratch / "home").mkdir(parents=True)
         (self.scratch / "tmp").mkdir(parents=True)
         self.timing = {"configured_sanitizers": config.get("GAMECUBICLE_SANITIZERS", "OFF"),
@@ -337,11 +371,16 @@ class Campaign:
                 raise Fault("required primary is absent from the landed inventory for " + name)
         return inventories
 
-    def parse_report(self, stdout, binary, prefix=None):
+    def parse_report(self, stdout, binary, prefix=None, run=None):
         try:
             report = strict_json(stdout)
         except (ValueError, TypeError) as error:
-            raise Fault("%s emitted malformed case JSON: %s" % (binary, error))
+            detail = ""
+            if run is not None:
+                stderr = " | ".join(line.strip() for line in run["stderr"].splitlines() if line.strip())[:400]
+                detail = " (exit %r%s%s)" % (run["returncode"], ", timed out" if run["timed_out"] else "",
+                                             ": " + stderr if stderr else "")
+            raise Fault("%s emitted malformed case JSON%s: %s" % (binary, detail, error))
         if (type(report) is not dict or set(report) != {"ndebug", "cases"} or report["ndebug"] is not True or
                 type(report["cases"]) is not list or not report["cases"]):
             raise Fault(binary + " did not emit a complete optimized case report")
@@ -367,8 +406,11 @@ class Campaign:
         for binary in BINARIES:
             result = self.run(binary)
             if result["timed_out"] or result["returncode"] != 0 or result["stderr"]:
-                raise Fault("unmutated control failed: " + binary)
-            cases = self.parse_report(result["stdout"], binary)
+                detail = " | ".join(line.strip() for line in result["stderr"].splitlines()
+                                    if line.strip())[:400] or "no output"
+                raise Fault("unmutated control failed: %s (exit %r%s): %s" % (
+                    binary, result["returncode"], ", timed out" if result["timed_out"] else "", detail))
+            cases = self.parse_report(result["stdout"], binary, run=result)
             names = [case["name"] for case in cases]
             if (set(names) != set(inventories[binary]) or len(names) != len(inventories[binary]) or
                     any(case["status"] != "passed" for case in cases)):
@@ -411,14 +453,20 @@ class Campaign:
         began = time.monotonic()
         try:
             self.invalidate()
-            build_s = self.compile((binary,))
+            try:
+                build_s = self.compile((binary,))
+            except Fault as error:
+                raise Fault("%s: %s" % (name, error))
             fresh = self.executable(binary)
             if fresh.stat().st_mtime_ns < source.stat().st_mtime_ns:
                 raise Fault(name + " executable predates the applied source")
             result = self.run(binary)
             if result["timed_out"]:
                 raise Fault(name + " timed out (not a semantic detection)")
-            cases = self.parse_report(result["stdout"], binary, prefix[binary])
+            try:
+                cases = self.parse_report(result["stdout"], binary, prefix[binary], run=result)
+            except Fault as error:
+                raise Fault("%s: %s" % (name, error))
             failures = [case["name"] for case in cases if case["status"] == "failed"]
             if (result["returncode"] != 1 or not failures or failures[0] != primary or
                     cases[-1]["status"] != "failed" or any(case["status"] != "passed" for case in cases[:-1]) or

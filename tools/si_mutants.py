@@ -37,9 +37,23 @@ from pathlib import Path
 
 VERSION = "3"
 ROOT = Path(__file__).resolve().parent.parent
-RUN_TIMEOUT = 60
-BUILD_TIMEOUT = 120
-GLOBAL_BUDGET = 600
+
+
+def timeout_scale(environ=None):
+    """Honor the CTest timeout scale on slower hosts; a malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_TEST_TIMEOUT_SCALE") or "1"
+    if not re.fullmatch(r"[1-9][0-9]?", raw):
+        raise ValueError("GC_TEST_TIMEOUT_SCALE must be 1-99")
+    return int(raw)
+
+
+SCALE = timeout_scale()
+# check.yml gives the whole job 20 minutes. The campaign runs late in the gate, so its own ceiling leaves room
+# for the remaining stages instead of consuming the job timeout.
+CAMPAIGN_BUDGET_CAP = 600
+RUN_TIMEOUT = 60 * SCALE
+BUILD_TIMEOUT = 120 * SCALE
+GLOBAL_BUDGET = min(600 * SCALE, CAMPAIGN_BUDGET_CAP)
 BINARIES = ("si_api", "si_transfer_api", "pad_api", "si_guest_api")
 CAMPAIGN_BINARIES = BINARIES + ("forms_api",)
 REQUIRED = ("unmutated_control", "latch_point", "ge_vs_gt", "port_stride", "stick_xy_swap", "trigger_vs_click",
@@ -675,8 +689,22 @@ def campaign(build_dir, only):
     return line
 
 
+def timeout_scale_controls():
+    if timeout_scale({}) != 1 or timeout_scale({"GC_TEST_TIMEOUT_SCALE": "4"}) != 4:
+        raise Fault("timeout scale control failed")
+    for bad in ("0", "-1", "100", " 1", "x", "1.0"):
+        try:
+            timeout_scale({"GC_TEST_TIMEOUT_SCALE": bad})
+        except ValueError as error:
+            if str(error) != "GC_TEST_TIMEOUT_SCALE must be 1-99":
+                raise Fault("timeout scale control rejected for wrong reason: " + bad)
+        else:
+            raise Fault("timeout scale accepted a malformed value: " + bad)
+
+
 def self_check():
     """No build: the cache rules must refuse every non-detection and every record disagreement."""
+    timeout_scale_controls()
     good = {name: "detected:" + primary for name, primary in EXPECTED_PRIMARY.items()}
     good["unmutated_control"] = "passed"
     line = "SI_MUTANTS_PASS " + json.dumps({"outcomes": good}, sort_keys=True)

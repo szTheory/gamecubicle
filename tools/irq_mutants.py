@@ -35,9 +35,23 @@ from pathlib import Path
 
 VERSION = "3"
 ROOT = Path(__file__).resolve().parent.parent
-RUN_TIMEOUT = 60
-BUILD_TIMEOUT = 180
-GLOBAL_BUDGET = 840
+
+
+def timeout_scale(environ=None):
+    """Honor the CTest timeout scale on slower hosts; a malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_TEST_TIMEOUT_SCALE") or "1"
+    if not re.fullmatch(r"[1-9][0-9]?", raw):
+        raise ValueError("GC_TEST_TIMEOUT_SCALE must be 1-99")
+    return int(raw)
+
+
+SCALE = timeout_scale()
+# check.yml gives the whole job 20 minutes. The campaign runs late in the gate, so its own ceiling leaves room
+# for the remaining stages instead of consuming the job timeout.
+CAMPAIGN_BUDGET_CAP = 600
+RUN_TIMEOUT = 60 * SCALE
+BUILD_TIMEOUT = 180 * SCALE
+GLOBAL_BUDGET = min(840 * SCALE, CAMPAIGN_BUDGET_CAP)
 BINARIES = ("irq_unit_api", "int_delivery_api", "int_lines_api", "int_dec_api", "int_lifecycle_api")
 REQUIRED = ("unmutated_control", "ee_gate", "vector_offset", "srr0_off4", "srr1_restore", "rfi_no_msr", "mask_polarity",
             "edge_vs_level_ext", "level_vs_edge_dec", "dec_reload", "prio_swap", "entry_keeps_ee", "ack_not_cleared",
@@ -692,8 +706,22 @@ def campaign(build_dir, only):
     return line, True
 
 
+def timeout_scale_controls():
+    if timeout_scale({}) != 1 or timeout_scale({"GC_TEST_TIMEOUT_SCALE": "4"}) != 4:
+        raise Fault("timeout scale control failed")
+    for bad in ("0", "-1", "100", " 1", "x", "1.0"):
+        try:
+            timeout_scale({"GC_TEST_TIMEOUT_SCALE": bad})
+        except ValueError as error:
+            if str(error) != "GC_TEST_TIMEOUT_SCALE must be 1-99":
+                raise Fault("timeout scale control rejected for wrong reason: " + bad)
+        else:
+            raise Fault("timeout scale accepted a malformed value: " + bad)
+
+
 def self_check():
     """No build: every bad shape must be refused by the rules the campaign applies."""
+    timeout_scale_controls()
     cases = 0
 
     def refuse(label, condition):

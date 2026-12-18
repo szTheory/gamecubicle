@@ -1429,14 +1429,22 @@ def validate_audio_campaign_runs(runs, inventories):
         seen.add(name)
 
 
-def validate_si_mutants(result, required, case_names, campaign=None, inventories=None):
+def campaign_failure_detail(result):
+    detail = (result.stderr or "").strip() or (result.stdout or "").strip() or "no output"
+    return " | ".join(line.strip() for line in detail.splitlines() if line.strip())[:600]
+
+
+def validate_si_mutants(result, required, case_names, campaign=None, inventories=None, elapsed=None, stage=None):
     # Exactly one stdout line carrying the campaign; the unmutated control passed and every mutant was detected by a
     # named case of a landed inventory. A timeout, build error or survivor is never a detection.
+    label = campaign or "si_mutants"
+    where = " ".join(part for part in (label + " campaign", "stage " + stage if stage else "",
+                                       "after %.1f s" % elapsed if elapsed is not None else "") if part)
     lines = result.stdout.splitlines() if isinstance(result.stdout, str) else []
     pattern = AI_MUTANTS_LINE if campaign == "ai_mutants" else SI_MUTANTS_LINE
     match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
     if result.returncode != 0 or (result.stderr or "").strip() or match is None:
-        raise ValueError("SI mutant campaign did not pass")
+        raise ValueError("%s failed (exit %r): %s" % (where, result.returncode, campaign_failure_detail(result)))
     report = strict_json(match[1])
     outcomes = report.get("outcomes") if isinstance(report, dict) else None
     keys = {"outcomes", "runs"} if campaign == "ai_mutants" else {"outcomes"}
@@ -1451,11 +1459,13 @@ def validate_si_mutants(result, required, case_names, campaign=None, inventories
             or (not set(required) <= set(outcomes) if isinstance(required, Floor) else set(outcomes) != set(required))):
         raise ValueError("SI mutant campaign inventory or unmutated control wrong")
     for name, outcome in outcomes.items():
-        if name != "unmutated_control" and not (
-                type(outcome) is str and outcome.startswith("detected:") and outcome[len("detected:"):] in case_names):
-            raise ValueError("SI mutant not detected by a landed case: " + name)
+        if name == "unmutated_control":
+            continue
+        if not (type(outcome) is str and outcome.startswith("detected:") and outcome[len("detected:"):] in case_names):
+            kind = outcome if type(outcome) is str and outcome else "malformed"
+            raise ValueError("%s: mutant %s outcome=%s (not a detection)" % (where, name, kind))
         if name in primary and outcome != "detected:" + primary[name]:
-            raise ValueError("mutant attributed to wrong primary case: " + name)
+            raise ValueError("%s: mutant %s attributed to the wrong primary case" % (where, name))
     return outcomes
 
 
@@ -1576,9 +1586,13 @@ def run_si_campaigns(build, merged, case_names, runner=None, observed=None):
     runner = run_si_hook if runner is None else runner
     results = {}
     for campaign in merged["campaigns"]:
-        results[campaign["key"]] = validate_si_mutants(runner(campaign["hook"], build), campaign["required"],
-                                                       case_names, campaign["key"],
-                                                       merged["inventories"] if observed is None else observed)
+        began = time.perf_counter()
+        result = runner(campaign["hook"], build)
+        elapsed = time.perf_counter() - began
+        results[campaign["key"]] = validate_si_mutants(result, campaign["required"], case_names,
+                                                       campaign["key"],
+                                                       merged["inventories"] if observed is None else observed,
+                                                       elapsed=elapsed, stage=campaign["id"])
     validate_si_campaign_results(merged, results)
     return results
 
@@ -1762,10 +1776,15 @@ def si_stage_controls():
                      lambda: validate_si_mutants(completed(0, "", line(changed)), SI_MUTANT_REQUIRED, cases),
                      "SI mutant campaign inventory or unmutated control wrong" if label in (
                          "missing control", "control not passed", "extra mutant")
-                     else "SI mutant not detected by a landed case: " + {"timeout": "latch_point",
-                     "build error": "latch_point", "survivor": "ge_vs_gt", "unknown case": "ge_vs_gt"}[label])
-    expect_error("campaign second line", lambda: validate_si_mutants(completed(0, "", line(outcomes) + "extra\n"),
-                 SI_MUTANT_REQUIRED, cases), "SI mutant campaign did not pass")
+                     else "si_mutants campaign: mutant %s outcome=%s (not a detection)" % (
+                         {"timeout": "latch_point", "build error": "latch_point",
+                          "survivor": "ge_vs_gt", "unknown case": "ge_vs_gt"}[label],
+                         {"timeout": "timeout", "build error": "build_error",
+                          "survivor": "survived", "unknown case": "detected:zz"}[label]))
+    second = line(outcomes) + "extra\n"
+    expect_error("campaign second line", lambda: validate_si_mutants(completed(0, "", second), SI_MUTANT_REQUIRED, cases),
+                 "si_mutants campaign failed (exit 0): " +
+                 " | ".join(part.strip() for part in second.splitlines() if part.strip()))
     # Tool hooks: a hook without a pass pattern, a failing exit, stderr and a wrong or missing marker are refused.
     plain = {"script": "tools/build_si.py", "when": "check", "args": ()}
     proof = {"script": "tools/build_si.py", "when": "check", "args": (), "pattern": SI_PROOF_LINE}
@@ -2062,7 +2081,8 @@ def si_stage_row_controls():
         name, primary = next(iter(CAMPAIGN_PRIMARY[item["key"]].items()))
         other = next(case for case in sorted(case_names) if case != primary)
         c.expect_error("wrong primary " + item["key"], lambda: validate(line.replace("detected:" + primary,
-                       "detected:" + other, 1)), "mutant attributed to wrong primary case: " + name)
+                       "detected:" + other, 1)),
+                       "%s campaign: mutant %s attributed to the wrong primary case" % (item["key"], name))
         if item["key"] == "ai_mutants":
             actual = {b: set(inventory) for b, inventory in all_merged["inventories"].items()}
             runs = strict_json(line.split(" ", 1)[1])["runs"]
@@ -2285,9 +2305,14 @@ def si_campaign_controls():
     c.expect("the legacy mutants key stays the 18m set", both["mutants"] == SI_MUTANT_REQUIRED)
     c.expect_error("swapped campaign lines", lambda: run_si_campaigns(Path("."), both, cases, runner_for(both, swap=True)),
                    "SI mutant campaign inventory or unmutated control wrong")
-    c.expect_error("a campaign without output", lambda: run_si_campaigns(
-        Path("."), both, cases, runner_for(both, drop=both["campaigns"][1]["hook"]["script"])),
-        "SI mutant campaign did not pass")
+    try:
+        run_si_campaigns(Path("."), both, cases, runner_for(both, drop=both["campaigns"][1]["hook"]["script"]))
+    except ValueError as error:
+        c.expect("a campaign without output names the campaign, stage and elapsed time",
+                 re.fullmatch(r"irq_mutants campaign stage 21m after [0-9.]+ s failed \(exit 0\): no output",
+                              str(error)) is not None)
+    else:
+        raise ValueError("SI stage control accepted: a campaign without output")
     c.expect_error("a missing campaign result", lambda: validate_si_campaign_results(both, {"si_mutants": {}}),
                    "SI mutant campaign missing or out of order: si_mutants, irq_mutants")
     c.expect_error("a reordered campaign result", lambda: validate_si_campaign_results(
