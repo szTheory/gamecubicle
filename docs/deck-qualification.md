@@ -38,24 +38,51 @@ run, with no other build or test running.
 
 ## Deck setup
 
-Use Desktop Mode, plugged into AC, with the performance profile fixed and no
-other apps running. Let the Deck idle about ten minutes before starting. Do not
-disable the read-only root filesystem; use Distrobox.
+Use Desktop Mode, plugged into AC, with no other apps running. Let the Deck
+idle about ten minutes before starting. Do not disable the read-only root
+filesystem; use Distrobox.
 
-Set the CPU performance profile **on the host** (not inside the container)
-before entering Distrobox, and verify it:
+### Owner: temporary performance profile
+
+The Deck's noninteractive sudo requires a password, so the owner enables the
+profile in a **host terminal** during the quiet window. Capture the original
+values first, then set performance and verify.
 
 ```sh
+# Owner, host terminal
+mkdir -p ~/deck-profile
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor > ~/deck-profile/governor
+cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference > ~/deck-profile/epp 2>/dev/null || true
+
 echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
-echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference 2>/dev/null
+echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference 2>/dev/null || true
+
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null
 ```
 
-The runner reads both values and stops if neither is `performance`. The first
-Deck sitting missed the normal `cpu_api` bound at 22.35 s with the governor at
-`powersave` on verified-quiet readings; that is a frequency-scaling result, not
-a code regression. The 20 s bound is unchanged.
+Either `scaling_governor` or EPP must read `performance`; the runner stops
+otherwise. The first sitting observed `powersave` with EPP
+`balance_performance`, and missed the normal `cpu_api` bound at 22.35 s on
+verified-quiet readings. That is a frequency-scaling result, not a code
+regression. The pre-registered 20 s bound is unchanged.
+
+### Restore the original profile
+
+After the run, even if it stops early, restore the captured values in the host
+terminal:
+
+```sh
+# Owner or Deck QA, host terminal
+sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor < ~/deck-profile/governor
+if [ -s ~/deck-profile/epp ]; then
+  sudo tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference < ~/deck-profile/epp
+fi
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+```
+
+The runner records the active profile in `deck-qualification.json`; it does not
+change the profile itself.
 
 ```sh
 distrobox create --name gcbench --image debian:bookworm --yes
