@@ -424,6 +424,10 @@ def run_qualification(out, bounds, runtime_only=False, cost_only=False, required
         return finish(out, report, started, 0 if report["cost"].get("status") == "proceed" else 1)
     except Stop as stop:
         report["stop_reason"] = stop.reason
+        runtime = report.get("runtime", {})
+        if runtime.get("status") == "running":
+            lanes = [runtime.get("normal"), runtime.get("sanitizer"), runtime.get("oracle")]
+            runtime["status"] = "fail" if any(lane and lane.get("status") == "fail" for lane in lanes) else "not-run"
         return finish(out, report, started, stop.code)
 
 
