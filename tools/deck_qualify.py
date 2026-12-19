@@ -128,7 +128,9 @@ def command(args, timeout, env=None, check=True):
     except subprocess.TimeoutExpired:
         return None, time.monotonic() - started
     if check and result.returncode != 0:
-        raise Stop("command failed (%s): %s" % (result.returncode, " ".join(str(item) for item in args)))
+        detail = " | ".join(line.strip() for line in (result.stdout or "").splitlines() if line.strip())[-800:]
+        raise Stop("command failed (%s): %s: %s" %
+                   (result.returncode, " ".join(str(item) for item in args), detail))
     return result, time.monotonic() - started
 
 
@@ -249,6 +251,7 @@ def runtime_lane(name, build_dir, bound, bounds, ncpu, logfile, deadline):
                 except subprocess.TimeoutExpired:
                     code, output = None, "process timeout"
                 times.append(time.monotonic() - started)
+                say("  %s %s-%d %.3f s" % (name, binary, index, times[-1]))
                 quiet = reading("%s after %s-%d" % (name, binary, index), ncpu, logfile) and quiet
                 if code != 0:
                     say("  %s %s failed (exit %r): %s" % (name, binary, code, output[-400:]))
@@ -360,10 +363,16 @@ def run_qualification(out, bounds, runtime_only=False, cost_only=False, required
             build(normal, bounds)
             normal_lane = runtime_lane("normal", normal, bounds["runtime_seconds"]["integer_ctest_normal"],
                                        bounds, ncpu, logfile, deadline)
+            report["runtime"] = {"status": "running", "normal": normal_lane}
+            say("RUNTIME_LANE normal %s" % " ".join(
+                "%s=%.3f/%.3f" % (row["binary"], row["median"], row["max"]) for row in normal_lane["rows"]))
             configure(san, True, bounds)
             build(san, bounds)
             san_lane = runtime_lane("sanitizer", san, bounds["runtime_seconds"]["integer_ctest_sanitizer"],
                                     bounds, ncpu, logfile, deadline)
+            report["runtime"] = {"status": "running", "normal": normal_lane, "sanitizer": san_lane}
+            say("RUNTIME_LANE sanitizer %s" % " ".join(
+                "%s=%.3f/%.3f" % (row["binary"], row["median"], row["max"]) for row in san_lane["rows"]))
             oracle = oracle_runtime(bounds["runtime_seconds"]["oracle_check_and_self_test"],
                                     bounds, ncpu, logfile, deadline)
             governor, preference = performance_profile()
@@ -431,6 +440,8 @@ def finish(out, report, started, code):
         "elapsed_seconds=%s" % report["elapsed_seconds"],
     ]
     (out / "summary.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    if report.get("stop_reason"):
+        say("STOP %s" % report["stop_reason"])
     for line in summary:
         say(line)
     return code

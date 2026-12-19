@@ -109,16 +109,26 @@ uses the same host class, the same pre-registered bounds and the same stop
 conditions; only the compiler changes.
 
 The script and `tools/bench.py` both invoke `cc`, so point `cc` at clang once
-for the whole sitting and do not change it mid-run:
+for the whole sitting and do not change it mid-run. The sanitizer lane also
+links the compiler-rt ASan runtime, so install `libclang-rt-14-dev` and use a
+clang whose resource directory contains the `libclang_rt.asan*` files:
 
 ```sh
-sudo apt-get install -y clang
+sudo apt-get install -y clang libclang-rt-14-dev
 mkdir -p ~/bin
-printf '#!/bin/sh\nexec clang "$@"\n' > ~/bin/cc
+printf '#!/bin/sh\nexec /usr/bin/clang-14 "$@"\n' > ~/bin/cc
 chmod +x ~/bin/cc
 export PATH="$HOME/bin:$PATH"
 cc --version | head -1
+clang -print-resource-dir
+ls "$(clang -print-resource-dir)/lib/linux" | grep asan
 ```
+
+The first clang attempt used a tagged clang 14 image without those runtime
+files, so the sanitizer build failed at link time before any verdict was
+recorded. If the tagged image is required, add the compiler-rt files to it and
+verify the `ls` line above; otherwise the Distrobox `/usr/bin/clang-14` with
+`libclang-rt-14-dev` is the simplest compiler that has them.
 
 Then run the same qualification with the compiler requirement explicit:
 
@@ -157,6 +167,7 @@ prints progress and writes `load.txt`, `summary.txt` and
 | Condition | Result | Retry? |
 |---|---|---|
 | CPU governor and EPP are neither `performance` | `STOP cpu performance profile is not active`, exit 3 | No |
+| Sanitizer build cannot find `libclang_rt.asan*` | `STOP command failed ...`, exit 2 | No; install `libclang-rt-14-dev` |
 | Host not quiet after 15 min | `STOP host-not-quiet`, exit 3 | No |
 | Total budget exceeded | `STOP total budget exceeded`, exit 3 | No |
 | Runtime non-quiet reading | Lane attempt discarded | Up to 3 lane attempts |
