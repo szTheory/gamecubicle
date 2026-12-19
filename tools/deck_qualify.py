@@ -149,7 +149,23 @@ def performance_profile():
             preference.read_text(encoding="ascii").strip() if preference.is_file() else None)
 
 
-def preconditions(bounds):
+def compiler_family():
+    result = subprocess.run(["cc", "-dM", "-E", "-"], input="", text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode != 0:
+        return "unknown"
+    if "__clang__" in result.stdout:
+        return "clang"
+    if "__GNUC__" in result.stdout:
+        return "gcc"
+    return "unknown"
+
+
+def compiler_matches(family, required):
+    return required == "any" or family == required
+
+
+def preconditions(bounds, required_compiler="any"):
     if not sys.platform.startswith("linux") or platform.machine().lower() not in ("x86_64", "amd64"):
         raise Stop("registered for Linux x86-64 (Steam Deck); host is %s %s" %
                    (sys.platform, platform.machine()))
@@ -167,6 +183,9 @@ def preconditions(bounds):
         result = subprocess.run(tool, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode != 0:
             raise Stop("%s is unavailable" % tool[0])
+    family = compiler_family()
+    if not compiler_matches(family, required_compiler):
+        raise Stop("compiler family is %s, not the requested %s" % (family, required_compiler))
     ncpu = os.cpu_count() or 1
     if ncpu < 4:
         raise Stop("at least four logical CPUs are required; found %d" % ncpu)
@@ -176,6 +195,7 @@ def preconditions(bounds):
                    "performance profile before the sitting" % (governor, preference), 3)
     return {"head": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
             "ncpu": ncpu, "governor": governor, "energy_performance_preference": preference,
+            "compiler_family": family,
             "cc": subprocess.run(["cc", "--version"], text=True, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT).stdout.splitlines()[0].strip()}
 
@@ -317,10 +337,10 @@ def cost_verdict(raw):
             "returncode": result.returncode, "stderr": result.stderr.strip()[-400:]}
 
 
-def run_qualification(out, bounds, runtime_only=False, cost_only=False):
+def run_qualification(out, bounds, runtime_only=False, cost_only=False, required_compiler="any"):
     started = time.monotonic()
     deadline = started + bounds["budgets"]["total_seconds"]
-    host = preconditions(bounds)
+    host = preconditions(bounds, required_compiler)
     ncpu, logfile = host["ncpu"], out / "load.txt"
     say("DECK_QUALIFY host=%s/%s ncpu=%d head=%s" % (platform.system(), platform.machine(), ncpu, host["head"]))
     report = {"schema": "gamecubicle.deck-qualification.v1", "host": host, "bounds": bounds,
@@ -434,6 +454,11 @@ def self_test():
     cases += 1
     assert bounds["budgets"]["runtime_lane_attempts"] >= 1 and bounds["budgets"]["cost_sittings"] >= 1
     cases += 1
+    assert compiler_matches("gcc", "any") and compiler_matches("clang", "clang")
+    assert not compiler_matches("gcc", "clang") and not compiler_matches("clang", "gcc")
+    cases += 2
+    assert compiler_family() in ("clang", "gcc", "unknown")
+    cases += 1
     say("DECK_QUALIFY_SELFTEST_PASS cases=%d" % cases)
 
 
@@ -459,6 +484,8 @@ def main(argv):
     group.add_argument("--self-test", action="store_true")
     group.add_argument("--dry-run", action="store_true")
     parser.add_argument("--output", default=None)
+    parser.add_argument("--compiler", choices=("any", "gcc", "clang"), default="any",
+                        help="require this compiler family for the sitting")
     args = parser.parse_args(argv)
     if args.self_test:
         self_test()
@@ -469,7 +496,8 @@ def main(argv):
     out = output_dir(args.output)
     bounds = load_bounds()
     try:
-        return run_qualification(out, bounds, runtime_only=args.runtime_only, cost_only=args.cost_only)
+        return run_qualification(out, bounds, runtime_only=args.runtime_only, cost_only=args.cost_only,
+                                 required_compiler=args.compiler)
     except Stop as stop:
         say("STOP %s" % stop.reason)
         return stop.code

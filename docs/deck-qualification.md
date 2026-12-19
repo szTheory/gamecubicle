@@ -99,9 +99,17 @@ git status --porcelain          # must be empty
 cc --version | head -1
 ```
 
-If the GCC build fails under `-Werror`, use clang for the whole run. The
-script and `tools/bench.py` both invoke `cc`, so point `cc` at clang once and
-do not change it mid-run:
+### Clang comparison
+
+The performance-profile rerun used GCC 12 and still missed: normal `cpu_api`
+22.941 s and `cpu_sweep_api` 20.031 s against the 20 s bound, with the governor
+and EPP at `performance` and every reading quiet. The remaining measured
+difference from the macOS reference and CI is the compiler. This comparison
+uses the same host class, the same pre-registered bounds and the same stop
+conditions; only the compiler changes.
+
+The script and `tools/bench.py` both invoke `cc`, so point `cc` at clang once
+for the whole sitting and do not change it mid-run:
 
 ```sh
 sudo apt-get install -y clang
@@ -111,6 +119,19 @@ chmod +x ~/bin/cc
 export PATH="$HOME/bin:$PATH"
 cc --version | head -1
 ```
+
+Then run the same qualification with the compiler requirement explicit:
+
+```sh
+python3 -I tools/deck_qualify.py --run --compiler clang
+```
+
+The runner identifies the compiler family from the preprocessor macros,
+records it in `deck-qualification.json`, and stops if it is not clang. Every
+cost file in the sitting then shares the same compiler, which is what
+`tools/cpu_bench_verdict.py` requires. The pre-registered bounds are unchanged.
+If clang also misses, the fourfold host-class factor needs an owner decision
+(a new pre-registration), not an edit to this one.
 
 The checkout must contain the pre-registration commit and the frozen baseline
 revision. The script refuses a dirty tree, a missing `5dd3535`, or a non-Linux
