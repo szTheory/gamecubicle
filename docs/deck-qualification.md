@@ -42,6 +42,21 @@ Use Desktop Mode, plugged into AC, with the performance profile fixed and no
 other apps running. Let the Deck idle about ten minutes before starting. Do not
 disable the read-only root filesystem; use Distrobox.
 
+Set the CPU performance profile **on the host** (not inside the container)
+before entering Distrobox, and verify it:
+
+```sh
+echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference 2>/dev/null
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null
+```
+
+The runner reads both values and stops if neither is `performance`. The first
+Deck sitting missed the normal `cpu_api` bound at 22.35 s with the governor at
+`powersave` on verified-quiet readings; that is a frequency-scaling result, not
+a code regression. The 20 s bound is unchanged.
+
 ```sh
 distrobox create --name gcbench --image debian:bookworm --yes
 distrobox enter gcbench
@@ -93,6 +108,7 @@ prints progress and writes `load.txt`, `summary.txt` and
 
 | Condition | Result | Retry? |
 |---|---|---|
+| CPU governor and EPP are neither `performance` | `STOP cpu performance profile is not active`, exit 3 | No |
 | Host not quiet after 15 min | `STOP host-not-quiet`, exit 3 | No |
 | Total budget exceeded | `STOP total budget exceeded`, exit 3 | No |
 | Runtime non-quiet reading | Lane attempt discarded | Up to 3 lane attempts |

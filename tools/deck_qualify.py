@@ -142,6 +142,13 @@ def reading(tag, ncpu, logfile):
     return ok
 
 
+def performance_profile():
+    governor = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+    preference = Path("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference")
+    return (governor.read_text(encoding="ascii").strip() if governor.is_file() else None,
+            preference.read_text(encoding="ascii").strip() if preference.is_file() else None)
+
+
 def preconditions(bounds):
     if not sys.platform.startswith("linux") or platform.machine().lower() not in ("x86_64", "amd64"):
         raise Stop("registered for Linux x86-64 (Steam Deck); host is %s %s" %
@@ -163,9 +170,14 @@ def preconditions(bounds):
     ncpu = os.cpu_count() or 1
     if ncpu < 4:
         raise Stop("at least four logical CPUs are required; found %d" % ncpu)
+    governor, preference = performance_profile()
+    if governor != "performance" and preference != "performance":
+        raise Stop("cpu performance profile is not active (governor=%s, epp=%s); set the Deck's "
+                   "performance profile before the sitting" % (governor, preference), 3)
     return {"head": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
-            "ncpu": ncpu, "cc": subprocess.run(["cc", "--version"], text=True, stdout=subprocess.PIPE,
-                                               stderr=subprocess.STDOUT).stdout.splitlines()[0].strip()}
+            "ncpu": ncpu, "governor": governor, "energy_performance_preference": preference,
+            "cc": subprocess.run(["cc", "--version"], text=True, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT).stdout.splitlines()[0].strip()}
 
 
 def output_dir(path):
@@ -334,6 +346,10 @@ def run_qualification(out, bounds, runtime_only=False, cost_only=False):
                                     bounds, ncpu, logfile, deadline)
             oracle = oracle_runtime(bounds["runtime_seconds"]["oracle_check_and_self_test"],
                                     bounds, ncpu, logfile, deadline)
+            governor, preference = performance_profile()
+            if governor != host["governor"] or preference != host["energy_performance_preference"]:
+                raise Stop("cpu performance profile changed during the runtime lanes "
+                           "(governor=%s, epp=%s)" % (governor, preference), 3)
             runtime_status = "pass" if all(item["status"] == "pass"
                                            for item in (normal_lane, san_lane, oracle)) else "fail"
             report["runtime"] = {"status": runtime_status, "normal": normal_lane, "sanitizer": san_lane,
