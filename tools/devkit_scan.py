@@ -24,6 +24,18 @@ RAM_END = RAM_BASE + MAX_SIZE
 # addze, divw, divwu, mullw, neg, subf, subfc, subfe, subfme, subfze).
 OE_FORMS = {266, 10, 138, 234, 202, 491, 459, 235, 104, 40, 8, 136, 232, 200}
 SPR_OPS = (339, 467)           # mfspr, mtspr: the SPR number is part of the key
+# Opcodes 59 and 63 key per form, never per opcode class. All nine real op-59 forms are A-form, so
+# opcode 59 always keys on its five-bit XO. Opcode 63 keys on its five-bit XO only for the nine
+# A-form extended opcodes, where the low bit of a six-bit XO would be the FRC operand; every other
+# opcode-63 form keys on its ten-bit XO. fsqrts/fsqrt/fre are not in the A-form set: they do not
+# exist (750CL 2.3.1.3) and are refused.
+A_FORM_63 = frozenset((18, 20, 21, 23, 25, 28, 29, 30, 31))
+X_FORM_63 = frozenset((0, 12, 14, 15, 26, 32, 38, 40, 64, 70, 72, 134, 136, 264, 583, 711))
+X_FORM_63_LOW5 = frozenset(xo & 0x1F for xo in X_FORM_63)
+_COLLISION = A_FORM_63 & X_FORM_63_LOW5
+if _COLLISION:
+    raise SystemExit('devkit_scan: opcode-63 A-form and X-form low five bits collide: %s'
+                     % ', '.join(str(xo) for xo in sorted(_COLLISION)))
 
 
 class Refused(Exception):
@@ -77,6 +89,13 @@ def read_tsv(path):
 def key_of(word):
     """The classification key of one instruction word."""
     op = word >> 26
+    if op == 59:                   # all nine real op-59 forms are A-form
+        return (59, (word >> 1) & 0x1F)
+    if op == 63:
+        xo5 = (word >> 1) & 0x1F
+        if xo5 in A_FORM_63:       # A-form: FRC is an operand, not part of the key
+            return (63, xo5)
+        return (63, (word >> 1) & 0x3FF)  # X-form: ten-bit XO
     if op in (19, 31):
         xo = (word >> 1) & 0x3FF
         if op == 31 and (xo & 0x1FF) in OE_FORMS:
@@ -196,6 +215,36 @@ def self_test():
     refused(make_elf([(0x80003100, words([blr]), 5, 0x02000000)]), 'segment over 24 MiB', 'outside')
     refused(make_elf([(0x80003102, words([blr]), 5, None)]), 'unaligned code', 'aligned')
     refused(make_elf([(0x80003100, words([blr]), 4, None)]), 'no executable segment', 'no executable')
+
+    # Opcodes 59 and 63 key per form: the FRC operand of an A-form is not part of its key, and
+    # forms that share a five-bit XO under a different ten-bit XO stay distinct.
+    def same_key(a, b, what):
+        assert key_of(a) == key_of(b), what + ': %r and %r' % (key_of(a), key_of(b))
+
+    def other_key(a, b, what):
+        assert key_of(a) != key_of(b), what + ': both %r' % (key_of(a),)
+
+    fadds, fadds_frc = 0xEC64282A, 0xEC64302A
+    fmul, fmul_frc, fmadd = 0xFC640172, 0xFC6401B2, 0xFC64317A
+    assert len(key_of(fadds)) == 2 and key_of(fadds)[0] == 59, 'op-59 key shape'
+    same_key(fadds, fadds_frc, 'fadds keys vary with FRC')
+    same_key(fmul, fmul_frc, 'fmul keys vary with FRC')
+    other_key(fmul, fmadd, 'fmul and fmadd share a key')
+    other_key(0xFE832000, 0xFE880080, 'fcmpu and mcrfs share a key')
+    other_key(0xFC60048E, 0xFD4A1D8E, 'mffs and mtfsf share a key')
+    other_key(0xFC602090, 0xFC602210, 'fmr and fabs share a key')
+    other_key(0xFC602090, 0xFC602110, 'fmr and fnabs share a key')
+    other_key(0xFC602210, 0xFC602110, 'fabs and fnabs share a key')
+    assert not (A_FORM_63 & X_FORM_63_LOW5), 'opcode-63 low-five sets intersect'
+    # End to end through scan_image with a local key set: fadds is admitted, fsqrts is refused.
+    fadds_only = {(59, 21)}
+    assert scan_image(make_elf([(0x80003100, words([fadds]), 5, None)]), fadds_only) == 1, 'fadds admitted'
+    try:
+        scan_image(make_elf([(0x80003100, words([fadds, 0xEC60202C]), 5, None)]), fadds_only)
+    except Refused as e:
+        assert '0xec60202c' in str(e) and 'address 0x80003104' in str(e), 'fsqrts refusal: ' + str(e)
+    else:
+        raise SystemExit('devkit_scan self-test: fsqrts was accepted')
     print('DEVKIT_SCAN_SELF_TEST_PASS keys=%d' % len(keys))
     return 0
 
