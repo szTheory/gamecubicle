@@ -2976,7 +2976,10 @@ def docs_controls():
         # One removal control per added phrase gate: the SI profile phrases, the LibFuturo note's frame non-claims
         # and the first phrase of every landed stage file.
         removals = [(SI_PROFILE_DOC, SI_PHRASES[0], "SI"), ("docs/libfuturo-fit.md", VIDEO_PHRASES[5], "FRAME-02")]
-        removals += [(name, phrases[0], "stage") for name, phrases in merged["phrases"].items()]
+        # Every phrase gate gets its own removal control, not just the first one: a phrase the
+        # gate enforces but no control exercises is an unproven gate (#47 T-47-14).
+        removals += [(name, phrase, "stage") for name, phrases in merged["phrases"].items()
+                     for phrase in phrases]
         for name, phrase, label in removals:
             target = temporary / name
             original = target.read_text()
