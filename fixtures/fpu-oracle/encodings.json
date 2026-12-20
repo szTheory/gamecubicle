@@ -1,0 +1,23 @@
+{
+ "schema": "gamecubicle.fpu-encodings.v1",
+ "producer": {"release": "0.17.1", "frontend": "clang version 22.1.8", "host": "aarch64-macos", "archive_size": 54001240, "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d", "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5"},
+ "argv": [["zig", "cc", "-target", "powerpc-freestanding", "-mcpu=750", "-g0", "-c", "encodings.s", "-o", "enc.o"], ["zig", "objcopy", "--output-target=binary", "-j", ".text", "enc.o", "enc.bin"]],
+ "words": [
+  {"form_id": "fsqrt", "asm": "fsqrt 3,4", "word": "fc60202c", "origin": "assembler"},
+  {"form_id": "fsqrts", "asm": "fsqrts 3,4", "word": "ec60202c", "origin": "assembler"},
+  {"form_id": "fre", "asm": "fre 3,4", "word": "fc602030", "origin": "assembler"},
+  {"form_id": "frsqrtes", "asm": "frsqrtes 3,4", "word": "ec602034", "origin": "assembler"},
+  {"form_id": "fcfid", "asm": "fcfid 3,4", "word": "fc60269c", "origin": "assembler"},
+  {"form_id": "fctid", "asm": "fctid 3,4", "word": "fc60265c", "origin": "assembler"},
+  {"form_id": "fctidz", "asm": "fctidz 3,4", "word": "fc60265e", "origin": "assembler"},
+  {"form_id": "frin", "asm": "frin 3,4", "word": "fc602310", "origin": "assembler"},
+  {"form_id": "friz", "asm": "friz 3,4", "word": "fc602350", "origin": "assembler"},
+  {"form_id": "frip", "asm": "frip 3,4", "word": "fc602390", "origin": "assembler"},
+  {"form_id": "frim", "asm": "frim 3,4", "word": "fc6023d0", "origin": "assembler"},
+  {"form_id": "lfiwax", "asm": "lfiwax 3,4,5", "word": "7c642eae", "origin": "assembler"},
+  {"form_id": "lfiwzx", "asm": "lfiwzx 3,4,5", "word": "7c642eee", "origin": "assembler"}
+ ],
+ "not_assembled": [
+  {"form_id": "ps_sqrt", "reason": "the pinned assembler rejects the instruction"}
+ ]
+}

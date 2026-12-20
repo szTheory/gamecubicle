@@ -204,7 +204,7 @@ def check_keys(root, admits, refuses):
         require(word is not None, 'admitted form without a word: ' + form)
         key = devkit_scan.key_of(word)
         require(key not in by_key, 'admitted keys collide: %s and %s at %r'
-                % (by_key[key], form, key))
+                % (by_key.get(key), form, key))
         by_key[key] = form
     require(len(by_key) == ADMITS, 'admitted keys are %d, expected %d' % (len(by_key), ADMITS))
     for form in sorted(refuses):
@@ -213,7 +213,7 @@ def check_keys(root, admits, refuses):
             continue
         key = devkit_scan.key_of(word)
         require(key not in by_key, 'admitted and refused keys collide: %s and %s at %r'
-                % (by_key[key], form, key))
+                % (by_key.get(key), form, key))
     return len(full)
 
 
