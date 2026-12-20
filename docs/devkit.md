@@ -84,7 +84,7 @@ ELF.
 
 ## What is not verified
 
-- The libretro adapter compile did not run on the host that produced this evidence (it reports SKIPPED because the host is not Linux x86-64). The adapter stage is only partly verified until a hosted Linux run prints `ADAPTER_COMPILE status=PASS`; that requirement stays open until then.
+- The libretro adapter compile did not run on the host that produced this evidence (it reports SKIPPED because the host is not Linux x86-64). The hosted Linux adapter job has since printed `ADAPTER_COMPILE status=PASS`, which closes that requirement; the local host still reports SKIPPED.
 - No instruction behavior is hardware verified. The vectors are derived from a model, and the model is not hardware.
 - Guest time is model time, not cycles. Retired instructions are not hardware cycles.
 - Device and alias behavior of the new memory forms is project policy outside the frozen vectors.

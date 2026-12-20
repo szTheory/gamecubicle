@@ -34,7 +34,8 @@ build directory; see [qualification](docs/qualification.md).
 
 Observed local tools are Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4 and
 configured native archive/symbol tools on macOS arm64. CMake 3.24 is a provisional feature
-floor, not a tested minimum. Other hosts, archive layouts and hosted CI remain unqualified.
+floor, not a tested minimum. Other hosts and archive layouts remain unqualified; hosted
+Linux CI is qualified for the native, sanitizer and adapter lanes.
 The versioned workflow configuration pins meaningful regression commands; qualification
 binds its identity and refuses no-op drift. A GSD runtime is not needed to build or embed.
 
@@ -226,11 +227,13 @@ runtime miss recorded under QUAL-02 remains a limitation, not a pass.
 
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,
-firmware/disc boot, GX, retail audio/controllers, persistence or game compatibility. Hardware and hosted CI were not observed. Read the
+firmware/disc boot, GX, retail audio/controllers, persistence or game compatibility. Hosted
+Linux CI is observed; hardware is not. Read the
 [synthetic profile](docs/synthetic-profile.md), [current qualification](docs/qualification.md)
 and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU, guest-derived A/V/input,
-playable software and distinct boot/media routes remain future work. No software release
-or external adoption is claimed.
+playable software and distinct boot/media routes remain future work. The 0.1.0 preview
+releases the DOL-free core-only package from the exact tested commit; no third-party
+adoption is claimed.
 
 ## License
 

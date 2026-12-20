@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
-project(GameCubicle VERSION 0.0.0 LANGUAGES C)
+# The product version lives in VERSION so a release tag can be checked against it.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" GAMECUBICLE_VERSION LIMIT_COUNT 1)
+if(NOT GAMECUBICLE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "VERSION must be MAJOR.MINOR.PATCH")
+endif()
+project(GameCubicle VERSION ${GAMECUBICLE_VERSION} LANGUAGES C)
 option(GAMECUBICLE_SANITIZERS "Instrument development checks with ASan and UBSan" OFF)
 
 # Darwin's install-time ranlib otherwise rewrites the archive index timestamp.

@@ -4768,6 +4768,26 @@ def workflow_problems(text):
     return problems
 
 
+ROLLUP_FRAGMENTS = ("name: ci-ok", "if: always()", "needs: [native, sanitizers, adapter]",
+                    'test "$NATIVE" = success', 'test "$SANITIZERS" = success', 'test "$ADAPTER" = success')
+
+
+def rollup_problems(text):
+    # The only required check must fail closed: a skipped or cancelled lane is not a pass.
+    return ["CI rollup lacks: " + fragment for fragment in ROLLUP_FRAGMENTS if fragment not in text]
+
+
+RELEASE_FRAGMENTS = ("--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write",
+                     "gh release edit", 'test "$RELEASE_TAG" = "v$(cat VERSION)"')
+
+
+def release_problems(text):
+    problems = ["release workflow lacks: " + fragment for fragment in RELEASE_FRAGMENTS if fragment not in text]
+    if "--clobber" in text:
+        problems.append("release workflow replaces a published asset")
+    return problems
+
+
 def ci_workflow_controls():
     c = ControlCounter("CI workflow")
     text = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
@@ -4777,6 +4797,16 @@ def ci_workflow_controls():
                  ["workflow lacks: " + fragment])
     c.expect("an unpinned checkout is reported", workflow_problems(text.replace(
         "actions/checkout@", "actions/checkout@v7 #", 1)) != [])
+    c.expect("the CI rollup is fail-closed", rollup_problems(text) == [])
+    for fragment in ROLLUP_FRAGMENTS:
+        c.expect("removing a rollup fragment is reported: " + fragment,
+                 rollup_problems(text.replace(fragment, "")) == ["CI rollup lacks: " + fragment])
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    c.expect("the release workflow is draft-and-verify", release_problems(release) == [])
+    for fragment in RELEASE_FRAGMENTS:
+        c.expect("removing a release fragment is reported: " + fragment,
+                 release_problems(release.replace(fragment, "")) == ["release workflow lacks: " + fragment])
+    c.expect("an asset clobber is reported", release_problems(release + "\n--clobber\n") != [])
     return c.checks
 
 

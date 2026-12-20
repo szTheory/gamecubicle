@@ -10,8 +10,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded pull-request runs only. A push run is the sole proof that the
+  # commit which landed on main is green, so it is never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CC: clang
@@ -84,3 +86,22 @@ jobs:
           with TemporaryDirectory() as build_dir:
               adapter_stage(Path(build_dir))
           PY
+
+  ci-ok:
+    name: ci-ok
+    # The only required status check. A skipped or cancelled lane must fail this rollup,
+    # never read as passing, so it runs always() and tests each result explicitly.
+    needs: [native, sanitizers, adapter]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every lane to succeed
+        env:
+          NATIVE: ${{ needs.native.result }}
+          SANITIZERS: ${{ needs.sanitizers.result }}
+          ADAPTER: ${{ needs.adapter.result }}
+        run: |
+          test "$NATIVE" = success
+          test "$SANITIZERS" = success
+          test "$ADAPTER" = success

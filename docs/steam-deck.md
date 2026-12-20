@@ -40,7 +40,8 @@ OpenSSL archive and notice against Debian package ownership.
 ## Reproduce the core-only candidate
 
 The core-only ZIP holds the core, its setup files and notices, and no DOL.
-It is built from a frozen source export and is local and unpublished.
+It is built from a frozen source export and published as a GitHub Release asset from the
+exact tested commit.
 `tools/deck_core_observe.py` checks its installation and both games, as below.
 
 From a clean checkout, fetch the pinned header as above and write the export

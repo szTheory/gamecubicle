@@ -591,7 +591,7 @@ Where the project had to choose, the choice and its label are on [the deviations
 | Interrupt profile (`homebrew-int-1`) | the interrupt stage inventories and the installed `--irq` route (exactly 3,728 bytes; nominal, fine and mixed partitions; wrong-partition, raw-flip and starved-handler failure controls; a hashed `irq_output` receipt in both builds). The case-to-stage mapping, the property table and the cost bound are in Interrupt inventories and cost, and the limits are in [the profile document](homebrew-int-profile.md) |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
-| CI preparation | Existing single-job canonical commands, local actionlint; hosted execution/timing unavailable |
+| CI preparation | Three hosted Linux jobs (native, sanitizers, pinned-Debian adapter) behind one fail-closed `ci-ok` rollup; measured critical path about 5 minutes |
 
 The separate report inventories remain mandatory. Empty reports and successful CTest
 exit alone cannot qualify a result. Passed-output capture is bounded to 1 MiB to retain
@@ -641,12 +641,14 @@ library. The sanitizer lane performs no duplicate package proof. Negative freshn
 probes refuse before consumer builds, and input controls reuse an already-built consumer.
 No duplicate consumer build or producer rebuild remains within a successful package run.
 
-The prepared workflow has one job with canonical normal and instrumented commands, no
-matrix, downloads, caches or uploads. No remote/provider is configured. Hosted setup,
-fetch, critical path and cost remain unavailable; local durations are not hosted estimates
-or emulator throughput. Inspect actual first authorized hosted timings before adding a
-cache, matrix, dependency or concurrency. Versioned regression routing is validated and
-freshness-bound so a generic CMake detection no-op cannot qualify.
+The hosted workflow runs three Linux jobs — native, sanitizers, and the adapter in the
+pinned Debian image — and one fail-closed `ci-ok` rollup that branch protection requires.
+Hosted run 50410965980 measured 4m06s native, 4m59s sanitizers and 39s adapter, a 4m59s
+critical path. There is no matrix, cache or artifact upload in the contract lanes, and
+local durations are not hosted estimates or emulator throughput. Inspect actual hosted
+timings before adding a cache, matrix, dependency or concurrency. Versioned regression
+routing is validated and freshness-bound so a generic CMake detection no-op cannot
+qualify.
 
 A manual, non-gating local benchmark times guest execution separately from reset:
 `python3 tools/bench.py --tree .`, with `--rev <commit>` added to compare two source
