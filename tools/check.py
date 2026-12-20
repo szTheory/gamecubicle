@@ -805,7 +805,7 @@ SI_STAGES = (
                       "docs/upstream-workloads.md": ("test mode", "playable guest"),
                       "docs/devkit.md": ("playable guest",)},
              hooks=(cpu_hook("tools/game_2048_reference.py", ("--check",), "GAME_2048_REFERENCE_PASS",
-                             "GAME_2048_REFERENCE_PASS checkpoints=3"),
+                             "GAME_2048_REFERENCE_PASS checkpoints=7"),
                     cpu_hook("tools/game_2048_reference.py", ("--self-test",),
                              "GAME_2048_REFERENCE_SELF_TEST_PASS",
                              "GAME_2048_REFERENCE_SELF_TEST_PASS mutants=5"))),

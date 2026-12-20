@@ -30,7 +30,8 @@ enum {
     START = 1u << RETRO_DEVICE_ID_JOYPAD_START,
     PADDLE_CONTROLS = LEFT | RIGHT | RESTART | START,
     ROUTE_CONTROLS = PADDLE_CONTROLS | UP | DOWN,
-    CPU_CONTROLS = ROUTE_CONTROLS
+    /* 2048 takes directions only: the guest masks every other button off. */
+    CPU_CONTROLS = LEFT | RIGHT | UP | DOWN
 };
 
 struct route_step {
