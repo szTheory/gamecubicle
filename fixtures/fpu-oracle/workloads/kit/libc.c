@@ -9,6 +9,7 @@
  * No float is formatted and no float value is claimed. */
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "gc_result.h"
 
@@ -202,4 +203,45 @@ float sqrtf(float value) {
         guess = 0.5f * (guess + value / guess);
     }
     return guess;
+}
+
+/* Scalar skeeto platform stubs. The upstream main is compiled with its name renamed so its
+ * platform references must link, but the spike never executes it: no stream is opened and no
+ * floating vararg is read. */
+struct gc_file {
+    int unused;
+};
+
+static struct gc_file gc_stdout_file;
+FILE *stdout = &gc_stdout_file;
+
+int fprintf(FILE *stream, const char *format, ...) {
+    (void)stream;
+    (void)format;
+    return 0;
+}
+
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream) {
+    (void)ptr;
+    (void)size;
+    (void)stream;
+    return nmemb;
+}
+
+int sscanf(const char *text, const char *format, ...) {
+    (void)text;
+    (void)format;
+    return 0;
+}
+
+char *optarg = 0;
+int optind = 1;
+int opterr = 1;
+int optopt = 0;
+
+int getopt(int argc, char *const argv[], const char *optstring) {
+    (void)argc;
+    (void)argv;
+    (void)optstring;
+    return -1;
 }

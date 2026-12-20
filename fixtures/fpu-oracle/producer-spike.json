@@ -1,0 +1,376 @@
+{
+  "abi": {
+    "build": {
+      "elf_sha256": "56814d140ccbf54eabd0b261640e6f2b19d90d11e46f89493984606cedc08083",
+      "fpu_form_counts": {
+        "add": 39,
+        "addi": 138,
+        "addis": 15,
+        "and": 2,
+        "b": 44,
+        "bc": 99,
+        "bcctr": 1,
+        "bclr": 12,
+        "cmpi": 7,
+        "cmpl": 2,
+        "cmpli": 83,
+        "cntlzw": 1,
+        "fadd": 6,
+        "fadds": 4,
+        "fcmpu": 2,
+        "fdivs": 2,
+        "fmr": 3,
+        "fmuls": 3,
+        "fsubs": 2,
+        "lbz": 20,
+        "lbzu": 12,
+        "lbzx": 1,
+        "lfd": 7,
+        "lfs": 4,
+        "lwz": 64,
+        "lwzu": 1,
+        "mfspr_lr": 1,
+        "mtspr_ctr": 7,
+        "mtspr_lr": 1,
+        "mulhwu": 2,
+        "mulli": 3,
+        "mullw": 1,
+        "neg": 1,
+        "nor": 1,
+        "or": 21,
+        "ori": 6,
+        "rlwinm": 23,
+        "slw": 2,
+        "stb": 33,
+        "stbu": 5,
+        "stfd": 31,
+        "stfs": 0,
+        "sth": 1,
+        "stw": 78,
+        "stwu": 6,
+        "subf": 2,
+        "xori": 1
+      },
+      "text_words": 800
+    },
+    "notes": [
+      "f1-f8 float arguments, the ninth on the stack",
+      "f1 float return",
+      "f14-f31 nonvolatile",
+      "stfd/lfd eight-byte spills"
+    ],
+    "observed": {
+      "fadds": 4,
+      "fmuls": 3,
+      "lfd": 7,
+      "lfs": 4,
+      "stfd": 31,
+      "stfs": 0
+    },
+    "scan": {
+      "keys": 166,
+      "profile": 8,
+      "refused": [],
+      "words": 800
+    },
+    "status": "pass"
+  },
+  "commands": [
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./fixtures/fpu-oracle/workloads/kit/devkit/start.s -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./fixtures/fpu-oracle/workloads/kit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./devkit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./fixtures/fpu-oracle/workloads/hmm/hmm_subset.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -DWITHOUT_COVERAGE -c <sources>/hmm/test/HandmadeMath.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -nostdlib -Wl,-T,./fixtures/fpu-oracle/workloads/kit/devkit/link.ld -Wl,--build-id=none -Wl,--no-undefined -Wl,-z,max-page-size=4 <path> <path> <path> <path> <path> -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./fixtures/fpu-oracle/workloads/kit/devkit/start.s -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./fixtures/fpu-oracle/workloads/kit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -c ./devkit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -DHMM_REGISTRATION_ONLY -c ./fixtures/fpu-oracle/workloads/hmm/hmm_subset.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/hmm/test -I <sources>/hmm -DWITHOUT_COVERAGE -c <sources>/hmm/test/HandmadeMath.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -nostdlib -Wl,-T,./fixtures/fpu-oracle/workloads/kit/devkit/link.ld -Wl,--build-id=none -Wl,--no-undefined -Wl,-z,max-page-size=4 <path> <path> <path> <path> <path> -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/skeeto -c ./fixtures/fpu-oracle/workloads/kit/devkit/start.s -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/skeeto -c ./fixtures/fpu-oracle/workloads/kit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/skeeto -c ./devkit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/skeeto -Dmain=mandel_upstream_main -c <sources>/skeeto/mandel.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -I <sources>/skeeto -c ./fixtures/fpu-oracle/workloads/mandel/mandel_main.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -nostdlib -Wl,-T,./fixtures/fpu-oracle/workloads/kit/devkit/link.ld -Wl,--build-id=none -Wl,--no-undefined -Wl,-z,max-page-size=4 <path> <path> <path> <path> <path> -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -c ./fixtures/fpu-oracle/workloads/kit/devkit/start.s -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -c ./fixtures/fpu-oracle/workloads/kit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -c ./devkit/libc.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -I ./fixtures/fpu-oracle/workloads/kit/devkit/include -I ./devkit/include -c ./fixtures/fpu-oracle/workloads/abi/abi_probe.c -o <path>",
+    "<path> cc -target powerpc-freestanding -mcpu=750 -mno-altivec -O2 -g0 -ffreestanding -fno-builtin -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-pic -fno-pie -fomit-frame-pointer -fno-lto -fno-optimize-sibling-calls -mfloat-abi=hard -ffp-contract=off -nostdlib -Wl,-T,./fixtures/fpu-oracle/workloads/kit/devkit/link.ld -Wl,--build-id=none -Wl,--no-undefined -Wl,-z,max-page-size=4 <path> <path> <path> <path> -o <path>"
+  ],
+  "producer": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "release": "0.17.1"
+  },
+  "recipe": {
+    "added": [
+      "-mfloat-abi=hard",
+      "-ffp-contract=off"
+    ],
+    "compile": [
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O{opt}",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-mfloat-abi=hard",
+      "-ffp-contract=off",
+      "-I",
+      "devkit/include"
+    ],
+    "forbidden": [
+      "-ffast-math",
+      "-Ofast",
+      "-msoft-float",
+      "-mfloat-abi=softfp",
+      "-mhard-float",
+      "-maltivec",
+      "-mabi=altivec"
+    ]
+  },
+  "schema": "gamecubicle.fpu-producer-spike.v1",
+  "stop": null,
+  "upstream_record_sha256": "fd42c5216eae501feb71503f83313bf48d972b28c57229c9bf3db1e6dac9b4d9",
+  "verdict": "pass",
+  "workloads": [
+    {
+      "build": {
+        "elf_sha256": "d0150cb1f0f97beb36d73ad74c52c31c797b88150e35d89023a3fc11d23203ee",
+        "fpu_form_counts": {
+          "add": 323,
+          "addi": 5945,
+          "addis": 2429,
+          "and": 2,
+          "b": 1730,
+          "bc": 2202,
+          "bcctr": 2,
+          "bclr": 305,
+          "cmp": 278,
+          "cmpi": 561,
+          "cmpl": 10,
+          "cmpli": 931,
+          "cntlzw": 1,
+          "creqv": 140,
+          "crxor": 429,
+          "fabs": 122,
+          "fadds": 165,
+          "fcmpu": 142,
+          "fdivs": 2,
+          "fmr": 330,
+          "fmuls": 97,
+          "fsubs": 24,
+          "lbz": 24,
+          "lbzu": 21,
+          "lbzx": 1,
+          "lfd": 151,
+          "lfs": 516,
+          "lfsu": 7,
+          "lwz": 3626,
+          "lwzu": 274,
+          "lwzux": 1,
+          "lwzx": 276,
+          "mfcr": 36,
+          "mfspr_lr": 275,
+          "mtspr_ctr": 286,
+          "mtspr_lr": 275,
+          "mulhwu": 2,
+          "mulli": 6,
+          "mullw": 1,
+          "neg": 1,
+          "nor": 1,
+          "or": 558,
+          "ori": 7,
+          "rlwinm": 612,
+          "slw": 2,
+          "stb": 35,
+          "stbu": 11,
+          "stfd": 175,
+          "stfs": 69,
+          "sth": 1,
+          "stw": 2185,
+          "stwu": 279,
+          "stwux": 3,
+          "stwx": 272,
+          "subf": 9,
+          "xori": 1
+        },
+        "text_words": 26169
+      },
+      "name": "handmade-math-subset",
+      "registration": {
+        "categories": 8,
+        "category_tests": [
+          {
+            "name": "Initialization",
+            "num_tests": 4
+          },
+          {
+            "name": "VectorOps",
+            "num_tests": 11
+          },
+          {
+            "name": "MatrixOps",
+            "num_tests": 1
+          },
+          {
+            "name": "Addition",
+            "num_tests": 7
+          },
+          {
+            "name": "Subtraction",
+            "num_tests": 7
+          },
+          {
+            "name": "Multiplication",
+            "num_tests": 17
+          },
+          {
+            "name": "Division",
+            "num_tests": 10
+          },
+          {
+            "name": "Equality",
+            "num_tests": 3
+          }
+        ],
+        "coverage_cases": 127,
+        "log": "category=Initialization tests=4\ncategory=VectorOps tests=11\ncategory=MatrixOps tests=1\ncategory=Addition tests=7\ncategory=Subtraction tests=7\ncategory=Multiplication tests=17\ncategory=Division tests=10\ncategory=Equality tests=3\ntotal=60\ncoverage=127\n",
+        "result_status": 0,
+        "retired": 499712,
+        "tests": 60
+      },
+      "registration_elf_sha256": "1db3e5e250de412417396e125d0298a87d642835ebba7ffdb5ea582c7ce3d266",
+      "registration_scan": {
+        "keys": 166,
+        "profile": 8,
+        "refused": [],
+        "words": 26664
+      },
+      "scan": {
+        "keys": 166,
+        "profile": 8,
+        "refused": [],
+        "words": 26169
+      },
+      "upstream": {
+        "commit": "661fef0893bccfe30342049e848b8d54e7430234",
+        "files": {
+          "HandmadeMath.h": "21a425ad8d55a25b17c949243226219c0eccf6ed8edf67915ea0804c75b1eb79",
+          "LICENSE": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673",
+          "test/HandmadeMath.c": "5c15f1b5a2216c1bd4a0b348ef2de1c168c5f4012e49e0aa1a79552a808e94be",
+          "test/HandmadeTest.h": "919f6ac1a4c98bbd71bfe5c6c52bab85917c4f07accd98ff715f46d0cb812919",
+          "test/categories/Addition.h": "035cab82daeec25b5a62e0eb2a9b738d45747ba7ca8489e868a7f3e14459db10",
+          "test/categories/Division.h": "f99f7d95cbe69cb40065d96f0fe1916935d886cf69e3a5d066f5b4f8ba950e9b",
+          "test/categories/Equality.h": "b15e832591849accac12edaf3979292ee42df1184df5f83500462226b5e8a9c5",
+          "test/categories/Initialization.h": "32f9a1440f27c8f76b79897b6194453b9ac1bf3af30812f89bc2472c13d13fcd",
+          "test/categories/Multiplication.h": "db9be3c63fe610c192085eae105a172d6dc25cd81fefd37d061e782a224d4c61",
+          "test/categories/Subtraction.h": "e78c34dae9857a4f8a4d79b8e8f9b34f044e917db6a54e0d66a2a69a67d4a153",
+          "test/categories/VectorOps.h": "7ba69fa9110889a15d44ec6812ab826bccde085b39ced349bbded01970052aa5",
+          "test/initializer.h": "511644b687b3d003677954008ec7bd4f17b7a16e7157f32a5d2829fd716fece4"
+        },
+        "license": "CC0-1.0"
+      }
+    },
+    {
+      "build": {
+        "elf_sha256": "ca69e8124e9bff4bab86cd916ff1127388b579161ddb01891b4d2a7f8d03586c",
+        "fpu_form_counts": {
+          "add": 49,
+          "addi": 197,
+          "addis": 39,
+          "and": 2,
+          "b": 72,
+          "bc": 140,
+          "bcctr": 1,
+          "bclr": 37,
+          "cmp": 2,
+          "cmpi": 14,
+          "cmpl": 8,
+          "cmpli": 103,
+          "cntlzw": 1,
+          "crxor": 3,
+          "fadds": 8,
+          "fcmpu": 3,
+          "fctiwz": 1,
+          "fdivs": 4,
+          "fmr": 6,
+          "fmuls": 10,
+          "frsp": 6,
+          "fsub": 6,
+          "fsubs": 3,
+          "lbz": 24,
+          "lbzu": 21,
+          "lbzx": 1,
+          "lfd": 16,
+          "lfs": 14,
+          "lwz": 111,
+          "lwzu": 1,
+          "mfcr": 2,
+          "mfspr_lr": 4,
+          "mtspr_ctr": 14,
+          "mtspr_lr": 4,
+          "mulhwu": 2,
+          "mulli": 7,
+          "mullw": 6,
+          "neg": 1,
+          "nor": 1,
+          "or": 52,
+          "ori": 7,
+          "rlwinm": 31,
+          "slw": 2,
+          "stb": 37,
+          "stbu": 11,
+          "stbx": 1,
+          "stfd": 35,
+          "stfs": 0,
+          "sth": 1,
+          "stw": 131,
+          "stwu": 8,
+          "subf": 5,
+          "xori": 1,
+          "xoris": 3
+        },
+        "text_words": 1269
+      },
+      "configured": {
+        "depth": 16,
+        "height": 8,
+        "iterations": 16,
+        "width": 8
+      },
+      "name": "skeeto-mandel-scalar",
+      "scan": {
+        "keys": 166,
+        "profile": 8,
+        "refused": [],
+        "words": 1269
+      },
+      "upstream": {
+        "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
+        "files": {
+          "UNLICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+          "mandel.c": "9022e0f0aba26925a7cf4393e5b051e7d36a314f8beb149e33959c64fcb1648e",
+          "mandel.h": "3265eb9ba84ee0c1ff6aa8d2fd67b1f19d26a92772f553a16f9275611e1b7eb2"
+        },
+        "license": "Unlicense"
+      }
+    }
+  ]
+}

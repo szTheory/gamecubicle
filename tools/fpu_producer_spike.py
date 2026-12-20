@@ -111,8 +111,8 @@ def refuse_flags(argv):
         require(item not in FORBIDDEN_FLAGS, 'forbidden flag: ' + item)
 
 
-def sanitize(text, work=None):
-    """A bounded reason with no private locator."""
+def sanitize_full(text, work=None):
+    """A sanitized string with no private locator, without the reason-length cap."""
     text = str(text)
     if work is not None:
         text = text.replace(str(work), '<work>')
@@ -121,9 +121,25 @@ def sanitize(text, work=None):
     text = re.sub('/' + 'private' + r'/[^\s:]+', '<path>', text)
     text = re.sub('/' + 'tmp' + r'/[^\s:]+', '<path>', text)
     text = re.sub('/' + 'var' + '/' + 'folders' + r'/[^\s:]+', '<path>', text)
-    # Any remaining absolute path token is a host locator.
-    text = re.sub(r'(?<![\w.-])/[^\s:]+', '<path>', text)
-    return ' '.join(text.split())[:400]
+    # Any remaining absolute path token is a host locator. A path after a placeholder (`<sources>/x`,
+    # `<archive>`, `<work>/x`) is already relative and is left readable.
+    text = re.sub(r'(?<![\w.>-])/[^\s:]+', '<path>', text)
+    return ' '.join(text.split())
+
+
+def sanitize(text, work=None):
+    """A bounded reason with no private locator."""
+    return sanitize_full(text, work)[:400]
+
+
+def command_text(argv, sources=None, archive=None):
+    """A recorded command with the archive, sources and repository root replaced by placeholders."""
+    text = ' '.join(str(item) for item in argv)
+    if archive is not None:
+        text = text.replace(str(archive), '<archive>')
+    if sources is not None:
+        text = text.replace(str(Path(sources).resolve()), '<sources>')
+    return sanitize_full(text)
 
 
 def describe(argv):
@@ -144,9 +160,10 @@ def run(argv, cwd, env):
         raise SpikeError(sanitize(str(error))) from None
 
 
-def record_stop(command, reason, work=None):
+def record_stop(command, reason, work=None, path=None):
     """Write a complete stop record. Only the fields a stop can honestly carry are written."""
     recipe = load_recipe()
+    target = Path(path) if path is not None else SPIKE
     record = {
         'schema': SCHEMA,
         'verdict': 'stop',
@@ -160,8 +177,10 @@ def record_stop(command, reason, work=None):
     text = json.dumps(record, indent=2, sort_keys=True) + '\n'
     for kind, pattern in private_patterns():
         require(pattern not in text, 'private text (%s) in the stop record' % kind)
-    SPIKE.parent.mkdir(parents=True, exist_ok=True)
-    SPIKE.write_text(text, encoding='ascii')
+    for word in TIMING_WORDS:
+        require(word not in text, 'timing word %r in the stop record' % word)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding='ascii')
     return record
 
 
@@ -405,6 +424,7 @@ def probe_hmm(sources, archive, runner=None, bound=REGISTRATION_BOUND):
             reg_path, reg_commands = compile_elf(
                 zig, env, work, recipe, sources_full, includes, per_file_reg, 'hmm-reg')
             reg_data = reg_path.read_bytes()
+            check_symbols(reg_data)
             registration_scan = scan_elf(reg_data)
             registration = None
             if runner is not None:
@@ -452,7 +472,133 @@ def register(sources, archive, runner):
     reg = info['registration']
     print('FPU_SPIKE_REGISTER_PASS categories=%d tests=%d coverage=%d status=0'
           % (reg['categories'], reg['tests'], reg['coverage_cases']))
+    if SPIKE.is_file():
+        stale = json.loads(SPIKE.read_text())
+        if stale.get('verdict') == 'stop':
+            SPIKE.unlink()  # a stale stop from an earlier attempt is not evidence of this probe
     return info
+
+
+def upstream_pin(up):
+    """The recorded upstream identity: commit, license and every admitted file digest."""
+    return {'commit': up['commit'], 'license': up['license']['id'],
+            'files': {item['path']: item['sha256'] for item in up['files']}}
+
+
+def probe_skeeto(sources, archive):
+    """Build the scalar skeeto mandel.c with the project platform layer, scan and inspect it."""
+    recipe = load_recipe()
+    refuse_flags(recipe['compile'] + recipe['link'])
+    src = Path(sources).resolve()
+    up = upstream_named('skeeto/mandel-simd')
+    skeeto = src / UPSTREAM_KEYS[up['name']]
+    for rel in ('mandel.c', 'mandel.h'):
+        require((skeeto / rel).is_file(), 'fetched source is missing: ' + rel + ' (run fetch first)')
+    includes = [KIT / 'devkit/include', FROZEN / 'include', skeeto]
+    source_list = [KIT / 'devkit/start.s', KIT / 'libc.c', FROZEN / 'libc.c',
+                   skeeto / 'mandel.c', MANDEL / 'mandel_main.c']
+    try:
+        with devkit_build.producer(archive) as (zig, env, work):
+            out, commands = compile_elf(
+                zig, env, work, recipe, source_list, includes,
+                {skeeto / 'mandel.c': ['-Dmain=mandel_upstream_main']}, 'skeeto')
+            info = inspect_build(out.read_bytes(), ('fadds', 'fmuls'))
+    except SystemExit as error:
+        raise SpikeError(sanitize(str(error))) from None
+    return {'upstream': up, 'build': info, 'commands': commands,
+            'configured': {'width': 8, 'height': 8, 'depth': 16, 'iterations': 16}}
+
+
+def probe_abi(sources, archive):
+    """Build the float ABI probe, scan it and record the observed spill and move forms. Never run it."""
+    recipe = load_recipe()
+    refuse_flags(recipe['compile'] + recipe['link'])
+    includes = [KIT / 'devkit/include', FROZEN / 'include']
+    source_list = [KIT / 'devkit/start.s', KIT / 'libc.c', FROZEN / 'libc.c', ABI / 'abi_probe.c']
+    try:
+        with devkit_build.producer(archive) as (zig, env, work):
+            out, commands = compile_elf(zig, env, work, recipe, source_list, includes, {}, 'abi')
+            info = inspect_build(out.read_bytes(), ('stfd', 'lfd'))
+    except SystemExit as error:
+        raise SpikeError(sanitize(str(error))) from None
+    keys = form_keys(('stfd', 'lfd', 'stfs', 'lfs', 'fadds', 'fmuls'))
+    observed = {name: info['counts'].get(key, 0) for name, key in keys.items()}
+    return {'status': 'pass', 'build': info, 'observed': dict(sorted(observed.items())),
+            'commands': commands,
+            'notes': ['f1-f8 float arguments, the ninth on the stack', 'f1 float return',
+                      'f14-f31 nonvolatile', 'stfd/lfd eight-byte spills']}
+
+
+def write_spike(record):
+    """Write the verdict record and refuse any private locator or timing word in its text."""
+    text = json.dumps(record, indent=2, sort_keys=True) + '\n'
+    for kind, pattern in private_patterns():
+        require(pattern not in text, 'private text (%s) in the spike record' % kind)
+    for word in TIMING_WORDS:
+        require(word not in text, 'timing word %r in the spike record' % word)
+    SPIKE.parent.mkdir(parents=True, exist_ok=True)
+    SPIKE.write_text(text, encoding='ascii')
+    return record
+
+
+def run_spike(sources, archive, runner):
+    """Fetch verification, both workloads and the ABI probe, then the pass verdict record."""
+    recipe = load_recipe()
+    src = Path(sources).resolve()
+    upstream = load_record()
+    for up in upstream['upstreams']:
+        key = UPSTREAM_KEYS[up['name']]
+        try:
+            upstream_fetch.verify_dir(src / key, up)
+        except upstream_fetch.Refused as error:
+            raise SpikeError('sources failed verification: ' + str(error)) from None
+    hmm_info = probe_hmm(src, archive, runner=runner)
+    skeeto_info = probe_skeeto(src, archive)
+    abi_info = probe_abi(src, archive)
+    commands = []
+    for info in (hmm_info, skeeto_info, abi_info):
+        for argv in info['commands']:
+            commands.append(command_text(argv, sources=src, archive=archive))
+    record = {
+        'schema': SCHEMA,
+        'verdict': 'pass',
+        'producer': devkit_build.pinned(),
+        'recipe': {'compile': recipe['compile'], 'added': list(FLOAT_FLAGS),
+                   'forbidden': list(FORBIDDEN_FLAGS)},
+        'upstream_record_sha256': sha_file(UPSTREAM),
+        'workloads': [
+            {'name': HMM_WORKLOAD,
+             'upstream': upstream_pin(hmm_info['upstream']),
+             'build': {'elf_sha256': hmm_info['full']['sha256'],
+                       'text_words': hmm_info['full']['words'],
+                       'fpu_form_counts': form_counts(hmm_info['full']['counts'])},
+             'registration': hmm_info['registration'],
+             'registration_elf_sha256': hmm_info['registration_elf_sha256'],
+             'registration_scan': {'profile': 8, 'keys': PROFILE8_KEYS,
+                                   'words': hmm_info['registration_scan'], 'refused': []},
+             'scan': {'profile': 8, 'keys': PROFILE8_KEYS,
+                      'words': hmm_info['full']['scanned'], 'refused': []}},
+            {'name': SKEETO_WORKLOAD,
+             'upstream': upstream_pin(skeeto_info['upstream']),
+             'build': {'elf_sha256': skeeto_info['build']['sha256'],
+                       'text_words': skeeto_info['build']['words'],
+                       'fpu_form_counts': form_counts(skeeto_info['build']['counts'])},
+             'configured': skeeto_info['configured'],
+             'scan': {'profile': 8, 'keys': PROFILE8_KEYS,
+                      'words': skeeto_info['build']['scanned'], 'refused': []}},
+        ],
+        'abi': {'status': 'pass', 'observed': abi_info['observed'], 'notes': abi_info['notes'],
+                'build': {'elf_sha256': abi_info['build']['sha256'],
+                          'text_words': abi_info['build']['words'],
+                          'fpu_form_counts': form_counts(abi_info['build']['counts'])},
+                'scan': {'profile': 8, 'keys': PROFILE8_KEYS,
+                         'words': abi_info['build']['scanned'], 'refused': []}},
+        'commands': commands,
+        'stop': None,
+    }
+    write_spike(record)
+    print('FPU_SPIKE_RUN_PASS verdict=pass workloads=2')
+    return record
 
 
 # ---- self-test -----------------------------------------------------------------------------------------------------
@@ -466,15 +612,16 @@ def self_test():
             cases.append(flag)
             continue
         raise SpikeError('self-test: forbidden flag was accepted: ' + flag)
-    record = record_stop('zig cc -c fixtures/fpu-oracle/workloads/hmm/hmm_subset.c',
-                         'the pinned producer failed: synthetic', None)
-    require(record['verdict'] == 'stop', 'self-test: stop verdict')
-    require(record['stop']['next_choices'] == NEXT_CHOICES, 'self-test: next choices')
-    require(record['stop']['failing_command'] and record['stop']['reason'], 'self-test: stop fields')
-    text = json.dumps(record)
-    for kind, pattern in private_patterns():
-        require(pattern not in text, 'self-test: private text (%s) in the stop record' % kind)
-    SPIKE.unlink()
+    with tempfile.TemporaryDirectory(prefix='fpu-spike-selftest-') as name:
+        stop_path = Path(name) / 'stop.json'
+        record = record_stop('zig cc -c fixtures/fpu-oracle/workloads/hmm/hmm_subset.c',
+                             'the pinned producer failed: synthetic', None, stop_path)
+        require(record['verdict'] == 'stop', 'self-test: stop verdict')
+        require(record['stop']['next_choices'] == NEXT_CHOICES, 'self-test: next choices')
+        require(record['stop']['failing_command'] and record['stop']['reason'], 'self-test: stop fields')
+        text = json.dumps(record)
+        for kind, pattern in private_patterns():
+            require(pattern not in text, 'self-test: private text (%s) in the stop record' % kind)
     try:
         check_symbols(b'\x00__floatdidf\x00')
     except SpikeError:
@@ -506,6 +653,10 @@ def main():
     registering.add_argument('--sources', required=True)
     registering.add_argument('--archive', default=str(devkit_build.DEFAULT_ARCHIVE))
     registering.add_argument('--runner', default=str(ROOT / 'build/gcrun'))
+    running = sub.add_parser('run')
+    running.add_argument('--sources', required=True)
+    running.add_argument('--archive', default=str(devkit_build.DEFAULT_ARCHIVE))
+    running.add_argument('--runner', default=str(ROOT / 'build/gcrun'))
     args = parser.parse_args()
     try:
         if args.self_test:
@@ -519,18 +670,28 @@ def main():
         if args.command == 'register':
             register(args.sources, args.archive, args.runner)
             return 0
-        parser.error('choose one of --self-test, fetch, build or register')
+        if args.command == 'run':
+            run_spike(args.sources, args.archive, args.runner)
+            return 0
+        parser.error('choose one of --self-test, fetch, build, register or run')
     except Exception as error:  # every failure is a named failure, never a traceback
         reason = sanitize(error)
-        if args.command == 'build':
+        if args.command in ('build', 'register', 'run'):
+            parts = [args.command]
+            for name in ('sources', 'archive', 'runner', 'workload'):
+                value = getattr(args, name, None)
+                if value is not None:
+                    parts += ['--' + name, str(value)]
+            command = ' '.join(parts)
             try:
-                record_stop('build --workload ' + str(args.workload), reason)
+                record_stop(command, reason)
             except Exception as record_error:
                 print('FPU_SPIKE_ERROR: stop record failed: ' + sanitize(record_error), file=sys.stderr)
                 return 1
-            print('FPU_SPIKE_STOP: ' + reason, file=sys.stderr)
-        else:
-            print('FPU_SPIKE_ERROR: ' + reason, file=sys.stderr)
+            print('FPU_SPIKE_STOP command="%s" reason="%s"'
+                  % (sanitize(command), reason), file=sys.stderr)
+            return 3 if args.command in ('register', 'run') else 1
+        print('FPU_SPIKE_ERROR: ' + reason, file=sys.stderr)
         return 1
 
 

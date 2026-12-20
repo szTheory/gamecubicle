@@ -18,6 +18,7 @@ passing mode prints one FPU_ORACLE_PASS line with counts; a failure prints FPU_O
 exits 1.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -43,6 +44,7 @@ CPU_WORDS = CPU_FIXTURES + '/encodings.json'
 COMPILED = 'fixtures/compiled/admission.json'
 UPSTREAM = FIXTURES + '/upstream.json'
 RECIPE = FIXTURES + '/recipe-fpu.json'
+SPIKE = FIXTURES + '/producer-spike.json'
 
 INVENTORY_LIMIT = 1024 * 1024
 WORDS_LIMIT = 4 * 1024 * 1024
@@ -91,6 +93,21 @@ LINK_TOKEN = '-Wl,-T,<workload link.ld>'
 UPSTREAM_FILES = 15
 UPSTREAM_LICENSES = 2
 HEX64 = re.compile(r'[0-9a-f]{64}')
+SPIKE_SCHEMA = 'gamecubicle.fpu-producer-spike.v1'
+SPIKE_CATEGORIES = 8
+SPIKE_WORKLOADS = ('handmade-math-subset', 'skeeto-mandel-scalar')
+SPIKE_UPSTREAMS = ('HandmadeMath/HandmadeMath', 'skeeto/mandel-simd')
+SPIKE_NEXT = ['new producer admission', 'new ABI admission']
+SPIKE_FORBIDDEN = ('fres', 'frsqrte', 'fsqrt', 'fsqrts', 'fmadd', 'fmadds', 'fmsub', 'fmsubs',
+                   'fnmadd', 'fnmadds', 'fnmsub', 'fnmsubs')
+SPIKE_TIMING = ('seconds', 'timing', 'load_average', 'load ' + 'average')
+SPIKE_CATEGORY = re.compile(r'category=([A-Za-z][A-Za-z0-9_]*) tests=([0-9]+)')
+SPIKE_TOTAL = re.compile(r'total=([0-9]+)')
+SPIKE_COVERAGE = re.compile(r'coverage=([0-9]+)')
+
+
+class SpikeStop(Exception):
+    pass
 
 
 def require(ok, reason):
@@ -409,6 +426,183 @@ def check_recipe(root):
     return {'base': base, 'added': added, 'total': total, 'forbidden': len(forbidden), 'link': len(link)}
 
 
+def sha_file(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def upstream_entry(data, name):
+    hits = [up for up in data['upstreams'] if up['name'] == name]
+    require(len(hits) == 1, 'upstream record does not hold exactly one ' + name)
+    return hits[0]
+
+
+def parse_registration_text(text):
+    """Re-parse the committed guest log into (category_tests, total, coverage)."""
+    categories, names, total, coverage = [], set(), None, None
+    for line in text.splitlines():
+        if not line:
+            continue
+        match = SPIKE_CATEGORY.fullmatch(line)
+        if match:
+            name, count = match.group(1), int(match.group(2))
+            require(name not in names, 'registration log duplicate category: ' + name)
+            require(count > 0, 'registration log zero category: ' + name)
+            names.add(name)
+            categories.append({'name': name, 'num_tests': count})
+            continue
+        match = SPIKE_TOTAL.fullmatch(line)
+        if match:
+            require(total is None, 'registration log duplicate total')
+            total = int(match.group(1))
+            continue
+        match = SPIKE_COVERAGE.fullmatch(line)
+        if match:
+            require(coverage is None, 'registration log duplicate coverage')
+            coverage = int(match.group(1))
+            continue
+        raise ValueError('registration log unexpected line: ' + line)
+    require(total is not None, 'registration log total is missing')
+    require(coverage is not None, 'registration log coverage is missing')
+    return categories, total, coverage
+
+
+def check_forbidden_spike_forms(counts, label):
+    for name, count in counts.items():
+        if name in SPIKE_FORBIDDEN or name.startswith('ps_') or name.startswith('psq_'):
+            require(count == 0, 'forbidden form present in %s: %s' % (label, name))
+
+
+def check_spike(root, expect_stop=False):
+    """Validate the verdict record. A pass must satisfy every evidence field; --expect-stop accepts
+    only a well-formed stop, so a correct stop is distinguishable from a tool crash."""
+    data = strict_json(read_text(root / SPIKE, WORDS_LIMIT))
+    require(type(data) is dict, 'spike record is not an object')
+    require(data.get('schema') == SPIKE_SCHEMA, 'spike schema')
+    verdict = data.get('verdict')
+    require(verdict in ('pass', 'stop'), 'spike verdict is %r' % verdict)
+    text = json.dumps(data)
+    for kind, pattern in private_patterns():
+        require(pattern not in text, 'private text (%s) in the spike record' % kind)
+    for word in SPIKE_TIMING:
+        require(word not in text, 'timing word %r in the spike record' % word)
+    if expect_stop:
+        require(verdict == 'stop', 'spike verdict is %r, expected stop' % verdict)
+        stop = data.get('stop')
+        require(type(stop) is dict, 'spike stop object')
+        require(type(stop.get('failing_command')) is str and stop['failing_command'].strip(),
+                'spike stop failing_command is empty')
+        require(type(stop.get('reason')) is str and stop['reason'].strip(), 'spike stop reason is empty')
+        require(stop.get('next_choices') == SPIKE_NEXT, 'spike stop next_choices')
+        return {'verdict': 'stop', 'next_choices': len(SPIKE_NEXT)}
+    if verdict == 'stop':
+        raise SpikeStop(str(data.get('stop', {}).get('reason', 'the committed spike is a stop')))
+    require(data.get('producer') == devkit_build.pinned(),
+            'spike producer differs from fixtures/compiled/admission.json')
+    recipe = strict_json(read_text(root / RECIPE, WORDS_LIMIT))
+    recorded = data.get('recipe')
+    require(type(recorded) is dict, 'spike recipe object')
+    require(recorded.get('compile') == recipe['compile'], 'spike recipe compile differs from recipe-fpu.json')
+    require(recorded.get('added') == list(FLOAT_FLAGS), 'spike recipe added flags')
+    require(recorded.get('forbidden') == recipe['forbidden'], 'spike recipe forbidden flags')
+    require(data.get('upstream_record_sha256') == sha_file(root / UPSTREAM),
+            'spike upstream record digest differs')
+    upstream = strict_json(read_text(root / UPSTREAM, WORDS_LIMIT))
+    workloads = data.get('workloads')
+    require(type(workloads) is list and len(workloads) == len(SPIKE_WORKLOADS),
+            'spike workloads are not exactly %d' % len(SPIKE_WORKLOADS))
+    by_name = {}
+    for entry in workloads:
+        require(type(entry) is dict, 'spike workload entry is not an object')
+        name = entry.get('name')
+        require(name in SPIKE_WORKLOADS and name not in by_name, 'spike workload name: ' + str(name))
+        by_name[name] = entry
+    require(set(by_name) == set(SPIKE_WORKLOADS), 'spike workload names')
+    for name, up_name in zip(SPIKE_WORKLOADS, SPIKE_UPSTREAMS):
+        entry = by_name[name]
+        up = upstream_entry(upstream, up_name)
+        pin = entry.get('upstream')
+        require(type(pin) is dict, 'spike upstream pin for ' + name)
+        require(pin.get('commit') == up['commit'], 'spike upstream commit for ' + name)
+        require(pin.get('license') == up['license']['id'], 'spike upstream license for ' + name)
+        require(pin.get('files') == {item['path']: item['sha256'] for item in up['files']},
+                'spike upstream files for ' + name)
+        build = entry.get('build')
+        require(type(build) is dict, 'spike build for ' + name)
+        require(type(build.get('elf_sha256')) is str and HEX64.fullmatch(build['elf_sha256']) is not None,
+                'spike elf digest for ' + name)
+        require(type(build.get('text_words')) is int and build['text_words'] > 0,
+                'spike word count for ' + name)
+        counts = build.get('fpu_form_counts')
+        require(type(counts) is dict and counts, 'spike form counts for ' + name)
+        require(all(type(value) is int and value >= 0 for value in counts.values()),
+                'spike form count value for ' + name)
+        for form in ('fadds', 'fmuls'):
+            require(counts.get(form, 0) > 0, 'spike %s count is not positive for %s' % (form, name))
+        check_forbidden_spike_forms(counts, name)
+        scan = entry.get('scan')
+        require(type(scan) is dict, 'spike scan for ' + name)
+        require(scan.get('profile') == 8 and scan.get('keys') == KEYS,
+                'spike scan profile or keys for ' + name)
+        require(type(scan.get('words')) is int and scan['words'] > 0, 'spike scan words for ' + name)
+        require(scan.get('refused') == [], 'spike scan refused words for ' + name)
+    hmm = by_name[SPIKE_WORKLOADS[0]]
+    for form in ('fadds', 'fmuls', 'stfs', 'stfd'):
+        require(hmm['build']['fpu_form_counts'].get(form, 0) > 0, 'spike floor missing: ' + form)
+    registration = hmm.get('registration')
+    require(type(registration) is dict, 'spike registration object')
+    require(registration.get('categories') == SPIKE_CATEGORIES, 'spike registration categories')
+    require(type(registration.get('tests')) is int and registration['tests'] > 0,
+            'spike registration tests')
+    require(type(registration.get('coverage_cases')) is int and registration['coverage_cases'] > 0,
+            'spike registration coverage_cases')
+    require(registration.get('result_status') == 0, 'spike registration status')
+    require(type(registration.get('retired')) is int and registration['retired'] >= 0,
+            'spike registration retired')
+    categories = registration.get('category_tests')
+    require(type(categories) is list and len(categories) == SPIKE_CATEGORIES,
+            'spike category_tests is not %d entries' % SPIKE_CATEGORIES)
+    names = set()
+    for item in categories:
+        require(type(item) is dict and set(item) == {'name', 'num_tests'},
+                'spike category_tests entry shape')
+        require(type(item['name']) is str and item['name'].strip() and item['name'] not in names,
+                'spike category name')
+        names.add(item['name'])
+        require(type(item['num_tests']) is int and item['num_tests'] > 0, 'spike category count')
+    require(registration['tests'] == sum(item['num_tests'] for item in categories),
+            'spike tests differs from the category_tests sum')
+    log = registration.get('log')
+    require(type(log) is str, 'spike registration log')
+    log_categories, log_total, log_coverage = parse_registration_text(log)
+    require(log_categories == categories, 'spike registration log categories differ from category_tests')
+    require(log_total == registration['tests'], 'spike registration log total differs from tests')
+    require(log_coverage == registration['coverage_cases'], 'spike registration log coverage differs')
+    require(type(hmm.get('registration_elf_sha256')) is str
+            and HEX64.fullmatch(hmm['registration_elf_sha256']) is not None,
+            'spike registration ELF digest')
+    registration_scan = hmm.get('registration_scan')
+    require(type(registration_scan) is dict, 'spike registration scan')
+    require(registration_scan.get('profile') == 8 and registration_scan.get('keys') == KEYS,
+            'spike registration scan profile or keys')
+    require(type(registration_scan.get('words')) is int and registration_scan['words'] > 0,
+            'spike registration scan words')
+    require(registration_scan.get('refused') == [], 'spike registration scan refused words')
+    configured = by_name[SPIKE_WORKLOADS[1]].get('configured')
+    require(type(configured) is dict, 'spike configured object')
+    for field in ('width', 'height', 'iterations'):
+        require(type(configured.get(field)) is int and configured[field] > 0,
+                'spike configured %s' % field)
+    abi = data.get('abi')
+    require(type(abi) is dict and abi.get('status') == 'pass', 'spike abi status')
+    observed = abi.get('observed')
+    require(type(observed) is dict, 'spike abi observed')
+    for form in ('stfd', 'lfd'):
+        require(type(observed.get(form)) is int and observed[form] > 0,
+                'spike abi %s count is not positive' % form)
+    require(data.get('stop') is None, 'spike pass record carries a stop object')
+    return {'verdict': 'pass', 'workloads': len(workloads), 'forms': 4}
+
+
 def refuse_relocations(data):
     """data is a big-endian ELF32 object; a section of type RELA (4) or REL (9) is refused."""
     require(len(data) >= 52 and data[:6] == b'\x7fELF\x01\x02', 'object is not big-endian ELF32')
@@ -560,12 +754,48 @@ def self_test(root):
         path.write_text(path.read_text(encoding='ascii') + '# ' + private_patterns()[1][1] +
                         'example\n', encoding='ascii')
 
+    def spike_data(copy):
+        return strict_json((copy / SPIKE).read_text(encoding='ascii'))
+
+    def write_spike(copy, data):
+        (copy / SPIKE).write_text(json.dumps(data, indent=2, sort_keys=True) + '\n', encoding='ascii')
+
+    def spike_missing_floor(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['build']['fpu_form_counts']['fadds'] = 0
+        write_spike(copy, data)
+
+    def spike_wrong_producer(copy):
+        data = spike_data(copy)
+        data['producer']['compiler_sha256'] = '0' * 64
+        write_spike(copy, data)
+
+    def spike_tests_sum(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['registration']['tests'] += 1
+        write_spike(copy, data)
+
+    def spike_private_path(copy):
+        data = spike_data(copy)
+        data['commands'].append(private_patterns()[1][1] + 'example')
+        write_spike(copy, data)
+
+    def stop_record():
+        return {'schema': SPIKE_SCHEMA, 'verdict': 'stop',
+                'stop': {'failing_command': 'run --sources <sources>',
+                         'reason': 'the pinned producer failed: synthetic',
+                         'next_choices': list(SPIKE_NEXT)}}
+
     faults = [('duplicate_form_id', 'duplicate form_id', duplicate_form_id, check_inventory),
               ('wrong_admit_count', 'admit count', wrong_admit_count, check_inventory),
               ('key_collision', 'admitted and refused keys collide', key_collision, check_inventory),
               ('missing_float_row', 'float row not covered', missing_float_row, check_inventory),
               ('wrong_word', 'word does not encode its form', wrong_word, check_encodings),
-              ('private_path', 'private text', private_path, check_public)]
+              ('private_path', 'private text', private_path, check_public),
+              ('spike_missing_floor', 'fadds count is not positive', spike_missing_floor, check_spike),
+              ('spike_wrong_producer', 'producer differs', spike_wrong_producer, check_spike),
+              ('spike_tests_sum', 'tests differs from the category_tests sum', spike_tests_sum, check_spike),
+              ('spike_private_path', 'private text', spike_private_path, check_spike)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
@@ -575,6 +805,34 @@ def self_test(root):
             mutate(copy)
             expect_failure(label, diagnostic, lambda: check(copy))
         caught.append(label)
+    # A well-formed stop is accepted by --expect-stop and refused without it; a pass record is
+    # refused by --expect-stop; a malformed stop is refused.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        sample(copy)
+        write_spike(copy, stop_record())
+        check_spike(copy, expect_stop=True)
+        try:
+            check_spike(copy)
+        except SpikeStop:
+            caught.append('spike_stop_refused')
+        else:
+            raise ValueError('self-test fault not caught: spike_stop_refused')
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        sample(copy)
+        expect_failure('spike_expect_stop_pass', 'expected stop',
+                       lambda: check_spike(copy, expect_stop=True))
+        caught.append('spike_expect_stop_pass')
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        sample(copy)
+        malformed = stop_record()
+        malformed['stop']['next_choices'] = []
+        write_spike(copy, malformed)
+        expect_failure('spike_stop_malformed', 'next_choices',
+                       lambda: check_spike(copy, expect_stop=True))
+        caught.append('spike_stop_malformed')
     return {'cases': len(caught)}
 
 
@@ -583,20 +841,29 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('check-inventory', 'check-encodings', 'check-upstream', 'check-recipe',
-                 'check-public', 'assemble', 'self-test'):
+                 'check-spike', 'check-public', 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
+    parser.add_argument('--expect-stop', action='store_true',
+                        help='with --check-spike: accept a well-formed committed stop record')
     args = parser.parse_args()
     try:
         if args.mode == 'assemble':
             require(args.archive, '--assemble needs --archive')
             counts = assemble(ROOT, args.archive, args.check)
-        else:
+        elif args.mode == 'check-spike':
             require(not args.archive and not args.check, '--archive and --check need --assemble')
+            counts = check_spike(ROOT, args.expect_stop)
+        else:
+            require(not args.archive and not args.check and not args.expect_stop,
+                    '--archive, --check and --expect-stop need their own mode')
             counts = {'check-inventory': check_inventory, 'check-encodings': check_encodings,
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
                       'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
+    except SpikeStop as error:
+        print('FPU_SPIKE_STOP: %s' % error)
+        return 1
     except Exception as error:
         print('FPU_ORACLE_ERROR %s: %s' % (type(error).__name__, error))
         return 1
