@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devkit_build
 import devkit_scan
+import run_workloads
 import upstream_fetch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +39,8 @@ RECIPE = ROOT / 'fixtures/fpu-oracle/recipe-fpu.json'
 SPIKE = ROOT / 'fixtures/fpu-oracle/producer-spike.json'
 KIT = ROOT / 'fixtures/fpu-oracle/workloads/kit'
 HMM = ROOT / 'fixtures/fpu-oracle/workloads/hmm'
+MANDEL = ROOT / 'fixtures/fpu-oracle/workloads/mandel'
+ABI = ROOT / 'fixtures/fpu-oracle/workloads/abi'
 FROZEN = ROOT / 'devkit'
 CPU_WORDS = ROOT / 'fixtures/cpu-oracle/encodings.json'
 FPU_WORDS = ROOT / 'fixtures/fpu-oracle/encodings.json'
@@ -55,6 +58,17 @@ PROFILE8_KEYS = 166
 UPSTREAM_FILES = 15
 OUTPUT_LIMIT = 65536
 STEP_TIMEOUT = 300
+# Measured from the seven compiled category headers: VectorOps.h also registers one MatrixOps test,
+# so the registration array holds eight categories and sixty tests, never the assumed seven/59.
+REGISTRATION_CATEGORIES = 8
+REGISTRATION_BOUND = 10000000
+CATEGORY_LINE = re.compile(r'category=([A-Za-z][A-Za-z0-9_]*) tests=([0-9]+)')
+TOTAL_LINE = re.compile(r'total=([0-9]+)')
+COVERAGE_LINE = re.compile(r'coverage=([0-9]+)')
+HMM_WORKLOAD = 'handmade-math-subset'
+SKEETO_WORKLOAD = 'skeeto-mandel-scalar'
+ABI_WORKLOAD = 'float-abi-probe'
+TIMING_WORDS = ('seconds', 'timing', 'load_average', 'load ' + 'average')
 
 
 class SpikeError(Exception):
@@ -252,64 +266,193 @@ def check_forms(counts, forbidden):
         require(counts.get(key, 0) == 0, 'forbidden form present: ' + name)
 
 
-def build(sources, archive, workload):
-    require(workload == 'hmm', 'unknown workload: ' + workload)
-    recipe = load_recipe()
-    refuse_flags(recipe['compile'] + recipe['link'])
+def hmm_context(sources):
+    """The fetched Handmade Math tree and its upstream record entry."""
     src = Path(sources).resolve()
     up = upstream_named('HandmadeMath/HandmadeMath')
     hmm = src / UPSTREAM_KEYS[up['name']]
     for rel in ('HandmadeMath.h', 'test/HandmadeTest.h', 'test/HandmadeMath.c'):
         require((hmm / rel).is_file(), 'fetched source is missing: ' + rel + ' (run fetch first)')
+    return src, up, hmm
+
+
+def compile_lists(recipe):
+    """(compile flags, link flags) with the optimization placeholder and the kit link script resolved."""
     comp = [('-O2' if item == '-O{opt}' else item) for item in recipe['compile']]
     if comp[-2:] == ['-I', 'devkit/include']:
         comp = comp[:-2]
-    inc = ['-I', str(KIT / 'devkit/include'), '-I', str(FROZEN / 'include'),
-           '-I', str(hmm / 'test'), '-I', str(hmm)]
-    source_list = [KIT / 'devkit/start.s', KIT / 'libc.c', FROZEN / 'libc.c',
-                   HMM / 'hmm_subset.c', hmm / 'test/HandmadeMath.c']
     link = ['-Wl,-T,' + str(KIT / 'devkit/link.ld') if item == '-Wl,-T,<workload link.ld>' else item
             for item in recipe['link']]
     refuse_flags(comp + link)
-    command = 'zig cc ' + ' '.join(comp + link)
-    try:
-        with devkit_build.producer(archive) as (zig, env, work):
-            objects = []
-            for index, source in enumerate(source_list):
-                extra = ['-DWITHOUT_COVERAGE'] if source.name == 'HandmadeMath.c' else []
-                obj = work / ('obj%d.o' % index)
-                argv = [zig, 'cc'] + comp + inc + extra + ['-c', source, '-o', obj]
-                command = describe(argv)
-                run(argv, work, env)
-                objects.append(obj)
-            out = work / 'hmm.elf'
-            argv = [zig, 'cc'] + comp + link + objects + ['-o', out]
-            command = describe(argv)
-            run(argv, work, env)
-            data = out.read_bytes()
-    except SystemExit as error:
-        raise SpikeError(sanitize(str(error))) from None
-    check_symbols(data)
-    words, counts = count_words(data)
-    check_forms(counts, forbidden_form_keys())
-    floor = form_keys(FLOOR)
-    for name in FLOOR:
-        require(counts.get(floor[name], 0) > 0, 'disassembly floor missing: ' + name)
+    return comp, link
+
+
+def compile_elf(zig, env, work, recipe, sources, includes, per_file, tag):
+    """Compile one workload ELF through the pinned producer; return (path, raw argv list)."""
+    comp, link = compile_lists(recipe)
+    inc = []
+    for path in includes:
+        inc += ['-I', str(path)]
+    objects, commands = [], []
+    for index, source in enumerate(sources):
+        obj = work / ('%s-%d.o' % (tag, index))
+        argv = [zig, 'cc'] + comp + inc + list(per_file.get(Path(source), [])) + ['-c', source, '-o', obj]
+        commands.append([str(item) for item in argv])
+        run(argv, work, env)
+        objects.append(obj)
+    out = work / (tag + '.elf')
+    argv = [zig, 'cc'] + comp + link + objects + ['-o', out]
+    commands.append([str(item) for item in argv])
+    run(argv, work, env)
+    return out, commands
+
+
+def scan_elf(data):
+    """Scan an ELF at profile 8 and return the scanned word count."""
     keys = devkit_scan.admitted_keys(8)
     require(len(keys) == PROFILE8_KEYS, 'profile-8 key set is %d, expected %d' % (len(keys), PROFILE8_KEYS))
     try:
-        scanned = devkit_scan.scan_image(data, keys)
+        return devkit_scan.scan_image(data, keys)
     except devkit_scan.Refused as error:
         raise SpikeError('profile-8 scan refused: ' + str(error)) from None
+
+
+def inspect_build(data, floor_forms):
+    """Symbol guard, forbidden forms, the requested floor forms and the profile-8 scan."""
+    check_symbols(data)
+    words, counts = count_words(data)
+    check_forms(counts, forbidden_form_keys())
+    floor = form_keys(floor_forms)
+    for name in floor_forms:
+        require(counts.get(floor[name], 0) > 0, 'disassembly floor missing: ' + name)
+    scanned = scan_elf(data)
+    return {'words': words, 'scanned': scanned, 'counts': counts,
+            'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def form_counts(counts):
+    """{form_id: count} for every admitted form observed, with the four floor forms always present."""
+    names = {}
+    for path in (CPU_WORDS, FPU_WORDS):
+        for entry in json.loads(path.read_text())['words']:
+            names.setdefault(devkit_scan.key_of(int(entry['word'], 16)), entry['form_id'])
+    out = {}
+    for key, count in counts.items():
+        name = names.get(key)
+        if name and count:
+            out[name] = out.get(name, 0) + count
+    for name in FLOOR:
+        out.setdefault(name, 0)
+    return dict(sorted(out.items()))
+
+
+def parse_registration(rep):
+    """Decode the guest log into (category_tests, total, coverage, exact text)."""
+    text = run_workloads.log_text(rep)
+    require(text, 'registration log is empty')
+    lines = [line for line in text.splitlines() if line]
+    require(len(lines) >= REGISTRATION_CATEGORIES + 2,
+            'registration log has %d lines, expected at least %d'
+            % (len(lines), REGISTRATION_CATEGORIES + 2))
+    categories, names, total, coverage = [], set(), None, None
+    for line in lines:
+        match = CATEGORY_LINE.fullmatch(line)
+        if match:
+            name, count = match.group(1), int(match.group(2))
+            require(name not in names, 'duplicate category: ' + name)
+            require(count > 0, 'category %s has a zero count' % name)
+            names.add(name)
+            categories.append({'name': name, 'num_tests': count})
+            continue
+        match = TOTAL_LINE.fullmatch(line)
+        if match:
+            require(total is None, 'duplicate total line')
+            total = int(match.group(1))
+            continue
+        match = COVERAGE_LINE.fullmatch(line)
+        if match:
+            require(coverage is None, 'duplicate coverage line')
+            coverage = int(match.group(1))
+            continue
+        raise SpikeError('unexpected registration log line: ' + line)
+    require(len(categories) == REGISTRATION_CATEGORIES,
+            'registration categories are %d, expected %d' % (len(categories), REGISTRATION_CATEGORIES))
+    require(total is not None, 'registration total line is missing')
+    require(coverage is not None, 'registration coverage line is missing')
+    require(total > 0 and total == sum(item['num_tests'] for item in categories),
+            'registration total %r differs from the category sum' % total)
+    require(coverage > 0, 'registration coverage count is zero')
+    return categories, total, coverage, text
+
+
+def probe_hmm(sources, archive, runner=None, bound=REGISTRATION_BOUND):
+    """Build the full and registration-only Handmade Math ELFs, scan both and optionally run registration."""
+    recipe = load_recipe()
+    refuse_flags(recipe['compile'] + recipe['link'])
+    src, up, hmm = hmm_context(sources)
+    includes = [KIT / 'devkit/include', FROZEN / 'include', hmm / 'test', hmm]
+    sources_full = [KIT / 'devkit/start.s', KIT / 'libc.c', FROZEN / 'libc.c',
+                    HMM / 'hmm_subset.c', hmm / 'test/HandmadeMath.c']
+    without_coverage = [str(hmm / 'test/HandmadeMath.c')]
+    try:
+        with devkit_build.producer(archive) as (zig, env, work):
+            full_path, full_commands = compile_elf(
+                zig, env, work, recipe, sources_full, includes,
+                {Path(path): ['-DWITHOUT_COVERAGE'] for path in without_coverage}, 'hmm')
+            full = inspect_build(full_path.read_bytes(), FLOOR)
+            per_file_reg = {Path(path): ['-DWITHOUT_COVERAGE'] for path in without_coverage}
+            per_file_reg[HMM / 'hmm_subset.c'] = ['-DHMM_REGISTRATION_ONLY']
+            reg_path, reg_commands = compile_elf(
+                zig, env, work, recipe, sources_full, includes, per_file_reg, 'hmm-reg')
+            reg_data = reg_path.read_bytes()
+            registration_scan = scan_elf(reg_data)
+            registration = None
+            if runner is not None:
+                require(Path(runner).is_file(), 'runner not found: ' + str(runner))
+                code, report = run_workloads.run_elf(runner, reg_path, bound)
+                require(code == 0, 'registration run exited %d (outcome=%s status=%s stop=%s '
+                        'refused_word=%s pc=%s)'
+                        % (code, report.get('outcome'), report.get('result_status'),
+                           report.get('stop'), report.get('refused_word'), report.get('pc')))
+                require(report.get('outcome') == 'completed',
+                        'registration outcome is %r, expected completed' % report.get('outcome'))
+                require(report.get('result_status') == '0x00000000',
+                        'registration status is %r, expected 0' % report.get('result_status'))
+                categories, total, coverage, text = parse_registration(report)
+                registration = {'categories': len(categories), 'tests': total,
+                                'coverage_cases': coverage, 'category_tests': categories,
+                                'log': text, 'result_status': 0,
+                                'retired': int(report.get('retired', '0'))}
+    except SystemExit as error:
+        raise SpikeError(sanitize(str(error))) from None
+    return {'upstream': up, 'full': full, 'registration_scan': registration_scan,
+            'registration_elf_sha256': hashlib.sha256(reg_data).hexdigest(),
+            'registration': registration, 'commands': full_commands + reg_commands}
+
+
+def build(sources, archive, workload):
+    require(workload == 'hmm', 'unknown workload: ' + workload)
+    info = probe_hmm(sources, archive, runner=None)
+    full = info['full']
+    floor = form_keys(FLOOR)
     print('FPU_SPIKE_BUILD_PASS workload=handmade-math words=%d scanned=%d fadds=%d fmuls=%d '
           'stfs=%d stfd=%d keys=%d sha256=%s'
-          % (words, scanned, counts[floor['fadds']], counts[floor['fmuls']], counts[floor['stfs']],
-             counts[floor['stfd']], len(keys), hashlib.sha256(data).hexdigest()))
+          % (full['words'], full['scanned'], full['counts'][floor['fadds']],
+             full['counts'][floor['fmuls']], full['counts'][floor['stfs']],
+             full['counts'][floor['stfd']], PROFILE8_KEYS, full['sha256']))
     if SPIKE.is_file():
         stale = json.loads(SPIKE.read_text())
         if stale.get('verdict') == 'stop':
             SPIKE.unlink()  # a stale stop from an earlier attempt is not evidence of this build
-    return {'words': words, 'scanned': scanned, 'sha256': hashlib.sha256(data).hexdigest()}
+    return {'words': full['words'], 'scanned': full['scanned'], 'sha256': full['sha256']}
+
+
+def register(sources, archive, runner):
+    info = probe_hmm(sources, archive, runner=runner)
+    reg = info['registration']
+    print('FPU_SPIKE_REGISTER_PASS categories=%d tests=%d coverage=%d status=0'
+          % (reg['categories'], reg['tests'], reg['coverage_cases']))
+    return info
 
 
 # ---- self-test -----------------------------------------------------------------------------------------------------
@@ -359,6 +502,10 @@ def main():
     building.add_argument('--sources', required=True)
     building.add_argument('--archive', default=str(devkit_build.DEFAULT_ARCHIVE))
     building.add_argument('--workload', required=True)
+    registering = sub.add_parser('register')
+    registering.add_argument('--sources', required=True)
+    registering.add_argument('--archive', default=str(devkit_build.DEFAULT_ARCHIVE))
+    registering.add_argument('--runner', default=str(ROOT / 'build/gcrun'))
     args = parser.parse_args()
     try:
         if args.self_test:
@@ -369,7 +516,10 @@ def main():
         if args.command == 'build':
             build(args.sources, args.archive, args.workload)
             return 0
-        parser.error('choose one of --self-test, fetch or build')
+        if args.command == 'register':
+            register(args.sources, args.archive, args.runner)
+            return 0
+        parser.error('choose one of --self-test, fetch, build or register')
     except Exception as error:  # every failure is a named failure, never a traceback
         reason = sanitize(error)
         if args.command == 'build':
