@@ -51,5 +51,18 @@
     "control": 4194560,
     "command": 16777344
   },
-  "field_timebase": 675675
+  "field_timebase": 675675,
+  "tape": {
+    "schema": "gamecubicle.game-2048.tape.v1",
+    "max_events": 12,
+    "directions": ["left", "right", "up", "down"],
+    "checkpoint_prefix": "move_"
+  },
+  "frame_digest": {
+    "kind": "fnv1a64",
+    "bytes": 16384,
+    "order": "row_major_grey8",
+    "offset_basis": "0xcbf29ce484222325",
+    "prime": "0x100000001b3"
+  }
 }
