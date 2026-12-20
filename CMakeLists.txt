@@ -293,6 +293,8 @@ if(BUILD_TESTING)
   set_tests_properties(devkit_controls PROPERTIES TIMEOUT 30)
   add_test(NAME workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/workload_controls.py")
   set_tests_properties(workload_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME fpu_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_controls.py")
+  set_tests_properties(fpu_controls PROPERTIES TIMEOUT 30)
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
   # 19d of the canonical gate.

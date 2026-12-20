@@ -226,7 +226,8 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "cpu_api 30.564 s", "oracle 0.696 s", "relative cost is unmeasured",
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
-EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",)
+EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -456,8 +457,18 @@ CPU_CONTROL_ARGS = {
     "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
     "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",)}
 CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
-                              "deck_core_observe_controls", "deck_core_oracle"})
+                              "deck_core_observe_controls", "deck_core_oracle", "fpu_controls"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
+# Phase 48 rows: the FPU oracle ledgers and records, the producer-spike verdict, the pre-FPU bounds and the profile-8
+# scan controls. The eleven oracle files are the evidence set the checker reads; the script is listed separately.
+FPU_ORACLE_FILES = tuple("fixtures/fpu-oracle/" + name for name in (
+    "semantics-ledger.tsv", "contradiction-ledger.tsv", "inventory.tsv", "encodings.s", "encodings.json",
+    "source-inventory.md", "upstream.json", "recipe-fpu.json", "producer-spike.json", "bounds.json", "baseline.md"))
+FPU_ORACLE_SCRIPT = "tools/fpu_oracle_check.py"
+FPU_WORKLOAD_SOURCES = tuple("fixtures/fpu-oracle/workloads/" + name for name in (
+    "abi/abi_probe.c", "hmm/hmm_subset.c", "kit/libc.c", "kit/devkit/link.ld", "kit/devkit/start.s",
+    "kit/devkit/include/getopt.h", "kit/devkit/include/math.h", "kit/devkit/include/stdio.h",
+    "kit/devkit/include/stdlib.h", "mandel/mandel_main.c"))
 
 
 def cpu_hook(script, args, tag, sample):
@@ -809,6 +820,63 @@ SI_STAGES = (
                     cpu_hook("tools/game_2048_reference.py", ("--self-test",),
                              "GAME_2048_REFERENCE_SELF_TEST_PASS",
                              "GAME_2048_REFERENCE_SELF_TEST_PASS mutants=5"))),
+    # Phase 48 rows (v1.6): the producer-spike verdict, the FPU oracle ledger and inventory, the pre-FPU bounds and the
+    # profile-8 scan controls. A stop spike record intentionally fails the 48p hook; the phase is then blocked.
+    si_stage("48p", "fixtures/fpu-oracle/producer-spike.json", requires="47p",
+             sources=("fixtures/fpu-oracle/producer-spike.json", "fixtures/fpu-oracle/upstream.json",
+                      "fixtures/fpu-oracle/recipe-fpu.json", "tools/fpu_producer_spike.py", FPU_ORACLE_SCRIPT,
+                      "fixtures/compiled/admission.json", "fixtures/compiled/recipe.json") + FPU_WORKLOAD_SOURCES,
+             hooks=(cpu_hook(FPU_ORACLE_SCRIPT, ("--check-spike",), "FPU_ORACLE_PASS mode=check-spike",
+                             "FPU_ORACLE_PASS mode=check-spike verdict=pass workloads=2 forms=4"),)),
+    si_stage("48i", "fixtures/fpu-oracle/inventory.tsv", requires="48p",
+             sources=FPU_ORACLE_FILES + (FPU_ORACLE_SCRIPT, "tools/devkit_scan.py",
+                                         "fixtures/cpu-oracle/inventory.tsv", "fixtures/cpu-oracle/encodings.json"),
+             hooks=(cpu_hook(FPU_ORACLE_SCRIPT, ("--check-inventory",), "FPU_ORACLE_PASS mode=check-inventory",
+                             "FPU_ORACLE_PASS mode=check-inventory rows=65 admit=49 refuse=16 keys=166"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--check-encodings",), "FPU_ORACLE_PASS mode=check-encodings",
+                             "FPU_ORACLE_PASS mode=check-encodings words=13 not_assembled=1"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--check-ledger",), "FPU_ORACLE_PASS mode=check-ledger",
+                             "FPU_ORACLE_PASS mode=check-ledger rules=31 resolved=22 project_defined=9 "
+                             "contradictions=13 superseded=13"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--check-recipe",), "FPU_ORACLE_PASS mode=check-recipe",
+                             "FPU_ORACLE_PASS mode=check-recipe base=18 added=2 total=20 forbidden=7 link=5"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--check-upstream",), "FPU_ORACLE_PASS mode=check-upstream",
+                             "FPU_ORACLE_PASS mode=check-upstream upstreams=2 files=15 licenses=2"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--check-public",), "FPU_ORACLE_PASS mode=check-public",
+                             "FPU_ORACLE_PASS mode=check-public files=24"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--self-test",), "FPU_ORACLE_PASS mode=self-test",
+                             "FPU_ORACLE_PASS mode=self-test cases=23"))),
+    si_stage("48b", "fixtures/fpu-oracle/bounds.json", requires="48i",
+             sources=("fixtures/fpu-oracle/bounds.json", "fixtures/fpu-oracle/baseline.md",
+                      "tools/fpu_bench_verdict.py", "tools/bench.py", "tools/bench_verdict.py", FPU_ORACLE_SCRIPT),
+             hooks=(cpu_hook("tools/fpu_bench_verdict.py", ("--self-test",), "FPU_BENCH_VERDICT_SELFTEST_PASS",
+                             "FPU_BENCH_VERDICT_SELFTEST_PASS cases=127"),
+                    cpu_hook("tools/fpu_bench_verdict.py", ("--check-bounds",), "FPU_BOUNDS_PASS",
+                             "FPU_BOUNDS_PASS fields=9"))),
+    si_stage("48r", "tests/fpu_controls.py", requires="48b", ctest=("fpu_controls",),
+             sources=("tests/fpu_controls.py", "tools/devkit_scan.py", FPU_ORACLE_SCRIPT, "CMakeLists.txt",
+                      "fixtures/fpu-oracle/encodings.s", "fixtures/fpu-oracle/encodings.json",
+                      "fixtures/cpu-oracle/inventory.tsv", "fixtures/cpu-oracle/encodings.json"),
+             hooks=(cpu_hook("tools/devkit_scan.py", ("--self-test", "--profile", "8"), "DEVKIT_SCAN_SELF_TEST_PASS",
+                             "DEVKIT_SCAN_SELF_TEST_PASS profile=8 keys=166"),)),
+    # Later v1.6 rows are pre-declared and inert: a marker-only source and a chained requires, with no hooks, CTest
+    # cases or inventories, so a row cannot activate evidence before its marker exists. Each owning phase extends its
+    # own row and appends its marker to fixtures/si-stages.txt in that phase.
+    si_stage("49c", "fixtures/fpu-oracle/vectors.txt", requires="48r",
+             sources=("fixtures/fpu-oracle/vectors.txt",)),
+    si_stage("49s", "fixtures/fpu-oracle/known-answers.txt", requires="49c",
+             sources=("fixtures/fpu-oracle/known-answers.txt",)),
+    si_stage("49f", "fixtures/fpu-oracle/freeze.json", requires="49s",
+             sources=("fixtures/fpu-oracle/freeze.json",)),
+    si_stage("49o", "tools/fpu_reference.py", requires="49f",
+             sources=("tools/fpu_reference.py",)),
+    si_stage("49r", "tests/fpu_oracle_controls.py", requires="49o",
+             sources=("tests/fpu_oracle_controls.py",)),
+    si_stage("50p", "src/fpu.h", requires="49r", sources=("src/fpu.h",)),
+    si_stage("51p", "docs/homebrew-fpu-profile.md", requires="50p",
+             sources=("docs/homebrew-fpu-profile.md",)),
+    si_stage("52g", "fixtures/fpu-oracle/render/expectation.json", requires="51p",
+             sources=("fixtures/fpu-oracle/render/expectation.json",)),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -2014,6 +2082,18 @@ def si_stage_row_controls():
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
+    def complete(root):
+        # A stage's source list may name a later stage's marker (48i names FPU_ORACLE_FILES, which includes 48b's
+        # bounds.json). Landing the earlier stage then leaves the later marker present with its own sources missing,
+        # which the real gate refuses. Complete that stage too so the rehearsed world stays consistent and the landed
+        # set remains a prefix of the order tuple.
+        while True:
+            pending = next((stage for stage in SI_STAGES
+                            if (root / stage["marker"]).is_file()
+                            and any(not (root / name).is_file() for name in stage["sources"])), None)
+            if pending is None:
+                return
+            land(root, pending["id"])
     with tempfile.TemporaryDirectory(prefix="gamecubicle-stage-prefix-") as directory:
         root = Path(directory)
         pin = root / SI_STAGE_PIN
@@ -2025,9 +2105,12 @@ def si_stage_row_controls():
             order = EXTENDED_STAGE_ORDER[:count]
             if order:
                 land(root, order[-1])
-            write_pin(HISTORICAL_PIN + order)
+                complete(root)
+            extended = tuple(si_stages_landed(root)[len(SI_CLOSED_PREFIX):])
+            c.expect("rehearsed prefix " + str(count), tuple(extended) == EXTENDED_STAGE_ORDER[:len(extended)])
+            write_pin(HISTORICAL_PIN + extended)
             landed = si_landed_checked(root)
-            c.expect("complete prefix " + str(count), tuple(landed) == SI_CLOSED_PREFIX + order)
+            c.expect("complete prefix " + str(count), tuple(landed) == SI_CLOSED_PREFIX + extended)
             merged = si_requirements(root, landed)
             absent = SI_STAGES[len(landed):]
             c.expect("inactive hooks and cases absent " + str(count),
@@ -2149,6 +2232,7 @@ def si_stage_row_controls():
         previous = None
         for stage_id in ids:
             land(root, stage_id)
+            complete(root)
             merged = si_requirements(root)
             if previous is not None:
                 c.expect("full-table monotone at " + stage_id, si_merged_superset(previous, merged))
