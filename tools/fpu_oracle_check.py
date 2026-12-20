@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks on the floating-point oracle inputs under fixtures/fpu-oracle.
 
+  python3 -I tools/fpu_oracle_check.py --check-ledger       cited semantics and contradiction rows
   python3 -I tools/fpu_oracle_check.py --check-inventory    overlay rows, float-row coverage and the profile-8 key set
   python3 -I tools/fpu_oracle_check.py --check-encodings    refusal words, assembler source and the not-assembled record
   python3 -I tools/fpu_oracle_check.py --check-upstream     the two pinned upstreams, their licenses and file digests
@@ -974,6 +975,17 @@ def self_test(root):
         path.write_text(path.read_text(encoding='ascii') + '# ' + private_patterns()[1][1] +
                         'example\n', encoding='ascii')
 
+    def contradiction_missing_rule(copy):
+        mutate_row(copy, CONTRADICTIONS, CONTRADICTION_COLUMNS, 'C1_host_fp',
+                   {'rule_id': 'missing_rule'})
+
+    def contradiction_wrong_status(copy):
+        mutate_row(copy, CONTRADICTIONS, CONTRADICTION_COLUMNS, 'C2_arith_rn',
+                   {'status': 'accepted'})
+
+    def contradiction_missing_claim(copy):
+        delete_row(copy, CONTRADICTIONS, 'C5_opcode59')
+
     def stop_record():
         return {'schema': SPIKE_SCHEMA, 'verdict': 'stop',
                 'stop': {'failing_command': 'run --sources <sources>',
@@ -996,7 +1008,13 @@ def self_test(root):
                ledger_resolved_project_cite, check_ledger),
               ('ledger_project_manual_cite', 'without a project citation',
                ledger_project_manual_cite, check_ledger),
-              ('ledger_private_path', 'private text', ledger_private_path, check_public)]
+              ('ledger_private_path', 'private text', ledger_private_path, check_public),
+              ('contradiction_missing_rule', 'contradiction rule is missing',
+               contradiction_missing_rule, check_ledger),
+              ('contradiction_wrong_status', 'not superseded',
+               contradiction_wrong_status, check_ledger),
+              ('contradiction_missing_claim', 'missing required superseded claim',
+               contradiction_missing_claim, check_ledger)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
