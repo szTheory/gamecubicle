@@ -81,9 +81,12 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def read_png(path):
-    """Decode a bounded screenshot into width, height and rows of RGB bytes."""
-    require(path.is_file() and 32 < path.stat().st_size <= 128 * 1024, "missing or oversized screenshot")
+def read_png(path, base_width, base_height):
+    """Decode a bounded screenshot into width, height and rows of RGB bytes.
+
+    The image must be the expected base geometry times one integer scale 1..16.
+    """
+    require(path.is_file() and 32 < path.stat().st_size <= 512 * 1024, "missing or oversized screenshot")
     png = path.read_bytes()
     require(png[:8] == b"\x89PNG\r\n\x1a\n", "screenshot is not PNG")
     width, height, encoded = 0, 0, bytearray()
@@ -107,8 +110,9 @@ def read_png(path):
             break
     require(ended, "missing screenshot terminator")
 
-    scale = width // 32
-    require(1 <= scale <= 16 and (width, height) == (32 * scale, 12 * scale), "screenshot field geometry")
+    scale = width // base_width if base_width > 0 else 0
+    require(base_width > 0 and base_height > 0 and 1 <= scale <= 16 and
+            (width, height) == (base_width * scale, base_height * scale), "screenshot field geometry")
     stride = width * 3
     size = (stride + 1) * height
     decoded = zlib.decompressobj()
@@ -141,7 +145,7 @@ def read_png(path):
 
 def assert_picture(path):
     """Check guest palette counts independently of frontend screenshot pitch."""
-    width, height, rows = read_png(path)
+    width, height, rows = read_png(path, 32, 12)
     scale, stride = width // 32, width * 3
     # The guest ready field has a 104-pixel border, 6-pixel paddle and
     # 2-pixel ball. The callback replay separately verifies positions.

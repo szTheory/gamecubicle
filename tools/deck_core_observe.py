@@ -48,15 +48,21 @@ OBSERVER_SOURCES = (
     "fixtures/game-desktop/admission.json",
     "fixtures/game-desktop/expectations.json",
     "fixtures/game-route/producer.json",
+    "fixtures/game-2048/producer.json",
+    "fixtures/game-2048/oracle.json",
+    "fixtures/game-2048/tape.json",
+    "fixtures/game-2048/contract.json",
 )
 PADDLE_PASS = "libretro_smoke_pass frames=103 cue=4800 partial_batch=handled"
 ROUTE_PASS = "libretro_route_smoke_pass"
+GAME_2048_PASS = "libretro_2048_smoke_pass"
 # RetroArch 1.14.0 reads this key, not screenshot_gpu. With its default the PNG
 # is the scaled window surface, saved upside down, not the frame it was given.
 FRONTEND_CONFIG = RETROARCH_CONFIG + 'video_gpu_screenshot = "false"\n'
 LOAD_MESSAGES = {
     "Paddle": "Loaded the exact Paddle demo through homebrew-gx-audio-1.",
     "Route": "Loaded the exact Route puzzle through homebrew-si-1.",
+    "2048": "Loaded the exact 2048 game through homebrew-cpu-1.",
 }
 
 
@@ -81,11 +87,13 @@ def flipped_byte(data):
     return data[:-1] + bytes([data[-1] ^ 1])
 
 
-def admitted(paddle_dol, route_dol, work):
-    """Both DOLs by size and digest, with a byte-flipped copy of each refused."""
+def admitted(paddle_dol, route_dol, game_2048_dol, work):
+    """Every DOL by size and digest, with a byte-flipped copy of each refused."""
     route = strict_json(read_input(ROOT / "fixtures/game-route/producer.json", TEXT_LIMIT))["dol"]
+    game = strict_json(read_input(ROOT / "fixtures/game-2048/producer.json", TEXT_LIMIT))["dol"]
     dols = {}
-    for title, path, expected in (("Paddle", paddle_dol, admitted_dol()), ("Route", route_dol, route)):
+    for title, path, expected in (("Paddle", paddle_dol, admitted_dol()), ("Route", route_dol, route),
+                                  ("2048", game_2048_dol, game)):
         dols[title] = admit(path, expected)
         changed = work / f"changed {title}.dol"
         changed.write_bytes(flipped_byte(dols[title]))
@@ -141,6 +149,22 @@ def route_oracle():
     return [[gray(luma(x, y)) for x in range(32)] for y in range(12)]
 
 
+def game_2048_oracle():
+    """Every 128x128 grey checkpoint from the frozen 2048 derivation, never a run."""
+    import game_2048_reference
+    value = game_2048_reference.check()
+    contract = game_2048_reference._load_contract()
+    width, height = contract["geometry"]["width"], contract["geometry"]["height"]
+    checkpoints = []
+    for checkpoint in value["checkpoints"]:
+        grey = game_2048_reference._grey_bytes(checkpoint["board"], contract)
+        rows = [list(grey[offset:offset + width]) for offset in range(0, len(grey), width)]
+        require(len(rows) == height and all(len(row) == width for row in rows),
+                "2048 oracle frame is not the contracted geometry")
+        checkpoints.append((checkpoint["name"], rows))
+    return checkpoints
+
+
 def write_png(path, rows, scale=1):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -152,41 +176,88 @@ def write_png(path, rows, scale=1):
                      chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b""))
 
 
+def scaled(rows, scale):
+    return [[value for value in row for _ in range(scale)] for row in rows for _ in range(scale)]
+
+
 def check_oracle():
-    """Feed the comparison synthetic right and wrong pictures. Return the case count."""
+    """Feed the comparison synthetic right and wrong pictures. Return the case counts."""
     oracles = {"Paddle": paddle_oracle(), "Route": route_oracle()}
+    checkpoints = game_2048_oracle()
     require(Counter(value for row in oracles["Paddle"] for value in row) ==
             {0: 272, 56: 104, 205: 6, 255: 2}, "Paddle oracle counts differ from assert_picture")
-    cases = 0
+    cases = game_cases = 0
     with tempfile.TemporaryDirectory(prefix="gamecubicle-core-oracle-") as scratch:
         png = Path(scratch) / "picture.png"
         for title, oracle in oracles.items():
             write_png(png, oracle)
             check_picture(png, oracle)
+            cases += 1
+            write_png(png, oracle, 3)
+            check_picture(png, oracle)
+            cases += 1
             wrong_pixel = [list(row) for row in oracle]
             wrong_pixel[5][7] ^= 1
             other = next(rows for name, rows in oracles.items() if name != title)
-            for rows, scale, reason in ((oracle[::-1], 1, "screen mismatch"),
-                                        (wrong_pixel, 1, "screen mismatch at x=7 y=5"),
-                                        (oracle, 3, "screenshot is 96x36"),
-                                        (other, 1, "screen mismatch")):
-                write_png(png, rows, scale)
+            for rows, reason in ((oracle[::-1], "screen mismatch"),
+                                 (wrong_pixel, "screen mismatch at x=7 y=5"),
+                                 (other, "screen mismatch")):
+                write_png(png, rows)
                 refused(reason, check_picture, png, oracle)
-            cases += 5
-    return cases
+                cases += 1
+        for name, oracle in checkpoints:
+            write_png(png, oracle)
+            check_picture(png, oracle)
+            cases += 1
+            game_cases += 1
+            write_png(png, oracle, 3)
+            check_picture(png, oracle)
+            cases += 1
+            game_cases += 1
+            wrong_pixel = [list(row) for row in oracle]
+            wrong_pixel[5][7] ^= 1
+            corrupt = scaled(oracle, 3)
+            corrupt[20 * 3 + 2][10 * 3 + 1] ^= 1
+            other = next((rows for other_name, rows in checkpoints
+                          if other_name != name and rows != oracle), None)
+            require(other is not None, f"2048 checkpoint {name} has no distinct picture")
+            for rows, reason in ((oracle[::-1], "screen mismatch"),
+                                 (wrong_pixel, "screen mismatch at x=7 y=5"),
+                                 (corrupt, "screen mismatch at x=10 y=20 block=1,2"),
+                                 (other, "screen mismatch")):
+                write_png(png, rows)
+                refused(reason, check_picture, png, oracle)
+                cases += 1
+                game_cases += 1
+        # A 32x12 picture cannot satisfy the 128x128 oracle's base geometry.
+        write_png(png, oracles["Paddle"])
+        refused("screenshot field geometry", check_picture, png, checkpoints[0][1])
+        cases += 1
+        game_cases += 1
+        # The size cap refuses before any chunk or pixel is examined.
+        png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * (600 * 1024))
+        refused("missing or oversized screenshot", read_png, png, 128, 128)
+        cases += 1
+    return cases, len(checkpoints), game_cases
 
 
 def check_picture(path, oracle):
-    """Require the raw 32x12 frame, equal to the oracle at every pixel."""
-    width, height, rows = read_png(path)
-    require((width, height) == (32, 12), f"screenshot is {width}x{height}, expected the 32x12 frame")
-    for y in range(12):
-        for x in range(32):
-            actual = tuple(rows[y][3 * x:3 * x + 3])
+    """Require every base pixel, and its whole scale block, to equal the oracle."""
+    base_width, base_height = len(oracle[0]), len(oracle)
+    width, height, rows = read_png(path, base_width, base_height)
+    scale = width // base_width
+    for y in range(base_height):
+        for x in range(base_width):
             expected = (oracle[y][x],) * 3
-            require(actual == expected,
-                    f"screen mismatch at x={x} y={y}: expected {expected}, actual {actual}")
-    return {"width": width, "height": height, "sha256": sha(path)}
+            for dy in range(scale):
+                row = rows[y * scale + dy]
+                for dx in range(scale):
+                    start = 3 * (x * scale + dx)
+                    actual = tuple(row[start:start + 3])
+                    where = f"x={x} y={y}" if scale == 1 else f"x={x} y={y} block={dx},{dy}"
+                    require(actual == expected,
+                            f"screen mismatch at {where}: expected {expected}, actual {actual}")
+    return {"width": width, "height": height, "scale": scale, "sha256": sha(path)}
 
 
 def observer_sources(rows, root):
@@ -207,7 +278,7 @@ def bundle_members(extracted):
 
 
 def callback_replay(bundle, build, record, dols, work, env):
-    """Replay both tapes on the extracted core, and refuse a changed Route."""
+    """Replay every tape on the extracted core, and refuse changed content."""
     smoke = bundle / SMOKE
     data = read_input(build / SMOKE, CORE_LIMIT)
     require(identity(data) == record.get("smoke"), "replay harness differs from the Linux build record")
@@ -223,14 +294,19 @@ def callback_replay(bundle, build, record, dols, work, env):
     linked = command(["ldd", smoke], work, smoke_env)
     require(f"{CORE} => {bundle / CORE}" in linked, "replay harness resolved a different core")
     outputs = {"paddle": command([smoke, paths["Paddle"]], work, smoke_env),
-               "paddle_and_route": command([smoke, paths["Paddle"], paths["Route"]], work, smoke_env)}
+               "paddle_and_route": command([smoke, paths["Paddle"], paths["Route"]], work, smoke_env),
+               "paddle_route_2048": command([smoke, paths["Paddle"], paths["Route"], paths["2048"]],
+                                            work, smoke_env)}
     require(PADDLE_PASS in outputs["paddle"] and PADDLE_PASS in outputs["paddle_and_route"] and
-            ROUTE_PASS in outputs["paddle_and_route"], "callback replay markers missing")
+            ROUTE_PASS in outputs["paddle_and_route"] and GAME_2048_PASS in outputs["paddle_route_2048"],
+            "callback replay markers missing")
     control = command([smoke, paths["Paddle"], changed], work, smoke_env,
                       expect="libretro_smoke:paddle_to_route")
+    wrong_tape = command([smoke, "--wrong-tape", paths["Paddle"], paths["Route"], paths["2048"]],
+                         work, smoke_env, expect="libretro_smoke:2048_digest")
     smoke.unlink()
     command(["sha256sum", "-c", "SHA256SUMS"], bundle, env)
-    return outputs, control
+    return outputs, control, wrong_tape
 
 
 def install_cases(bundle, work, env, dols, verified):
@@ -348,7 +424,7 @@ def observe(args):
         Path(env["HOME"]).mkdir()
         Path(env["TMPDIR"]).mkdir()
 
-        dols = admitted(args.paddle_dol, args.route_dol, work)
+        dols = admitted(args.paddle_dol, args.route_dol, args.game_2048_dol, work)
         oracles = {"Paddle": paddle_oracle(), "Route": route_oracle()}
 
         # The checkout vouches for the export before anything in it runs.
@@ -369,7 +445,7 @@ def observe(args):
         members = bundle_members(extracted)
         mark = timed("verify_extract", start)
 
-        replays, harness_control = callback_replay(bundle, build, record, dols, work, env)
+        replays, harness_control, wrong_tape = callback_replay(bundle, build, record, dols, work, env)
         require(bundle_members(extracted) == members, "replay left the bundle changed")
         mark = timed("callback_replay", mark)
 
@@ -382,14 +458,15 @@ def observe(args):
         mark = timed("launchers", mark)
 
         pictures, artifacts = {}, []
-        for title, dol in content.items():
-            pictures[title], files = frontend(title, launcher, core, dol, work, env, oracles[title])
+        for title in ("Paddle", "Route"):
+            pictures[title], files = frontend(title, launcher, core, content[title], work, env,
+                                              oracles[title])
             artifacts += files
             launcher_cases.append(f"retroarch_xvfb_{title.lower()}")
             mark = timed(f"frontend_{title.lower()}", mark)
 
         # Each real capture must be refused upside down and as the other title.
-        for title in content:
+        for title in ("Paddle", "Route"):
             png = work / f"retroarch-{title.lower()}.png"
             other = next(rows for name, rows in oracles.items() if name != title)
             for wrong in (oracles[title][::-1], other):
@@ -412,6 +489,7 @@ def observe(args):
             "picture_negative_controls": ["vertically_flipped", "other_title"],
             "callback_replay": replays,
             "harness_negative_control": harness_control,
+            "wrong_tape_control": wrong_tape,
             "install_cases": installed_cases,
             "launcher_cases": launcher_cases,
             "source_export": record["source_export"],
@@ -437,6 +515,7 @@ def main():
         parser.add_argument("--zip", type=Path, help="core-only ZIP to install"),
         parser.add_argument("--paddle-dol", type=Path),
         parser.add_argument("--route-dol", type=Path),
+        parser.add_argument("--game-2048-dol", type=Path),
         parser.add_argument("--commit", help="commit the caller says was used; recorded unverified"),
         parser.add_argument("--output", type=Path, help="new observation directory"),
     ]
@@ -448,7 +527,9 @@ def main():
         parser.error("required: " + " ".join(action.option_strings[0] for action in run))
     try:
         if args.check_oracle:
-            print(f"deck_core_oracle_pass cases={check_oracle()}")
+            cases, checkpoints, game_cases = check_oracle()
+            print(f"deck_core_oracle_pass cases={cases}")
+            print(f"deck_core_oracle_2048_pass checkpoints={checkpoints} cases={game_cases}")
             return
         result = observe(args)
     except (OSError, EOFError, ValueError, KeyError, IndexError, subprocess.SubprocessError,
