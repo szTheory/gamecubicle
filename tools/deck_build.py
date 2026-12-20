@@ -110,6 +110,7 @@ def inspect_core(path, *, env=None):
 def source_roster(source):
     """The closed list of files the candidate build reads from a source tree."""
     return (
+        "VERSION",
         "CMakeLists.txt",
         "cmake/GameCubicleConfig.cmake.in",
         "include/gamecubicle/gamecubicle.h",

@@ -3689,7 +3689,7 @@ def si_glob_sources(globs, root=ROOT, explicit=()):
     return sorted(found)
 
 
-PRODUCER_SOURCES = ("CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c", "src/cpu.h",
+PRODUCER_SOURCES = ("VERSION", "CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c", "src/cpu.h",
            "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
            "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
            "fixtures/original-sum.json", "src/dol.c", "src/load_plan.h", "tests/homebrew_api.c",
