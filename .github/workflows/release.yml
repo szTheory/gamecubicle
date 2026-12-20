@@ -67,6 +67,7 @@ jobs:
 
       - name: Export, build, package, verify and extract
         run: |
+          mkdir -p build
           export_file="$(python3 -B tools/deck_export.py --output build/core-export)"
           digest="$(printf '%s' "$export_file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["inventory_sha256"])')"
           sh tools/deck_rehearse.sh "$PWD/build/core-export" "$digest" "$RUNNER_TEMP/libretro-api/libretro.h" "$PWD/build/release"
