@@ -133,7 +133,7 @@ jobs:
         run: |
           version="${RELEASE_TAG#v}"
           awk -v want="## [$version]" '
-            $0 ~ want {on=1; next}
+            index($0, want) == 1 {on=1; next}
             on && /^## \[/ {exit}
             on {print}
           ' CHANGELOG.md > notes.md
