@@ -3,25 +3,33 @@
 
   python3 -I tools/fpu_oracle_check.py --check-inventory    overlay rows, float-row coverage and the profile-8 key set
   python3 -I tools/fpu_oracle_check.py --check-encodings    refusal words, assembler source and the not-assembled record
+  python3 -I tools/fpu_oracle_check.py --check-upstream     the two pinned upstreams, their licenses and file digests
+  python3 -I tools/fpu_oracle_check.py --check-recipe       the v1.5 recipe plus exactly the two float flags
   python3 -I tools/fpu_oracle_check.py --check-public       no private locators in the new public files
   python3 -I tools/fpu_oracle_check.py --self-test          planted faults must be caught
+  python3 -I tools/fpu_oracle_check.py --assemble [--check] --archive PATH
 
 The overlay is read against the frozen float rows of fixtures/cpu-oracle/inventory.tsv; that tree is
 never written. The overlay uses absence-means-inherit: a form with no overlay row keeps its CPU
 inventory disposition, and only the admit rows are added to the profile-8 key set. The checker is
-offline, standard library only, and reads every file with an explicit bound. A passing mode prints
-one FPU_ORACLE_PASS line with counts; a failure prints FPU_ORACLE_ERROR and exits 1.
+offline, standard library only, and reads every file with an explicit bound. --assemble is a
+development step that runs the pinned compiler from the verified archive; it is never a gate. A
+passing mode prints one FPU_ORACLE_PASS line with counts; a failure prints FPU_ORACLE_ERROR and
+exits 1.
 """
 import argparse
 import json
 from pathlib import Path
 import re
 import shutil
+import struct
+import subprocess
 import sys
 import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import devkit_build
 import devkit_scan
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +41,8 @@ WORDS = FIXTURES + '/encodings.json'
 CPU_INVENTORY = CPU_FIXTURES + '/inventory.tsv'
 CPU_WORDS = CPU_FIXTURES + '/encodings.json'
 COMPILED = 'fixtures/compiled/admission.json'
+UPSTREAM = FIXTURES + '/upstream.json'
+RECIPE = FIXTURES + '/recipe-fpu.json'
 
 INVENTORY_LIMIT = 1024 * 1024
 WORDS_LIMIT = 4 * 1024 * 1024
@@ -63,6 +73,24 @@ FPU_FORM_KEYS = {'fsqrt': (63, 22), 'fsqrts': (59, 22), 'fre': (63, 24), 'frsqrt
                  'fcfid': (63, 846), 'fctid': (63, 814), 'fctidz': (63, 815), 'frin': (63, 392),
                  'friz': (63, 424), 'frip': (63, 456), 'frim': (63, 488), 'lfiwax': (31, 855),
                  'lfiwzx': (31, 887)}
+UPSTREAM_SCHEMA = 'gamecubicle.fpu-upstream-admission.v1'
+RECIPE_SCHEMA = 'gamecubicle.fpu-recipe.v1'
+UPSTREAM_FIELDS = ('name', 'url', 'commit', 'license', 'files', 'known_answer_source', 'notes')
+LICENSE_FIELDS = ('id', 'evidence_file', 'sha256')
+FILE_FIELDS = ('path', 'bytes', 'sha256')
+# The two pinned upstreams and the license each carries. The commits and per-file digests are
+# measured against the codeload archives; the checker never downloads them.
+PINNED = ({'name': 'HandmadeMath/HandmadeMath', 'commit': '661fef0893bccfe30342049e848b8d54e7430234',
+           'license': 'CC0-1.0'},
+          {'name': 'skeeto/mandel-simd', 'commit': '1e9cf34e93cfaa60fba487e722dec2cc33e89ca3',
+           'license': 'Unlicense'})
+FLOAT_FLAGS = ('-mfloat-abi=hard', '-ffp-contract=off')
+FORBIDDEN_FLAGS = ('-ffast-math', '-Ofast', '-msoft-float', '-mfloat-abi=softfp', '-mhard-float',
+                   '-maltivec', '-mabi=altivec')
+LINK_TOKEN = '-Wl,-T,<workload link.ld>'
+UPSTREAM_FILES = 15
+UPSTREAM_LICENSES = 2
+HEX64 = re.compile(r'[0-9a-f]{64}')
 
 
 def require(ok, reason):
@@ -276,6 +304,181 @@ def check_encodings(root):
     return {'words': len(data['words']), 'not_assembled': len(data['not_assembled'])}
 
 
+def relative_path(path):
+    """A clean relative file path: no root, no backslash, no parent or empty component."""
+    require(type(path) is str and path.isascii() and path, 'file path is not ASCII text')
+    require(not path.startswith('/') and '\\' not in path and '\0' not in path,
+            'file path is not relative: ' + path)
+    parts = path.split('/')
+    require(all(part and part != '.' and part != '..' for part in parts),
+            'file path is not a clean relative path: ' + path)
+
+
+def read_upstream(root):
+    data = strict_json(read_text(root / UPSTREAM, WORDS_LIMIT))
+    require(type(data) is dict and
+            set(data) == {'schema', 'local_use', 'redistribution_authorized', 'publication_authorized',
+                          'upstreams'},
+            'upstream unknown or missing field')
+    require(data['schema'] == UPSTREAM_SCHEMA, 'upstream schema')
+    require(data['local_use'] is True, 'upstream local_use must be true')
+    require(data['redistribution_authorized'] is False, 'upstream redistribution_authorized must be false')
+    require(data['publication_authorized'] is False, 'upstream publication_authorized must be false')
+    require(type(data['upstreams']) is list and len(data['upstreams']) == len(PINNED),
+            'upstreams must be exactly %d' % len(PINNED))
+    return data
+
+
+def check_upstream(root):
+    data = read_upstream(root)
+    raw = read_text(root / UPSTREAM, WORDS_LIMIT)
+    for kind, pattern in private_patterns():
+        require(pattern not in raw, 'private text (%s) in %s' % (kind, UPSTREAM))
+    files = licenses = 0
+    for want, up in zip(PINNED, data['upstreams']):
+        require(type(up) is dict and set(up) == set(UPSTREAM_FIELDS),
+                'upstream entry unknown or missing field')
+        require(up['name'] == want['name'], 'upstream name: ' + str(up.get('name')))
+        require(up['url'] == 'https://github.com/' + want['name'], 'upstream url: ' + want['name'])
+        require(up['commit'] == want['commit'], 'upstream commit: ' + want['name'])
+        require(type(up['known_answer_source']) is str and up['known_answer_source'].strip(),
+                'upstream known_answer_source: ' + want['name'])
+        require(type(up['notes']) is str and up['notes'].strip(), 'upstream notes: ' + want['name'])
+        lic = up['license']
+        require(type(lic) is dict and set(lic) == set(LICENSE_FIELDS),
+                'license entry unknown or missing field: ' + want['name'])
+        require(lic['id'] == want['license'], 'license id: ' + want['name'])
+        require(type(lic['sha256']) is str and HEX64.fullmatch(lic['sha256']) is not None,
+                'license digest: ' + want['name'])
+        relative_path(lic['evidence_file'])
+        require(type(up['files']) is list and up['files'], 'upstream files: ' + want['name'])
+        paths = set()
+        for entry in up['files']:
+            require(type(entry) is dict and set(entry) == set(FILE_FIELDS),
+                    'file entry unknown or missing field')
+            relative_path(entry['path'])
+            require(entry['path'] not in paths, 'duplicate file path: ' + entry['path'])
+            paths.add(entry['path'])
+            require(type(entry['bytes']) is int and entry['bytes'] > 0, 'file size: ' + entry['path'])
+            require(type(entry['sha256']) is str and HEX64.fullmatch(entry['sha256']) is not None,
+                    'file digest: ' + entry['path'])
+        require(lic['evidence_file'] in paths,
+                'license evidence file is not an admitted file: ' + want['name'])
+        evidence = next(entry for entry in up['files'] if entry['path'] == lic['evidence_file'])
+        require(evidence['sha256'] == lic['sha256'],
+                'license digest differs from its file digest: ' + want['name'])
+        files += len(up['files'])
+        licenses += 1
+    require(files == UPSTREAM_FILES, 'admitted files are %d, expected %d' % (files, UPSTREAM_FILES))
+    require(licenses == UPSTREAM_LICENSES, 'licenses are %d, expected %d' % (licenses, UPSTREAM_LICENSES))
+    return {'upstreams': len(data['upstreams']), 'files': files, 'licenses': licenses}
+
+
+def check_recipe(root):
+    data = strict_json(read_text(root / RECIPE, WORDS_LIMIT))
+    require(type(data) is dict and
+            set(data) == {'schema', 'base', 'compile', 'link', 'forbidden', 'optimization'},
+            'recipe unknown or missing field')
+    require(data['schema'] == RECIPE_SCHEMA, 'recipe schema')
+    require(data['base'] == 'fixtures/compiled/recipe.json', 'recipe base')
+    flags = devkit_build.flag_record()
+    compile_list = data['compile']
+    require(type(compile_list) is list and all(type(item) is str for item in compile_list),
+            'recipe compile list')
+    removed = list(compile_list)
+    for flag in FLOAT_FLAGS:
+        require(removed.count(flag) == 1, 'recipe must carry exactly one ' + flag)
+        removed.remove(flag)
+    base = len(flags['compile'])
+    added = len(FLOAT_FLAGS)
+    total = len(compile_list)
+    require(removed == flags['compile'],
+            'recipe compile list is not the live flag record plus the two float flags')
+    require(total == base + added,
+            'recipe compile list is %d, expected %d plus %d' % (total, base, added))
+    forbidden = data['forbidden']
+    require(forbidden == list(FORBIDDEN_FLAGS),
+            'recipe forbidden list differs from the seven required flags')
+    link = data['link']
+    require(type(link) is list and all(type(item) is str for item in link), 'recipe link list')
+    scripts = [item for item in flags['link'] if item.startswith('-Wl,-T,')]
+    require(len(scripts) == 1, 'the live link list must carry exactly one link script')
+    require(link == [LINK_TOKEN if item.startswith('-Wl,-T,') else item for item in flags['link']],
+            'recipe link list is not the live flag record with the link script token')
+    require(data['optimization'] == ['O2', 'Os'], 'recipe optimization levels')
+    return {'base': base, 'added': added, 'total': total, 'forbidden': len(forbidden), 'link': len(link)}
+
+
+def refuse_relocations(data):
+    """data is a big-endian ELF32 object; a section of type RELA (4) or REL (9) is refused."""
+    require(len(data) >= 52 and data[:6] == b'\x7fELF\x01\x02', 'object is not big-endian ELF32')
+    offset = struct.unpack_from('>I', data, 32)[0]
+    size, count = struct.unpack_from('>HH', data, 46)
+    require(size >= 40 and count > 0 and offset + size * count <= len(data),
+            'object section table out of bounds')
+    for index in range(count):
+        kind = struct.unpack_from('>I', data, offset + size * index + 4)[0]
+        require(kind not in (4, 9), 'object has a relocation section')
+
+
+def run_tool(argv, cwd, env):
+    """Run one assembler step with a timeout and a bounded output; any failure is a named ValueError."""
+    with tempfile.TemporaryFile() as out:
+        try:
+            result = subprocess.run([str(item) for item in argv], cwd=cwd, env=env, stdout=out,
+                                    stderr=subprocess.STDOUT, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise ValueError('assembler step timed out') from None
+        out.seek(0)
+        text = out.read(65537)
+    require(len(text) <= 65536, 'assembler output excessive')
+    require(result.returncode == 0, 'assembler failed: ' + text.decode(errors='replace')[:2000])
+    return text.decode(errors='replace')
+
+
+def render_words(data):
+    def one(value):
+        return json.dumps(value, separators=(', ', ': '))
+
+    lines = ['{', ' "schema": %s,' % one(data['schema']), ' "producer": %s,' % one(data['producer']),
+             ' "argv": %s,' % one(data['argv']), ' "words": [']
+    lines.append(',\n'.join('  ' + one(entry) for entry in data['words']))
+    lines += [' ],', ' "not_assembled": [']
+    lines.append(',\n'.join('  ' + one(entry) for entry in data['not_assembled']))
+    lines += [' ]', '}']
+    return '\n'.join(lines) + '\n'
+
+
+def assemble(root, archive, check_only):
+    """Assemble encodings.s with the pinned producer and compare one word per instruction in file order."""
+    _, rows = read_inventory(root)
+    source = source_text(rows)
+    data = read_words(root)
+    require(read_text(root / SOURCE, INVENTORY_LIMIT) == source, 'encodings.s differs from the overlay')
+    archive = Path(archive)
+    try:
+        with devkit_build.producer(archive) as (zig, env, work):
+            (work / 'encodings.s').write_text(source, encoding='ascii')
+            run_tool([zig] + ASSEMBLE, work, env)
+            run_tool([zig] + EXTRACT, work, env)
+            refuse_relocations((work / 'enc.o').read_bytes())
+            binary = (work / 'enc.bin').read_bytes()
+    except SystemExit as error:
+        raise ValueError('producer: ' + str(error)) from None
+    require(len(binary) == 4 * len(data['words']), 'word count differs from the recorded words')
+    matched = 0
+    for index, entry in enumerate(data['words']):
+        require(binary[4 * index:4 * index + 4].hex() == entry['word'],
+                'word differs from the recording: ' + entry['form_id'])
+        matched += 1
+    require([item['form_id'] for item in data['not_assembled']] == ['ps_sqrt'],
+            'not_assembled must name exactly ps_sqrt')
+    if not check_only:
+        (root / SOURCE).write_text(source, encoding='ascii')
+        (root / WORDS).write_text(render_words(data), encoding='ascii')
+    return {'words': len(data['words']), 'matched': matched}
+
+
 def private_patterns():
     """Built from parts so that this file does not match itself."""
     return [('planning directory', '.plan' + 'ning'), ('home prefix', '/Us' + 'ers/'),
@@ -379,12 +582,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
-    for name in ('check-inventory', 'check-encodings', 'check-public', 'self-test'):
+    for name in ('check-inventory', 'check-encodings', 'check-upstream', 'check-recipe',
+                 'check-public', 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
+    parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
+    parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
     args = parser.parse_args()
     try:
-        counts = {'check-inventory': check_inventory, 'check-encodings': check_encodings,
-                  'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
+        if args.mode == 'assemble':
+            require(args.archive, '--assemble needs --archive')
+            counts = assemble(ROOT, args.archive, args.check)
+        else:
+            require(not args.archive and not args.check, '--archive and --check need --assemble')
+            counts = {'check-inventory': check_inventory, 'check-encodings': check_encodings,
+                      'check-upstream': check_upstream, 'check-recipe': check_recipe,
+                      'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
     except Exception as error:
         print('FPU_ORACLE_ERROR %s: %s' % (type(error).__name__, error))
         return 1
