@@ -8,12 +8,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 32, HEIGHT = 12, CUE = 4800, FRAMES = 103, DOL_CAPACITY = 64 * 1024 };
+enum {
+    WIDTH = 32, HEIGHT = 12, WIDTH_2048 = 128, HEIGHT_2048 = 128,
+    CUE = 4800, FRAMES = 103, DOL_CAPACITY = 64 * 1024
+};
+
+/* Frozen in fixtures/game-2048/oracle.json before any emulator frame. */
+#define DIGEST_INITIAL UINT64_C(0x437e5cf65262abe5)
+#define DIGEST_FIRST_MOVE UINT64_C(0xf35a9540e375a325)
 
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
 static unsigned route_buttons, described_buttons, descriptor_updates;
-static bool refuse_video, interrupted, route_active;
-static uint32_t frame[WIDTH * HEIGHT];
+static unsigned cpu_buttons, geometry_calls, geometry_width, geometry_height;
+static unsigned video_width = WIDTH, video_height = HEIGHT;
+static bool refuse_video, interrupted, route_active, cpu_active;
+static uint32_t frame[WIDTH_2048 * HEIGHT_2048];
 static bool partial_batch = true;
 
 enum {
@@ -24,7 +33,8 @@ enum {
     RESTART = 1u << RETRO_DEVICE_ID_JOYPAD_A,
     START = 1u << RETRO_DEVICE_ID_JOYPAD_START,
     PADDLE_CONTROLS = LEFT | RIGHT | RESTART | START,
-    ROUTE_CONTROLS = PADDLE_CONTROLS | UP | DOWN
+    ROUTE_CONTROLS = PADDLE_CONTROLS | UP | DOWN,
+    CPU_CONTROLS = ROUTE_CONTROLS
 };
 
 struct route_step {
@@ -84,14 +94,22 @@ static bool environment(unsigned command, void *value) {
         }
         return true;
     }
+    case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+        const struct retro_game_geometry *geometry = value;
+        ++geometry_calls;
+        geometry_width = geometry->base_width;
+        geometry_height = geometry->base_height;
+        return true;
+    }
     default:
         return false;
     }
 }
 
 static void video(const void *pixels, unsigned width, unsigned height, size_t pitch) {
-    require(pixels && width == WIDTH && height == HEIGHT && pitch == WIDTH * sizeof(uint32_t), "video_shape");
-    memcpy(frame, pixels, sizeof frame);
+    require(pixels && width == video_width && height == video_height &&
+            pitch == video_width * sizeof(uint32_t), "video_shape");
+    memcpy(frame, pixels, (size_t)width * height * sizeof(uint32_t));
     ++video_frames;
 }
 
@@ -126,6 +144,7 @@ static void poll(void) { ++pad_polls; }
 
 static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id) {
     require(port == 0 && device == RETRO_DEVICE_JOYPAD && index == 0, "input_port");
+    if (cpu_active) return id < 16 && (cpu_buttons & (1u << id)) != 0;
     if (route_active) return id < 16 && (route_buttons & (1u << id)) != 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_LEFT) return frame_index == 1;
     if (id == RETRO_DEVICE_ID_JOYPAD_START) return frame_index == 2 || frame_index == 75;
@@ -134,7 +153,7 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 }
 
 static void at(unsigned x, unsigned y, uint32_t rgb, const char *label) {
-    require((frame[y * WIDTH + x] & UINT32_C(0x00ffffff)) == rgb, label);
+    require((frame[y * video_width + x] & UINT32_C(0x00ffffff)) == rgb, label);
 }
 
 static struct retro_game_info read_game(const char *path, unsigned char dol[DOL_CAPACITY]) {
@@ -190,6 +209,8 @@ static void run_route_frame(const struct route_step *expected) {
 }
 
 static void run_unloaded(void) {
+    video_width = WIDTH;
+    video_height = HEIGHT;
     const unsigned videos = video_frames, polls = pad_polls, batches = audio_batches;
     retro_run();
     require(!interrupted && video_frames == videos + 1 && pad_polls == polls && audio_batches == batches,
@@ -199,13 +220,82 @@ static void run_unloaded(void) {
         for (unsigned x = 0; x < WIDTH; ++x) at(x, y, 0, "unloaded_picture");
 }
 
+static void run_cpu_frame(unsigned buttons) {
+    cpu_buttons = buttons;
+    const unsigned videos = video_frames;
+    retro_run();
+    require(!interrupted && video_frames == videos + 1, "cpu_2048_frame");
+    ++frame_index;
+}
+
+static uint64_t frame_digest(void) {
+    uint64_t value = UINT64_C(0xcbf29ce484222325);
+    for (size_t n = 0; n < (size_t)video_width * video_height; ++n) {
+        value ^= (uint8_t)(frame[n] & UINT32_C(0xff));
+        value *= UINT64_C(0x100000001b3);
+    }
+    return value;
+}
+
+static void check_2048(const char *path) {
+    unsigned char dol[DOL_CAPACITY];
+    const struct retro_game_info game = read_game(path, dol);
+    cpu_active = true;
+    video_width = WIDTH_2048;
+    video_height = HEIGHT_2048;
+    retro_set_audio_sample(single_audio);
+    const unsigned geometry_before = geometry_calls;
+    require(retro_load_game(&game), "cpu_2048_load");
+    require(described_buttons == CPU_CONTROLS, "cpu_2048_controls");
+    require(geometry_calls == geometry_before + 1 && geometry_width == WIDTH_2048 &&
+            geometry_height == HEIGHT_2048, "cpu_2048_geometry");
+    struct retro_system_av_info av;
+    retro_get_system_av_info(&av);
+    require(av.geometry.base_width == WIDTH_2048 && av.geometry.base_height == HEIGHT_2048,
+            "cpu_2048_av_info");
+
+    frame_index = 0;
+    run_cpu_frame(0);
+    require(frame_digest() == DIGEST_INITIAL, "cpu_2048_initial_frame");
+    run_cpu_frame(LEFT);
+    require(frame_digest() == DIGEST_FIRST_MOVE, "cpu_2048_first_move_frame");
+
+    /* Each direction reaches the guest: from a fresh reset, a press must redraw the board. */
+    const unsigned directions[4] = {LEFT, RIGHT, UP, DOWN};
+    for (size_t n = 0; n < sizeof directions / sizeof *directions; ++n) {
+        retro_reset();
+        frame_index = 0;
+        run_cpu_frame(0);
+        require(frame_digest() == DIGEST_INITIAL, "cpu_2048_reset_initial");
+        run_cpu_frame(directions[n]);
+        require(frame_digest() != DIGEST_INITIAL, "cpu_2048_direction_reached");
+    }
+
+    const unsigned updates = descriptor_updates, videos = video_frames;
+    reject_changed_game(&game, dol);
+    require(described_buttons == CPU_CONTROLS && descriptor_updates == updates, "cpu_2048_refused_controls");
+    require(video_frames == videos, "cpu_2048_refused_frames");
+    reject_video_format(&game);
+    require(described_buttons == CPU_CONTROLS && descriptor_updates == updates, "cpu_2048_refused_format_controls");
+
+    cpu_active = false;
+    retro_unload_game();
+    run_unloaded();
+    puts("libretro_2048_smoke_pass");
+}
+
 static void check_route(const struct retro_game_info *paddle, const char *path) {
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info puzzle = read_game(path, dol);
     route_active = true;
+    video_width = WIDTH;
+    video_height = HEIGHT;
     retro_set_audio_sample(single_audio);
     require(retro_load_game(&puzzle), "paddle_to_route");
     require(described_buttons == ROUTE_CONTROLS, "route_controls");
+    struct retro_system_av_info av;
+    retro_get_system_av_info(&av);
+    require(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "route_av_info");
     frame_index = 0;
     run_route_frame(&ready);
     for (size_t n = 0; n < sizeof upper / sizeof *upper; ++n) {
@@ -239,6 +329,8 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
     route_active = false;
     require(retro_load_game(paddle), "route_to_paddle");
     require(described_buttons == PADDLE_CONTROLS, "reloaded_paddle_controls");
+    retro_get_system_av_info(&av);
+    require(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "reloaded_paddle_av_info");
     frame_index = 0;
     const unsigned batches = audio_batches;
     run_frame();
@@ -255,11 +347,12 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
     run_route_frame(&ready);
     retro_unload_game();
     run_unloaded();
+    route_active = false;
     puts("libretro_route_smoke_pass");
 }
 
 int main(int argc, char **argv) {
-    require(argc == 2 || argc == 3, "arguments");
+    require(argc == 2 || argc == 3 || argc == 4, "arguments");
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info game = read_game(argv[1], dol);
 
@@ -276,11 +369,14 @@ int main(int argc, char **argv) {
     retro_get_system_av_info(&av);
     require(strcmp(info.library_name, "GameCubicle") == 0 && strcmp(info.valid_extensions, "dol") == 0 &&
             !info.need_fullpath && av.timing.fps > 59.9 && av.timing.fps < 60.0 &&
-            av.timing.sample_rate > 48042 && av.timing.sample_rate < 48043, "core_metadata");
+            av.timing.sample_rate > 48042 && av.timing.sample_rate < 48043 &&
+            av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "core_metadata");
     reject_changed_game(&game, dol);
     reject_video_format(&game);
     require(retro_load_game(&game), "content_admission");
     require(described_buttons == PADDLE_CONTROLS, "paddle_controls");
+    retro_get_system_av_info(&av);
+    require(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "paddle_av_info");
 
     for (frame_index = 0; frame_index < FRAMES; ++frame_index) {
         run_frame();
@@ -301,7 +397,8 @@ int main(int argc, char **argv) {
     retro_run();
     require(!interrupted, "reset");
     at(6, 2, 0xffffff, "reset_picture");
-    if (argc == 3) check_route(&game, argv[2]);
+    if (argc >= 3) check_route(&game, argv[2]);
+    if (argc == 4) check_2048(argv[3]);
     retro_unload_game();
     retro_deinit();
     printf("libretro_smoke_pass frames=%u cue=%u partial_batch=handled\n", FRAMES, cue_samples);

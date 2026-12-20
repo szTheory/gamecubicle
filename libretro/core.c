@@ -8,6 +8,8 @@
 enum {
     FIELD_WIDTH = 32,
     FIELD_HEIGHT = 12,
+    MAX_FIELD_WIDTH = 128,
+    MAX_FIELD_HEIGHT = 128,
     FIELD_WORK = 2702700,
     AUDIO_BATCH = 256,
     AUDIO_READ_LIMIT = 8,
@@ -33,12 +35,25 @@ static const struct retro_input_descriptor route_controls[] = {
     {0, 0, 0, 0, NULL}
 };
 
+static const struct retro_input_descriptor cpu_2048_controls[] = {
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move left"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move right"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Move up"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move down"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Restart"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Restart"},
+    {0, 0, 0, 0, NULL}
+};
+
 static const struct retro_input_descriptor no_controls[] = {{0, 0, 0, 0, NULL}};
 
 static const struct admitted_game {
     size_t size;
     unsigned char sha[SHA256_DIGEST_LENGTH];
     gc_profile_id profile;
+    unsigned width;
+    unsigned height;
+    bool directions;
     const struct retro_input_descriptor *controls;
     const char *native_refusal;
     const char *load_message;
@@ -50,6 +65,9 @@ static const struct admitted_game {
             0x0a, 0x7f, 0x0f, 0x05, 0x8c, 0x04, 0x65, 0xe5, 0x54, 0xd6, 0x3f, 0xfe, 0x21, 0x71, 0x0a, 0xf5
         },
         .profile = GC_PROFILE_HOMEBREW_GX_AUDIO,
+        .width = 32,
+        .height = 12,
+        .directions = false,
         .controls = paddle_controls,
         .native_refusal = "The native machine refused the Paddle demo DOL.",
         .load_message = "Loaded the exact Paddle demo through " GC_HOMEBREW_GX_AUDIO_PROFILE "."
@@ -61,9 +79,26 @@ static const struct admitted_game {
             0x00, 0x98, 0x99, 0x1e, 0xa2, 0xa9, 0x28, 0xbf, 0x5d, 0x4a, 0x6d, 0xe7, 0xd9, 0x44, 0xad, 0xaa
         },
         .profile = GC_PROFILE_HOMEBREW_SI,
+        .width = 32,
+        .height = 12,
+        .directions = true,
         .controls = route_controls,
         .native_refusal = "The native machine refused the Route puzzle DOL.",
         .load_message = "Loaded the exact Route puzzle through " GC_HOMEBREW_SI_PROFILE "."
+    },
+    {
+        .size = 10246,
+        .sha = {
+            0xea, 0xb7, 0x9b, 0x23, 0xfe, 0x69, 0x02, 0xd5, 0x54, 0x98, 0xaf, 0x40, 0x49, 0xcb, 0x5e, 0xe0,
+            0x99, 0x98, 0x24, 0x2b, 0x1e, 0xd1, 0xf4, 0xd3, 0xd5, 0xd7, 0xd4, 0x39, 0x78, 0xaf, 0xd9, 0xaa
+        },
+        .profile = GC_PROFILE_HOMEBREW_CPU,
+        .width = 128,
+        .height = 128,
+        .directions = true,
+        .controls = cpu_2048_controls,
+        .native_refusal = "The native machine refused the 2048 game DOL.",
+        .load_message = "Loaded the exact 2048 game through " GC_HOMEBREW_CPU_PROFILE "."
     }
 };
 
@@ -77,7 +112,7 @@ static retro_log_printf_t frontend_log;
 static gc_machine *machine;
 static const struct admitted_game *active_game;
 static gc_audio_cursor audio_cursor;
-static uint32_t pixels[FIELD_WIDTH * FIELD_HEIGHT];
+static uint32_t pixels[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT];
 static unsigned controller = RETRO_DEVICE_JOYPAD;
 static bool faulted;
 
@@ -126,8 +161,10 @@ void retro_get_system_info(struct retro_system_info *info) {
 }
 
 void retro_get_system_av_info(struct retro_system_av_info *info) {
+    const unsigned width = active_game ? active_game->width : FIELD_WIDTH;
+    const unsigned height = active_game ? active_game->height : FIELD_HEIGHT;
     *info = (struct retro_system_av_info){
-        .geometry = {FIELD_WIDTH, FIELD_HEIGHT, FIELD_WIDTH, FIELD_HEIGHT, (float)FIELD_WIDTH / FIELD_HEIGHT},
+        .geometry = {width, height, width, height, (float)width / height},
         .timing = {60000.0 / 1001.0, (double)AUDIO_NUMERATOR / AUDIO_PERIOD}
     };
 }
@@ -157,7 +194,7 @@ static void clear_output(void) {
 bool retro_load_game(const struct retro_game_info *game) {
     const struct admitted_game *entry = match_game(game);
     if (!entry) {
-        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle demo and Route puzzle DOLs.");
+        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle demo, Route puzzle and 2048 game DOLs.");
         return false;
     }
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -178,6 +215,10 @@ bool retro_load_game(const struct retro_game_info *game) {
     active_game = entry;
     clear_output();
     publish_controls(entry->controls);
+    const struct retro_game_geometry geometry = {
+        entry->width, entry->height, entry->width, entry->height, (float)entry->width / entry->height
+    };
+    if (environment) (void)environment(RETRO_ENVIRONMENT_SET_GEOMETRY, (void *)&geometry);
     diagnostic(RETRO_LOG_INFO, entry->load_message);
     return true;
 }
@@ -212,7 +253,7 @@ static bool advance_field(void) {
         pad.device = GC_PAD_STANDARD;
         if (down(RETRO_DEVICE_ID_JOYPAD_LEFT)) pad.buttons |= GC_PAD_LEFT;
         if (down(RETRO_DEVICE_ID_JOYPAD_RIGHT)) pad.buttons |= GC_PAD_RIGHT;
-        if (active_game->profile == GC_PROFILE_HOMEBREW_SI) {
+        if (active_game->directions) {
             if (down(RETRO_DEVICE_ID_JOYPAD_UP)) pad.buttons |= GC_PAD_UP;
             if (down(RETRO_DEVICE_ID_JOYPAD_DOWN)) pad.buttons |= GC_PAD_DOWN;
         }
@@ -231,13 +272,15 @@ static bool advance_field(void) {
 }
 
 static bool capture_frame(void) {
+    const unsigned width = active_game ? active_game->width : FIELD_WIDTH;
+    const unsigned height = active_game ? active_game->height : FIELD_HEIGHT;
     gc_video_info info = {.struct_size = sizeof info};
-    uint8_t yuyv[FIELD_WIDTH * FIELD_HEIGHT * 2];
+    uint8_t yuyv[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT * 2];
     if (gc_read_video(machine, &info, yuyv, sizeof yuyv) != GC_OK ||
-        info.flags || info.format != GC_VIDEO_YUYV422 || info.width != FIELD_WIDTH ||
-        info.height != FIELD_HEIGHT || info.stride_bytes != 2 * FIELD_WIDTH ||
-        info.required_bytes != sizeof yuyv) return false;
-    for (size_t n = 0; n < FIELD_WIDTH * FIELD_HEIGHT; ++n) {
+        info.flags || info.format != GC_VIDEO_YUYV422 || info.width != width ||
+        info.height != height || info.stride_bytes != 2 * width ||
+        info.required_bytes != width * height * 2) return false;
+    for (size_t n = 0; n < (size_t)width * height; ++n) {
         const int limited = (int)yuyv[n * 2] - 16;
         /* Both admitted games use neutral Cb and Cr throughout. */
         if (yuyv[n * 2 + 1] != 128) return false;
@@ -284,7 +327,11 @@ void retro_run(void) {
         faulted = true;
         diagnostic(RETRO_LOG_ERROR, "The bounded guest advance or output failed.");
     }
-    if (video_refresh) video_refresh(pixels, FIELD_WIDTH, FIELD_HEIGHT, FIELD_WIDTH * sizeof *pixels);
+    if (video_refresh) {
+        const unsigned width = active_game ? active_game->width : FIELD_WIDTH;
+        const unsigned height = active_game ? active_game->height : FIELD_HEIGHT;
+        video_refresh(pixels, width, height, width * sizeof *pixels);
+    }
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
