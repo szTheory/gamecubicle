@@ -13,15 +13,11 @@ enum {
     CUE = 4800, FRAMES = 103, DOL_CAPACITY = 64 * 1024
 };
 
-/* Frozen in fixtures/game-2048/oracle.json before any emulator frame. */
-#define DIGEST_INITIAL UINT64_C(0x437e5cf65262abe5)
-#define DIGEST_FIRST_MOVE UINT64_C(0xf35a9540e375a325)
-
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
 static unsigned route_buttons, described_buttons, descriptor_updates;
 static unsigned cpu_buttons, geometry_calls, geometry_width, geometry_height;
 static unsigned video_width = WIDTH, video_height = HEIGHT;
-static bool refuse_video, interrupted, route_active, cpu_active;
+static bool refuse_video, interrupted, route_active, cpu_active, wrong_tape;
 static uint32_t frame[WIDTH_2048 * HEIGHT_2048];
 static bool partial_batch = true;
 
@@ -40,6 +36,43 @@ enum {
 struct route_step {
     unsigned buttons, x, y;
 };
+
+/* The full tape from fixtures/game-2048/tape.json: hold each direction for one frame,
+ * release it for one frame, and compare only the settled (released) frame.  The first
+ * event is the tape's right; the wrong-tape control replaces it with left, which the
+ * derivation proves draws a different settled board at the first checkpoint. */
+struct game_2048_step {
+    unsigned buttons;
+    bool settled;
+    const char *checkpoint;
+};
+
+static const struct game_2048_step game_2048_steps[] = {
+    {0, true, "initial"},
+    {RIGHT, false, NULL}, {0, true, "move_1"},
+    {RIGHT, false, NULL}, {0, true, "move_2"},
+    {DOWN, false, NULL}, {0, true, "move_3"},
+    {LEFT, false, NULL}, {0, true, "move_4"},
+    {UP, false, NULL}, {0, true, "move_5"},
+    {DOWN, false, NULL}, {0, true, "move_6"},
+};
+
+/* FNV-1a 64 over the 16,384 low grey bytes of each settled frame, copied from the
+ * frozen fixtures/game-2048/oracle.json. */
+static const struct {
+    const char *name;
+    uint64_t digest;
+} game_2048_digests[] = {
+    {"initial", UINT64_C(0x437e5cf65262abe5)},
+    {"move_1", UINT64_C(0x681d6cb81410f145)},
+    {"move_2", UINT64_C(0x681d6cb81410f145)},
+    {"move_3", UINT64_C(0x73fdec15c1629e35)},
+    {"move_4", UINT64_C(0x9cc803c3be6e5f75)},
+    {"move_5", UINT64_C(0xf5c2b774c0f584e5)},
+    {"move_6", UINT64_C(0x4a0034106af2efe9)},
+};
+
+#define WRONG_TAPE_FIRST LEFT
 
 /* The independent board and tapes are frozen in tests/route_guest.c. */
 static const char board[6][9] = {
@@ -220,14 +253,6 @@ static void run_unloaded(void) {
         for (unsigned x = 0; x < WIDTH; ++x) at(x, y, 0, "unloaded_picture");
 }
 
-static void run_cpu_frame(unsigned buttons) {
-    cpu_buttons = buttons;
-    const unsigned videos = video_frames;
-    retro_run();
-    require(!interrupted && video_frames == videos + 1, "cpu_2048_frame");
-    ++frame_index;
-}
-
 static uint64_t frame_digest(void) {
     uint64_t value = UINT64_C(0xcbf29ce484222325);
     for (size_t n = 0; n < (size_t)video_width * video_height; ++n) {
@@ -235,6 +260,29 @@ static uint64_t frame_digest(void) {
         value *= UINT64_C(0x100000001b3);
     }
     return value;
+}
+
+static uint64_t expected_digest(const char *name) {
+    for (size_t n = 0; n < sizeof game_2048_digests / sizeof *game_2048_digests; ++n)
+        if (strcmp(game_2048_digests[n].name, name) == 0) return game_2048_digests[n].digest;
+    require(false, "cpu_2048_digest_name");
+    return 0;
+}
+
+static void run_2048_frame(void) {
+    const struct game_2048_step *step = &game_2048_steps[frame_index];
+    cpu_buttons = wrong_tape && frame_index == 1 ? WRONG_TAPE_FIRST : step->buttons;
+    run_frame();
+    if (step->settled) {
+        const uint64_t expected = expected_digest(step->checkpoint);
+        const uint64_t actual = frame_digest();
+        if (actual != expected) {
+            fprintf(stderr, "libretro_smoke:2048_digest checkpoint=%s expected=%016" PRIx64
+                    " actual=%016" PRIx64 "\n", step->checkpoint, expected, actual);
+            exit(EXIT_FAILURE);
+        }
+    }
+    ++frame_index;
 }
 
 static void check_2048(const char *path) {
@@ -255,21 +303,8 @@ static void check_2048(const char *path) {
             "cpu_2048_av_info");
 
     frame_index = 0;
-    run_cpu_frame(0);
-    require(frame_digest() == DIGEST_INITIAL, "cpu_2048_initial_frame");
-    run_cpu_frame(LEFT);
-    require(frame_digest() == DIGEST_FIRST_MOVE, "cpu_2048_first_move_frame");
-
-    /* Each direction reaches the guest: from a fresh reset, a press must redraw the board. */
-    const unsigned directions[4] = {LEFT, RIGHT, UP, DOWN};
-    for (size_t n = 0; n < sizeof directions / sizeof *directions; ++n) {
-        retro_reset();
-        frame_index = 0;
-        run_cpu_frame(0);
-        require(frame_digest() == DIGEST_INITIAL, "cpu_2048_reset_initial");
-        run_cpu_frame(directions[n]);
-        require(frame_digest() != DIGEST_INITIAL, "cpu_2048_direction_reached");
-    }
+    for (size_t n = 0; n < sizeof game_2048_steps / sizeof *game_2048_steps; ++n)
+        run_2048_frame();
 
     const unsigned updates = descriptor_updates, videos = video_frames;
     reject_changed_game(&game, dol);
@@ -281,7 +316,8 @@ static void check_2048(const char *path) {
     cpu_active = false;
     retro_unload_game();
     run_unloaded();
-    puts("libretro_2048_smoke_pass");
+    require(!wrong_tape, "wrong_tape_accepted");
+    puts("libretro_2048_smoke_pass checkpoints=7");
 }
 
 static void check_route(const struct retro_game_info *paddle, const char *path) {
@@ -352,9 +388,14 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
 }
 
 int main(int argc, char **argv) {
-    require(argc == 2 || argc == 3 || argc == 4, "arguments");
+    int first = 1;
+    if (argc >= 2 && strcmp(argv[1], "--wrong-tape") == 0) {
+        wrong_tape = true;
+        first = 2;
+    }
+    require(argc - first == 1 || argc - first == 2 || argc - first == 3, "arguments");
     unsigned char dol[DOL_CAPACITY];
-    const struct retro_game_info game = read_game(argv[1], dol);
+    const struct retro_game_info game = read_game(argv[first], dol);
 
     retro_set_environment(environment);
     retro_set_video_refresh(video);
@@ -397,8 +438,8 @@ int main(int argc, char **argv) {
     retro_run();
     require(!interrupted, "reset");
     at(6, 2, 0xffffff, "reset_picture");
-    if (argc >= 3) check_route(&game, argv[2]);
-    if (argc == 4) check_2048(argv[3]);
+    if (argc - first >= 2) check_route(&game, argv[first + 1]);
+    if (argc - first == 3) check_2048(argv[first + 2]);
     retro_unload_game();
     retro_deinit();
     printf("libretro_smoke_pass frames=%u cue=%u partial_batch=handled\n", FRAMES, cue_samples);
