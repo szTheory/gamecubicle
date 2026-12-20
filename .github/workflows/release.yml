@@ -52,6 +52,8 @@ jobs:
 
       - name: Require the tag to match VERSION on a main commit
         run: |
+          # The container user differs from the checkout owner, so git needs the workspace trusted.
+          git config --global --add safe.directory "$(pwd -P)"
           test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
           test "$RELEASE_TAG" = "v$(cat VERSION)"
           git fetch --no-tags origin main:refs/remotes/origin/main
