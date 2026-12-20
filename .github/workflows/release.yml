@@ -52,7 +52,6 @@ jobs:
 
       - name: Require the tag to match VERSION on a main commit
         run: |
-          test "$(git rev-parse --abbrev-ref HEAD)" = "HEAD" || true
           test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
           test "$RELEASE_TAG" = "v$(cat VERSION)"
           git fetch --no-tags origin main:refs/remotes/origin/main
@@ -90,6 +89,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
