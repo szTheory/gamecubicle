@@ -61,9 +61,27 @@ CASE_COUNTS = {
     'fpu_sweep': 4800,
     'fpu_fuzz': 4096,
 }
-# Filled from the throwaway Phase 48 prototype before the judged run (Task 2).
-RUNTIME_SECONDS = {}
-PROJECTED_SECONDS = {}
+# Measured from the throwaway Phase 48 prototype before the judged run: the ceiling of three
+# timed runs plus the observed spread, at least one whole second. The last entry is the
+# verdict tool's own self-test.
+RUNTIME_SECONDS = {
+    'fpu_oracle_check_inventory': 1,
+    'fpu_oracle_check_encodings': 1,
+    'fpu_oracle_check_ledger': 1,
+    'fpu_oracle_check_recipe': 1,
+    'fpu_oracle_check_upstream': 1,
+    'fpu_oracle_check_spike': 1,
+    'fpu_oracle_check_public': 1,
+    'fpu_oracle_check_self_test': 5,
+    'fpu_bench_verdict_self_test': 1,
+}
+# Projections from the same per-case prototype: 1700 fpu_api cases at 4.900 ms each, a
+# fourfold sanitizer factor, and a CTest timeout above 4800 cases at the same cost and factor.
+PROJECTED_SECONDS = {
+    'fpu_api_normal': 9,
+    'fpu_api_sanitizer': 36,
+    'fpu_ctest_timeout': 120,
+}
 # The nine judged fields; --check-bounds reports this count only when every one agrees.
 JUDGED_FIELDS = ('baseline_revision', 'ratios', 'noise', 'min_files', 'min_samples',
                  'non_gating', 'case_counts', 'runtime_seconds', 'projected_seconds')
@@ -406,6 +424,14 @@ def self_test():
     require(bounds_differences(dict(bounds, schema='other')) == ['schema'], 'changed schema accepted')
     note_missing = {key: value for key, value in bounds.items() if key != 'note'}
     require(bounds_differences(note_missing) == ['note'], 'missing note accepted')
+
+    # The committed file equals the constants, and a changed copy is noticed.
+    require(BOUNDS_FILE.is_file(), 'committed bounds.json is missing')
+    committed = strict_json(BOUNDS_FILE.read_text())
+    require(not bounds_differences(committed),
+            'committed bounds.json differs: %s' % bounds_differences(committed))
+    for field, mutated in judged_mutations(committed).items():
+        require(bounds_differences(mutated) == [field], 'changed committed field accepted: ' + field)
     print('FPU_BENCH_VERDICT_SELFTEST_PASS cases=%d' % cases)
 
 

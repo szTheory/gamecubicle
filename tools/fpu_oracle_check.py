@@ -7,6 +7,7 @@
   python3 -I tools/fpu_oracle_check.py --check-upstream     the two pinned upstreams, their licenses and file digests
   python3 -I tools/fpu_oracle_check.py --check-recipe       the v1.5 recipe plus exactly the two float flags
   python3 -I tools/fpu_oracle_check.py --check-public       no private locators in the new public files
+  python3 -I tools/fpu_oracle_check.py --check-runtime      re-time the eight modes and the verdict self-test
   python3 -I tools/fpu_oracle_check.py --self-test          planted faults must be caught
   python3 -I tools/fpu_oracle_check.py --assemble [--check] --archive PATH
 
@@ -28,6 +29,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -46,6 +48,21 @@ COMPILED = 'fixtures/compiled/admission.json'
 UPSTREAM = FIXTURES + '/upstream.json'
 RECIPE = FIXTURES + '/recipe-fpu.json'
 SPIKE = FIXTURES + '/producer-spike.json'
+BOUNDS = FIXTURES + '/bounds.json'
+BOUNDS_SCHEMA = 'gamecubicle.fpu-bounds.v1'
+# The nine measured runtime entries: the eight checker modes and the verdict self-test.
+RUNTIME_MODES = (
+    ('fpu_oracle_check_inventory', '--check-inventory'),
+    ('fpu_oracle_check_encodings', '--check-encodings'),
+    ('fpu_oracle_check_ledger', '--check-ledger'),
+    ('fpu_oracle_check_recipe', '--check-recipe'),
+    ('fpu_oracle_check_upstream', '--check-upstream'),
+    ('fpu_oracle_check_spike', '--check-spike'),
+    ('fpu_oracle_check_public', '--check-public'),
+    ('fpu_oracle_check_self_test', '--self-test'),
+)
+VERDICT_SELF_TEST = 'fpu_bench_verdict_self_test'
+RUNTIME_KEYS = tuple(key for key, _ in RUNTIME_MODES) + (VERDICT_SELF_TEST,)
 
 INVENTORY_LIMIT = 1024 * 1024
 WORDS_LIMIT = 4 * 1024 * 1024
@@ -845,6 +862,58 @@ def check_public(root):
     return {'files': len(files)}
 
 
+def read_bounds(root):
+    """The bounds document with every runtime entry present, whole and positive."""
+    data = strict_json(read_text(root / BOUNDS, INVENTORY_LIMIT))
+    require(data.get('schema') == BOUNDS_SCHEMA, 'bounds schema')
+    limits = data.get('runtime_seconds')
+    require(isinstance(limits, dict), 'runtime_seconds is missing')
+    missing = [key for key in RUNTIME_KEYS if key not in limits]
+    require(not missing, 'runtime_seconds lacks ' + ' '.join(missing))
+    extra = [key for key in limits if key not in RUNTIME_KEYS]
+    require(not extra, 'runtime_seconds has an unmeasured entry ' + ' '.join(extra))
+    for key in RUNTIME_KEYS:
+        value = limits[key]
+        require(type(value) is int and value > 0,
+                'runtime bound is not a positive whole number: ' + key)
+    return data
+
+
+def check_runtime(root):
+    """Re-run each measured mode and compare its wall time with the pre-registered bound."""
+    limits = read_bounds(root)['runtime_seconds']
+    within, over = 0, []
+    for key, flag in RUNTIME_MODES:
+        argv = [sys.executable, '-I', str(root / 'tools/fpu_oracle_check.py'), flag]
+        elapsed = timed_mode(argv, key)
+        if elapsed <= limits[key]:
+            within += 1
+        else:
+            over.append('%s=%.2fs>%ds' % (key, elapsed, limits[key]))
+    argv = [sys.executable, '-I', str(root / 'tools/fpu_bench_verdict.py'), '--self-test']
+    elapsed = timed_mode(argv, VERDICT_SELF_TEST)
+    if elapsed <= limits[VERDICT_SELF_TEST]:
+        within += 1
+    else:
+        over.append('%s=%.2fs>%ds' % (VERDICT_SELF_TEST, elapsed, limits[VERDICT_SELF_TEST]))
+    require(not over, 'over the measured bound: ' + ' '.join(over))
+    return {'within': within}
+
+
+def timed_mode(argv, key):
+    """Wall seconds of one mode; a nonzero exit or a timeout is a failure, never a bound miss."""
+    start = time.monotonic()
+    try:
+        result = subprocess.run(argv, cwd=str(ROOT), stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        require(False, 'mode timed out: ' + key)
+    elapsed = time.monotonic() - start
+    require(result.returncode == 0,
+            'mode %s failed: %s' % (key, (result.stderr or result.stdout).strip()[:200]))
+    return elapsed
+
+
 def expect_failure(label, diagnostic, action):
     try:
         action()
@@ -986,6 +1055,17 @@ def self_test(root):
     def contradiction_missing_claim(copy):
         delete_row(copy, CONTRADICTIONS, 'C5_opcode59')
 
+    def bounds_edit(copy, change):
+        data = strict_json((copy / BOUNDS).read_text(encoding='ascii'))
+        change(data['runtime_seconds'])
+        (copy / BOUNDS).write_text(json.dumps(data, indent=2, sort_keys=True) + '\n', encoding='ascii')
+
+    def bounds_missing_runtime_key(copy):
+        bounds_edit(copy, lambda limits: limits.pop('fpu_oracle_check_self_test'))
+
+    def bounds_nonpositive(copy):
+        bounds_edit(copy, lambda limits: limits.update(fpu_oracle_check_ledger=0))
+
     def stop_record():
         return {'schema': SPIKE_SCHEMA, 'verdict': 'stop',
                 'stop': {'failing_command': 'run --sources <sources>',
@@ -1014,7 +1094,11 @@ def self_test(root):
               ('contradiction_wrong_status', 'not superseded',
                contradiction_wrong_status, check_ledger),
               ('contradiction_missing_claim', 'missing required superseded claim',
-               contradiction_missing_claim, check_ledger)]
+               contradiction_missing_claim, check_ledger),
+              ('bounds_missing_runtime_key', 'runtime_seconds lacks',
+               bounds_missing_runtime_key, read_bounds),
+              ('bounds_nonpositive', 'not a positive whole number',
+               bounds_nonpositive, read_bounds)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
@@ -1060,7 +1144,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('check-ledger', 'check-inventory', 'check-encodings', 'check-upstream',
-                 'check-recipe', 'check-spike', 'check-public', 'assemble', 'self-test'):
+                 'check-recipe', 'check-spike', 'check-public', 'check-runtime', 'assemble',
+                 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -1080,7 +1165,8 @@ def main():
             counts = {'check-ledger': check_ledger, 'check-inventory': check_inventory,
                       'check-encodings': check_encodings,
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
-                      'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
+                      'check-public': check_public, 'check-runtime': check_runtime,
+                      'self-test': self_test}[args.mode](ROOT)
     except SpikeStop as error:
         print('FPU_SPIKE_STOP: %s' % error)
         return 1
