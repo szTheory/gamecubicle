@@ -104,6 +104,44 @@ SPIKE_TIMING = ('seconds', 'timing', 'load_average', 'load ' + 'average')
 SPIKE_CATEGORY = re.compile(r'category=([A-Za-z][A-Za-z0-9_]*) tests=([0-9]+)')
 SPIKE_TOTAL = re.compile(r'total=([0-9]+)')
 SPIKE_COVERAGE = re.compile(r'coverage=([0-9]+)')
+SEMANTICS = FIXTURES + '/semantics-ledger.tsv'
+CONTRADICTIONS = FIXTURES + '/contradiction-ledger.tsv'
+SOURCE_INVENTORY = FIXTURES + '/source-inventory.md'
+LEDGER_COLUMNS = ['rule_id', 'topic', 'rule', 'manual_cite', 'status', 'source', 'note']
+CONTRADICTION_COLUMNS = ['id', 'superseded_report', 'superseded_location', 'superseded_claim',
+                         'correction', 'manual_cite', 'rule_id', 'status']
+LEDGER_LIMIT = 1024 * 1024
+LEDGER_STATUSES = ('resolved', 'project-defined')
+LEDGER_SOURCES = ('manual', 'project-policy', 'hardware-unverified')
+MANUAL_CITE = re.compile(r'(750CL|PEM):[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*')
+PROJECT_CITE = re.compile(r'project:[a-z0-9][a-z0-9_-]*')
+LEDGER_CITE = re.compile(r'(?:%s|%s)' % (MANUAL_CITE.pattern, PROJECT_CITE.pattern))
+SUPERSEDED_REPORT = 'v1.6-architecture-report'
+SEMANTICS_HEADER = ('Closed semantics ledger',
+                    'Columns: rule_id, topic, rule, manual_cite, status, source, note')
+CONTRADICTION_HEADER = ('Closed contradiction ledger',
+                        'Columns: id, superseded_report, superseded_location, superseded_claim, '
+                        'correction, manual_cite, rule_id, status')
+INVENTORY_TOKENS = ('750CL', 'PEM', SUPERSEDED_REPORT, 'not committed', 'project policy')
+REQUIRED_RULE_IDS = frozenset((
+    'lfs_stfs_no_fpscr', 'stfs_truncates', 'stfs_overflow', 'stfs_double_denormal_zero',
+    'arith_rn_modes', 'nan_propagation', 'nan_generated_qnan_sign', 'underflow_before_rounding',
+    'double_fma_exact', 'single_fma_exact', 'ni_stored_inert', 'enabled_exception_refuses',
+    'reset_fpscr_gqr_hid2_hid4', 'fprs_zeroed', 'msr_fp_reset_interrupt', 'fres_frsqrte_refused',
+    'fctiw_range_nan', 'frsp_nan_payload', 'fprf_encoding', 'mcrfs_mtfs_rules', 'fsel_nan_negzero',
+    'fmr_fneg_fabs_fnabs_raw', 'lfd_stfd_raw', 'stfiwx_low32', 'update_alignment', 'memory_window',
+    'double_forms_admitted', 'ps_lane_order', 'decode_reserved_fields', 'sqrtf_shim',
+    'printf_shim'))
+RESOLVED_RULES = 22
+PROJECT_RULES = 9
+CONTRADICTION_ROWS = 13
+# The five superseded claims the report must carry, by ID and the settled rule each points at.
+REQUIRED_CONTRADICTIONS = {
+    'C1_host_fp': 'double_fma_exact',
+    'C2_arith_rn': 'arith_rn_modes',
+    'C3_stfs_flags': 'lfs_stfs_no_fpscr',
+    'C4_ps_lane_order': 'ps_lane_order',
+    'C5_opcode59': 'fres_frsqrte_refused'}
 
 
 class SpikeStop(Exception):
@@ -673,6 +711,117 @@ def assemble(root, archive, check_only):
     return {'words': len(data['words']), 'matched': matched}
 
 
+def read_ledger(path, columns, limit, id_pattern, label):
+    """Return (comment lines, rows) of one ledger; every row is a dict over its columns."""
+    comments, rows, seen, header = [], [], set(), False
+    for line in read_text(path, limit).split('\n'):
+        if line.startswith('#'):
+            comments.append(line)
+            continue
+        if not line:
+            continue
+        fields = line.split('\t')
+        if not header:
+            require(fields == columns, label + ' header row')
+            header = True
+            continue
+        require(len(fields) == len(columns), label + ' field count: ' + fields[0])
+        require(all(field and field == field.strip() for field in fields),
+                label + ' empty or padded field: ' + fields[0])
+        row = dict(zip(columns, fields))
+        name = row[columns[0]]
+        require(re.fullmatch(id_pattern, name) is not None, label + ' id: ' + name)
+        require(name not in seen, label + ' duplicate id: ' + name)
+        seen.add(name)
+        rows.append(row)
+    require(header, label + ' header row is missing')
+    return comments, rows
+
+
+def check_semantics(root):
+    comments, rows = read_ledger(root / SEMANTICS, LEDGER_COLUMNS, LEDGER_LIMIT,
+                                 r'[a-z][a-z0-9_]*', 'semantics ledger')
+    text = '\n'.join(comments)
+    for item in SEMANTICS_HEADER:
+        require(item in text, 'semantics ledger header item is missing: ' + item)
+    by_id = {}
+    for row in rows:
+        name = row['rule_id']
+        require(row['status'] in LEDGER_STATUSES, 'unresolved rule ' + name)
+        require(row['source'] in LEDGER_SOURCES, 'semantics source: ' + name)
+        if row['status'] == 'resolved':
+            require(MANUAL_CITE.fullmatch(row['manual_cite']) is not None,
+                    'resolved rule without a manual citation: ' + name)
+            require(row['source'] == 'manual', 'resolved rule source is not manual: ' + name)
+        else:
+            require(PROJECT_CITE.fullmatch(row['manual_cite']) is not None,
+                    'project rule without a project citation: ' + name)
+            require(row['source'] in ('project-policy', 'hardware-unverified'),
+                    'project rule source is manual: ' + name)
+        by_id[name] = row
+    missing = sorted(REQUIRED_RULE_IDS - set(by_id))
+    require(not missing, 'missing required rules: ' + ' '.join(missing))
+    extra = sorted(set(by_id) - REQUIRED_RULE_IDS)
+    require(not extra, 'unexpected rules: ' + ' '.join(extra))
+    require(len(rows) == len(REQUIRED_RULE_IDS),
+            'semantics rows are %d, expected %d' % (len(rows), len(REQUIRED_RULE_IDS)))
+    resolved = sum(1 for row in rows if row['status'] == 'resolved')
+    project = len(rows) - resolved
+    require(resolved == RESOLVED_RULES,
+            'resolved rows are %d, expected %d' % (resolved, RESOLVED_RULES))
+    require(project == PROJECT_RULES,
+            'project-defined rows are %d, expected %d' % (project, PROJECT_RULES))
+    inventory = read_text(root / SOURCE_INVENTORY, LEDGER_LIMIT)
+    for token in INVENTORY_TOKENS:
+        require(token in inventory, 'source inventory is missing: ' + token)
+    return by_id
+
+
+def check_contradictions(root, semantics):
+    comments, rows = read_ledger(root / CONTRADICTIONS, CONTRADICTION_COLUMNS, LEDGER_LIMIT,
+                                 r'C[0-9]{1,2}_[a-z][a-z0-9_]*', 'contradiction ledger')
+    text = '\n'.join(comments)
+    for item in CONTRADICTION_HEADER:
+        require(item in text, 'contradiction ledger header item is missing: ' + item)
+    by_id = {}
+    for row in rows:
+        name = row['id']
+        require(row['status'] == 'superseded', 'contradiction status is not superseded: ' + name)
+        require(row['superseded_report'] == SUPERSEDED_REPORT,
+                'superseded report label is not public: ' + row['superseded_report'])
+        for field in ('superseded_report', 'superseded_location'):
+            require('/' not in row[field] and '\\' not in row[field],
+                    'superseded label is a path: ' + name)
+            require('.plan' + 'ning' not in row[field],
+                    'superseded label is a planning locator: ' + name)
+        require(LEDGER_CITE.fullmatch(row['manual_cite']) is not None, 'malformed citation: ' + name)
+        target = row['rule_id']
+        require(target in semantics, 'contradiction rule is missing: %s -> %s' % (name, target))
+        require(semantics[target]['status'] in LEDGER_STATUSES,
+                'contradiction target is not settled: ' + name)
+        by_id[name] = row
+    for name, target in REQUIRED_CONTRADICTIONS.items():
+        require(name in by_id, 'missing required superseded claim: ' + name)
+        require(by_id[name]['rule_id'] == target,
+                'superseded claim %s points at %s, expected %s'
+                % (name, by_id[name]['rule_id'], target))
+    require(len(rows) == CONTRADICTION_ROWS,
+            'contradiction rows are %d, expected %d' % (len(rows), CONTRADICTION_ROWS))
+    superseded = sum(1 for row in rows if row['status'] == 'superseded')
+    return {'contradictions': len(rows), 'superseded': superseded}
+
+
+def check_ledger(root):
+    semantics = check_semantics(root)
+    counts = {'rules': len(semantics),
+              'resolved': sum(1 for row in semantics.values() if row['status'] == 'resolved'),
+              'project_defined': sum(1 for row in semantics.values()
+                                     if row['status'] == 'project-defined')}
+    if (root / CONTRADICTIONS).is_file():
+        counts.update(check_contradictions(root, semantics))
+    return counts
+
+
 def private_patterns():
     """Built from parts so that this file does not match itself."""
     return [('planning directory', '.plan' + 'ning'), ('home prefix', '/Us' + 'ers/'),
@@ -716,6 +865,33 @@ def edit_words(root, change):
     data = strict_json((root / WORDS).read_text(encoding='ascii'))
     change(data)
     (root / WORDS).write_text(json.dumps(data) + '\n', encoding='ascii')
+
+
+def mutate_row(root, name, columns, row_id, changes):
+    """Rewrite one ledger row in place; a missing anchor is a self-test bug, not a fault."""
+    path = root / name
+    lines = path.read_text(encoding='ascii').split('\n')
+    found = False
+    for index, line in enumerate(lines):
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split('\t')
+        if fields[0] == row_id:
+            row = dict(zip(columns, fields))
+            row.update(changes)
+            lines[index] = '\t'.join(row[column] for column in columns)
+            found = True
+            break
+    require(found, 'self-test ledger row missing: ' + row_id)
+    path.write_text('\n'.join(lines), encoding='ascii')
+
+
+def delete_row(root, name, row_id):
+    path = root / name
+    lines = path.read_text(encoding='ascii').split('\n')
+    kept = [line for line in lines if line.split('\t')[0] != row_id]
+    require(len(kept) < len(lines), 'self-test ledger row missing: ' + row_id)
+    path.write_text('\n'.join(kept), encoding='ascii')
 
 
 def self_test(root):
@@ -780,6 +956,24 @@ def self_test(root):
         data['commands'].append(private_patterns()[1][1] + 'example')
         write_spike(copy, data)
 
+    def ledger_unresolved(copy):
+        mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'lfs_stfs_no_fpscr', {'status': 'unresolved'})
+
+    def ledger_missing_rule(copy):
+        delete_row(copy, SEMANTICS, 'printf_shim')
+
+    def ledger_resolved_project_cite(copy):
+        mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'stfs_truncates',
+                   {'manual_cite': 'project:stfs-overflow'})
+
+    def ledger_project_manual_cite(copy):
+        mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'stfs_overflow', {'manual_cite': 'PEM:D.7'})
+
+    def ledger_private_path(copy):
+        path = copy / SEMANTICS
+        path.write_text(path.read_text(encoding='ascii') + '# ' + private_patterns()[1][1] +
+                        'example\n', encoding='ascii')
+
     def stop_record():
         return {'schema': SPIKE_SCHEMA, 'verdict': 'stop',
                 'stop': {'failing_command': 'run --sources <sources>',
@@ -795,7 +989,14 @@ def self_test(root):
               ('spike_missing_floor', 'fadds count is not positive', spike_missing_floor, check_spike),
               ('spike_wrong_producer', 'producer differs', spike_wrong_producer, check_spike),
               ('spike_tests_sum', 'tests differs from the category_tests sum', spike_tests_sum, check_spike),
-              ('spike_private_path', 'private text', spike_private_path, check_spike)]
+              ('spike_private_path', 'private text', spike_private_path, check_spike),
+              ('ledger_unresolved', 'unresolved rule', ledger_unresolved, check_ledger),
+              ('ledger_missing_rule', 'missing required rule', ledger_missing_rule, check_ledger),
+              ('ledger_resolved_project_cite', 'without a manual citation',
+               ledger_resolved_project_cite, check_ledger),
+              ('ledger_project_manual_cite', 'without a project citation',
+               ledger_project_manual_cite, check_ledger),
+              ('ledger_private_path', 'private text', ledger_private_path, check_public)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
@@ -840,8 +1041,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group(required=True)
-    for name in ('check-inventory', 'check-encodings', 'check-upstream', 'check-recipe',
-                 'check-spike', 'check-public', 'assemble', 'self-test'):
+    for name in ('check-ledger', 'check-inventory', 'check-encodings', 'check-upstream',
+                 'check-recipe', 'check-spike', 'check-public', 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -858,7 +1059,8 @@ def main():
         else:
             require(not args.archive and not args.check and not args.expect_stop,
                     '--archive, --check and --expect-stop need their own mode')
-            counts = {'check-inventory': check_inventory, 'check-encodings': check_encodings,
+            counts = {'check-ledger': check_ledger, 'check-inventory': check_inventory,
+                      'check-encodings': check_encodings,
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
                       'check-public': check_public, 'self-test': self_test}[args.mode](ROOT)
     except SpikeStop as error:
