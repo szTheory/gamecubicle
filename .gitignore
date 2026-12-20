@@ -6,3 +6,6 @@ __pycache__/
 /.local/
 /.gsd/
 /.claude/settings.local.json
+# Local-use-only 2048 products: built from the admitted upstream source, never tracked.
+/fixtures/game-2048/*.dol
+/fixtures/game-2048/*.elf

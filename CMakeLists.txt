@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
-project(GameCubicle VERSION 0.0.0 LANGUAGES C)
+# The product version lives in VERSION so a release tag can be checked against it.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" GAMECUBICLE_VERSION LIMIT_COUNT 1)
+if(NOT GAMECUBICLE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "VERSION must be MAJOR.MINOR.PATCH")
+endif()
+project(GameCubicle VERSION ${GAMECUBICLE_VERSION} LANGUAGES C)
 option(GAMECUBICLE_SANITIZERS "Instrument development checks with ASan and UBSan" OFF)
 
 # Darwin's install-time ranlib otherwise rewrites the archive index timestamp.
@@ -190,6 +195,53 @@ if(BUILD_TESTING)
   target_compile_options(int_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_api COMMAND int_api)
   set_tests_properties(int_api PROPERTIES TIMEOUT 10)
+  # ai_api is the small Phase 23 profile/device tracer; the larger ai_device_api marker belongs to Plan 23-03.
+  add_executable(ai_api tests/ai_api.c)
+  target_link_libraries(ai_api PRIVATE gamecubicle_alloc_test)
+  target_include_directories(ai_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  set_target_properties(ai_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(ai_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME ai_api COMMAND ai_api)
+  set_tests_properties(ai_api PROPERTIES TIMEOUT 20)
+  # ai_device_api is the complete staged Phase 23d inventory; its source marker activates the gate.
+  add_executable(ai_device_api tests/ai_device_api.c)
+  target_link_libraries(ai_device_api PRIVATE gamecubicle_alloc_test)
+  target_include_directories(ai_device_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  set_target_properties(ai_device_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(ai_device_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME ai_device_api COMMAND ai_device_api)
+  set_tests_properties(ai_device_api PROPERTIES TIMEOUT 20)
+  # audio_api activates stage 24a with the exact public audio inventory and semantic controls.
+  add_executable(audio_api tests/audio_api.c)
+  target_link_libraries(audio_api PRIVATE gamecubicle_alloc_test)
+  target_include_directories(audio_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  set_target_properties(audio_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(audio_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME audio_api COMMAND audio_api)
+  set_tests_properties(audio_api PROPERTIES TIMEOUT 20)
+
+  # The admission and stage pin land with the installed audio proof.
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/ai/admission.json")
+    add_custom_command(OUTPUT "${GUEST_DIR}/ai.elf" "${GUEST_DIR}/ai_fixture.h"
+        "${CMAKE_CURRENT_BINARY_DIR}/ai-proof.json"
+      COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_ai.py"
+        --build-dir "${CMAKE_CURRENT_BINARY_DIR}" --generate-outputs
+      DEPENDS tools/build_ai.py tools/ai_reference.py tools/probe_ai.py
+        tools/probe_irq.py tools/producer.py tools/build_surface.py
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/ai/admission.json" fixtures/ai/recipe.json fixtures/ai/oracle.json
+        fixtures/ai-probe/form-rule.json fixtures/ai-probe/gate-decision.json
+        fixtures/ai-probe/probe-report.json fixtures/ai-probe/probe.elf
+        fixtures/ai-probe/guest.c fixtures/ai-probe/start.s fixtures/ai-probe/link.ld fixtures/ai-probe/fallback.s
+        fixtures/ai-oracle/freeze.json fixtures/ai-oracle/vectors.json
+        fixtures/ai-oracle/source-inventory.md VERBATIM)
+    add_executable(audio_guest_api tests/audio_guest_api.c "${GUEST_DIR}/ai_fixture.h")
+    target_include_directories(audio_guest_api PRIVATE "${GUEST_DIR}")
+    target_link_libraries(audio_guest_api PRIVATE GameCubicle::gamecubicle)
+    set_target_properties(audio_guest_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    target_compile_options(audio_guest_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME audio_guest_api COMMAND audio_guest_api)
+    set_tests_properties(audio_guest_api PROPERTIES TIMEOUT 40)
+  endif()
   # int_forms_api (stage 19f): the MSR and SRR forms, the class matrix and the neighbour and legacy refusals, same wiring as
   # int_api. The marker file tests/int_forms_api.c turns on stage 19f of the canonical gate.
   # About 0.25 s normally and 5.2 to 5.3 s under ASan/UBSan, three runs each (one macOS arm64 machine, 2026-12-02); the
@@ -201,6 +253,46 @@ if(BUILD_TESTING)
   target_compile_options(int_forms_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME int_forms_api COMMAND int_forms_api)
   set_tests_properties(int_forms_api PROPERTIES TIMEOUT 22)
+  # cpu_api: homebrew-cpu-1 against the frozen CPU oracle vectors, public API only. Always built and registered; its
+  # stage row in tools/check.py requires the case report and the exit-42 controls.
+  add_executable(cpu_api tests/cpu_api.c)
+  target_link_libraries(cpu_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(cpu_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(cpu_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME cpu_api COMMAND cpu_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/inventory.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/known-answers.txt")
+  set_tests_properties(cpu_api PROPERTIES TIMEOUT 30)
+  # cpu_sweep_api: decode accept/refuse sweep of homebrew-cpu-1 against the committed model verdicts (public API only).
+  # Always built and registered, like cpu_api. It has its own runtime bound, separate from cpu_fuzz_api.
+  add_executable(cpu_sweep_api tests/cpu_sweep_api.c)
+  target_link_libraries(cpu_sweep_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(cpu_sweep_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(cpu_sweep_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME cpu_sweep_api COMMAND cpu_sweep_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/sweep-verdicts.txt")
+  set_tests_properties(cpu_sweep_api PROPERTIES TIMEOUT 30)
+  # cpu_fuzz_api: seeded fuzz, bounded and sampled full-RAM state digests, partition independence and scheduler
+  # recheck of homebrew-cpu-1 (public API only). Always built and registered; separate from cpu_sweep_api so
+  # each has its own runtime bound.
+  add_executable(cpu_fuzz_api tests/cpu_fuzz_api.c)
+  target_link_libraries(cpu_fuzz_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(cpu_fuzz_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(cpu_fuzz_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME cpu_fuzz_api COMMAND cpu_fuzz_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt")
+  set_tests_properties(cpu_fuzz_api PROPERTIES TIMEOUT 30)
+  # gcrun: the one-command developer runner (public API only; local use). Always built; its compiler-free controls are
+  # always registered, like cpu_api.
+  add_executable(gcrun tools/gcrun.c)
+  target_link_libraries(gcrun PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(gcrun PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(gcrun PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME runner_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/runner_controls.py" "$<TARGET_FILE:gcrun>")
+  set_tests_properties(runner_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME devkit_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/devkit_controls.py" "$<TARGET_FILE:gcrun>")
+  set_tests_properties(devkit_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/workload_controls.py")
+  set_tests_properties(workload_controls PROPERTIES TIMEOUT 30)
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
   # 19d of the canonical gate.
@@ -356,13 +448,108 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME compiled_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiled_controls.py")
   set_tests_properties(compiled_controls PROPERTIES TIMEOUT 20)
+  add_test(NAME deck_archive_controls COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/deck_archive_controls.py")
+  set_tests_properties(deck_archive_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME deck_core_observe_controls COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/deck_core_observe_controls.py")
+  set_tests_properties(deck_core_observe_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME deck_core_oracle COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/deck_core_observe.py" --check-oracle)
+  set_tests_properties(deck_core_oracle PROPERTIES TIMEOUT 30)
+  add_test(NAME game_admission COMMAND "${Python3_EXECUTABLE}" -I
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_game.py" --offline-suite)
+  set_tests_properties(game_admission PROPERTIES TIMEOUT 15)
+  add_custom_command(OUTPUT "${GUEST_DIR}/game_replay_fixture.h"
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/materialize_game_replay.py"
+      --out-header "${GUEST_DIR}/game_replay_fixture.h"
+    DEPENDS tools/materialize_game_replay.py tools/game_inputs.py tools/game_reference.py
+      tools/game_history.py fixtures/game-history.json fixtures/game-history-planning-migration.json
+      fixtures/game/fixture.elf fixtures/game/admission.json
+      fixtures/game-oracle/contract.json fixtures/game-oracle/tape.json
+      fixtures/game-oracle/oracle.json fixtures/game-oracle/freeze.json
+      docs/homebrew-audio-profile.md docs/homebrew-si-profile.md include/gamecubicle/gamecubicle.h
+      src/vi.h src/si.h src/ai.h src/audio_ring.h src/machine.c
+    VERBATIM)
+  add_executable(game_guest_api tests/game_guest_api.c "${GUEST_DIR}/game_replay_fixture.h")
+  target_include_directories(game_guest_api PRIVATE "${GUEST_DIR}")
+  target_link_libraries(game_guest_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(game_guest_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(game_guest_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME game_guest_api COMMAND game_guest_api)
+  # Isolated Release ASan/UBSan CTest took 0.165 s (four times rounds to 1 s; use the 5 s floor).
+  # Standalone canonical controls retain their independent 10-second process bound.
+  set_tests_properties(game_guest_api PROPERTIES TIMEOUT 5)
+  add_custom_command(OUTPUT "${GUEST_DIR}/game_dol_fixture.h"
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/materialize_game_replay.py"
+      --out-dol-header "${GUEST_DIR}/game_dol_fixture.h"
+    DEPENDS tools/materialize_game_replay.py tools/game_inputs.py tools/game_reference.py
+      tools/game_history.py fixtures/game-history.json fixtures/game-history-planning-migration.json
+      fixtures/game/fixture.dol fixtures/game/dol-admission.json fixtures/game/dol-map.json
+      fixtures/game/dol-oracle.json fixtures/game-oracle/contract.json fixtures/game-oracle/tape.json
+      fixtures/game-oracle/oracle.json fixtures/game-oracle/freeze.json
+    VERBATIM)
+  add_executable(game_dol_api tests/game_dol_api.c "${GUEST_DIR}/game_dol_fixture.h")
+  target_include_directories(game_dol_api PRIVATE "${GUEST_DIR}")
+  target_link_libraries(game_dol_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(game_dol_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(game_dol_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME game_dol_api COMMAND game_dol_api)
+  set_tests_properties(game_dol_api PROPERTIES TIMEOUT 90)
+  add_custom_command(OUTPUT "${GUEST_DIR}/gx_fixture_generated.h"
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_game_gx.py" --stage-preflight
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_game_gx.py"
+      --out-header "${GUEST_DIR}/gx_fixture_generated.h"
+    DEPENDS tools/check_game_gx.py tools/game_gx_reference.py tools/game_gx_stage_reference.py tools/probe_game_gx.py tools/build_game_gx.py
+      tools/build_game.py tools/build_game_dol.py tools/check_game_dol_admission.py tools/game_reference.py
+      tools/game_inputs.py tools/game_history.py fixtures/game-history.json fixtures/game-history-planning-migration.json
+      fixtures/game-gx/admission.json fixtures/game-gx/contract.json fixtures/game-gx/freeze.json
+      fixtures/game-gx-stage/freeze.json fixtures/game-gx-stage/oracle.json
+      fixtures/game-gx/oracle.json fixtures/game-gx/fixture.dol fixtures/game-gx/fixture.elf
+      fixtures/game-gx/map.json fixtures/game-gx/static-report.json fixtures/game-gx/producer-receipt.json
+      fixtures/game-gx/guest.c fixtures/game-gx/recipe.json fixtures/game-gx/rights.json
+      fixtures/game/admission.json fixtures/game/dol-admission.json fixtures/game/recipe.json
+      fixtures/game-oracle/contract.json fixtures/game-oracle/tape.json fixtures/game-oracle/freeze.json
+      fixtures/game-probe/start.s fixtures/game-probe/link.ld fixtures/game-probe/probe-report.json
+    VERBATIM)
+  add_executable(gx_api tests/gx_api.c "${GUEST_DIR}/gx_fixture_generated.h")
+  target_compile_definitions(gx_api PRIVATE GC_TEST_ALLOCATIONS=1)
+  target_include_directories(gx_api PRIVATE "${GUEST_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(gx_api PRIVATE gamecubicle_alloc_test)
+  set_target_properties(gx_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(gx_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME gx_api COMMAND gx_api)
+  set_tests_properties(gx_api PROPERTIES TIMEOUT 30)
+  add_custom_command(OUTPUT "${GUEST_DIR}/game-expectations.bin"
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/materialize_game_replay.py"
+      --out-expectations "${GUEST_DIR}/game-expectations.bin"
+    DEPENDS tools/materialize_game_replay.py tools/game_inputs.py tools/game_reference.py
+      tools/game_history.py fixtures/game-history.json fixtures/game-history-planning-migration.json
+      fixtures/game/fixture.elf fixtures/game/admission.json
+      fixtures/game-oracle/contract.json fixtures/game-oracle/tape.json
+      fixtures/game-oracle/oracle.json fixtures/game-oracle/freeze.json
+      docs/homebrew-audio-profile.md docs/homebrew-si-profile.md include/gamecubicle/gamecubicle.h
+      src/vi.h src/si.h src/ai.h src/audio_ring.h src/machine.c
+    VERBATIM)
+  add_custom_target(game_output_expectations DEPENDS "${GUEST_DIR}/game-expectations.bin")
+  add_executable(game_output_api tests/game_output_api.c consumer/game_replay.c consumer/game_replay.h)
+  add_dependencies(game_output_api game_output_expectations)
+  target_include_directories(game_output_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/consumer")
+  target_link_libraries(game_output_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(game_output_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(game_output_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME game_output_api COMMAND game_output_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/game/fixture.elf" "${GUEST_DIR}/game-expectations.bin")
+  # Isolated Release ASan/UBSan CTest took 0.19 s (ceil of four times is 1 s, below the 5 s floor).
+  # Standalone controls retain their independent 10-second process bound.
+  set_tests_properties(game_output_api PROPERTIES TIMEOUT 5)
   add_test(NAME harness_controls COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/harness_controls.py")
   set_tests_properties(harness_controls PROPERTIES TIMEOUT 10)
   if(GAMECUBICLE_SANITIZERS)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api gcrun)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -377,8 +564,23 @@ if(BUILD_TESTING)
     target_link_options(si_transfer_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(pad_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(si_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(game_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(game_dol_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(gx_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(game_output_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(ai_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(ai_device_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(audio_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    if(TARGET audio_guest_api)
+      target_compile_options(audio_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      target_link_options(audio_guest_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    endif()
     target_link_options(int_forms_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(cpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(cpu_sweep_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(cpu_fuzz_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(gcrun PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_delivery_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_split_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_dec_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -396,9 +598,11 @@ endif()
 # The per-test TIMEOUT values were measured on a fast development host and are a safety net, not a
 # budget. Slower hosts (for example hosted CI runners under ASan/UBSan) set GC_TEST_TIMEOUT_SCALE, a
 # positive integer of at most two digits read from the environment at configure time, which multiplies
-# every timeout. Unset or invalid leaves every timeout unchanged.
+# safety-net timeouts. The gate checks the exact enrolled replay limits for the four tests below.
+# Unset or invalid leaves every timeout unchanged.
 if(DEFINED ENV{GC_TEST_TIMEOUT_SCALE} AND "$ENV{GC_TEST_TIMEOUT_SCALE}" MATCHES "^[1-9][0-9]?$")
   get_property(_gc_scaled_tests DIRECTORY PROPERTY TESTS)
+  list(REMOVE_ITEM _gc_scaled_tests game_guest_api game_output_api game_dol_api gx_api)
   foreach(_gc_test IN LISTS _gc_scaled_tests)
     get_test_property(${_gc_test} TIMEOUT _gc_timeout)
     if(_gc_timeout)

@@ -1,0 +1,25 @@
+{
+  "schema": "gamecubicle.route-rights.v1",
+  "guest_sources": {
+    "paths": ["guest.c", "link.ld", "start.s"],
+    "origin": "Original freestanding GameCubicle route-puzzle code and layout",
+    "uses_copied_guest_code": false,
+    "external_assets": []
+  },
+  "expectations": {
+    "origin": "Original independent board rules, literal input tape and YUYV expectation derived from the chosen design",
+    "derived_from_emulator_output": false
+  },
+  "producer": {
+    "origin": "Existing authenticated official Zig host distribution",
+    "bundled": false,
+    "linked_runtime_members": []
+  },
+  "products": {
+    "origin": "Generated locally using the admitted source and producer only",
+    "names": ["fixture.elf", "fixture.dol"],
+    "local_use": true,
+    "redistribution_authorized": false
+  },
+  "publication_authorized": false
+}

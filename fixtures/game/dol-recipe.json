@@ -1,0 +1,91 @@
+{
+  "commands": {
+    "check": "python3 -I tools/build_game_dol.py --check",
+    "generate": "python3 -I tools/build_game_dol.py --generate",
+    "self_test": "python3 -I tools/build_game_dol.py --self-test"
+  },
+  "converter": {
+    "implementation": "Python standard library only",
+    "path": "tools/build_game_dol.py",
+    "sha256": "68b32eeb91e20f5cc009a6d445d563caa354d11196c82a422031957928f68aed",
+    "version": "1"
+  },
+  "input": {
+    "admission_sha256": "8b1d61c079d0b5b37bbc81e11de43ea3e54e26bcc880c542a475a2059b2183ae",
+    "path": "fixtures/game/fixture.elf",
+    "sha256": "9322f395666c1aff24fd88eda1585c44d7deb7d12c70fc23931c00f648061bb6",
+    "size_bytes": 2488
+  },
+  "output": {
+    "local_use": "local validation/replay/qualification in this workspace",
+    "path": "fixtures/game/fixture.dol",
+    "redistribution": "not authorized; no permission is granted by this admission",
+    "sha256": "25c0a73d7db0ce7d56746d9474937240ac07cad25dab9e4a32312b013caaaf4e",
+    "size_bytes": 1812
+  },
+  "producer_lineage": {
+    "authenticated_toolchain": {
+      "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "archive_size_bytes": 54001240,
+      "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+      "bundled_effective_tools": [
+        "Zig driver",
+        "Clang 22.1.8 frontend",
+        "LLD linker"
+      ],
+      "bundled_tools_are_authenticated_by_archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "compiler_path_in_archive": "zig-aarch64-macos-0.17.1/zig",
+      "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+      "compiler_size_bytes": 199178272,
+      "compiler_version": "0.17.1",
+      "frontend": "clang version 22.1.8",
+      "host_archive": "zig-aarch64-macos-0.17.1.tar.xz",
+      "host_system_compiler_fallback": false,
+      "release": "0.17.1",
+      "signature_key": "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U",
+      "signature_key_id": "863aad8d55e700d9",
+      "signature_sha256": "8eaca867f4bce4c3f0e6099bff55c814903e753705c94db5c44e595fc46a783b",
+      "signature_size_bytes": 326,
+      "signature_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz.minisig"
+    },
+    "compiler_execution_for_conversion": false,
+    "guest_build_recipe": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-nostdlib",
+      "-Wl,-T,link.ld",
+      "-Wl,--build-id=none",
+      "-Wl,--no-undefined",
+      "-Wl,-z,max-page-size=4",
+      "-o",
+      "probe.elf",
+      "start.s",
+      "guest.c"
+    ],
+    "linked_libraries": [],
+    "runtime": "none",
+    "toolchain_execution_for_conversion": false
+  },
+  "schema": "gamecubicle.game-dol-recipe.v1",
+  "source_recipe": {
+    "path": "fixtures/game/recipe.json",
+    "profile": "homebrew-audio-1",
+    "sha256": "7fa39c9f119a08b69fba23e97b44e36e1cb2572fbfedb6cded42298133acd713",
+    "source_revision": "working-tree-extension-of-151871b68dedc12340b3d255cc95bec4682833ac"
+  }
+}

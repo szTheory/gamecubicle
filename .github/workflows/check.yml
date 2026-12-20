@@ -10,24 +10,98 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded pull-request runs only. A push run is the sole proof that the
+  # commit which landed on main is green, so it is never cancelled.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CC: clang
+  CMAKE_BUILD_PARALLEL_LEVEL: "4"
+  # Hosted runners are slower than the development host, especially under ASan/UBSan.
+  GC_TEST_TIMEOUT_SCALE: "4"
 
 jobs:
   native:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CC: clang
-      # Per-test timeouts were measured on a fast host; hosted runners are slower, especially under ASan/UBSan.
-      GC_TEST_TIMEOUT_SCALE: "4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The CPU oracle history check needs the whole history: a shallow checkout reports a gap, and CI refuses a gap.
+          fetch-depth: 0
       - name: Public checkout boundary
         run: python3 tools/planning.py check-tree
+      - name: CPU oracle checker self-test
+        # Measured over 30 s on a busy host, so it is a named step of its own rather than part of the gate lane.
+        run: python3 -I tools/cpu_oracle_check.py --self-test
       - name: Native semantics and installed package
         run: python3 tools/check.py --build-dir build
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The normal and sanitizer gates both require the oracle's Git history.
+          fetch-depth: 0
       - name: Instrumented native inputs and harness
         run: python3 tools/check.py --build-dir build-sanitizers --sanitizers
+
+  adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container:
+      # Match the Steam Deck build environment and its enrolled glibc ABI.
+      image: debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    steps:
+      - name: Install adapter build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libssl-dev python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pinned libretro API header
+        run: |
+          mkdir -p "$RUNNER_TEMP/libretro-api"
+          curl -fsSL https://raw.githubusercontent.com/libretro/RetroArch/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/libretro-common/include/libretro.h -o "$RUNNER_TEMP/libretro-api/libretro.h"
+          echo "bd3398d29c3763d18617087020ff56b5450a48a63123403a4b674f8e79947acb  $RUNNER_TEMP/libretro-api/libretro.h" | sha256sum -c -
+      - name: Compile and check the Steam Deck adapter
+        env:
+          GAMECUBICLE_REQUIRE_ADAPTER: "1"
+          GAMECUBICLE_LIBRETRO_HEADER: ${{ runner.temp }}/libretro-api/libretro.h
+        run: |
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import sys
+          from tempfile import TemporaryDirectory
+
+          sys.path.insert(0, "tools")
+          from check import adapter_stage
+
+          with TemporaryDirectory() as build_dir:
+              adapter_stage(Path(build_dir))
+          PY
+
+  ci-ok:
+    name: ci-ok
+    # The only required status check. A skipped or cancelled lane must fail this rollup,
+    # never read as passing, so it runs always() and tests each result explicitly.
+    needs: [native, sanitizers, adapter]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every lane to succeed
+        env:
+          NATIVE: ${{ needs.native.result }}
+          SANITIZERS: ${{ needs.sanitizers.result }}
+          ADAPTER: ${{ needs.adapter.result }}
+        run: |
+          test "$NATIVE" = success
+          test "$SANITIZERS" = success
+          test "$ADAPTER" = success

@@ -1,0 +1,161 @@
+name: Release
+
+# Build the DOL-free core-only package from the exact tag in the pinned Debian
+# environment, then publish the tested bytes as a draft release after verifying
+# them. A tag push publishes; a dispatch defaults to a dry run.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release
+        required: true
+        type: string
+      dry_run:
+        description: Build, create the draft and verify, but do not publish
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  LIBRETRO_HEADER_URL: https://raw.githubusercontent.com/libretro/RetroArch/69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576/libretro-common/include/libretro.h
+  LIBRETRO_HEADER_SHA256: bd3398d29c3763d18617087020ff56b5450a48a63123403a4b674f8e79947acb
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      # The enrolled Linux x86-64 build environment and glibc ABI.
+      image: debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libssl-dev python3
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require the tag to match VERSION on a main commit
+        run: |
+          test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+
+      - name: Pinned libretro API header
+        run: |
+          mkdir -p "$RUNNER_TEMP/libretro-api"
+          curl -fsSL "$LIBRETRO_HEADER_URL" -o "$RUNNER_TEMP/libretro-api/libretro.h"
+          echo "$LIBRETRO_HEADER_SHA256  $RUNNER_TEMP/libretro-api/libretro.h" | sha256sum -c -
+
+      - name: Export, build, package, verify and extract
+        run: |
+          export_file="$(python3 -B tools/deck_export.py --output build/core-export)"
+          digest="$(printf '%s' "$export_file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["inventory_sha256"])')"
+          sh tools/deck_rehearse.sh "$PWD/build/core-export" "$digest" "$RUNNER_TEMP/libretro-api/libretro.h" "$PWD/build/release"
+          cd build/release
+          sha256sum gamecubicle-core-preview-linux-x86_64.zip > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload the release inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-inputs
+          path: |
+            build/release/gamecubicle-core-preview-linux-x86_64.zip
+            build/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download the tested release inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-inputs
+          path: release
+
+      - name: Verify the inputs before publication
+        run: cd release && sha256sum -c SHA256SUMS
+
+      - name: Require a green CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          conclusion="$(gh run list --workflow check.yml --commit "$SHA" --limit 20 --json conclusion,headSha \
+            --jq "[.[] | select(.headSha == \"$SHA\" and .conclusion == \"success\")] | length")"
+          test "$conclusion" -ge 1
+
+      - name: Refuse an existing published release or a moved tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
+            draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
+            test "$draft" = "true" || { echo "release $RELEASE_TAG is already published"; exit 1; }
+          fi
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+
+      - name: Write release notes from CHANGELOG
+        run: |
+          version="${RELEASE_TAG#v}"
+          awk -v want="## [$version]" '
+            $0 ~ want {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || echo "GameCubicle $RELEASE_TAG" > notes.md
+
+      - name: Create the draft and verify its uploaded bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" --draft --title "GameCubicle $RELEASE_TAG" \
+            --notes-file notes.md release/gamecubicle-core-preview-linux-x86_64.zip release/SHA256SUMS
+          mkdir -p verify
+          gh release download "$RELEASE_TAG" --dir verify
+          (cd verify && sha256sum -c SHA256SUMS)
+
+      - name: Publish
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$RELEASE_TAG" --draft=false
+
+      - name: Re-download and verify the public assets
+        if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p public
+          gh release download "$RELEASE_TAG" --dir public
+          (cd public && sha256sum -c SHA256SUMS)

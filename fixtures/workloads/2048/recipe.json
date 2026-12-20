@@ -1,0 +1,24 @@
+{
+  "schema": "gamecubicle.workload-recipe.v1",
+  "upstream": "mevdschee/2048.c",
+  "key": "2048",
+  "harness": "harness.c",
+  "include_dir": "include",
+  "kit_sources": [
+    "devkit/libc.c"
+  ],
+  "breadth_bound": 200000000,
+  "soak_bound": 400000000,
+  "programs": [
+    {
+      "name": "2048",
+      "set": "breadth",
+      "sources": [
+        "2048.c"
+      ],
+      "test_file": "2048.c",
+      "main_rename": "game2048_main",
+      "warnings": []
+    }
+  ]
+}

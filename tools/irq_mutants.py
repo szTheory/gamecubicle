@@ -5,7 +5,7 @@ Usage: python3 -I tools/irq_mutants.py --build-dir <B> --campaign [--only name,n
        python3 -I tools/irq_mutants.py --self-check          (no build; refusal controls for the verdict rules)
 Environment: GC_IRQ_MUTANTS_FRESH=1 ignores the warm cache and re-measures cold (a cold run rewrites the cache).
 
-Prints exactly one stdout line `SI_MUTANTS_PASS {"outcomes": {...}, ...}` (the prefix is the frozen gate's) and exits 0
+Prints exactly one stdout line `SI_MUTANTS_PASS {"outcomes": {...}}` (the prefix is the frozen gate's) and exits 0
 when every mutant was detected; a survivor, wrong detection, timeout, build error, crash or a failing unmutated control
 is a harness fault: one stderr line naming it and a non-zero exit, so the gate can never read a weakened campaign as a
 pass. `--only` prints `SI_MUTANTS_PARTIAL {...}` (never accepted by the gate, never cached, never fails on a wrong case).
@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -32,17 +33,29 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "1"
+VERSION = "3"
 ROOT = Path(__file__).resolve().parent.parent
-RUN_TIMEOUT = 60
-BUILD_TIMEOUT = 180
-GLOBAL_BUDGET = 840
-SETTLE = 1.1
+
+
+def timeout_scale(environ=None):
+    """Honor the CTest timeout scale on slower hosts; a malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_TEST_TIMEOUT_SCALE") or "1"
+    if not re.fullmatch(r"[1-9][0-9]?", raw):
+        raise ValueError("GC_TEST_TIMEOUT_SCALE must be 1-99")
+    return int(raw)
+
+
+SCALE = timeout_scale()
+# check.yml gives the whole job 20 minutes. The campaign runs late in the gate, so its own ceiling leaves room
+# for the remaining stages instead of consuming the job timeout.
+CAMPAIGN_BUDGET_CAP = 600
+RUN_TIMEOUT = 60 * SCALE
+BUILD_TIMEOUT = 180 * SCALE
+GLOBAL_BUDGET = min(840 * SCALE, CAMPAIGN_BUDGET_CAP)
 BINARIES = ("irq_unit_api", "int_delivery_api", "int_lines_api", "int_dec_api", "int_lifecycle_api")
-CASE = re.compile(r'"name":"([^"]+)","checks":[0-9]+,"status":"failed"')
 REQUIRED = ("unmutated_control", "ee_gate", "vector_offset", "srr0_off4", "srr1_restore", "rfi_no_msr", "mask_polarity",
             "edge_vs_level_ext", "level_vs_edge_dec", "dec_reload", "prio_swap", "entry_keeps_ee", "ack_not_cleared",
-            "delivery_late", "refused_state_leak")
+            "delivery_late", "refused_state_leak", "si_line_to_pi")
 LINE = re.compile(r"SI_MUTANTS_PASS (\{.*\})")
 CACHE_ROOTS = ("src/", "include/", "tests/", "CMakeLists.txt", "tools/irq_mutants.py", "fixtures/irq/")
 GUARDED_ROOTS = ("src/", "include/", "tests/", "tools/", "CMakeLists.txt")
@@ -108,10 +121,14 @@ MUTANTS = (
      "            if (vector && m->intr.dec_armed) { m->intr.dec_armed = 0; deliver_exception(m, vector); }\n"
      "            else m->intr.dec_armed = vector != 0;\n",
      "irq_unit_ee_set_with_pending", UNIT + ("int_delivery_api",)),
-    ("refused_state_leak", "src/machine.c",
+    ("refused_state_leak", "src/cpu.h",
      "        return GC_UNSUPPORTED;\n    case 19:\n",
      "        r->gpr[0] += 1u;\n        return GC_UNSUPPORTED;\n    case 19:\n",
      "irq_unit_wrong_profile_refusal", UNIT + ("int_lifecycle_api",)),
+    ("si_line_to_pi", "src/machine.c",
+     "    if (!external && m->intr.pi_mask) external = (pi_device_bits(m) & m->intr.pi_mask) != 0;",
+     "    if (!external && m->intr.pi_mask) external = (pi_device_bits(m) & m->intr.pi_mask & ~GC_PI_CAUSE_SI) != 0;",
+     "int_pi_registers", UNIT + ("int_lines_api",)),
 )
 
 
@@ -121,6 +138,22 @@ class Fault(Exception):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def strict_json(text):
+    """Decode JSON while refusing duplicate keys and non-standard constants."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def invalid_constant(value):
+        raise ValueError("non-standard JSON constant " + value)
+
+    return json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
 
 
 def tree_files():
@@ -172,8 +205,7 @@ def cache_key(names):
 
 def fully_detected(outcomes):
     return (type(outcomes) is dict and set(outcomes) == set(REQUIRED) and outcomes["unmutated_control"] == "passed"
-            and all(type(v) is str and v.startswith("detected:") for k, v in outcomes.items()
-                    if k != "unmutated_control"))
+            and all(outcomes.get(row[0]) == "detected:" + row[4] for row in MUTANTS))
 
 
 def valid_line(line):
@@ -181,26 +213,85 @@ def valid_line(line):
     if match is None:
         return False
     try:
-        outcomes = json.loads(match[1])["outcomes"]
+        payload = strict_json(match[1])
     except (ValueError, KeyError, TypeError):
         return False
+    if type(payload) is not dict or set(payload) != {"outcomes"}:
+        return False
+    outcomes = payload["outcomes"]
     return fully_detected(outcomes)
 
 
 def record_agrees(line, record):
-    """A cache hit must agree with its own record: same mutants, same per-mutant outcomes."""
+    """A cache hit must prove a green control and each named first failure on declared binaries."""
     try:
-        outcomes = json.loads(LINE.fullmatch(line)[1])["outcomes"]
+        outcomes = strict_json(LINE.fullmatch(line)[1])["outcomes"]
         mutants = record["mutants"]
-        return (type(mutants) is dict and set(mutants) == set(REQUIRED) - {"unmutated_control"}
-                and all(mutants[k].get("outcome") == outcomes[k] for k in mutants))
-    except (ValueError, KeyError, TypeError, AttributeError):
+        inventories = known_case_inventories()
+        if (type(record.get("control_binaries")) is not list or record["control_binaries"] != list(BINARIES) or
+                type(record.get("control")) is not dict or set(record["control"]) != set(BINARIES) or
+                any(result != "passed" for result in record["control"].values()) or
+                type(record.get("control_cases")) is not dict or set(record["control_cases"]) != set(BINARIES) or
+                record.get("inventory") != [row[0] for row in MUTANTS] or
+                type(mutants) is not dict or set(mutants) != set(REQUIRED) - {"unmutated_control"}):
+            return False
+        for binary in BINARIES:
+            names = record["control_cases"][binary]
+            required = inventories.get(binary)
+            if (type(names) is not list or not names or any(type(name) is not str or not name for name in names) or
+                    len(names) != len(set(names)) or required is None or
+                    (set(names) != required if not isinstance(required, frozenset) else not required <= set(names))):
+                return False
+        for row in MUTANTS:
+            name, primary, binaries_run = row[0], row[4], list(row[5])
+            detail = mutants[name]
+            failing = detail.get("failing") if type(detail) is dict else None
+            binaries = detail.get("binaries") if type(detail) is dict else None
+            case_reports = detail.get("case_reports") if type(detail) is dict else None
+            if (type(detail) is not dict or detail.get("outcome") != outcomes[name] or
+                    detail.get("primary") != primary or detail.get("primary_hit") is not True or
+                    detail.get("first_failure") != primary or
+                    detail.get("binaries_run") != binaries_run or
+                    type(failing) is not list or not failing or failing[0] != primary or
+                    type(binaries) is not dict or set(binaries) != set(binaries_run) or
+                    type(case_reports) is not dict or set(case_reports) != set(binaries_run)):
+                return False
+            observed_failures = []
+            for binary in binaries_run:
+                cases = case_reports[binary]
+                if (type(cases) is not list or
+                        [case.get("name") for case in cases if type(case) is dict] != record["control_cases"][binary]):
+                    return False
+                failed = []
+                for case in cases:
+                    if (type(case) is not dict or set(case) != {"name", "checks", "status"} or
+                            type(case.get("checks")) is not int or case["checks"] < 1 or
+                            case.get("status") not in ("passed", "failed")):
+                        return False
+                    if case["status"] == "failed":
+                        failed.append(case["name"])
+                if binaries[binary] != ("failed" if failed else "passed"):
+                    return False
+                observed_failures.extend(failed)
+            if observed_failures != failing or observed_failures[0] != primary:
+                return False
+        ordered = record.get("ordered_results")
+        if type(ordered) is not list or len(ordered) != len(MUTANTS):
+            return False
+        for row, entry in zip(MUTANTS, ordered):
+            detail = mutants[row[0]]
+            if (type(entry) is not dict or entry.get("name") != row[0] or entry.get("primary") != row[4] or
+                    any(entry.get(field) != detail.get(field) for field in
+                        ("outcome", "failing", "first_failure", "binaries", "binaries_run", "case_reports"))):
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, SystemExit):
         return False
 
 
 def read_cache(path, key):
     try:
-        data = json.loads(path.read_text())
+        data = strict_json(path.read_text())
     except (OSError, ValueError):
         return None
     if (type(data) is dict and data.get("version") == VERSION and data.get("key") == key
@@ -219,41 +310,84 @@ def write_json(path, value):
 def apply_replacement(name, relative, text, search, replace):
     """Exact-once replacement; zero or several matches abort the campaign."""
     count = text.count(search)
-    if count != 1:
+    if count != 1 or search == replace:
         raise Fault("mutant %s search text matches %d times in %s (exactly once required)" % (name, count, relative))
     return text.replace(search, replace)
+
+
+def validate_mutation_table(root=ROOT):
+    for mutant in MUTANTS:
+        name, relative, search, replace = mutant[:4]
+        apply_replacement(name, relative, (Path(root) / relative).read_text(encoding="utf-8"), search, replace)
+    return len(MUTANTS)
 
 
 def classify(primary, failing, timed, crashed):
     """The verdict of one mutated run. Only a first failing case equal to the primary is a detection."""
     if timed:
         return "timeout"
+    if crashed:
+        return "crashed"
     if failing:
         return "detected:" + primary if failing[0] == primary else "wrong_case:" + failing[0]
-    return "crashed" if crashed else "survived"
+    return "survived"
 
 
-def known_cases():
-    """The frozen validator's case set for the landed stages (never a private copy), None when it cannot be read."""
+def known_case_inventories():
+    """The frozen gate's per-binary requirements, preserving exact sets and Floor supersets."""
     sys.path.insert(0, str(ROOT / "tools"))
     try:
         import check  # the frozen gate; imported only to read its inventory, never to run a lane
     finally:
         sys.path.pop(0)
-    ids = [stage["id"] for stage in check.SI_STAGES if stage["id"] not in ("21m", "21d")]
-    return check.si_case_names(check.si_requirements(check.ROOT, ids))
+    return dict(check.si_requirements(check.ROOT, check.marker_ids(check.ROOT))["inventories"])
+
+
+def parse_case_report(stdout, required, exact_cases=None):
+    """Accept only strict, complete optimized case JSON matching required or green-control cases."""
+    try:
+        report = strict_json(stdout)
+    except (TypeError, ValueError):
+        return None
+    if (type(report) is not dict or set(report) != {"ndebug", "cases"} or report.get("ndebug") is not True or
+            type(report.get("cases")) is not list or not report["cases"]):
+        return None
+    names = []
+    for case in report["cases"]:
+        if (type(case) is not dict or set(case) != {"name", "checks", "status"} or
+                type(case.get("name")) is not str or not case["name"] or
+                type(case.get("checks")) is not int or case["checks"] < 1 or
+                case.get("status") not in ("passed", "failed")):
+            return None
+        names.append(case["name"])
+    named = set(names)
+    if (len(names) != len(named) or
+            (names != exact_cases if exact_cases is not None else
+             (not required <= named if isinstance(required, frozenset) else named != required))):
+        return None
+    return report["cases"]
+
+
+def report_status(cases, returncode):
+    """Pair a valid report with its required process exit code; signals and empty output never pass."""
+    if cases is None:
+        return "invalid_report"
+    has_failures = any(case["status"] == "failed" for case in cases)
+    if has_failures:
+        return "failed" if returncode == 1 else "invalid_report"
+    return "passed" if returncode == 0 else "crashed"
 
 
 class Campaign:
     def __init__(self, scratch, started):
-        self.scratch = scratch
+        self.scratch = scratch.resolve()
         self.started = started
-        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(scratch / "home"),
-                    "TMPDIR": str(scratch / "tmp")}
-        (scratch / "home").mkdir()
-        (scratch / "tmp").mkdir()
-        self.tree = scratch / "tree"
-        self.build = self.tree / "build"
+        self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.scratch / "home"),
+                    "TMPDIR": str(self.scratch / "tmp")}
+        (self.scratch / "home").mkdir()
+        (self.scratch / "tmp").mkdir()
+        self.tree = (self.scratch / "tree").resolve()
+        self.build = (self.tree / "build").resolve()
 
     def budget(self):
         if time.monotonic() - self.started > GLOBAL_BUDGET:
@@ -298,55 +432,218 @@ class Campaign:
         return "timeout" if timed else ("ok" if code == 0 else "build_error")
 
     def purge(self):
-        # Objects, libraries and the campaign executables (the Phase 16 lesson).
+        # Purge all compiler products and test executables, including multi-config subdirectories.
+        removed = []
         for path in self.build.rglob("*"):
-            if path.is_file() and (path.suffix in (".o", ".a") or (path.parent == self.build and path.name in BINARIES)):
+            if path.is_file() and (path.suffix in (".o", ".obj", ".a", ".lib") or path.name in BINARIES):
+                removed.append(self.label(path))
                 path.unlink()
+        remaining = [p for p in self.build.rglob("*") if p.is_file() and
+                     (p.suffix in (".o", ".obj", ".a", ".lib") or p.name in BINARIES)]
+        if remaining:
+            raise Fault("purge left build products: " + ", ".join(self.label(p) for p in remaining[:8]))
+        return sorted(removed)
 
-    def run_binaries(self, binaries):
-        failing, timed, crashed, results = [], False, False, {}
+    def label(self, path):
+        try:
+            return path.relative_to(self.build).as_posix()
+        except ValueError:
+            raise Fault("build artifact escaped the build directory")
+
+    def dep_inputs(self, depfile):
+        try:
+            raw = depfile.read_text(errors="replace").replace("\\\r\n", " ").replace("\\\n", " ")
+        except OSError as error:
+            raise Fault("cannot read compiler dependency file: " + error.__class__.__name__)
+        _, separator, dependencies = raw.partition(":")
+        if not separator:
+            return set()
+        found = set()
+        for token in shlex.split(dependencies):
+            try:
+                found.add(Path(token).resolve())
+            except OSError:
+                continue
+        return found
+
+    def link_output(self, link_file):
+        try:
+            tokens = shlex.split(link_file.read_text(errors="replace"))
+        except OSError:
+            return None
+        output = None
+        for index, token in enumerate(tokens):
+            if token == "-o" and index + 1 < len(tokens):
+                output = tokens[index + 1]
+                break
+            if token.startswith("-o="):
+                output = token[3:]
+                break
+            if token.startswith("-o") and len(token) > 2:
+                output = token[2:]
+                break
+        if not output:
+            output = next((token for token in tokens if token.endswith((".a", ".lib"))), None)
+        if not output:
+            return None
+        path = Path(output)
+        if not path.is_absolute():
+            path = self.build / path
+        path = path.resolve()
+        try:
+            path.relative_to(self.build.resolve())
+        except ValueError:
+            raise Fault("CMake link output escaped the build directory")
+        return path
+
+    def required_artifacts(self, relative, binaries):
+        source = (self.tree / relative).resolve()
+        dependent_objects = []
+        for depfile in self.build.rglob("*.o.d"):
+            if source in self.dep_inputs(depfile):
+                obj = depfile.with_suffix("").resolve()
+                if obj.suffix == ".o":
+                    dependent_objects.append(obj)
+        dependent_objects = sorted(set(dependent_objects))
+        if not dependent_objects:
+            raise Fault("no compiler object depends on mutant source " + relative)
+        objects, archives, executables = set(), set(), set()
         for binary in binaries:
-            code, stdout, expired = self.spawn([str(self.build / binary)], RUN_TIMEOUT)
+            link_files = [p for p in self.build.rglob("link.txt") if p.parent.name == binary + ".dir"]
+            if not link_files:
+                raise Fault("no CMake test executable path for " + binary)
+            for link_file in link_files:
+                output = self.link_output(link_file)
+                if output is None:
+                    raise Fault("no linked executable path for " + binary)
+                executables.add(output)
+                command_text = link_file.read_text(errors="replace")
+                for obj in dependent_objects:
+                    if self.label(obj) in command_text:
+                        objects.add(obj)
+                try:
+                    tokens = shlex.split(command_text)
+                except ValueError as error:
+                    raise Fault("invalid CMake link command: " + error.__class__.__name__)
+                for token in tokens:
+                    if not token.endswith((".a", ".lib")):
+                        continue
+                    archive = Path(token)
+                    if not archive.is_absolute():
+                        archive = self.build / archive
+                    archive = archive.resolve()
+                    try:
+                        archive.relative_to(self.build.resolve())
+                    except ValueError:
+                        continue
+                    producer = next((p for p in self.build.rglob("link.txt")
+                                     if self.link_output(p) == archive), None)
+                    if producer is None:
+                        continue
+                    archive_command = producer.read_text(errors="replace")
+                    affected = [obj for obj in dependent_objects if self.label(obj) in archive_command]
+                    if affected:
+                        archives.add(archive)
+                        objects.update(affected)
+        if not objects:
+            raise Fault("no downstream object depends on mutant source for " + relative)
+        if not archives:
+            raise Fault("no downstream archive contains mutant object for " + relative)
+        return {"objects": sorted(objects), "archives": sorted(archives),
+                "executables": sorted(executables)}
+
+    def missing_products(self, products):
+        return [path for group in products.values() for path in group if not path.is_file()]
+
+    def require_absent(self, products):
+        present = [path for group in products.values() for path in group if path.exists()]
+        if present:
+            raise Fault("stale build products present before mutant compile: " +
+                        ", ".join(self.label(path) for path in present[:8]))
+
+    def product_record(self, products):
+        return {kind: [self.label(path) for path in paths] for kind, paths in products.items()}
+
+    def run_binaries(self, binaries, inventories, exact_cases=None):
+        failing, timed, crashed, results, reports = [], False, False, {}, {}
+        for binary in binaries:
+            candidates = sorted(p for p in self.build.rglob(binary) if p.is_file())
+            if not candidates:
+                results[binary] = "missing_artifact"
+                reports[binary] = []
+                continue
+            code, stdout, expired = self.spawn([str(candidates[0])], RUN_TIMEOUT)
             if expired:
                 timed = True
                 results[binary] = "timeout"
+                reports[binary] = []
                 continue
-            cases = CASE.findall(stdout)
-            failing.extend(cases)
-            results[binary] = "failed" if cases else ("passed" if code == 0 else "crashed")
-            if code != 0 and not cases:
+            cases = parse_case_report(stdout, inventories.get(binary, set()),
+                                      None if exact_cases is None else exact_cases.get(binary))
+            status = report_status(cases, code)
+            results[binary] = status
+            if cases is None:
+                reports[binary] = []
+            else:
+                reports[binary] = cases
+                failing.extend(case["name"] for case in cases if case["status"] == "failed")
+            if status in ("invalid_report", "crashed"):
                 crashed = True
-        return failing, timed, crashed, results
+        return failing, timed, crashed, results, reports
 
-    def control(self):
+    def control(self, inventories):
         if self.compile(BINARIES) != "ok":
             raise Fault("unmutated control did not build")
-        failing, timed, crashed, results = self.run_binaries(BINARIES)
+        failing, timed, crashed, results, reports = self.run_binaries(BINARIES, inventories)
         if failing or timed or crashed or set(results.values()) != {"passed"}:
             raise Fault("unmutated control did not pass: %s" % json.dumps(results, sort_keys=True))
-        return results
+        return results, {binary: [case["name"] for case in reports[binary]] for binary in BINARIES}
 
-    def mutant(self, row):
+    def mutant(self, row, inventories, control_cases):
         name, relative, search, replace, primary, binaries = row
+        products = self.required_artifacts(relative, binaries)
+        purged_before = self.purge()
+        self.require_absent(products)
         path = self.tree / relative
         original = path.read_bytes()
         mutated = apply_replacement(name, relative, original.decode(), search, replace)
         began = time.monotonic()
+        mutated_bytes = mutated.encode()
         try:
-            path.write_bytes(mutated.encode())
-            time.sleep(SETTLE)
-            os.utime(path)
+            path.write_bytes(mutated_bytes)
+            source_after = sha256(path.read_bytes())
+            if source_after != sha256(mutated_bytes) or source_after == sha256(original):
+                raise Fault("mutated source digest mismatch for " + name)
+            self.require_absent(products)
             built = self.compile(binaries)
+            missing = self.missing_products(products)
+            case_reports = {}
             if built != "ok":
-                return {"outcome": built, "failing": [], "seconds": time.monotonic() - began}
-            failing, timed, crashed, results = self.run_binaries(binaries)
+                outcome, failing, timed, crashed, results = built, [], False, False, {}
+            elif missing:
+                outcome, failing, timed, crashed, results = "missing_artifact", [], False, False, {}
+            else:
+                failing, timed, crashed, results, case_reports = self.run_binaries(binaries, inventories, control_cases)
+                outcome = ("missing_artifact" if "missing_artifact" in results.values() else
+                           classify(primary, failing, timed, crashed))
+            recreated = {kind: [self.label(p) for p in values if p.is_file()] for kind, values in products.items()}
         finally:
             path.write_bytes(original)
-            if sha256(path.read_bytes()) != sha256(original):
+            restored = sha256(path.read_bytes())
+            if restored != sha256(original):
                 raise Fault("restore of %s not confirmed by digest" % relative)
-            self.purge()
-        return {"outcome": classify(primary, failing, timed, crashed), "failing": failing, "binaries": results,
-                "primary": primary, "primary_hit": primary in failing, "seconds": time.monotonic() - began}
+            purged_after = self.purge()
+        first_failure = failing[0] if failing else None
+        return {"outcome": outcome, "failing": failing, "first_failure": first_failure, "binaries": results,
+                "binaries_run": list(binaries), "case_reports": case_reports,
+                "primary": primary, "primary_hit": bool(failing) and failing[0] == primary,
+                "source": {"before": sha256(original), "mutated": source_after, "restored": restored},
+                "artifacts": self.product_record(products), "recreated": recreated,
+                "missing": [self.label(path) for path in missing],
+                "freshness": {"purged_before_compile": purged_before,
+                              "absent_before_compile": self.product_record(products),
+                              "present_after_compile": recreated, "purged_after_run": purged_after},
+                "seconds": time.monotonic() - began}
 
 
 def campaign(build_dir, only):
@@ -354,11 +651,6 @@ def campaign(build_dir, only):
     rows = [r for r in MUTANTS if only is None or r[0] in only]
     if only is not None and len(rows) != len(only):
         raise Fault("unknown mutant in --only")
-    if only is None:
-        known = known_cases()
-        missing = sorted(r[0] for r in MUTANTS if r[4] not in known)
-        if missing:
-            raise Fault("primary case outside the frozen validator's inventory: " + ", ".join(missing))
     cache = build_dir / "irq-mutants-cache.json"
     record_path = build_dir / "irq-mutants-record.json"
     key = cache_key(names)
@@ -371,29 +663,36 @@ def campaign(build_dir, only):
             record["mode"] = "warm"
             record["warm_seconds"] = time.monotonic() - began
             write_json(record_path, record)
-            payload = json.loads(LINE.fullmatch(hit["line"])[1])
-            payload.update(mode="warm", total_seconds=hit["record"].get("total_seconds"),
-                           warm_seconds=record["warm_seconds"])
-            return "SI_MUTANTS_PASS " + json.dumps(payload, sort_keys=True), True
+            return hit["line"], True
+    inventories = known_case_inventories()
+    missing_binaries = sorted(set(BINARIES) - set(inventories))
+    if missing_binaries:
+        raise Fault("case inventory missing for campaign binaries: " + ", ".join(missing_binaries))
+    missing = sorted(row[0] for row in MUTANTS if not any(row[4] in inventories.get(binary, ()) for binary in row[5]))
+    if missing:
+        raise Fault("primary case outside its declared binary inventory: " + ", ".join(missing))
     guard_before = digest_of(names, GUARDED_ROOTS)
     scratch = Path(tempfile.mkdtemp(prefix="gamecubicle-irq-mutants-"))
     try:
         run = Campaign(scratch, began)
         run.copy_tree(names)
         run.configure()
-        control = run.control()
-        run.purge()
+        control, control_cases = run.control(inventories)
+        control_purged = run.purge()
         outcomes, details = {"unmutated_control": "passed"}, {}
         for row in rows:
-            details[row[0]] = run.mutant(row)
+            details[row[0]] = run.mutant(row, inventories, control_cases)
             outcomes[row[0]] = details[row[0]]["outcome"]
         total = time.monotonic() - began
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if digest_of(tree_files(), GUARDED_ROOTS) != guard_before:
         raise Fault("the working tree changed during the campaign")
-    record = {"mode": "cold", "version": VERSION, "key": key, "control": control, "mutants": details,
-              "total_seconds": total}
+    record = {"mode": "cold", "version": VERSION, "key": key, "control": control,
+              "control_binaries": list(BINARIES), "control_cases": control_cases,
+              "control_purged": control_purged, "inventory": [row[0] for row in rows],
+              "ordered_results": [{"name": row[0], "primary": row[4], **details[row[0]]} for row in rows],
+              "mutants": details, "total_seconds": total}
     write_json(record_path, record)
     if only is not None:
         return "SI_MUTANTS_PARTIAL " + json.dumps({"outcomes": outcomes}, sort_keys=True), True
@@ -404,13 +703,25 @@ def campaign(build_dir, only):
                         and not str(v).startswith("detected:"))
         raise Fault("campaign not fully detected: " + bad)
     write_json(cache, {"version": VERSION, "key": key, "line": line, "record": record})
-    payload = json.loads(line[len("SI_MUTANTS_PASS "):])
-    payload.update(mode="cold", total_seconds=total, warm_seconds=None)
-    return "SI_MUTANTS_PASS " + json.dumps(payload, sort_keys=True), True
+    return line, True
+
+
+def timeout_scale_controls():
+    if timeout_scale({}) != 1 or timeout_scale({"GC_TEST_TIMEOUT_SCALE": "4"}) != 4:
+        raise Fault("timeout scale control failed")
+    for bad in ("0", "-1", "100", " 1", "x", "1.0"):
+        try:
+            timeout_scale({"GC_TEST_TIMEOUT_SCALE": bad})
+        except ValueError as error:
+            if str(error) != "GC_TEST_TIMEOUT_SCALE must be 1-99":
+                raise Fault("timeout scale control rejected for wrong reason: " + bad)
+        else:
+            raise Fault("timeout scale accepted a malformed value: " + bad)
 
 
 def self_check():
     """No build: every bad shape must be refused by the rules the campaign applies."""
+    timeout_scale_controls()
     cases = 0
 
     def refuse(label, condition):
@@ -419,28 +730,104 @@ def self_check():
         cases += 1
         print("refused: " + label)
 
-    good = {k: "detected:x" for k in REQUIRED}
+    good = {row[0]: "detected:" + row[4] for row in MUTANTS}
     good["unmutated_control"] = "passed"
     line = "SI_MUTANTS_PASS " + json.dumps({"outcomes": good}, sort_keys=True)
-    record = {"mutants": {k: {"outcome": v} for k, v in good.items() if k != "unmutated_control"}}
+    inventories = known_case_inventories()
+    control_cases = {binary: sorted(inventories[binary]) for binary in BINARIES}
+    details = {}
+    for row in MUTANTS:
+        name, primary, binaries_run = row[0], row[4], list(row[5])
+        primary_binary = next(binary for binary in binaries_run if primary in control_cases[binary])
+        reports = {
+            binary: [{"name": case, "checks": 1, "status": "passed"} for case in control_cases[binary]]
+            for binary in binaries_run
+        }
+        next(case for case in reports[primary_binary] if case["name"] == primary)["status"] = "failed"
+        binary_results = {binary: ("failed" if binary == primary_binary else "passed") for binary in binaries_run}
+        details[name] = {"outcome": good[name], "primary": primary, "primary_hit": True,
+                         "first_failure": primary, "failing": [primary], "binaries_run": binaries_run,
+                         "binaries": binary_results, "case_reports": reports}
+    record = {"control_binaries": list(BINARIES), "control": {binary: "passed" for binary in BINARIES},
+              "control_cases": control_cases, "inventory": [row[0] for row in MUTANTS], "mutants": details}
+    record["ordered_results"] = [{"name": row[0], "primary": row[4], **details[row[0]]} for row in MUTANTS]
     assert valid_line(line) and record_agrees(line, record), "all-detected campaign must be cacheable"
-    assert len(MUTANTS) == 14 and {r[0] for r in MUTANTS} | {"unmutated_control"} == set(REQUIRED)
+    assert len(MUTANTS) == 15 and {r[0] for r in MUTANTS} | {"unmutated_control"} == set(REQUIRED)
     assert all(len(r) == 6 and r[5][0] == "irq_unit_api" for r in MUTANTS), "rows are name,file,search,replace,primary,bins"
+    assert {row[0]: row[4] for row in MUTANTS}["si_line_to_pi"] == "int_pi_registers"
+    green_report = {"ndebug": True,
+                    "cases": [{"name": name, "checks": 1, "status": "passed"}
+                              for name in control_cases["int_lines_api"]]}
+    green_json = json.dumps(green_report, separators=(",", ":"))
+    parsed_green = parse_case_report(green_json, inventories["int_lines_api"])
+    assert parsed_green is not None and report_status(parsed_green, 0) == "passed"
+    assert parse_case_report(green_json, inventories["int_lines_api"], control_cases["int_lines_api"]) is not None
+    assert parse_case_report(green_json, inventories["int_lines_api"],
+                             list(reversed(control_cases["int_lines_api"]))) is None
+    assert parse_case_report("", inventories["int_lines_api"]) is None and report_status(None, 0) == "invalid_report"
+    duplicate_json = green_json.replace('{"ndebug":true,', '{"ndebug":true,"ndebug":true,', 1)
+    assert parse_case_report(duplicate_json, inventories["int_lines_api"]) is None
+    failed_report = json.loads(green_json)
+    failed_report["cases"][0]["status"] = "failed"
+    parsed_failed = parse_case_report(json.dumps(failed_report), inventories["int_lines_api"])
+    assert parsed_failed is not None and report_status(parsed_failed, 1) == "failed"
+    assert report_status(parsed_failed, 0) == "invalid_report"
+    assert report_status(parsed_green, -11) == "crashed"
+    extra_payload = "SI_MUTANTS_PASS " + json.dumps({"outcomes": good, "mode": "warm"}, sort_keys=True)
+    duplicate_payload = "SI_MUTANTS_PASS {\"outcomes\":{},\"outcomes\":{}}"
+    assert not valid_line(extra_payload) and not valid_line(duplicate_payload)
     # the verdict of one run
     refuse("survivor", classify("p", [], False, False) == "survived" and not fully_detected(dict(good, ee_gate="survived")))
     refuse("timeout", classify("p", [], True, False) == "timeout" and not fully_detected(dict(good, ee_gate="timeout")))
     refuse("crash", classify("p", [], False, True) == "crashed" and not fully_detected(dict(good, ee_gate="crashed")))
     refuse("wrong primary", classify("p", ["q", "p"], False, False) == "wrong_case:q"
            and not fully_detected(dict(good, ee_gate="wrong_case:q")))
+    refuse("simultaneous crash", classify("p", ["p"], False, True) == "crashed"
+           and not fully_detected(dict(good, ee_gate="crashed")))
     refuse("build error", not fully_detected(dict(good, ee_gate="build_error")))
+    refuse("missing artifact", not fully_detected(dict(good, ee_gate="missing_artifact")))
     refuse("failing unmutated control", not fully_detected(dict(good, unmutated_control="failed")))
     refuse("extra name", not fully_detected(dict(good, extra_name="detected:x")))
     refuse("missing name", not fully_detected({k: v for k, v in good.items() if k != "ee_gate"}))
     assert classify("p", ["p", "q"], False, False) == "detected:p"
     # a record that disagrees with the line is refused
-    skewed = {"mutants": {k: dict(v) for k, v in record["mutants"].items()}}
+    clone = lambda value: json.loads(json.dumps(value))
+    skewed = clone(record)
     skewed["mutants"]["ee_gate"]["outcome"] = "survived"
     refuse("cache record disagreement", not record_agrees(line, skewed))
+    wrong_earlier = clone(record)
+    wrong_earlier["mutants"]["si_line_to_pi"].update(
+        outcome="wrong_case:earlier_case", primary_hit=False, first_failure="earlier_case",
+        failing=["earlier_case", "int_si_line"])
+    refuse("cache wrong earlier case", not record_agrees(line, wrong_earlier))
+    crashed_together = clone(record)
+    crashed_together["mutants"]["si_line_to_pi"]["binaries"]["irq_unit_api"] = "crashed"
+    refuse("cache primary with crash", not record_agrees(line, crashed_together))
+    failed_green = clone(record)
+    failed_green["control"]["int_lines_api"] = "invalid_report"
+    refuse("cache failing green control", not record_agrees(line, failed_green))
+    arbitrary_binary = clone(record)
+    arbitrary_binary["mutants"]["si_line_to_pi"]["binaries_run"] = ["unlisted_api"]
+    arbitrary_binary["mutants"]["si_line_to_pi"]["binaries"] = {"unlisted_api": "failed"}
+    arbitrary_binary["mutants"]["si_line_to_pi"]["case_reports"] = {"unlisted_api": []}
+    refuse("cache undeclared executable", not record_agrees(line, arbitrary_binary))
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-irq-cache-selfcheck-") as temporary:
+        cache = Path(temporary) / "cache.json"
+        cache.write_text(json.dumps({"version": VERSION, "key": "self-check", "line": line, "record": record}))
+        assert read_cache(cache, "self-check") is not None, "an exact green cache record should be reusable"
+        cache.write_text(json.dumps({"version": VERSION, "key": "self-check", "line": extra_payload,
+                                     "record": record}))
+        refuse("cache extra pass field", read_cache(cache, "self-check") is None)
+        malformed_outer = json.dumps({"version": VERSION, "key": "self-check", "line": line, "record": record},
+                                     separators=(",", ":"))
+        cache.write_text(malformed_outer.replace('"version":"%s",' % VERSION,
+                                                  '"version":"%s","version":"%s",' % (VERSION, VERSION), 1))
+        refuse("cache duplicate outer field", read_cache(cache, "self-check") is None)
+        for label, bad_record in (("wrong earlier case", wrong_earlier), ("simultaneous crash", crashed_together),
+                                  ("failing green control", failed_green), ("undeclared executable", arbitrary_binary)):
+            cache.write_text(json.dumps({"version": VERSION, "key": "self-check", "line": line,
+                                         "record": bad_record}))
+            refuse("cached " + label, read_cache(cache, "self-check") is None)
     # temporary copies: a missing and a duplicate replacement abort, an exact one applies once
     with tempfile.TemporaryDirectory(prefix="gamecubicle-irq-selfcheck-") as temporary:
         sample = Path(temporary) / "sample.c"
@@ -467,6 +854,9 @@ def self_check():
 def main(argv):
     if list(argv) == ["--self-check"]:
         self_check()
+        return
+    if list(argv) == ["--preflight"]:
+        print("IRQ_MUTANTS_PREFLIGHT_PASS mutants=%d" % validate_mutation_table())
         return
     build_dir, only, run = None, None, False
     arguments = list(argv)

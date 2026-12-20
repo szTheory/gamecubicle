@@ -26,6 +26,9 @@ typedef enum gc_status {
 #define GC_HOMEBREW_VI_PROFILE "homebrew-vi-1"
 #define GC_HOMEBREW_SI_PROFILE "homebrew-si-1"
 #define GC_HOMEBREW_INT_PROFILE "homebrew-int-1"
+#define GC_HOMEBREW_AUDIO_PROFILE "homebrew-audio-1"
+#define GC_HOMEBREW_GX_AUDIO_PROFILE "homebrew-gx-audio-1"
+#define GC_HOMEBREW_CPU_PROFILE "homebrew-cpu-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -34,7 +37,10 @@ typedef enum gc_status {
 typedef enum gc_content_format { GC_CONTENT_DOL, GC_CONTENT_ELF } gc_content_format;
 typedef enum gc_profile_id {
     GC_PROFILE_SYNTHETIC, GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI, GC_PROFILE_HOMEBREW_SI,
-    GC_PROFILE_HOMEBREW_INT /* 4: homebrew-int-1 */
+    GC_PROFILE_HOMEBREW_INT, /* 4: homebrew-int-1 */
+    GC_PROFILE_HOMEBREW_AUDIO, /* 5: homebrew-audio-1 */
+    GC_PROFILE_HOMEBREW_GX_AUDIO, /* 6: homebrew-gx-audio-1 */
+    GC_PROFILE_HOMEBREW_CPU /* 7: homebrew-cpu-1 */
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */
@@ -61,8 +67,11 @@ typedef struct gc_profile_info {
 #define GC_CAP_GUEST_TIME UINT32_C(2048)
 #define GC_CAP_MMIO UINT32_C(4096)
 #define GC_CAP_INTERRUPT UINT32_C(8192)
+#define GC_CAP_GX UINT32_C(16384)
+#define GC_CAP_CPU UINT32_C(32768)
 typedef enum gc_stop {
-    GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT
+    GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT,
+    GC_CLOCK_EXHAUSTED
 } gc_stop;
 typedef struct gc_registers {
     uint32_t gpr[32];
@@ -75,11 +84,14 @@ typedef struct gc_registers {
 typedef struct gc_control_registers { uint32_t lr; } gc_control_registers;
 /* Additive inspector; existing register/control layouts remain unchanged. */
 typedef struct gc_count_registers { uint32_t ctr; } gc_count_registers;
+/* Additive inspector for XER (SO, OV, CA, bits 16 to 23 and the byte count). Only the
+ * homebrew-cpu-1 forms write it, so it reads zero on every earlier profile. */
+typedef struct gc_fixed_point_registers { uint32_t xer; } gc_fixed_point_registers;
 typedef struct gc_progress {
     gc_stop stop;
     uint32_t retired;
     uint32_t pc;
-    uint32_t instruction; /* Faulting word; zero for completion/budget/fetch fault. */
+    uint32_t instruction; /* Faulting word when available, zero otherwise. */
 } gc_progress;
 
 /* All calls are synchronous. The caller serializes access to each machine and
@@ -88,7 +100,8 @@ typedef struct gc_progress {
  * On error, caller output parameters and machine state are unchanged (the one carve-out is
  * gc_read_video returning GC_BUFFER_TOO_SMALL, which fills *info and writes no pixel; see below).
  * reset requires a live machine, zeroes RAM/registers, restores owned image and
- * entry PC, and clears terminal state without allocating. destroy(NULL) is safe.
+ * entry PC, and clears terminal state without allocating. For homebrew-audio-1,
+ * reset also starts an empty successor audio generation. destroy(NULL) is safe.
  */
 gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out);
 /* Synthetic-only load validates before mutation, copies replacement content,
@@ -113,7 +126,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
 /* Options form of gc_create_homebrew that also selects the profile.
  * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
  * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
- * GC_PROFILE_HOMEBREW_SI or GC_PROFILE_HOMEBREW_INT (the synthetic profile and unknown values included) returns
+ * GC_PROFILE_HOMEBREW_SI, GC_PROFILE_HOMEBREW_INT, GC_PROFILE_HOMEBREW_AUDIO,
+ * GC_PROFILE_HOMEBREW_GX_AUDIO or GC_PROFILE_HOMEBREW_CPU returns
  * GC_INVALID_ARGUMENT before any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
@@ -134,13 +148,39 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * interface mask register and cause register at 0xCC003004 and 0xCC003000 (aligned 32-bit accesses only); each level is
  * derived from the device state when it is looked at, so acknowledging at the source clears it. No other interrupt
  * source exists, and the test seam that raises the line directly is private. Every other fault stays a sticky
- * terminal stop. The profile is spec-derived and hardware-unverified, and the other four profiles refuse the new forms
- * and the processor-interface registers exactly as before. On this profile only, a 32-bit aligned data load or store
+ * terminal stop. The profile is spec-derived and hardware-unverified. These interrupt facilities are available
+ * on homebrew-int-1 and homebrew-audio-1. On these profiles, a 32-bit aligned data load or store
  * below 0x80000000 whose word lies inside RAM reaches the same RAM bytes as the cached address 0x80000000 plus that
  * address, whatever the machine status register's data-translation bit holds (label mem_phys_alias_data_words:
  * project-defined, hardware-unverified, supported by one source); halfword and byte accesses, misaligned words and
  * instruction fetches at those addresses still fault, and the other four profiles fault at low addresses as before.
- * gc_load_homebrew accepts all four homebrew profiles and keeps the machine's profile. */
+ * GC_PROFILE_HOMEBREW_AUDIO ("homebrew-audio-1", GC_HOMEBREW_AUDIO_PROFILE) adds a project-defined,
+ * hardware-unverified AI counter and DMA capture model and the GC_CAP_AUDIO pull interface below.
+ * GC_PROFILE_HOMEBREW_GX_AUDIO ("homebrew-gx-audio-1", GC_HOMEBREW_GX_AUDIO_PROFILE) keeps
+ * these capabilities and adds GC_CAP_GX. Its project-defined, hardware-unverified byte FIFO
+ * accepts the bounded direct XY and flat opaque grayscale quad stream and a fixed 32-by-12
+ * display copy. A complete copy writes guest RAM before VI can latch it at the same boundary.
+ * gc_read_video retains its VI-latched XFB contract.
+ * GC_PROFILE_HOMEBREW_CPU ("homebrew-cpu-1", GC_HOMEBREW_CPU_PROFILE) keeps these devices and
+ * capabilities and adds GC_CAP_CPU: the integer arithmetic, logical, rotate, shift and compare forms, the CR
+ * logical and move forms, the XER, LR and CTR moves, isync, tw and twi (a taken trap is refused) and every
+ * BO, AA and LK form of the branches, and the single-register loads and stores (update, indexed and byte-reversed
+ * forms), lmw, stmw and the cache forms dcbz, dcbf, dcbst, dcbt, dcbtst and icbi. It is spec-derived and
+ * hardware-unverified. Every earlier profile refuses the words it adds, and keeps strict alignment. Memory policy
+ * (project policy, not a hardware claim): a halfword or word access at any alignment succeeds when all of its bytes
+ * lie in cached RAM or in the uncached alias; a range that straddles the end of either, wraps the address space or
+ * touches the hardware window faults with nothing changed, and an aligned device access behaves as on
+ * homebrew-gx-audio-1. Byte loads read RAM and the alias only. lmw and stmw need a word-aligned address and the
+ * whole 4*(32-rD) byte range in RAM or the alias, checked before any register or byte changes; lmw with rA inside
+ * the loaded range (or rD of 0) is refused; stmw of r31 alone is exactly stw and may reach a device. dcbz zeroes the
+ * aligned 32-byte block holding the address, as one write, in RAM or the alias only; dcbf, dcbst and icbi need the
+ * addressed byte mapped and change no data; dcbt and dcbtst change nothing and never fault. No cache, coherency or
+ * lock model is claimed. Each retired instruction, lmw, stmw and dcbz included, costs the same ticks_per_retired. A
+ * refused or faulting word changes no register, LR, CTR, XER, CR, PC, RAM or guest time and is reported in
+ * gc_progress.instruction.
+ * gc_load_homebrew accepts all seven homebrew profiles and keeps the machine's profile. A successful
+ * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
+ * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
                                 size_t size, gc_machine **out);
 gc_status gc_load_homebrew(gc_machine *machine, gc_content_format format,
@@ -149,7 +189,9 @@ gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
- * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT; homebrew-int-1 adds INTERRUPT. Capabilities are static per profile.
+ * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT; homebrew-int-1 adds INTERRUPT;
+ * homebrew-audio-1 adds AUDIO; homebrew-gx-audio-1 adds GX; homebrew-cpu-1 adds CPU. Capabilities
+ * are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
  * NULL machine/output is invalid and preserves caller output. */
@@ -158,10 +200,14 @@ gc_status gc_require_capabilities(const gc_machine *machine, uint32_t required);
 
 /* Work units are retired instructions, never cycles. budget > GC_MAX_BUDGET
  * is refused unchanged. Zero always reports exhaustion/zero work, no mutation.
- * Positive calls return sticky completion/faults with zero extra work until reset.
+ * Positive calls return sticky stops with zero extra work until reset or replacement.
  * Completion wins when reached on the last permitted instruction. Only whole
  * successful instructions retire; a fault preserves that instruction's destination
  * and PC, while earlier successful instructions in the call remain committed.
+ * GC_CLOCK_EXHAUSTED reports that the next retirement would exceed UINT64_MAX model
+ * ticks. Events due at the last reachable tick are processed before reporting the
+ * stop, including when the last retirement also uses the full budget. The clock
+ * stays at the last reached tick and latched output remains readable.
  */
 gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
 
@@ -174,6 +220,7 @@ gc_status gc_advance(gc_machine *machine, uint32_t budget, gc_progress *out);
 gc_status gc_read_registers(const gc_machine *machine, gc_registers *out);
 gc_status gc_read_control_registers(const gc_machine *machine, gc_control_registers *out);
 gc_status gc_read_count_registers(const gc_machine *machine, gc_count_registers *out);
+gc_status gc_read_fixed_point_registers(const gc_machine *machine, gc_fixed_point_registers *out);
 /* Additive inspector for the homebrew-vi-1 model clock; v1 layout is 32 bytes.
  * homebrew-vi-1 adds a deterministic model clock. Ticks advance by a fixed amount per retired
  * instruction (ticks_per_retired, versioned by model_version); they are never hardware cycles and
@@ -246,6 +293,48 @@ typedef struct gc_video_info {
 } gc_video_info;
 gc_status gc_query_video(const gc_machine *machine, gc_video_info *info);
 gc_status gc_read_video(const gc_machine *machine, gc_video_info *info, void *buf, size_t cap);
+
+/* Project-defined, hardware-unverified raw audio of homebrew-audio-1 (GC_CAP_AUDIO).
+ * The ring retains up to 16384 complete frames. A generation starts at serial 0; end_serial
+ * is exclusive. Create starts at generation 1. Reset and successful replacement discard the
+ * retained frames and invalidate earlier cursors. Terminal stops leave retained frames readable.
+ *
+ * Both const calls check NULL machine/info, capability, then exact struct_size. Read also checks
+ * that samples is present for positive capacity_frames, the generation matches, and serial does
+ * not exceed end_serial. Missing capability returns GC_UNSUPPORTED_CAPABILITY; other refusals
+ * return GC_INVALID_ARGUMENT. Any refusal leaves all outputs untouched.
+ *
+ * Capacity is in complete frames: each frame is two host-native int16_t samples, interleaved
+ * channel 0/left then channel 1/right. The caller provides room for that many pairs. A successful
+ * read copies up to capacity_frames, stopping at a source, rate or time discontinuity, and leaves
+ * the buffer tail untouched. The rate is 486000000 / ticks_per_frame, and first_frame_tick is the
+ * returned frame's sample position in model ticks. Disabled, zero-length and invalid DMA emit
+ * timed silence with their own source kinds; a PCM frame may also contain two zero samples.
+ *
+ * Each caller owns its cursor. A lagging cursor starts at oldest_serial in the same call, and
+ * lost_frames reports the skipped count. Update serial to next_serial to continue. An empty
+ * read (including capacity_frames == 0 with samples == NULL) still reports next_serial and
+ * lost_frames, with zero frame count, first serial, first tick and rate, and source kind NONE.
+ * Both calls retain the synchronous, serialized, accessible and non-overlapping buffer obligations. */
+#define GC_AUDIO_SOURCE_NONE UINT32_C(0)
+#define GC_AUDIO_SOURCE_PCM UINT32_C(1)
+#define GC_AUDIO_SOURCE_DISABLED UINT32_C(2)
+#define GC_AUDIO_SOURCE_ZERO_LENGTH UINT32_C(3)
+#define GC_AUDIO_SOURCE_INVALID UINT32_C(4)
+typedef struct gc_audio_cursor {
+    uint64_t generation, serial;
+} gc_audio_cursor;
+typedef struct gc_audio_info {
+    uint32_t struct_size, capacity_frames;
+    uint64_t generation, oldest_serial, end_serial, refused_blocks;
+} gc_audio_info;
+typedef struct gc_audio_read_info {
+    uint32_t struct_size, frames_read, source_kind, rate_numerator, ticks_per_frame, reserved;
+    uint64_t first_frame_serial, first_frame_tick, next_serial, lost_frames;
+} gc_audio_read_info;
+gc_status gc_query_audio(const gc_machine *machine, gc_audio_info *info);
+gc_status gc_read_audio(const gc_machine *machine, gc_audio_cursor cursor, gc_audio_read_info *info,
+                        int16_t *samples, size_t capacity_frames);
 
 /* Host pads and rumble of homebrew-si-1 (GC_CAP_INPUT). The host owns four standard-pad ports; the guest sees a
  * port's pad only when a poll or a transfer reads it (see the profile document), never at the call. Everything

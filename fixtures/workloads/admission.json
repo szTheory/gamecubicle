@@ -1,0 +1,106 @@
+{
+  "allowed_optimization": [
+    "O2",
+    "Os"
+  ],
+  "claim": "Third-party crypto, game logic and compression with a project platform layer, not unmodified software. Products are hashes only. The heatshrink entry shows guest and host agreement, not independent correctness.",
+  "committed_upstream_files": [],
+  "local_use": true,
+  "producer": {
+    "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "archive_size": 54001240,
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "frontend": "clang version 22.1.8",
+    "host": "aarch64-macos",
+    "release": "0.17.1"
+  },
+  "products": {
+    "2048-O2": "1a1ab5198b28f5ebbba5b26fd633d981aa233134fc453cc74e486e3380ffcff3",
+    "aes-O2": "753ee2d851cc5fd8efa73bd79296a7c18b70b8338298f49833abe47803784b8e",
+    "arcfour-O2": "39e5ef9de66fefe09250301ee1eb0a877ec54ae5bada34eca0e2fce29b3e1aeb",
+    "base64-O2": "54fc299490336be62a598ff4889449a67cb52945dc1e90140ec7ecbe299892ec",
+    "blowfish-O2": "d16d7aaefc588daa8c40179a98f2b4d88af3d525e5309c99fc5997a9d8f35d91",
+    "des-O2": "03bc0aaff18e83eafccaf17b3d2c86ffcf32da5abf533ec33004478e23943d9e",
+    "heatshrink-O2": "1ab836a3d3d0df3ab173edfa101b2d2b0d87bd8f667999f3c4877d0c45bbe5d9",
+    "heatshrink-Os": "d1af04e9644ae0ace05a029411128a554d9c607b0c06efba1de02281d3232578",
+    "md2-O2": "d16c86c5a9d40e101f44603c95667602caf39156169935a11cc0a78ec58d64b9",
+    "md5-O2": "fd204c11d0b412c24aea13efee57f934ad03115d27ba8b72975bc83f9f2f229c",
+    "rot-13-O2": "d531404e2ceb29431879b97cd64fd9c542dc8979b6d6de572b8c4cb308e232d1",
+    "sha1-O2": "bdb593783428770096521e51c27c75a3d8c9bbdd4f8c8f16ee5a149be6619f8a",
+    "sha256-O2": "709bc3751f48eea6499193357f9426011e8a7469fae87e37595f9109d34e7f62"
+  },
+  "project_files": {
+    "2048/expected.json": "1085de83b57f2d61631e5d2759f61b447d26f2435dc4d0b4e0d1bfcd2cf07266",
+    "2048/harness.c": "a9a5752ca241ff2118a60f3a7ebe8648a9c4b351975f283e7dc237e4fc8f0307",
+    "2048/include/signal.h": "fdab341bbf394e54a423b5a8eabd6c7237b9cb39b5243e90f23594ed54e0c3ea",
+    "2048/include/stdio.h": "5bdbcb612716693cefc7f17e74385d89feb732a284752dffc53e6d72da870334",
+    "2048/include/termios.h": "d4ee16a93d0289860674d7ab1ebd91f59ebb93920204f390f69ba29c27765ebd",
+    "2048/include/time.h": "396168bd01b9d3538ea51218efce7d78c92bb97504665d9f249e5acb07fba062",
+    "2048/include/unistd.h": "68c0fa1dce108ae779cf996fb270b0c3b92f72a8058abc3c46c0f6c3dc40b421",
+    "2048/recipe.json": "32d98553b406cb17d65de1ba5e65f42b94162dec6063f99794506fefadb4d415",
+    "bcon/expected.json": "05464f49e6d4b9fbb5afd21e02082add9b24d0a79a87d90101d82ce7aff740bc",
+    "bcon/harness.c": "f7d333627ffc28fca26adff2b743edc6cb3c83cd35636e9fe7ebfaa130973fb8",
+    "bcon/include/memory.h": "6e2e6220a3012545d193185e1e2f6ad25140bcc9e5a6574c589dbfbb959888a2",
+    "bcon/include/stdio.h": "7c6cbadf50698303312f2f27443a4b079cc1a600b59f2bfdae38e6663e6539c7",
+    "bcon/recipe.json": "76851055cb556c1496e652902831e14744a5da8eab3d489e676038fa2799316b",
+    "heatshrink/expected.json": "c110c290b1aead33cdd22cb7a643769148e80251992cf6a19649ab1d19dd40f3",
+    "heatshrink/guest_main.c": "17667528c9ea59c7029fb07991328838e87ee3d3a5a535882f9c649607d5ff67",
+    "heatshrink/host_main.c": "f24c99cfb5e2331624443520c631e9890366673bb68cacf9c2bdc86018eaf44f",
+    "heatshrink/recipe.json": "a5431d51ae13a6fc909998e69ea37f7e9580ded4488ef98e373a00a702e25ff2",
+    "heatshrink/roundtrip.c": "8ce6837e1d45ac6420d29a868a86ef815890d91635f03e08c17a537b801d149c",
+    "heatshrink/roundtrip.h": "71f14c5e6585391621e5bd900542a83e563382d98cc5fa388d91aad9ad2fff33"
+  },
+  "publication_authorized": false,
+  "redistribution_authorized": false,
+  "schema": "gamecubicle.workload-admission.v1",
+  "upstream_record_sha256": "6e8a1b3550c2d2dab45973c677e4fa632e6b25f47735b9938b7b8ecc4efbbfc6",
+  "upstreams": [
+    {
+      "commit": "cfbde48414baacf51fc7c74f275190881f037d32",
+      "files_used": [
+        "aes.c",
+        "aes_test.c",
+        "arcfour.c",
+        "arcfour_test.c",
+        "base64.c",
+        "base64_test.c",
+        "blowfish.c",
+        "blowfish_test.c",
+        "des.c",
+        "des_test.c",
+        "md2.c",
+        "md2_test.c",
+        "md5.c",
+        "md5_test.c",
+        "rot-13.c",
+        "rot-13_test.c",
+        "sha1.c",
+        "sha1_test.c",
+        "sha256.c",
+        "sha256_test.c"
+      ],
+      "key": "bcon",
+      "license_id": "LicenseRef-README-public-domain-dedication",
+      "name": "B-Con/crypto-algorithms"
+    },
+    {
+      "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+      "files_used": [
+        "2048.c"
+      ],
+      "key": "2048",
+      "license_id": "MIT",
+      "name": "mevdschee/2048.c"
+    },
+    {
+      "commit": "7d419e1fa4830d0b919b9b6a91fe2fb786cf3280",
+      "files_used": [
+        "heatshrink_decoder.c",
+        "heatshrink_encoder.c"
+      ],
+      "key": "heatshrink",
+      "license_id": "ISC",
+      "name": "atomicobject/heatshrink"
+    }
+  ]
+}

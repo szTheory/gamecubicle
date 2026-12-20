@@ -1,0 +1,16 @@
+{
+  "schema": "gamecubicle.game-2048.recipe.v1",
+  "upstream": "mevdschee/2048.c",
+  "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+  "key": "2048",
+  "main_rename": "game2048_main",
+  "sources": ["start.s", "guest.c", "libc.c", "2048.c"],
+  "include_dir": "include",
+  "optimization": "-O2",
+  "kit_sources": ["devkit/libc.c"],
+  "producer": {
+    "release": "0.17.1",
+    "pinned_by": "fixtures/compiled/admission.json",
+    "input": "extracted authenticated Zig aarch64-macos directory"
+  }
+}

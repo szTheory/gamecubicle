@@ -1,0 +1,58 @@
+{
+  "schema": "gamecubicle.game-dol-admission.v1",
+  "version": 1,
+  "route_id": "project-game-dol-baseline-v1",
+  "scope": {
+    "local_use": "Local validation, replay, and qualification in this workspace only.",
+    "storage": "The exact listed fixture and evidence files may remain in this workspace.",
+    "modification": "No source, ELF, DOL, or expected-result modification is required or performed by this DOL conversion or admission check.",
+    "redistribution": "No permission is granted for redistribution or publication.",
+    "fixture_boundary": "This record covers only the listed direct-entry fixture and its evidence. It does not grant or infer rights in the emulator/core or any unrelated fixture.",
+    "claims": {
+      "gx_or_efb": false,
+      "third_party_compatibility": false,
+      "hardware_qualification": false,
+      "emulator_observation_used": false,
+      "runtime_execution_performed": false
+    }
+  },
+  "entries": [
+    {"path":"fixtures/game-probe/start.s","role":"guest_startup_source","origin":{"kind":"project-authored-source","revision":"4ce8d8a270bd01f100b4378fd022b86e146af9ab"},"sha256":"c5e1618aba37083aef1b55e2076b2bcd1e0aafa39719748327baf1e76e575e38","size_bytes":312,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-probe/guest.c","role":"guest_program_source","origin":{"kind":"project-authored-source","revision":"4ce8d8a270bd01f100b4378fd022b86e146af9ab"},"sha256":"d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8","size_bytes":7313,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-probe/link.ld","role":"guest_linker_script","origin":{"kind":"project-authored-source","revision":"4ce8d8a270bd01f100b4378fd022b86e146af9ab"},"sha256":"b63b7a1893978ec8c792c6fff4ed221d7541e576d066b3a0ae7e08283412e8d7","size_bytes":1557,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-probe/form-rule.json","role":"static_form_rule","origin":{"kind":"project-authored-static-review-evidence","revision":"082b59244ec6628c67c7c7595fe11f5a94e9280c9c"},"sha256":"f92293a4ffe3165a2667d1acf8c135f6374365ecfccd798577a469858bc71688","size_bytes":6857,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-probe/probe-report.json","role":"static_probe_report","origin":{"kind":"project-authored-static-review-evidence","revision":"082b59244ec6628c67c7c7595fe11f5a94e9280c9c"},"sha256":"071f6d5646b5f70dcc86dd0b591c5815c81e091d1b3c4679b14da3d1fee55c18","size_bytes":14576,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"tools/probe_game.py","role":"current_static_probe_verifier_source","origin":{"kind":"project-authored-source","revision":"working-tree-extension-of-082b59244ec6628c67c7c7595fe11f5a94e9280c9c"},"sha256":"2266fe6257b1ecca6002f55ea7ae6944668548f27cdf3575429ea56df2fc51a4","size_bytes":69712,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/recipe.json","role":"original_compiler_recipe","origin":{"kind":"already-admitted-candidate-recipe","revision":"7d27262147091f557af1b5ffe0251c7b0004a0b2"},"sha256":"7fa39c9f119a08b69fba23e97b44e36e1cb2572fbfedb6cded42298133acd713","size_bytes":3999,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/fixture.elf","role":"already-admitted_guest_elf","origin":{"kind":"already-admitted-compiler-output","revision":"4ce8d8a270bd01f100b4378fd022b86e146af9ab"},"sha256":"9322f395666c1aff24fd88eda1585c44d7deb7d12c70fc23931c00f648061bb6","size_bytes":2488,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/admission.json","role":"original_guest_admission_ledger","origin":{"kind":"prior-local-admission-record","revision":"082b59244ec6628c67c7c7595fe11f5a94e9280c9c"},"sha256":"8b1d61c079d0b5b37bbc81e11de43ea3e54e26bcc880c542a475a2059b2183ae","size_bytes":46926,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"tools/build_game_dol.py","role":"standard_library_dol_converter_source","origin":{"kind":"project-authored-converter","revision":"5b6894725cb24f30c8d0859989a8ffe592c3fe70"},"sha256":"68b32eeb91e20f5cc009a6d445d563caa354d11196c82a422031957928f68aed","size_bytes":41935,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/fixture.dol","role":"exact_local_dol_output","origin":{"kind":"existing_output_from_project_authored_converter","revision":"3964fe27004df7621688d8fb155bfb20c721c052"},"sha256":"25c0a73d7db0ce7d56746d9474937240ac07cad25dab9e4a32312b013caaaf4e","size_bytes":1812,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/dol-recipe.json","role":"dol_conversion_recipe","origin":{"kind":"project-authored-conversion-record","revision":"5b6894725cb24f30c8d0859989a8ffe592c3fe70"},"sha256":"7c21defb85ce5641712a3f7de4fcf8a52fc6381bd89eaa623059948823849b02","size_bytes":3407,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/dol-map.json","role":"static_dol_map","origin":{"kind":"project-authored-static-map","revision":"3964fe27004df7621688d8fb155bfb20c721c052"},"sha256":"2ba1a7914c0e6bdcc8220766ba194f53fc0b85e5d71d65f85662baa15334710e","size_bytes":17082,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"tools/game_reference.py","role":"current_source_oracle_derivation_tool","origin":{"kind":"project-authored-route-extension","revision":"5b6894725cb24f30c8d0859989a8ffe592c3fe70"},"sha256":"9d0193e623f91274cab9198beed2803fc597e6418233d24f38611b5fae93a55b","size_bytes":55933,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"tools/game_inputs.py","role":"bounded_source_input_reader","origin":{"kind":"project-authored-source","revision":"17887fc6acefb458d71b389618fa065f562b738b"},"sha256":"c6ba5d194fd68d667adab963d3f67e701d7527e3ce83cff32929ac3f445e283f","size_bytes":9595,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game/dol-oracle.json","role":"dol_route_oracle_manifest","origin":{"kind":"project-authored-route-oracle-binding","revision":"5b6894725cb24f30c8d0859989a8ffe592c3fe70"},"sha256":"67c73a4e6b79576d2978d0f4e4a67ffae906f275b13f3de8efeac44ec0b82c08","size_bytes":3874,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-oracle/contract.json","role":"source_game_contract","origin":{"kind":"project-authored-source-only-oracle","revision":"17887fc6acefb458d71b389618fa065f562b738b"},"sha256":"932f6d31140cdb640c556c62a687dccbc83f5075f2efe6809698100716bd38c4","size_bytes":3162,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-oracle/tape.json","role":"literal_controller_tape","origin":{"kind":"project-authored-source-only-oracle","revision":"17887fc6acefb458d71b389618fa065f562b738b"},"sha256":"cbc8f785c4d8a57082052164ff10e61ba523a421d36ef7b8110352306eb5faa9","size_bytes":2395,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-oracle/oracle.json","role":"independent_expected_observations","origin":{"kind":"source-only-expected-result","revision":"17887fc6acefb458d71b389618fa065f562b738b"},"sha256":"5780e29d0e6cb29dbbfbaeaec126665049f42aff94fcbde1799eca4b5b54bb33","size_bytes":75186,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}},
+    {"path":"fixtures/game-oracle/freeze.json","role":"source-only-oracle-freeze","origin":{"kind":"project-authored-freeze","revision":"eff28da3bf9247f4f931965d5b99accc48435098"},"sha256":"99ab82649f3a6bf48254462cf86c94e89b7527424ad435f5a838c4b80938188b","size_bytes":1629,"actions":{"local_use":"allowed","storage":"allowed","modification":"not_required","redistribution":"not_authorized"}}
+  ],
+  "authenticated_toolchain_provenance": [
+    {"role":"zig_release_archive","locator":"https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz","sha256":"75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d","size_bytes":54001240,"actions":{"local_use":"Historical authenticated input for the already-admitted ELF only; not used by this DOL conversion or checker.","storage":"External provenance only; not stored under this worktree.","modification":"Not applicable.","redistribution":"No permission is granted by this record."}},
+    {"role":"zig_release_signature","locator":"https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz.minisig","sha256":"8eaca867f4bce4c3f0e6099bff55c814903e753705c94db5c44e595fc46a783b","size_bytes":326,"actions":{"local_use":"Historical authenticated input for the already-admitted ELF only; not used by this DOL conversion or checker.","storage":"External provenance only; not stored under this worktree.","modification":"Not applicable.","redistribution":"No permission is granted by this record."}},
+    {"role":"zig_compiler_member","locator":"https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz#zig-aarch64-macos-0.17.1/zig","sha256":"bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5","size_bytes":199178272,"actions":{"local_use":"Historical authenticated input for the already-admitted ELF only; not used by this DOL conversion or checker.","storage":"External provenance only; not stored under this worktree.","modification":"Not applicable.","redistribution":"No permission is granted by this record."}}
+  ],
+  "separate_blocked_disposition": {
+    "id": "producer:image",
+    "path": "fixtures/methane/rights.json",
+    "sha256": "b248e48dfa6165ae0e99b23d1f99d5da887a4f5a61bb8f75a5d69766d1c7fb76",
+    "size_bytes": 71866,
+    "state": "blocked",
+    "local_use": "unresolved",
+    "storage": "unresolved",
+    "modification": "unused",
+    "redistribution": "deferred",
+    "evidence_blocker": "image_contents"
+  }
+}

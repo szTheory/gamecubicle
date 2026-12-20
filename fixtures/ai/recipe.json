@@ -1,0 +1,134 @@
+{
+  "argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "probe.elf",
+    "start.s",
+    "guest.c"
+  ],
+  "environment": {
+    "HOME": "isolated/home",
+    "LC_ALL": "C",
+    "PATH": "/usr/bin:/bin",
+    "TMPDIR": "isolated/tmp",
+    "ZIG_GLOBAL_CACHE_DIR": "isolated/global",
+    "ZIG_LOCAL_CACHE_DIR": "isolated/local"
+  },
+  "fallback_argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "fallback.elf",
+    "start.s",
+    "fallback.s"
+  ],
+  "fallback_policy": "An over-cut probe selects the declared original assembly only after its existing-form check. The frozen selected compiled route passed and this phase does not invoke either producer.",
+  "libraries": [],
+  "probe": {
+    "cut_verdict": "within-cut",
+    "phase22_recipe_sha256": "36ca42fe14368094b1964274ce827b4d53303a43f3b501b51a6e0e51054c34ea",
+    "report_sha256": "872f26073a03a5e844cdbaabbd1fc67292c61e4ee9c74828496a0e23765fd660",
+    "rule_sha256": "09dd373efa7c87d1124ed5fed13c864f3aa0e4a16243fd37398825861728a2d8",
+    "selected_route": "selected-compiled",
+    "sources_commit": "394ed38b9bd0ffd5fbcc6770563097e1bfb69212"
+  },
+  "profile": "homebrew-audio-1",
+  "rights": {
+    "assets": "Integer-generated samples only; no audio assets or other external content.",
+    "builder": "Project-owned probe and authenticated repository producer helpers.",
+    "fallback.s": "Original equivalent setup and generator in existing PowerPC forms.",
+    "guest.c": "Original freestanding setup and asymmetric integer PCM generator.",
+    "link.ld": "Original fixed direct-entry memory layout.",
+    "product": "Locally generated probe evidence, retained with source and build identities.",
+    "redistribution": "No permission granted by this admission.",
+    "start.s": "Original direct entry, external vector and interrupt handler shared by both routes."
+  },
+  "roles": {
+    "assembly": {
+      "fallback.s": [
+        ".main",
+        ".fill"
+      ],
+      "start.s": [
+        ".vector",
+        ".start",
+        ".isr"
+      ]
+    },
+    "compiled": {
+      "guest.c": [
+        ".main",
+        ".fill"
+      ],
+      "start.s": [
+        ".vector",
+        ".start",
+        ".isr"
+      ]
+    }
+  },
+  "sources_sha256": {
+    "fallback.s": "bb688dd1132329bf99b62d10092f1c46f653e86e66404c6ced0a9632b01b9f66",
+    "guest.c": "21e958715e26bfa79d8dd8ab67d3d93abb20472778efecfbf30b8f4ce97a9dda",
+    "link.ld": "e54fd6f0ed16ff238dc66a54a86595d7197162a7e77f26e5c27f328d1893f947",
+    "start.s": "bafd5bc8f7531faa1a008400e85a5220b3c83ba305ca764277d51e72caa7f32d"
+  },
+  "toolchain": {
+    "archive_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
+    "compiler_check": "SHA-256 over signed archive member before extraction; exact hash and version after extraction",
+    "producer": {
+      "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "archive_size": 54001240,
+      "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+      "frontend": "clang version 22.1.8",
+      "host": "aarch64-macos",
+      "key_id": "863aad8d55e700d9",
+      "release": "0.17.1",
+      "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+      "verification": "OpenSSL Ed25519 minisign primary+global"
+    },
+    "signature_url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz.minisig"
+  },
+  "version": 1
+}

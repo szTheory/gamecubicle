@@ -1,0 +1,343 @@
+{
+  "compile_argv": {
+    "2048.c": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-I",
+      "includes/project",
+      "-I",
+      "includes/workload",
+      "-I",
+      "includes/devkit",
+      "-Dmain=game2048_main",
+      "-c",
+      "2048.c",
+      "-o",
+      "2048.c.o"
+    ],
+    "guest.c": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-I",
+      "includes/project",
+      "-I",
+      "includes/workload",
+      "-I",
+      "includes/devkit",
+      "-c",
+      "guest.c",
+      "-o",
+      "guest.c.o"
+    ],
+    "libc.c": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-I",
+      "includes/project",
+      "-I",
+      "includes/workload",
+      "-I",
+      "includes/devkit",
+      "-c",
+      "libc.c",
+      "-o",
+      "libc.c.o"
+    ],
+    "start.s": [
+      "cc",
+      "-target",
+      "powerpc-freestanding",
+      "-mcpu=750",
+      "-mno-altivec",
+      "-O2",
+      "-g0",
+      "-ffreestanding",
+      "-fno-builtin",
+      "-fno-stack-protector",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+      "-fno-pic",
+      "-fno-pie",
+      "-fomit-frame-pointer",
+      "-fno-lto",
+      "-fno-optimize-sibling-calls",
+      "-I",
+      "includes/project",
+      "-I",
+      "includes/workload",
+      "-I",
+      "includes/devkit",
+      "-c",
+      "start.s",
+      "-o",
+      "start.s.o"
+    ]
+  },
+  "defines": {
+    "2048.c": [
+      "-Dmain=game2048_main"
+    ]
+  },
+  "dol": {
+    "sha256": "eab79b23fe6902d55498af4049cb5ee09998242b1ed1f4d3d5d7d43978afd9aa",
+    "size_bytes": 10246
+  },
+  "dol_bss": {
+    "address": 2147553280,
+    "size_bytes": 32800
+  },
+  "dol_entry": 2147496192,
+  "dol_sections": [
+    {
+      "dol_file_offset": 256,
+      "file_size": 16,
+      "guest_address": 2147496192,
+      "kind": "text",
+      "sha256": "4540341dc945cd4faf81ff99d1870a6ab966acb06a61af6ebf1864705d214387",
+      "slot": 0
+    },
+    {
+      "dol_file_offset": 288,
+      "file_size": 8812,
+      "guest_address": 2147497984,
+      "kind": "text",
+      "sha256": "fb84c0a4d8bdf90011bda5c3c01f13dc94308c5d25471bcf5402573133453e1b",
+      "slot": 1
+    },
+    {
+      "dol_file_offset": 9120,
+      "file_size": 1126,
+      "guest_address": 2147506816,
+      "kind": "data",
+      "sha256": "8602f8ded50b417b36ed03590eb0096aa916b2ac2c993f6270e023f1a9287f97",
+      "slot": 7
+    }
+  ],
+  "elf": {
+    "sha256": "a51b46286a4c3aeae919b03d859e0f1d0086cc6bb555555a47d776a52c512654",
+    "size_bytes": 12152
+  },
+  "include_dirs": [
+    "includes/project",
+    "includes/workload",
+    "includes/devkit"
+  ],
+  "include_inputs": {
+    "devkit/include/gc_result.h": {
+      "sha256": "5205778aeefb3e766307e8a5ce838907e0b3f30c7eb3186b344e934e9be87998",
+      "size_bytes": 1531
+    },
+    "devkit/include/stdbool.h": {
+      "sha256": "e92ca71ece0eed54ed5c0d2812032f5d35860d59c9b951c1c37aa8b5c895d5b5",
+      "size_bytes": 148
+    },
+    "devkit/include/stddef.h": {
+      "sha256": "48518eebd39099ce8fe1eedec9bc2c0c1774ed7fd8fd44b6dbbd1034fab8cc9b",
+      "size_bytes": 251
+    },
+    "devkit/include/stdint.h": {
+      "sha256": "69930d8a36234a6dc81147239f377e829c18bde4cd5bb715cfdb9f7a501bfa1b",
+      "size_bytes": 602
+    },
+    "devkit/include/stdlib.h": {
+      "sha256": "13169d95c2b92f2a20fe61b92b464eb56e92867b6ca9f734dddea4d400a40b57",
+      "size_bytes": 339
+    },
+    "devkit/include/string.h": {
+      "sha256": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
+      "size_bytes": 429
+    },
+    "fixtures/game-2048/include/stdio.h": {
+      "sha256": "2e777982dba18927b71fc37447da6f544b1b4127452cbaf4ca87b6170011b6e9",
+      "size_bytes": 1045
+    },
+    "fixtures/workloads/2048/include/signal.h": {
+      "sha256": "fdab341bbf394e54a423b5a8eabd6c7237b9cb39b5243e90f23594ed54e0c3ea",
+      "size_bytes": 309
+    },
+    "fixtures/workloads/2048/include/termios.h": {
+      "sha256": "d4ee16a93d0289860674d7ab1ebd91f59ebb93920204f390f69ba29c27765ebd",
+      "size_bytes": 474
+    },
+    "fixtures/workloads/2048/include/time.h": {
+      "sha256": "396168bd01b9d3538ea51218efce7d78c92bb97504665d9f249e5acb07fba062",
+      "size_bytes": 246
+    },
+    "fixtures/workloads/2048/include/unistd.h": {
+      "sha256": "68c0fa1dce108ae779cf996fb270b0c3b92f72a8058abc3c46c0f6c3dc40b421",
+      "size_bytes": 252
+    }
+  },
+  "instruction_forms": {
+    "0x80003100": {
+      "op14": 1,
+      "op15": 1,
+      "op18": 2
+    },
+    "0x80003800": {
+      "op10": 98,
+      "op11": 2,
+      "op12": 12,
+      "op14": 291,
+      "op15": 77,
+      "op16": 189,
+      "op18": 160,
+      "op19:16": 51,
+      "op20": 1,
+      "op21": 129,
+      "op24": 42,
+      "op26": 2,
+      "op28": 27,
+      "op31:11": 1,
+      "op31:119": 1,
+      "op31:124": 1,
+      "op31:136": 12,
+      "op31:215": 19,
+      "op31:23": 1,
+      "op31:235": 2,
+      "op31:24": 6,
+      "op31:26": 34,
+      "op31:266": 56,
+      "op31:28": 12,
+      "op31:316": 17,
+      "op31:32": 50,
+      "op31:339": 9,
+      "op31:40": 13,
+      "op31:407": 15,
+      "op31:412": 1,
+      "op31:444": 129,
+      "op31:467": 23,
+      "op31:491": 1,
+      "op31:60": 1,
+      "op31:75": 1,
+      "op31:824": 1,
+      "op31:87": 23,
+      "op31:954": 1,
+      "op32": 90,
+      "op33": 1,
+      "op34": 204,
+      "op35": 12,
+      "op36": 135,
+      "op37": 16,
+      "op38": 208,
+      "op39": 7,
+      "op44": 13,
+      "op7": 5,
+      "op8": 1
+    }
+  },
+  "libraries": [],
+  "link_argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O2",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "start.s.o",
+    "guest.c.o",
+    "2048.c.o",
+    "libc.c.o",
+    "-o",
+    "game-2048.elf"
+  ],
+  "producer": {
+    "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+    "mode": "extracted-directory",
+    "pinned_by": "fixtures/compiled/admission.json",
+    "release": "0.17.1"
+  },
+  "profile": "homebrew-cpu-1",
+  "reproduced": true,
+  "runtime": "none",
+  "scanned_words": 2207,
+  "schema": "gamecubicle.game-2048-producer.v1",
+  "source_inputs": {
+    "devkit/libc.c": {
+      "sha256": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",
+      "size_bytes": 2070
+    },
+    "fixtures/game-2048/guest.c": {
+      "sha256": "799ddad5ec9ab674c9d55d74e5ae60f7403ab413b954ace7513c373d4b072a5f",
+      "size_bytes": 6766
+    },
+    "fixtures/game-2048/link.ld": {
+      "sha256": "0515999100f0aef623d5cc594693ab50b8a8ed338962abe8691dd07a6c968dc2",
+      "size_bytes": 1243
+    },
+    "fixtures/game-2048/start.s": {
+      "sha256": "65d3b8d7fc54bd08c11b205d88292b3760f12e96840c837d7bdcbf9fd48d4f33",
+      "size_bytes": 184
+    }
+  },
+  "upstream": {
+    "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+    "license": "MIT",
+    "local_use": true,
+    "name": "mevdschee/2048.c",
+    "path": ".local/upstream/2048/2048.c",
+    "sha256": "90f794c675a696aa10980dd120d1f0503ee4ed33a61fef92c7df8f443f5b18a8",
+    "size_bytes": 12762
+  }
+}

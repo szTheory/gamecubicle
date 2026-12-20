@@ -1,0 +1,1 @@
+{"events":[{"checkpoint":"move_1","direction":"right"},{"checkpoint":"move_2","direction":"right"},{"checkpoint":"move_3","direction":"down"},{"checkpoint":"move_4","direction":"left"},{"checkpoint":"move_5","direction":"up"},{"checkpoint":"move_6","direction":"down"}],"schema":"gamecubicle.game-2048.tape.v1"}

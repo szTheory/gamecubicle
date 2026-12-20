@@ -1,0 +1,15 @@
+{
+  "producer": {
+    "sha256": "aa99e87cd0c3ab2cff96e4ef90fed729ab48954f508149bca06dbe48179fafe0",
+    "size_bytes": 4931
+  },
+  "replay": {
+    "sha256": "e22eccc0f9be77c8985c78e97cb6ff30dd43d90fe581a00fae225a7c360c8658",
+    "size_bytes": 9922
+  },
+  "rights": {
+    "sha256": "627e45f43985262b8b355ec1940a4e4aa1dec300708ae1568ecacfc3d579593f",
+    "size_bytes": 841
+  },
+  "schema": "gamecubicle.route-admission.v1"
+}

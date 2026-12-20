@@ -1,0 +1,40 @@
+{
+  "build_invocations": 1,
+  "claim": "Linked instruction eligibility only. Device and installed audio behavior await later phases.",
+  "classifier_sha256": "7bdc4a8af40562caebde3111dcf221937fe3ffc157b5124afbbb01dee3abc85b",
+  "compiled_sha256": "85c28c98e211c2b73cd71955b787dfc45a89de2e34118b036469a777dccc2d34",
+  "cut_verdict": "within-cut",
+  "freezing_commit": "e119ba4cfc564fafb253072fa2f7ff88718aa831",
+  "margins": {
+    "declared": 0,
+    "semantic": 2,
+    "total": 3
+  },
+  "new_forms": {
+    "declared": [],
+    "emergent": []
+  },
+  "oracle": {
+    ".planning/phases/22-gate-cost-and-oracle/22-ORACLE-SOURCES.md": "ea140b2a08616b893893b72f5380c6c93136122ea2d3440223e96c2184791bdd",
+    "fixtures/ai-oracle/freeze.json": "04fda2b5eff9db4ba5ba083e2ca34b3dc1684819e1bcabc27195963c8e41ac76",
+    "fixtures/ai-oracle/vectors.json": "f4c8bb7ea70388ec5632141de8eb16936dd9c7529c695c214cdde5874600c3bb",
+    "tools/ai_reference.py": "6c3ac180b78dffb5dae4f60e9f9f445f0039580605c4989107b010315f64a3aa"
+  },
+  "reason": "All three margins are nonnegative.",
+  "recipe_sha256": "36ca42fe14368094b1964274ce827b4d53303a43f3b501b51a6e0e51054c34ea",
+  "report_sha256": "872f26073a03a5e844cdbaabbd1fc67292c61e4ee9c74828496a0e23765fd660",
+  "rule_sha256": "09dd373efa7c87d1124ed5fed13c864f3aa0e4a16243fd37398825861728a2d8",
+  "selected_dependencies": [],
+  "selected_file": "probe.elf",
+  "selected_route": "selected-compiled",
+  "selected_sha256": "85c28c98e211c2b73cd71955b787dfc45a89de2e34118b036469a777dccc2d34",
+  "sources_commit": "394ed38b9bd0ffd5fbcc6770563097e1bfb69212",
+  "sources_sha256": {
+    "fallback.s": "bb688dd1132329bf99b62d10092f1c46f653e86e66404c6ced0a9632b01b9f66",
+    "guest.c": "21e958715e26bfa79d8dd8ab67d3d93abb20472778efecfbf30b8f4ce97a9dda",
+    "link.ld": "e54fd6f0ed16ff238dc66a54a86595d7197162a7e77f26e5c27f328d1893f947",
+    "start.s": "bafd5bc8f7531faa1a008400e85a5220b3c83ba305ca764277d51e72caa7f32d"
+  },
+  "tape_sha256": "da1b8834f99810837f819698bfdf06857dbceff4619153b9eb682d54eefa3aa2",
+  "version": 1
+}

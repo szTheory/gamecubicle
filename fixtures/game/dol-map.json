@@ -1,0 +1,476 @@
+{
+  "bss": {
+    "address": "0x80011000",
+    "dol_header_address": "0x80011000",
+    "dol_header_size": 1320,
+    "elf_program_header": 2,
+    "file_size": 0,
+    "memory_size": 1320
+  },
+  "dol_sections": [
+    {
+      "dol_file_offset": 256,
+      "elf_file_offset": 148,
+      "elf_program_header": 0,
+      "file_size": 44,
+      "guest_address": 2147496192,
+      "kind": "text",
+      "memory_size": 44,
+      "sha256": "7db52aaa25a510e846008895a4ea2cc1ae6eb8a2a26b7de9f9056cc9d7954a6b",
+      "slot": 0
+    },
+    {
+      "dol_file_offset": 300,
+      "elf_file_offset": 192,
+      "elf_program_header": 1,
+      "file_size": 1512,
+      "guest_address": 2147497984,
+      "kind": "text",
+      "memory_size": 1512,
+      "sha256": "c5b947c1c8b683f7a58054928587dca4610b1990c0d40b2c481e0e6a104c22f1",
+      "slot": 1
+    }
+  ],
+  "dol_sha256": "25c0a73d7db0ce7d56746d9474937240ac07cad25dab9e4a32312b013caaaf4e",
+  "dol_size_bytes": 1812,
+  "elf_program_headers": [
+    {
+      "address": 2147496192,
+      "alignment": 4,
+      "file_offset": 148,
+      "file_size": 44,
+      "flags": 5,
+      "index": 0,
+      "memory_size": 44,
+      "physical_address": 2147496192,
+      "type": 1
+    },
+    {
+      "address": 2147497984,
+      "alignment": 4,
+      "file_offset": 192,
+      "file_size": 1512,
+      "flags": 5,
+      "index": 1,
+      "memory_size": 1512,
+      "physical_address": 2147497984,
+      "type": 1
+    },
+    {
+      "address": 2147553280,
+      "alignment": 32,
+      "file_offset": 1728,
+      "file_size": 0,
+      "flags": 6,
+      "index": 2,
+      "memory_size": 1320,
+      "physical_address": 2147553280,
+      "type": 1
+    }
+  ],
+  "entry": "0x80003100",
+  "equivalence": {
+    "bss_zero_fill": {
+      "address": "0x80011000",
+      "dol_bss_matches": true,
+      "elf_filesz": 0,
+      "elf_memsz": 1320,
+      "loader_contract": "src/load_plan.h gc_plan_add with files=0 and memory=bss_size",
+      "size_bytes": 1320
+    },
+    "entry_matches": "0x80003100",
+    "file_backed_bytes_identical": true,
+    "runtime_execution_performed": false
+  },
+  "fixture_scope": {
+    "local_only": true,
+    "project_authored_guest": true,
+    "publication_or_redistribution_authorized": false,
+    "third_party_compatibility": false
+  },
+  "input_sha256": "9322f395666c1aff24fd88eda1585c44d7deb7d12c70fc23931c00f648061bb6",
+  "schema": "gamecubicle.game-dol-map.v1",
+  "static_first_contact_services": {
+    "dynamic_order_and_service_success": "unknown; must be observed in later bounded phase execution",
+    "gx_or_efb_claim": false,
+    "ordering_basis": "project source order and the statically reviewed direct call path; not dynamic execution evidence",
+    "runtime_and_link_boundary": {
+      "guest_runtime": "none",
+      "hardware_accuracy_claim": false,
+      "linked_libraries": [],
+      "linker_script": "fixtures/game-probe/link.ld",
+      "linker_script_sha256": "b63b7a1893978ec8c792c6fff4ed221d7541e576d066b3a0ae7e08283412e8d7",
+      "startup": "fixtures/game-probe/start.s",
+      "undefined_helpers": false
+    },
+    "services": [
+      {
+        "boundary": "DSP interface window",
+        "dol_file_offset": "0x108",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc005030",
+        "instruction": {
+          "form": "sth",
+          "word_be": "b0835030"
+        },
+        "order": 1,
+        "pc": "0x80003108",
+        "service": "startup_dsp_register_0x5030",
+        "source_evidence": {
+          "line": 8,
+          "path": "fixtures/game-probe/start.s",
+          "sha256": "c5e1618aba37083aef1b55e2076b2bcd1e0aafa39719748327baf1e76e575e38"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Project startup halfword write; register semantics are not hardware-qualified.",
+        "statically_inferred_value": "0x1"
+      },
+      {
+        "boundary": "DSP interface window",
+        "dol_file_offset": "0x110",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc005032",
+        "instruction": {
+          "form": "sth",
+          "word_be": "b0835032"
+        },
+        "order": 2,
+        "pc": "0x80003110",
+        "service": "startup_dsp_register_0x5032",
+        "source_evidence": {
+          "line": 10,
+          "path": "fixtures/game-probe/start.s",
+          "sha256": "c5e1618aba37083aef1b55e2076b2bcd1e0aafa39719748327baf1e76e575e38"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Project startup halfword write; register semantics are not hardware-qualified.",
+        "statically_inferred_value": "0x1400"
+      },
+      {
+        "boundary": "DSP interface window",
+        "dol_file_offset": "0x118",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc005036",
+        "instruction": {
+          "form": "sth",
+          "word_be": "b0835036"
+        },
+        "order": 3,
+        "pc": "0x80003118",
+        "service": "startup_dsp_register_0x5036",
+        "source_evidence": {
+          "line": 12,
+          "path": "fixtures/game-probe/start.s",
+          "sha256": "c5e1618aba37083aef1b55e2076b2bcd1e0aafa39719748327baf1e76e575e38"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Project startup halfword write; register semantics are not hardware-qualified.",
+        "statically_inferred_value": "0x8001"
+      },
+      {
+        "boundary": "SI command/output buffer",
+        "dol_file_offset": "0x3dc",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc006400",
+        "instruction": {
+          "form": "stw",
+          "word_be": "935b13f6"
+        },
+        "order": 4,
+        "pc": "0x80003ab0",
+        "service": "si_outbuf_command",
+        "source_evidence": {
+          "line": 84,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Source assigns the fixed SI command to OUTBUF0.",
+        "statically_inferred_value": "0x400300"
+      },
+      {
+        "boundary": "SI polling configuration",
+        "dol_file_offset": "0x3e4",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc006430",
+        "instruction": {
+          "form": "stw",
+          "word_be": "907b1426"
+        },
+        "order": 5,
+        "pc": "0x80003ab8",
+        "service": "si_poll_configuration",
+        "source_evidence": {
+          "line": 85,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Source writes the fixed SI polling value.",
+        "statically_inferred_value": "0x200080"
+      },
+      {
+        "boundary": "VI timing/configuration",
+        "dol_file_offset": "0x3ec",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc002000",
+        "instruction": {
+          "form": "sth",
+          "word_be": "b07bcff6"
+        },
+        "order": 6,
+        "pc": "0x80003ac0",
+        "service": "vi_first_register",
+        "source_evidence": {
+          "line": 87,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "First source-ordered VI halfword configuration write.",
+        "statically_inferred_value": "0xc0"
+      },
+      {
+        "boundary": "Software-rendered XFB in guest RAM",
+        "call_site": {
+          "dol_file_offset": "0x474",
+          "pc": "0x80003b48",
+          "target": "0x80003864",
+          "word_be": "4bfffd1d"
+        },
+        "dol_file_offset": "0x1b0",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0x80011000",
+        "instruction": {
+          "form": "stwu",
+          "word_be": "95070004"
+        },
+        "order": 7,
+        "pc": "0x80003884",
+        "service": "software_xfb_first_word",
+        "source_evidence": {
+          "line": 46,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "The project renderer stores directly to XFB RAM; this is not GX/EFB output.",
+        "statically_inferred_value": "0x10801080"
+      },
+      {
+        "boundary": "AI/DSP control status",
+        "dol_file_offset": "0x498",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc00500a",
+        "instruction": {
+          "form": "lhz",
+          "word_be": "a07b0000"
+        },
+        "order": 8,
+        "pc": "0x80003b6c",
+        "service": "ai_block_status_first_poll",
+        "source_evidence": {
+          "line": 127,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Conditional status poll precedes SI SISR polling in the source loop."
+      },
+      {
+        "boundary": "AI/DSP control status",
+        "condition": "AI block status bit is set",
+        "dol_file_offset": "0x4a4",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc00500a",
+        "instruction": {
+          "form": "sth",
+          "word_be": "b29b0000"
+        },
+        "order": 9,
+        "pc": "0x80003b78",
+        "service": "ai_block_status_ack",
+        "source_evidence": {
+          "line": 128,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Conditional status acknowledgement; whether the condition occurs is unknown.",
+        "statically_inferred_value": "0xc"
+      },
+      {
+        "boundary": "PCM buffer in guest RAM",
+        "call_site": {
+          "dol_file_offset": "0x4b4",
+          "pc": "0x80003b88",
+          "target": "0x80003800",
+          "word_be": "4bfffc79"
+        },
+        "condition": "AI block status is set and tone_state equals 1",
+        "dol_file_offset": "0x138",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0x80011400",
+        "instruction": {
+          "form": "stwu",
+          "word_be": "94831400"
+        },
+        "order": 10,
+        "pc": "0x8000380c",
+        "service": "pcm_tone_first_word",
+        "source_evidence": {
+          "line": 37,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Source-derived first packed PCM word; production depends on the later tone-state condition.",
+        "statically_inferred_value": "0xfc000480"
+      },
+      {
+        "boundary": "SI status/input readiness",
+        "dol_file_offset": "0x4f8",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc006438",
+        "instruction": {
+          "form": "lwz",
+          "word_be": "807b142e"
+        },
+        "order": 11,
+        "pc": "0x80003bcc",
+        "service": "si_status_first_poll",
+        "source_evidence": {
+          "line": 141,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Source polls SISR after the AI/DSP status check."
+      },
+      {
+        "boundary": "SI port-0 input buffer",
+        "dol_file_offset": "0x524",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc006404",
+        "instruction": {
+          "form": "lwz",
+          "word_be": "809b13fa"
+        },
+        "order": 12,
+        "pc": "0x80003bf8",
+        "service": "si_port0_input_high",
+        "source_evidence": {
+          "line": 147,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "First source-level read of the port-0 high input word."
+      },
+      {
+        "boundary": "SI port-0 input buffer",
+        "dol_file_offset": "0x528",
+        "dynamic_order_and_success": "unknown until Phase 30/32 execution",
+        "effective_address": "0xcc006408",
+        "instruction": {
+          "form": "lwz",
+          "word_be": "80bb13fe"
+        },
+        "order": 13,
+        "pc": "0x80003bfc",
+        "service": "si_port0_input_low",
+        "source_evidence": {
+          "line": 148,
+          "path": "fixtures/game-probe/guest.c",
+          "sha256": "d899948e4f0df82e27e533dc7328375d86f1dbf2f3fbc919636f44cac4915ae8"
+        },
+        "static_evidence": "DOL word decoded after ELF-to-DOL byte equivalence; source path/line is separately bound by digest.",
+        "statically_inferred_effect": "Second source-level read of the port-0 low input word."
+      }
+    ]
+  },
+  "static_instruction_forms": {
+    "evidence_class": "static ELF report reused only after byte-equivalence proof",
+    "functions": {
+      "_start": {
+        "address": "0x80003100",
+        "end_exclusive": "0x8000312c",
+        "instruction_forms": {
+          "addi": 4,
+          "addis": 2,
+          "b": 1,
+          "bl": 1,
+          "sth": 3
+        },
+        "source": "fixtures/game-probe/start.s",
+        "word_count": 11
+      },
+      "game_main": {
+        "address": "0x80003a04",
+        "end_exclusive": "0x80003de8",
+        "instruction_forms": {
+          "add": 3,
+          "addi": 56,
+          "addis": 11,
+          "andi.": 3,
+          "b": 7,
+          "bc-bo12": 16,
+          "bc-bo4": 6,
+          "bl": 4,
+          "cmpl": 1,
+          "cmpli": 18,
+          "lhz": 2,
+          "lwz": 12,
+          "mflr": 1,
+          "or": 9,
+          "ori": 5,
+          "rlwinm": 4,
+          "sth": 14,
+          "stw": 71,
+          "stwu": 5,
+          "subf": 1
+        },
+        "source": "fixtures/game-probe/guest.c",
+        "word_count": 249
+      },
+      "game_render": {
+        "address": "0x80003864",
+        "end_exclusive": "0x80003a04",
+        "instruction_forms": {
+          "add": 3,
+          "addi": 8,
+          "addis": 9,
+          "bc-bo12": 3,
+          "bdnz": 1,
+          "blr": 1,
+          "cmpli": 3,
+          "lwz": 4,
+          "mtctr": 1,
+          "ori": 5,
+          "rlwinm": 3,
+          "stw": 60,
+          "stwu": 3
+        },
+        "source": "fixtures/game-probe/guest.c",
+        "word_count": 104
+      },
+      "game_tone": {
+        "address": "0x80003800",
+        "end_exclusive": "0x80003864",
+        "instruction_forms": {
+          "addi": 1,
+          "addis": 8,
+          "blr": 1,
+          "ori": 7,
+          "stw": 7,
+          "stwu": 1
+        },
+        "source": "fixtures/game-probe/guest.c",
+        "word_count": 25
+      }
+    },
+    "report_candidate_sha256": "9322f395666c1aff24fd88eda1585c44d7deb7d12c70fc23931c00f648061bb6",
+    "source_report": "fixtures/game-probe/probe-report.json",
+    "source_report_sha256": "071f6d5646b5f70dcc86dd0b591c5815c81e091d1b3c4679b14da3d1fee55c18"
+  }
+}

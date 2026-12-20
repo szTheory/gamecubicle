@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<systemList>
+    <system>
+        <name>gamecubicle</name>
+        <fullname>GameCubicle</fullname>
+        <path>%ROMPATH%/gamecubicle</path>
+        <extension>.dol .DOL</extension>
+        <command label="GameCubicle (RetroArch)">~/.local/share/gamecubicle/launch-retroarch.sh %ROM%</command>
+        <platform>gc</platform>
+        <theme>gc</theme>
+    </system>
+</systemList>

@@ -2,8 +2,8 @@
 
 ## Scope and result
 
-The current local evidence establishes four existing machine routes plus one
-installed surface-output route and one installed raw-video route:
+The current local evidence establishes four original machine routes plus
+installed surface-output, raw-video and admitted-game replay routes:
 
 - `synthetic-integer-1`: original literal integer guest, mailbox 15/15, 28 retired
   instructions and its synthetic completion PC.
@@ -25,6 +25,11 @@ installed surface-output route and one installed raw-video route:
   compares 2,457,600 raw YUYV bytes with its own literal band specification. These are
   field-end snapshots copied from guest RAM, not a display, GX or timing result (see
   Installed VI qualification).
+- The exact admitted game ELF (2,488 bytes) runs through both installed consumers as
+  a synthetic direct-entry guest under `homebrew-audio-1`. The checked route compares
+  all 15 raw video checkpoints, 1,824 PCM frames and 15 port-0 rumble records against
+  the frozen source model (see Installed game qualification). This is a scripted
+  headless embedding result, hardware-unverified and specific to this fixture.
 - `homebrew-si-1` (capability 7735, the other three values unchanged): a serial-interface register
   file with four ports, standard-pad transfers, polls scheduled by the video-interface clock, and a public
   host API (`gc_set_pad_port`, `gc_read_pad_output`) with a rumble record, has native evidence from four
@@ -55,18 +60,20 @@ Installed VI qualification section and [its document](homebrew-vi-profile.md).
 
 A copied two-file standalone C consumer uses only installed public declarations and
 the imported normal archive. It executes all four machine routes, the separate
-surface output route and the raw VI route before and after relocation, with the old prefix absent, literal
+surface and raw VI output routes, and the admitted game route before and after relocation, with the old prefix absent, literal
 independent results, copied-input ownership and repeated reset. Actual compiled-header and imported-archive paths are inside the selected prefix
 and their hashes match the tested producer artifacts. Ambient conflict cannot replace
 explicit discovery; deliberate wrong-prefix selection fails specifically for identity.
 Exported metadata contains no producer or former-prefix paths.
 
-Caller-owned DOL/original-ELF/compiled-ELF/surface-ELF/VI-ELF copies live outside producer,
+Caller-owned DOL/original-ELF/compiled-ELF/surface-ELF/VI-ELF/game-ELF and game-expectation copies live outside producer,
 consumer and install trees. Actual copied hashes match admitted generated products
 before each positive prefix run, and inputs are excluded from installation. The
 demonstration reader accepts at most512bytes for legacy modes and1024bytes for
 `--compiled path`. The separate `--surface` route requires exactly1080 bytes and the
-`--vi` route exactly 2128 bytes and the `--irq` route exactly 3728 bytes; these limits differ from the core's32 MiB input cap. The original no-argument synthetic
+`--vi` route exactly 2128 bytes, the `--irq` route exactly 3728 bytes, and the `--game`
+route exactly 2,488 ELF bytes plus a 22,176-byte expectation file; these limits differ
+from the core's32 MiB input cap. The original no-argument synthetic
 consumer mode also remains checked.
 
 ## Reproduction
@@ -215,6 +222,216 @@ profile's, each on one line here:
 
 Every latch, geometry and blank rule is project-defined and hardware-unverified, and the
 route is not a display, GX, color or timing result. See [the profile document](homebrew-vi-profile.md#xfb-latch-and-frame-api).
+
+## AI device model qualification
+
+Phase 23 adds the `homebrew-audio-1` profile's sample-counter and AI DMA model.
+This is a deterministic project model, not a measured GameCube audio clock or
+hardware qualification. Its 486,000,000 ticks/second clock uses sample-frame
+periods of 10,116 and 15,174 ticks and eight-frame DMA block periods of 80,928
+and 121,392 ticks. AISFR and AIDFR are independent: AISFR set selects 10,116
+ticks while AIDFR set selects 15,174 ticks. These project choices preserve the
+frozen model even where cited software observations differ.
+
+AI DMA combines its programmed address halves, masks to the 26-bit physical
+address space and requires a complete 32-byte aligned block inside modeled RAM.
+Each scheduled event captures RAM at that event tick. Invalid blocks produce
+timed silence and one refusal count without MMIO reads. Captured stereo frames
+are two big-endian signed 16-bit values in left-then-right order. If reported,
+`first_frame_tick` is the first returned frame's sample-rate position, not the DMA
+block's capture tick. The AI sample compare and DMA completion causes are PI bits
+5 and 6, each gated by its own
+device mask and then the PI mask. The DSPCSR subset does not execute DSP
+instructions, transfer ARAM, or fabricate mailbox behavior; unsupported mixed
+operations refuse atomically.
+
+The model's periods, address behavior, capture timing and channel interpretation
+are project-defined. The independent Phase 22 oracle validates consistency with
+those frozen rules only. It does not establish physical sample rates, hardware
+capture timing, speaker wiring, DSP behavior, or retail compatibility. The
+[Phase 22 source inventory](../fixtures/ai-oracle/source-inventory.md)
+links the public register description, libogc and pinned Dolphin observations,
+including their conflicts and limits.
+
+## Installed audio qualification
+
+The local route uses the exact admitted `homebrew-audio-1` guest ELF, 1,240 bytes,
+SHA-256 `85c28c98e211c2b73cd71955b787dfc45a89de2e34118b036469a777dccc2d34`.
+Its original source, generator, layout, emitted forms and rights are recorded in
+[`fixtures/ai/admission.json`](../fixtures/ai/admission.json). The fixture uses
+integer-generated samples; the admission grants no redistribution permission.
+`tools/build_ai.py --check` verifies the product without running a producer, and
+`tools/ai_reference.py --check tests/audio_guest_api.c` independently checks the
+literal expectations before the native build.
+
+The completed focused 25g proof ran the admitted ELF through the native C API and
+through independently built initial and relocated package consumers. It matched all
+4,096 frames (16,384 bytes), all four guest advance/read partitions and the metadata
+against the independent literal. The first eight frames are timed disabled silence;
+PCM begins at sample-position tick 169,965. A later DMA block capture at tick 240,777
+is a separate event timestamp. The expected channels are signed 16-bit left then
+right; the output digest is
+`da1b8834f99810837f819698bfdf06857dbceff4619153b9eb682d54eefa3aa2`. The guest
+reports one AI compare, 64 AID completions, 65 external exception entries and 62
+buffer handoffs, with exact scheduled ticks and counters bound by
+[`fixtures/ai/oracle.json`](../fixtures/ai/oracle.json). These focused results are
+historical 25g evidence; fresh canonical lane receipts remain separate.
+
+The installed proof includes negative controls for missing input/output, truncation,
+changed bytes, within-lane byte order, swapped channels, stale output, and wrong or
+missing receipt fields. Stage keys are `initial_audio` and `relocated_audio`; the
+full 18-case AI/audio mutant inventory also requires a passing unmutated control and
+first failure at each registered semantic case. Final complete normal and actual
+ASan/UBSan lane outcomes are recorded in the Phase 25 validation and performance
+records after those lanes finish.
+
+There is no DSP execution or ARAM transfer; there is no retail audio qualification.
+Model periods, data ordering, interrupt and capture behavior remain
+project-defined and hardware-unverified. No firmware, game, playback device,
+hosted CI, physical hardware or external redistribution authority is involved. See
+the [`homebrew-audio-1` profile](homebrew-audio-profile.md) for the API and
+reproduction commands.
+
+## Installed game qualification
+
+The normal package check runs the exact admitted
+[game ELF](../fixtures/game/fixture.elf), 2,488 bytes, SHA-256
+`9322f395666c1aff24fd88eda1585c44d7deb7d12c70fc23931c00f648061bb6`, through the
+installed public header and archive at the initial and renamed relocated prefixes.
+The product's source, original recipe, local-only rights, and separately frozen
+contract, input tape, oracle and ancestry are recorded in the
+[admission](../fixtures/game/admission.json), [recipe](../fixtures/game/recipe.json),
+[guest source](../fixtures/game-probe/guest.c), [startup](../fixtures/game-probe/start.s),
+[linker layout](../fixtures/game-probe/link.ld), [static probe report](../fixtures/game-probe/probe-report.json),
+[contract](../fixtures/game-oracle/contract.json), [tape](../fixtures/game-oracle/tape.json),
+[expected observations](../fixtures/game-oracle/oracle.json) and
+[source freeze](../fixtures/game-oracle/freeze.json). The admission permits local
+validation, replay and qualification in this workspace only; it grants no
+redistribution or publication authority. The direct-entry state and interpreter
+boundary are detailed in the [companion profile](game-probe-profile.md).
+
+This is a synthetic direct-entry route, not a boot route. The consumer calls
+`gc_create_homebrew_ex` with `GC_PROFILE_HOMEBREW_AUDIO` and `GC_CONTENT_ELF`; the
+machine starts at the ELF entry `0x80003100` at model time zero. Before the first guest
+instruction, all exposed GPRs, CR, LR and CTR are zero. The 24 MiB RAM range is
+`[0x80000000, 0x81800000)`: construction clears it, maps each admitted `PT_LOAD`
+file extent, and leaves each segment's zero-fill tail as zero. The core does not run an
+IPL, firmware, disc loader or CRT. After entry, the guest's original `_start` sets its
+own stack register and programs devices; that guest startup is distinct from the
+machine's pre-entry state.
+
+The versioned profile reset values define device state at entry. The VI register file
+has its documented reset image with display enable `DCR.ENB` clear, and the video
+query initially reports `GC_NO_FRAME`; the guest later programs the XFB and reaches
+field checkpoints. Guest-visible SI registers and rumble records start at zero; the
+literal tape is supplied through the host pad API at its recorded ticks, not by a
+physical controller. AI control/count/compare/volume and DMA registers start at zero
+with DMA disabled, the PCM ring starts empty at generation 1/serial 0, and the modeled
+DSPCSR reads halted. Interrupt MSR/SRR state and PI mask start at zero, the
+decrementer starts at `0xFFFFFFFF`, and no source is pending. See the reset and device
+rules in the [VI](homebrew-vi-profile.md), [SI](homebrew-si-profile.md),
+[audio](homebrew-audio-profile.md) and [interrupt](homebrew-int-profile.md) profiles.
+
+The pinned static probe separates the set of forms permitted by the profile from the
+forms present in this one executable. Across its 389 instruction words, `.game.start`
+contains 11 words and `.game.text` contains 378; the exact statically present counts
+are:
+
+| ELF section | Statically present forms and counts |
+|---|---|
+| `.game.start` | `addi` 4, `addis` 2, `b` 1, `bl` 1, `sth` 3 |
+| `.game.text` | `add` 6, `addi` 65, `addis` 28, `andi.` 3, `b` 7, `bc-bo12` 19, `bc-bo4` 6, `bdnz` 1, `bl` 4, `blr` 2, `cmpl` 1, `cmpli` 21, `lhz` 2, `lwz` 16, `mflr` 1, `mtctr` 1, `or` 9, `ori` 17, `rlwinm` 7, `sth` 14, `stw` 138, `stwu` 9, `subf` 1 |
+
+The broader allowed subset, described in the
+[homebrew profile](homebrew-profile.md), includes forms that this ELF does not use.
+Static counts do not say how many times each instruction retires. The replay verifies
+the complete fixed execution and terminal observations, not a per-form runtime trace.
+
+The installed consumer reads a fixed 14-event port-0 input tape and checks 15 named
+checkpoints. Each checkpoint compares the guest mailbox and the complete 768-byte
+YUYV422 software XFB field (32 x 12, stride 64, with serial/parity/tick metadata),
+then reads and compares its exact PCM cursor range and metadata without advancing guest
+time, and checks the port-0 rumble output state. Across the run this is 11,520 raw video
+bytes, 1,824 original PCM frames (7,296 bytes) with sample-position metadata, and 15
+rumble records; the replay ends at tick 18,486,468 after 6,162,156 retired
+instructions. The expected values are serialized from the source-only model and
+literal tape, independent of consumer observations.
+
+Both installed prefixes use the same checked consumer and installed archive, with the
+old prefix absent during relocation. Each route checks fixture, archive and compiled
+public-header identity before execution; the complete 21,944-byte observations must
+equal the independent derivation and each other. `game_output` binds the expectation
+and observation digests, coverage, prefix identities and sorted control inventories in
+the package receipt. Each prefix also runs wrong-video, wrong-audio and wrong-rumble
+semantic controls, short ELF and expectation refusals, and an existing-output refusal
+that preserves its sentinel. The canonical reproduction commands are the normal and
+actual sanitizer commands under [Reproduction](#reproduction); only the normal lane
+installs consumers, while the actual ASan/UBSan lane covers native replay and controls
+and retains the existing explicit install refusal.
+
+The evidence demonstrates one narrow scripted headless embedding path for this admitted
+guest through the project's deterministic `homebrew-audio-1` model and installed C
+package. No GameCube route is qualified here: this does not establish boot, gameplay or
+hardware behavior. The guest's
+video bytes are software XFB data, not GX/EFB rendering or display output. This result
+does not qualify retail IPL/firmware/disc boot, DSP execution or ARAM transfer, physical
+hardware, host presentation or playback, third-party games, general PowerPC/GameCube
+compatibility, or other fixtures. The profile and result remain hardware-unverified.
+The in-process native API is not a sandbox: callers must provide valid accessible
+buffers and serialize calls on each machine as required by the API contract. No
+firmware, protected game, save or SDK material is used.
+
+## Installed bounded GX stage qualification
+
+The local-only GX stage uses the exact 4,520-byte project-authored DOL
+`fixtures/game-gx/fixture.dol` (SHA-256
+`5cef4ba64797e53ef33937daae1096378000cf62985f29de694eec5541fd47b5`). Its
+source, producer recipe, rights and static report are recorded in the GX admission
+and source records; the earlier baseline DOL is 1,812 bytes, SHA-256
+`25c0a73d7db0ce7d56746d9474937240ac07cad25dab9e4a32312b013caaaf4e`.
+Both are retained for local verification and storage only. Modification is limited
+to the documented local producer/reproduction process; redistribution and
+publication are not authorized. The Super Methane Brothers/libogc candidate remains
+blocked because exact source/member provenance and applicable rights have not been
+established; this project-authored fallback does not establish third-party
+compatibility.
+
+The installed route is synthetic direct entry under the named project GX/audio
+profile, not IPL, firmware or disc boot. The source-frozen tape and model compare
+named guest-time completion checkpoints, guest mailbox state, GX EFB pixels, copied
+guest XFB bytes, VI latch/scanout metadata and bounded raw PCM samples with public
+audio timing metadata. These are separate software-model boundaries; a host buffer
+does not imply hardware GX or display output. The audio result is a bounded AI-model
+sample comparison, not DSP execution, ARAM transfer, general audio-stack support or
+audible behavior. It does not establish GameCube hardware accuracy, physical timing
+or retail compatibility. See the Phase32 execution record for the actual local
+normal, ASan/UBSan and installed-prefix evidence and measured costs.
+
+## Installed 2048 play qualification
+
+The core-only observer replays three exact local DOLs on the extracted Linux x86-64 core. Paddle is
+the `homebrew-gx-audio-1` demo, Route is the `homebrew-si-1` puzzle, and 2048 is the
+`homebrew-cpu-1` guest. The observer reports `per-title geometry`: Paddle and Route render 32x12,
+and 2048 renders 128x128. The 2048 DOL is 10,246 bytes with SHA-256
+`eab79b23fe6902d55498af4049cb5ee09998242b1ed1f4d3d5d7d43978afd9aa`. It was built from the
+MIT-licensed upstream `mevdschee/2048.c` at commit
+`90343eb209e84fa9687d596f5d5eecfdf7d4df51` with a project platform layer, and it is local use only.
+
+The run is scripted and headless: RetroArch 1.14.0 under Xvfb, with the frontend delivering the
+six-event tape `right, right, down, left, up, down` one frame at a time through `xdotool` and a
+loopback network command interface. The observer compares the settled 128x128 frame after each
+press with the frozen oracle at `initial` and `move_1` through `move_6`. The second `right` is
+rejected, so `move_1` and `move_2` share a frame; the later down, up and down moves merge. Paddle
+and Route keep their passive 32x12 first-screen checks. The observer receipt records the three
+pictures and their digests, the seven scripted case names, the per-title geometry and the
+per-checkpoint timings. The independent oracle, tape and frame digests were frozen before the build
+or any emulator frame.
+
+Limits: this is a scripted headless Linux result, not physical play and not a Steam Deck run. The
+board is grey, not color, and there is no GX or EFB rendering and no audio output. The screenshot
+is the frame RetroArch received from the core, not what a display showed. The upstream logic
+passing its own rules does not establish third-party GameCube compatibility. No network benchmark
+ran. The Deck host-class runtime miss below stays a limitation.
 
 ## Installed pad qualification
 
@@ -374,7 +591,7 @@ Where the project had to choose, the choice and its label are on [the deviations
 | Interrupt profile (`homebrew-int-1`) | the interrupt stage inventories and the installed `--irq` route (exactly 3,728 bytes; nominal, fine and mixed partitions; wrong-partition, raw-flip and starved-handler failure controls; a hashed `irq_output` receipt in both builds). The case-to-stage mapping, the property table and the cost bound are in Interrupt inventories and cost, and the limits are in [the profile document](homebrew-int-profile.md) |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
-| CI preparation | Existing single-job canonical commands, local actionlint; hosted execution/timing unavailable |
+| CI preparation | Three hosted Linux jobs (native, sanitizers, pinned-Debian adapter) behind one fail-closed `ci-ok` rollup; measured critical path about 5 minutes |
 
 The separate report inventories remain mandatory. Empty reports and successful CTest
 exit alone cannot qualify a result. Passed-output capture is bounded to 1 MiB to retain
@@ -408,8 +625,10 @@ the runtime and installed package. No project redistribution/publication grant f
 
 Each successful canonical run emits `check-report.json` with monotonic preparation,
 configure/build, native/control, package and total durations plus build counts. Normal
-package receipts identify the exact tested archive/header and all five caller fixture products,
-plus the PGM only after its post-package validation.
+package receipts identify the exact tested archive/header and each admitted caller fixture product,
+including `game.elf`, plus the PGM only after its post-package validation. The game output API stage
+records its own `game_output_api_seconds`; package-stage time remains separately recorded as
+`package_seconds`.
 Per-run numerical observations are retained there and in execution summaries; changing
 a prose timing table does not trigger a self-invalidating source/hash/retest cycle.
 
@@ -422,12 +641,14 @@ library. The sanitizer lane performs no duplicate package proof. Negative freshn
 probes refuse before consumer builds, and input controls reuse an already-built consumer.
 No duplicate consumer build or producer rebuild remains within a successful package run.
 
-The prepared workflow has one job with canonical normal and instrumented commands, no
-matrix, downloads, caches or uploads. No remote/provider is configured. Hosted setup,
-fetch, critical path and cost remain unavailable; local durations are not hosted estimates
-or emulator throughput. Inspect actual first authorized hosted timings before adding a
-cache, matrix, dependency or concurrency. Versioned regression routing is validated and
-freshness-bound so a generic CMake detection no-op cannot qualify.
+The hosted workflow runs three Linux jobs — native, sanitizers, and the adapter in the
+pinned Debian image — and one fail-closed `ci-ok` rollup that branch protection requires.
+Hosted run 50410965980 measured 4m06s native, 4m59s sanitizers and 39s adapter, a 4m59s
+critical path. There is no matrix, cache or artifact upload in the contract lanes, and
+local durations are not hosted estimates or emulator throughput. Inspect actual hosted
+timings before adding a cache, matrix, dependency or concurrency. Versioned regression
+routing is validated and freshness-bound so a generic CMake detection no-op cannot
+qualify.
 
 A manual, non-gating local benchmark times guest execution separately from reset:
 `python3 tools/bench.py --tree .`, with `--rev <commit>` added to compare two source
@@ -603,6 +824,21 @@ average 3 to 8), not hardware cycles, not a hosted estimate and not emulator thr
   retired instruction against 2.575 for the same tree's guest with external interrupts never enabled, a ratio of
   1.34 against a registered bound of 1.5. The frozen bench verdict does not read the row and is unchanged.
 
+## QUAL-02 Deck limitation
+
+The final recorded Deck qualification is a limitation, not a pass. On the
+`steam-deck-zen2-4c8t-linux-x86_64` host class with the performance profile and quiet readings, the
+normal lane missed the 20 s median at `cpu_api 22.919 s` and `cpu_sweep_api 20.148 s`, while `cpu_fuzz_api 19.559 s` passes.
+The sanitizer lane passed at `cpu_api 30.564 s` against 80 s and the oracle at `oracle 0.696 s` against 20 s.
+The clang comparison changed the normal lane by less than one percent, so the miss is the Deck's
+sustained throughput, not code generation.
+
+`relative cost is unmeasured` because no valid cost sitting exists: the macOS sitting was
+refused as noisy and the Deck cost was not run, and the cost ratios are host-relative. The statement `the pre-registered bounds and stop rule are unchanged` holds, and no bound, baseline or verdict file was edited.
+The rule `no further Deck sitting is authorized` holds. QUAL-02 stays open as a limitation. If
+relative cost becomes necessary for a specific decision, the document explains what it would
+settle and proposes the quiet Mac run first. No Deck measurement was taken for this phase.
+
 ## Limits and next scope
 
 Qualification covers the original assembly guests and this exact admitted externally
@@ -614,9 +850,9 @@ The ELF address-pair policy and DOL overlap policy are explicit project choices.
 No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
 Gekko FPU/paired-single/MMU/cache, GX, tear-accurate or hardware-timed VI scanout,
 color calibration, interrupt delivery beyond the project-defined `homebrew-int-1` rules, PAL,
-DSP/ARAM/audio, SI beyond the project-defined `homebrew-si-1` register file,
+DSP execution/ARAM transfer/retail audio compatibility, SI beyond the project-defined `homebrew-si-1` register file,
 standard-pad transfers, scheduled polls and host pad API, DI, EXI/cards, snapshots,
-durable persistence, physical controllers or game qualification is claimed. The
+durable persistence, physical controllers or general game compatibility is claimed. The
 polled VI register file, model clock and field-end frame latch of `homebrew-vi-1` are
 project-defined and hardware-unverified. Native
 embedding is not a security sandbox: accessible buffers and per-instance serialized

@@ -1,4 +1,9 @@
 #include <gamecubicle/gamecubicle.h>
+#include "game_replay.h"
+#include "game_gx_replay.h"
+
+#include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -1225,7 +1230,8 @@ static int irq_route(const char *path, const char *partition) {
         goto cleanup;
     }
     if (run.mailbox[0] != PAD_FRAMES || run.mailbox[1] != 0) {
-        result = irq_fail("raw", 0, 0, run.mailbox[0] != PAD_FRAMES ? 0 : 1, run.mailbox[0] != PAD_FRAMES ? run.mailbox[0] : run.mailbox[1], PAD_FRAMES);
+        result = irq_fail("raw", 0, 0, run.mailbox[0] != PAD_FRAMES ? 0 : 1, run.mailbox[0] != PAD_FRAMES ? run.mailbox[0] : run.mailbox[1],
+                          run.mailbox[0] != PAD_FRAMES ? PAD_FRAMES : 0);
         goto cleanup;
     }
     if (run.mailbox[20] != IRQ_VI_ENTRIES || run.mailbox[21] != 0 || run.mailbox[22] != 0 || run.mailbox[23] != 0 ||
@@ -1257,7 +1263,327 @@ cleanup:
     return result;
 }
 
+/* The audio route observes the original 64-buffer guest. Its pinned ELF and
+ * independent schedule are checked by the package harness. */
+#define AUDIO_GUEST_SIZE 1240u
+#define AUDIO_FRAMES 4096u
+#define AUDIO_IDLE_FRAMES 8u
+#define AUDIO_FRAME_TICKS UINT32_C(10116)
+#define AUDIO_RATE UINT32_C(486000000)
+#define AUDIO_FIRST_TICK UINT64_C(169965)
+#define AUDIO_END_TICK UINT64_C(41595060)
+#define AUDIO_END_RETIRED UINT32_C(13865020)
+#define AUDIO_RING_CAPACITY UINT32_C(16384)
+#define AUDIO_MAILBOX UINT32_C(0x80000a00)
+#define AUDIO_WAIT_PC UINT32_C(0x80003120)
+#define AUDIO_PULL_CAP 257u
+
+struct audio_run {
+    gc_audio_cursor cursor;
+    uint64_t first_tick;
+    uint32_t rate_numerator, rate_denominator;
+    size_t frames;
+    uint8_t pcm[AUDIO_FRAMES * 4u];
+};
+
+static const char *audio_drain(const gc_machine *machine, struct audio_run *run, size_t cap) {
+    gc_audio_info summary = {.struct_size = sizeof(summary)};
+    if (gc_query_audio(machine, &summary) != GC_OK || summary.generation != run->cursor.generation ||
+        summary.capacity_frames != AUDIO_RING_CAPACITY || summary.oldest_serial ||
+        summary.refused_blocks || summary.end_serial < run->cursor.serial ||
+        summary.end_serial > AUDIO_IDLE_FRAMES + AUDIO_FRAMES)
+        return "ring";
+
+    while (run->cursor.serial < summary.end_serial) {
+        int16_t samples[2u * AUDIO_PULL_CAP];
+        gc_audio_read_info read = {.struct_size = sizeof(read)};
+        uint64_t first = run->cursor.serial;
+        int idle = first < AUDIO_IDLE_FRAMES;
+        uint64_t position = idle ? first : first - AUDIO_IDLE_FRAMES;
+        uint64_t expected_tick = (idle ? AUDIO_FRAME_TICKS : AUDIO_FIRST_TICK) + position * AUDIO_FRAME_TICKS;
+        uint64_t range_end = idle ? AUDIO_IDLE_FRAMES : AUDIO_IDLE_FRAMES + AUDIO_FRAMES;
+        if (gc_read_audio(machine, run->cursor, &read, samples, cap) != GC_OK ||
+            read.lost_frames || !read.frames_read || read.frames_read > cap ||
+            read.first_frame_serial != first || read.next_serial != first + read.frames_read ||
+            read.next_serial > range_end || read.next_serial > summary.end_serial ||
+            read.rate_numerator != AUDIO_RATE || read.ticks_per_frame != AUDIO_FRAME_TICKS ||
+            read.first_frame_tick != expected_tick || read.reserved ||
+            read.source_kind != (idle ? GC_AUDIO_SOURCE_DISABLED : GC_AUDIO_SOURCE_PCM))
+            return "range";
+        if (!idle && (position != run->frames || read.frames_read > AUDIO_FRAMES - run->frames))
+            return "pcm-range";
+
+        for (size_t i = 0; i < 2u * read.frames_read; ++i) {
+            if (idle) {
+                if (samples[i]) return "idle-sample";
+            } else {
+                uint16_t sample = (uint16_t)samples[i];
+                size_t offset = 4u * run->frames + 2u * i;
+                run->pcm[offset] = (uint8_t)(sample >> 8);
+                run->pcm[offset + 1u] = (uint8_t)sample;
+            }
+        }
+        if (!idle) {
+            if (!run->frames) {
+                run->first_tick = read.first_frame_tick;
+                run->rate_numerator = read.rate_numerator;
+                run->rate_denominator = read.ticks_per_frame;
+            }
+            run->frames += read.frames_read;
+        }
+        run->cursor.serial = read.next_serial;
+    }
+    return NULL;
+}
+
+static const char *audio_drive(gc_machine *machine, struct audio_run *run, int mixed, int stream) {
+    static const uint32_t mixed_budgets[] = {17u, GC_MAX_BUDGET, 1021u, 2039u};
+    static const uint8_t completed_mailbox[20] = {
+        0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 64, 0, 0, 0, 62, 0, 0, 16, 0
+    };
+    gc_audio_info initial = {.struct_size = sizeof(initial)};
+    if (gc_query_audio(machine, &initial) != GC_OK || initial.generation != 1 ||
+        initial.oldest_serial || initial.end_serial || initial.refused_blocks)
+        return "initial-ring";
+    run->cursor.generation = initial.generation;
+    uint32_t remaining = AUDIO_END_RETIRED;
+    gc_progress progress;
+    for (size_t call = 0; remaining; ++call) {
+        uint32_t budget = mixed ? mixed_budgets[call % 4u] : GC_MAX_BUDGET;
+        if (budget > remaining) budget = remaining;
+        if (gc_advance(machine, budget, &progress) != GC_OK ||
+            progress.stop != GC_BUDGET_EXHAUSTED || progress.retired != budget)
+            return "advance";
+        remaining -= progress.retired;
+        if (stream) {
+            const char *reason = audio_drain(machine, run, 19u);
+            if (reason) return reason;
+        }
+    }
+    gc_guest_time time = {.struct_size = sizeof(time)};
+    gc_interrupt_state irq = {.struct_size = sizeof(irq)};
+    uint8_t mailbox[sizeof(completed_mailbox)];
+    if (progress.pc != AUDIO_WAIT_PC || gc_read_guest_time(machine, &time) != GC_OK ||
+        time.ticks != AUDIO_END_TICK ||
+        gc_read_memory(machine, AUDIO_MAILBOX, mailbox, sizeof(mailbox)) != GC_OK ||
+        memcmp(mailbox, completed_mailbox, sizeof(mailbox)) ||
+        gc_read_interrupt_state(machine, &irq) != GC_OK ||
+        irq.taken_external != 65 || irq.taken_decrementer || irq.pi_intmr)
+        return "completion";
+    const char *reason = audio_drain(machine, run, AUDIO_PULL_CAP);
+    if (reason) return reason;
+    return run->frames == AUDIO_FRAMES && run->cursor.serial == AUDIO_IDLE_FRAMES + AUDIO_FRAMES
+        ? NULL : "frame-count";
+}
+
+static int audio_route(const char *input, const char *output, const char *partition, const char *pull) {
+    int mixed = strcmp(partition, "mixed") == 0;
+    int stream = strcmp(pull, "stream") == 0;
+    if ((!mixed && strcmp(partition, "bulk")) || (!stream && strcmp(pull, "end"))) {
+        fputs("CONSUMER_INPUT_FAIL route=AUDIO reason=schedule\n", stderr);
+        return 2;
+    }
+    uint8_t image[AUDIO_GUEST_SIZE + 1u];
+    size_t size;
+    const char *reason = read_fixture(input, image, AUDIO_GUEST_SIZE, &size);
+    if (reason || size != AUDIO_GUEST_SIZE) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=AUDIO reason=%s\n", reason ? reason : "size");
+        return 2;
+    }
+
+    gc_machine *machine = NULL;
+    struct audio_run run = {0};
+    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_AUDIO, GC_CONTENT_ELF};
+    if (gc_create_homebrew_ex(&options, image, size, &machine) != GC_OK)
+        reason = "create";
+    else
+        reason = audio_drive(machine, &run, mixed, stream);
+    gc_destroy(machine);
+
+    if (!reason) {
+        FILE *file = fopen(output, "wbx");
+        if (!file) {
+            reason = "output-open";
+        } else {
+            size_t written = fwrite(run.pcm, 1, sizeof(run.pcm), file);
+            int closed = fclose(file);
+            if (written != sizeof(run.pcm) || closed) {
+                reason = remove(output) ? "output-cleanup" : "output-write";
+            }
+        }
+    }
+    if (reason) {
+        fprintf(stderr, "CONSUMER_AUDIO_FAIL reason=%s\n", reason);
+        return 1;
+    }
+    printf("CONSUMER_AUDIO_PASS frames=%zu rate_numerator=%" PRIu32 " rate_denominator=%" PRIu32
+           " first_frame_tick=%" PRIu64 " channels=left,right\n",
+           run.frames, run.rate_numerator, run.rate_denominator, run.first_tick);
+    return 0;
+}
+
+static const char *read_exact_game_input(const char *path, uint8_t *bytes, size_t expected_size) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) return "open";
+    const size_t count = fread(bytes, 1u, expected_size + 1u, file);
+    const int failed = ferror(file);
+    const int ended = feof(file);
+    const int closed = fclose(file);
+    if (failed || closed) return "read";
+    if (count != expected_size || !ended) return "size";
+    return NULL;
+}
+
+static const char *game_control(const char *flag, game_replay_mode *mode, uint64_t *retired) {
+    if (strcmp(flag, "--wrong-video") == 0) {
+        *mode = GAME_REPLAY_WRONG_VIDEO;
+        *retired = UINT64_C(2702700);
+        return "EXPECTED_GAME_OUTPUT_WRONG_VIDEO checkpoint=boot byte=0";
+    }
+    if (strcmp(flag, "--wrong-audio") == 0) {
+        *mode = GAME_REPLAY_WRONG_AUDIO;
+        *retired = UINT64_C(2702700);
+        return "EXPECTED_GAME_OUTPUT_WRONG_AUDIO checkpoint=boot serial=0 channel=left";
+    }
+    if (strcmp(flag, "--wrong-rumble") == 0) {
+        *mode = GAME_REPLAY_WRONG_RUMBLE;
+        *retired = UINT64_C(5915052);
+        return "EXPECTED_GAME_OUTPUT_WRONG_RUMBLE checkpoint=complete_rumble member=motor";
+    }
+    return NULL;
+}
+
+static const char *publish_game_observation(const char *path, const uint8_t *bytes, size_t size) {
+    errno = 0;
+    FILE *file = fopen(path, "wbx");
+    if (file == NULL) return errno == EEXIST ? "exists" : "open";
+    const size_t written = fwrite(bytes, 1u, size, file);
+    const int failed = ferror(file);
+    const int closed = fclose(file);
+    if (written == size && !failed && !closed) return NULL;
+    if (remove(path) != 0) return "cleanup";
+    return written == size ? "close" : "write";
+}
+
+static int game_route(const char *elf_path, const char *expectations_path, const char *observed_path,
+                      const char *control_flag) {
+    uint8_t elf[GAME_REPLAY_ELF_SIZE + 1u];
+    uint8_t expectations[GAME_REPLAY_EXPECTATIONS_SIZE + 1u];
+    uint8_t observed[GAME_REPLAY_OBSERVATION_SIZE];
+    size_t observed_size = 0u;
+    const char *reason = read_exact_game_input(elf_path, elf, GAME_REPLAY_ELF_SIZE);
+    if (reason != NULL) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=GAME reason=elf_%s\n", reason);
+        return 2;
+    }
+    reason = read_exact_game_input(expectations_path, expectations, GAME_REPLAY_EXPECTATIONS_SIZE);
+    if (reason != NULL) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=GAME reason=expectations_%s\n", reason);
+        return 2;
+    }
+
+    game_replay_mode mode = GAME_REPLAY_FULL;
+    uint64_t expected_retired = 0u;
+    const char *expected_marker = NULL;
+    if (control_flag != NULL) {
+        expected_marker = game_control(control_flag, &mode, &expected_retired);
+        if (expected_marker == NULL) {
+            fputs("CONSUMER_INPUT_FAIL route=GAME reason=argument\n", stderr);
+            return 2;
+        }
+    }
+    game_replay_result replay;
+    const game_replay_status status = game_replay_execute(
+        elf, GAME_REPLAY_ELF_SIZE, expectations, GAME_REPLAY_EXPECTATIONS_SIZE,
+        mode, observed, sizeof(observed), &observed_size, &replay);
+    if (status == GAME_REPLAY_BAD_INPUT) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=GAME reason=%s\n",
+                strncmp(replay.diagnostic, "malformed ELF", 13u) == 0 ? "elf_content" : "expectations_content");
+        return 2;
+    }
+    if (status == GAME_REPLAY_EXPECTED_MISMATCH && expected_marker != NULL &&
+        replay.checks != 0u && replay.retired == expected_retired && observed_size == 0u &&
+        strcmp(replay.diagnostic, expected_marker) == 0) {
+        fprintf(stderr, "%s\n", expected_marker);
+        return 42;
+    }
+    if (status != GAME_REPLAY_PASS || replay.checks == 0u || observed_size != sizeof(observed)) {
+        fprintf(stderr, "CONSUMER_GAME_FAIL status=%u checks=%" PRIu32 " retired=%" PRIu64 " reason=%s\n",
+                (unsigned)status, replay.checks, replay.retired, replay.diagnostic);
+        return 1;
+    }
+    reason = publish_game_observation(observed_path, observed, observed_size);
+    if (reason != NULL) {
+        fprintf(stderr, "CONSUMER_OUTPUT_FAIL route=GAME reason=%s\n", reason);
+        return 2;
+    }
+    puts("GAME_OUTPUT_PASS checkpoints=15 video_bytes=11520 pcm_frames=1824 rumble_records=15");
+    return 0;
+}
+
+static int game_gx_route(const char *dol_path, const char *replay_path, const char *observed_path) {
+    uint8_t dol[GAME_GX_DOL_SIZE + 1u], replay[GAME_GX_EXPECTATION_SIZE + 1u];
+    uint8_t observed[GAME_GX_OBSERVATION_SIZE];
+    const char *reason = read_exact_game_input(dol_path, dol, GAME_GX_DOL_SIZE);
+    if (reason) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=GAME_GX reason=dol_%s\n", reason);
+        return 2;
+    }
+    reason = read_exact_game_input(replay_path, replay, GAME_GX_EXPECTATION_SIZE);
+    if (reason) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=GAME_GX reason=replay_%s\n", reason);
+        return 2;
+    }
+    gx_replay_result result;
+    const gx_replay_status status = game_gx_replay(
+        dol, GAME_GX_DOL_SIZE, replay, GAME_GX_EXPECTATION_SIZE, observed, sizeof(observed), &result);
+    if (status == GX_REPLAY_BAD_DOL || status == GX_REPLAY_BAD_EXPECTATION) {
+        fprintf(stderr, "CONSUMER_INPUT_FAIL route=GAME_GX reason=%s\n", result.reason);
+        return 2;
+    }
+    if (status == GX_REPLAY_MISMATCH) {
+        fprintf(stderr, "CONSUMER_GX_MISMATCH checkpoint=%s field=%s\n", result.checkpoint, result.reason);
+        return 42;
+    }
+    if (status == GX_REPLAY_GUEST_STOP) {
+        fprintf(stderr, "CONSUMER_GX_STOP checkpoint=%s reason=%s\n", result.checkpoint, result.reason);
+        return 1;
+    }
+    if (status != GX_REPLAY_OK) {
+        fprintf(stderr, "CONSUMER_GX_FAIL checkpoint=%s reason=%s\n", result.checkpoint, result.reason);
+        return 1;
+    }
+    reason = publish_game_observation(observed_path, observed, sizeof(observed));
+    if (reason) {
+        fprintf(stderr, "CONSUMER_OUTPUT_FAIL route=GAME_GX reason=%s\n", reason);
+        return 2;
+    }
+    printf("GAME_GX_OUTPUT_PASS checkpoints=boot,return_one,complete,complete_settled video_bytes=3072 pcm_frames=1824 retired=%" PRIu64 "\n", result.retired);
+    return 0;
+}
+
 int main(int argc,char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--game") == 0) {
+        if (argc != 5 && argc != 6) {
+            fputs("CONSUMER_INPUT_FAIL route=GAME reason=argument\n", stderr);
+            return 2;
+        }
+        return game_route(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--game-gx-dol") == 0) {
+        if (argc != 5) {
+            fputs("CONSUMER_INPUT_FAIL route=GAME_GX reason=argument\n", stderr);
+            return 2;
+        }
+        return game_gx_route(argv[2], argv[3], argv[4]);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--audio") == 0) {
+        if (argc != 6) {
+            fputs("CONSUMER_INPUT_FAIL route=AUDIO reason=argument\n", stderr);
+            return 2;
+        }
+        return audio_route(argv[2], argv[3], argv[4], argv[5]);
+    }
     if(argc>=2 && strcmp(argv[1],"--vi")==0) {
         if(argc!=3) {fputs("CONSUMER_INPUT_FAIL route=VI reason=argument\n",stderr);return 2;}
         return vi_route(argv[2]);

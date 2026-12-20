@@ -1,0 +1,22 @@
+{
+  "schema": "gamecubicle.cpu-bounds.v1",
+  "baseline_revision": "5dd3535a72e4a623bf630894ee6292194727b0cb",
+  "ratios": {
+    "surface": "1.15",
+    "store_loop": "1.20",
+    "si_guest": "1.15",
+    "int_ee0": "1.15",
+    "int_isr": "1.15"
+  },
+  "noise": "1.10",
+  "min_files": 6,
+  "min_samples": 15,
+  "non_gating": ["int_guest"],
+  "runtime_seconds": {
+    "oracle_check_and_self_test": 5,
+    "integer_ctest_normal": 5,
+    "integer_ctest_sanitizer": 20,
+    "ctest_timeout": 30
+  },
+  "note": "Set before the measurements and tests they judge. A miss is recorded and the bound is not edited. Ratios are candidate over baseline pooled minima; noise is the A/A limit for a valid sitting. Runtime bounds are for a development macOS arm64 host."
+}

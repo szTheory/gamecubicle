@@ -1,0 +1,15 @@
+{
+  "producer": {
+    "sha256": "2593403a1d22298e203d7828c552be35cc9a9f449827625b7d8f963018084404",
+    "size_bytes": 8358
+  },
+  "recipe": {
+    "sha256": "ba1bbc97727e839975a9351dd88883f3e6fccb9fa0b0b0cbf7ca28c86ee6d7ad",
+    "size_bytes": 503
+  },
+  "rights": {
+    "sha256": "caf43eb383e5e6c6fd3a93d7f900fa596b679b235e9948a75e4eb296dde846ce",
+    "size_bytes": 1282
+  },
+  "schema": "gamecubicle.game-2048.admission.v1"
+}

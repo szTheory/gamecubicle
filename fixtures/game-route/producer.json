@@ -1,0 +1,184 @@
+{
+  "archive_authentication": {
+    "key_id": "863aad8d55e700d9",
+    "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+    "signed_file": "zig-aarch64-macos-0.17.1.tar.xz",
+    "size": 54001240,
+    "trusted_timestamp": 1793729246
+  },
+  "argv": [
+    "cc",
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O0",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-fno-sanitize=all",
+    "-nostdlib",
+    "-Wl,-T,link.ld",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4",
+    "-o",
+    "route.elf",
+    "start.s",
+    "guest.c"
+  ],
+  "builder_inputs": {
+    "tools/bounded_process.py": {
+      "sha256": "acc928a629acfc49a24c5ccc027390169a20d9c9e3770278b7e4a54c061df9c5",
+      "size_bytes": 5930
+    },
+    "tools/build_game.py": {
+      "sha256": "99222758b075de83fcdf4e4a1dd06cc42c8e508aa10db6392eefa9c9414e90df",
+      "size_bytes": 72995
+    },
+    "tools/build_game_dol.py": {
+      "sha256": "68b32eeb91e20f5cc009a6d445d563caa354d11196c82a422031957928f68aed",
+      "size_bytes": 41935
+    },
+    "tools/build_game_route.py": {
+      "sha256": "1203006e76f449e5f2454e599bf764615bbe63229e4749e006467bde0859043b",
+      "size_bytes": 7582
+    },
+    "tools/build_surface.py": {
+      "sha256": "52a47b19250e5423ce127d63835c8a7b6c268cf99a80e4aefb1bedeb3348d26e",
+      "size_bytes": 20833
+    },
+    "tools/game_inputs.py": {
+      "sha256": "c6ba5d194fd68d667adab963d3f67e701d7527e3ce83cff32929ac3f445e283f",
+      "size_bytes": 9595
+    },
+    "tools/probe_ai.py": {
+      "sha256": "dd20ba9d3354e483a79f7dd63719b5a87ce548aa965d521901424fecd0b8d0a7",
+      "size_bytes": 42479
+    },
+    "tools/probe_irq.py": {
+      "sha256": "035d2938eb201539750ecaa9bdc507b54f65bf2063ec11e5579affdd8f2d04dc",
+      "size_bytes": 85701
+    },
+    "tools/producer.py": {
+      "sha256": "5ef34ad2d665d521fbeaede3ef8b61f7b2cb3fa315f17e9150f1c9ab9ddc204b",
+      "size_bytes": 38567
+    },
+    "tools/producer_bounded.py": {
+      "sha256": "46a2a45188773a63b6a0d8048f109cf612ae8a75df67e2c203b9de8eb5012188",
+      "size_bytes": 23611
+    }
+  },
+  "compiler_release": "0.17.1",
+  "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+  "dol": {
+    "sha256": "3cc6dba260c9f07ac5eccd8d263510480098991ea2a928bf5d4a6de7d944adaa",
+    "size_bytes": 1940
+  },
+  "dol_bss": {
+    "address": 2147553280,
+    "alignment": 32,
+    "file_offset": 1856,
+    "file_size": 0,
+    "flags": 6,
+    "index": 2,
+    "memory_size": 1044,
+    "physical_address": 2147553280,
+    "type": 1
+  },
+  "dol_entry": 2147496192,
+  "dol_sections": [
+    {
+      "dol_file_offset": 256,
+      "elf_file_offset": 148,
+      "elf_program_header": 0,
+      "file_size": 16,
+      "guest_address": 2147496192,
+      "kind": "text",
+      "memory_size": 16,
+      "sha256": "4540341dc945cd4faf81ff99d1870a6ab966acb06a61af6ebf1864705d214387",
+      "slot": 0
+    },
+    {
+      "dol_file_offset": 272,
+      "elf_file_offset": 164,
+      "elf_program_header": 1,
+      "file_size": 1668,
+      "guest_address": 2147497984,
+      "kind": "text",
+      "memory_size": 1668,
+      "sha256": "6764e5a4a33b3b25630d012c92d3eb13bac0ac9eb618a5279058bb00029b2e70",
+      "slot": 1
+    }
+  ],
+  "elf": {
+    "sha256": "b914524d4c0230dfd68333368675bbba3ed1e294057492dba5ad83df79a65518",
+    "size_bytes": 2640
+  },
+  "instruction_forms": {
+    "0x80003100": {
+      "addi": 1,
+      "addis": 1,
+      "b": 1,
+      "bl": 1
+    },
+    "0x80003800": {
+      "add": 1,
+      "addi": 35,
+      "addis": 20,
+      "andi.": 1,
+      "b": 62,
+      "bc-bo12": 21,
+      "bc-bo4": 11,
+      "bl": 15,
+      "blr": 9,
+      "cmpi": 1,
+      "cmpl": 2,
+      "cmpli": 29,
+      "lhz": 1,
+      "lwz": 91,
+      "mflr": 3,
+      "mfspr-tbl": 1,
+      "mtlr": 2,
+      "or": 2,
+      "ori": 9,
+      "rlwimi": 1,
+      "rlwinm": 8,
+      "sth": 12,
+      "stw": 70,
+      "stwu": 9,
+      "subf": 1
+    }
+  },
+  "libraries": [],
+  "profile": "homebrew-si-1",
+  "reproduced": true,
+  "runtime": "none",
+  "schema": "gamecubicle.route-producer.v1",
+  "signature": {
+    "sha256": "8eaca867f4bce4c3f0e6099bff55c814903e753705c94db5c44e595fc46a783b",
+    "size_bytes": 326
+  },
+  "source_inputs": {
+    "fixtures/game-route/guest.c": {
+      "sha256": "2f8712018d4a153571ecfe041aff626b412832dbd510c52f024c180254da9471",
+      "size_bytes": 4959
+    },
+    "fixtures/game-route/link.ld": {
+      "sha256": "a49510900a34c0c9a00271da6223684db98a869eaf563678861f5adc401989e4",
+      "size_bytes": 795
+    },
+    "fixtures/game-route/start.s": {
+      "sha256": "4852ca45f6fd887d9f280154c00d2560eaeb438a70e8613102de10fa0fd23dde",
+      "size_bytes": 190
+    }
+  }
+}

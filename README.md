@@ -34,9 +34,25 @@ build directory; see [qualification](docs/qualification.md).
 
 Observed local tools are Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4 and
 configured native archive/symbol tools on macOS arm64. CMake 3.24 is a provisional feature
-floor, not a tested minimum. Other hosts, archive layouts and hosted CI remain unqualified.
+floor, not a tested minimum. Other hosts and archive layouts remain unqualified; hosted
+Linux CI is qualified for the native, sanitizer and adapter lanes.
 The versioned workflow configuration pins meaningful regression commands; qualification
 binds its identity and refuses no-op drift. A GSD runtime is not needed to build or embed.
+
+## Local desktop player
+
+The optional macOS arm64 player runs one exact project-authored DOL through
+the installed GameCubicle package and SDL 3.4.22, with keyboard control,
+guest VI video and guest PCM. See the [desktop setup and verification guide](docs/desktop.md).
+
+## Steam Deck preview
+
+The optional Linux x86-64 libretro adapter supports the exact local DOLs for
+Paddle, Route and 2048 through RetroArch, with a separate ES-DE system entry.
+Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 uses
+`homebrew-cpu-1`; see [the profile-7 document](docs/homebrew-cpu-profile.md).
+The [Steam Deck preview build and setup](docs/steam-deck.md) covers the build,
+the scripted 2048 run and the limits.
 
 ## Reproduce the fixture
 
@@ -198,13 +214,26 @@ and priority rules but none touches the serial line derivation. Every rule is sp
 hardware-unverified: passing tests show rule-following against an independent oracle, not hardware accuracy, and
 no libogc or retail compatibility is claimed.
 
+The `homebrew-audio-1` profile adds a project-defined AI sample counter, bounded DMA
+capture, interrupt causes and a raw left-then-right PCM ring. Its exact rate and timing
+rules are hardware-unverified; it has no DSP execution or playback. See the
+[profile guide](docs/homebrew-audio-profile.md) and its
+[installed qualification](docs/qualification.md#installed-audio-qualification).
+
+The 2048 play evidence is a scripted headless Linux x86-64 run in RetroArch: a grey 128-by-128
+board driven by a fixed direction tape, compared frame by frame with a frozen oracle. It is not
+physical play and makes no color, GX/EFB, audio or third-party compatibility claim. The Steam Deck
+runtime miss recorded under QUAL-02 remains a limitation, not a pass.
+
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,
-firmware/disc boot, graphics/audio/controllers, persistence or game compatibility. Hardware and hosted CI were not observed. Read the
+firmware/disc boot, GX, retail audio/controllers, persistence or game compatibility. Hosted
+Linux CI is observed; hardware is not. Read the
 [synthetic profile](docs/synthetic-profile.md), [current qualification](docs/qualification.md)
 and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU, guest-derived A/V/input,
-playable software and distinct boot/media routes remain future work. No software release
-or external adoption is claimed.
+playable software and distinct boot/media routes remain future work. The 0.1.0 preview
+releases the DOL-free core-only package from the exact tested commit; no third-party
+adoption is claimed.
 
 ## License
 

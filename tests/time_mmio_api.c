@@ -145,8 +145,7 @@ static int read_time(const gc_machine *m, gc_guest_time *t) {
     return 0;
 }
 
-/* TIME-01 and MMIO-02: ids, names, ranges and static capability sets of the three profiles; the new
- * bits exist only on homebrew-vi-1. */
+/* TIME-01 and MMIO-02: ids, names, ranges and static capability sets of the time/MMIO profiles. */
 static int time_profile_caps(void) {
     _Static_assert(sizeof(gc_guest_time) == 32, "public guest-time layout changed");
     _Static_assert(GC_CAP_GUEST_TIME == 2048u /* ref:time_cap_guest_time */ &&
@@ -192,6 +191,13 @@ static int time_profile_caps(void) {
     CHECK(gc_require_capabilities(syn, CAPS_SYNTHETIC) == GC_OK);
     CHECK(gc_require_capabilities(syn, GC_CAP_GUEST_TIME) == GC_UNSUPPORTED_CAPABILITY);
     CHECK(gc_require_capabilities(syn, GC_CAP_MMIO) == GC_UNSUPPORTED_CAPABILITY);
+    gc_machine *audio = NULL;
+    const gc_create_options audio_options = {sizeof(audio_options), 0, GC_PROFILE_HOMEBREW_AUDIO, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&audio_options, bytes, size, &audio) == GC_OK && audio);
+    CHECK(gc_query_profile(audio, &info) == GC_OK && info.id == GC_PROFILE_HOMEBREW_AUDIO &&
+          strcmp(info.name, "homebrew-audio-1") == 0);
+    CHECK(gc_query_capabilities(audio, &caps) == GC_OK && caps == 15991u);
+    gc_destroy(audio);
     gc_destroy(vi); gc_destroy(flat); gc_destroy(syn); gc_destroy(legacy);
     return 0;
 }
@@ -220,7 +226,7 @@ static int time_options_contract(void) {
         CHECK(gc_create_homebrew_ex(&o, bytes, size, &out) == GC_INVALID_ARGUMENT && out == sentinel);
     }
     o.flags = 0;
-    const int profiles[] = {GC_PROFILE_SYNTHETIC, 5, 99};
+    const int profiles[] = {GC_PROFILE_SYNTHETIC, 99};
     for (size_t i = 0; i < COUNT(profiles); ++i) {
         o.profile = (gc_profile_id)profiles[i];
         CHECK(gc_create_homebrew_ex(&o, bytes, size, &out) == GC_INVALID_ARGUMENT && out == sentinel);

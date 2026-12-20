@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Regression verdict for the CPU widening over pooled tools/bench.py invocation files.
+
+Usage: python3 -I tools/cpu_bench_verdict.py --aa FILE... --candidate FILE...
+       python3 -I tools/cpu_bench_verdict.py --self-test
+
+--aa takes at least six A/A files (tools/bench.py --rev R --rev R --rounds 1 --samples 15
+--json-out F) and --candidate at least six candidate files (--rev R --tree . likewise), where R is
+the frozen baseline revision. Minima are pooled per side and workload. The A/A ratios are judged
+first, then candidate over baseline for each gating workload. int_guest is shown and not judged.
+An A/A ratio is noise in either direction, so it must lie from 1/noise to noise. All files are
+distinct invocations with one host, compiler, flag list and baseline work count.
+The last line is BENCH_VERDICT decision=NAME.
+
+Exit status:
+  0  proceed          every ratio is within its bound at a valid noise level
+  1  stop-regression  a candidate ratio is above its bound
+  4  invalid-noise    an A/A ratio is outside the noise bound: no verdict is taken
+  2  refused input    (BENCH_VERDICT_ERROR on stderr)
+
+Standard library only. The constants below equal fixtures/cpu-oracle/bounds.json and are never
+edited after seeing numbers. tools/bench_verdict.py keeps the earlier v0.7 rules.
+"""
+import argparse
+import json
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bench_verdict  # read-only reuse of the file parser and pooling
+from bench_verdict import VerdictError, parse, pooled
+
+BOUNDS_FILE = Path(__file__).resolve().parents[1] / 'fixtures/cpu-oracle/bounds.json'
+BASELINE_REVISION = '5dd3535a72e4a623bf630894ee6292194727b0cb'
+BASELINE_TREE = 'rev ' + BASELINE_REVISION[:12]  # the form tools/bench.py writes into trees
+CANDIDATE_TREE = 'working tree'
+RATIOS = {
+    'surface': Fraction('1.15'),
+    'store_loop': Fraction('1.20'),
+    'si_guest': Fraction('1.15'),
+    'int_ee0': Fraction('1.15'),
+    'int_isr': Fraction('1.15'),
+}
+GATING = tuple(RATIOS)
+NON_GATING = ('int_guest',)
+NOISE_BOUND = Fraction('1.10')
+MIN_FILES = 6
+MIN_SAMPLES = 15
+RUNTIME_SECONDS = {
+    'oracle_check_and_self_test': 5,
+    'integer_ctest_normal': 5,
+    'integer_ctest_sanitizer': 20,
+    'ctest_timeout': 30,
+}
+EXIT = {'proceed': 0, 'stop-regression': 1, 'invalid-noise': 4}
+
+
+def refuse(reason):
+    raise VerdictError(reason)
+
+
+def frozen():
+    return {'BASELINE_TREE': BASELINE_TREE, 'NOISE_BOUND': NOISE_BOUND, **RATIOS}
+
+
+def read_document(text, name):
+    try:
+        doc = parse(text, name)
+        raw = json.loads(text)
+        host, compiler, flags = (raw.get(key) for key in ('host', 'compiler', 'flags'))
+        if not (type(host) is str and host and type(compiler) is str and compiler and
+                type(flags) is list and all(type(flag) is str for flag in flags)):
+            refuse('%s: host, compiler or flags is missing' % name)
+        doc['toolchain'] = (host, compiler, tuple(flags))
+        return doc
+    except VerdictError:
+        raise
+    except Exception as error:  # malformed structure of any kind
+        refuse('%s: malformed (%s)' % (name, error))
+
+
+def load(path):
+    try:
+        text = Path(path).read_text()
+    except (OSError, UnicodeError) as error:
+        refuse('%s: %s' % (path, error))
+    return read_document(text, str(path))
+
+
+def check_set(docs, label, k, candidate):
+    if len(docs) < MIN_FILES:
+        refuse('%s needs at least %d files, got %d' % (label, MIN_FILES, len(docs)))
+    for doc in docs:
+        trees = doc['trees']
+        if trees['A'] != k['BASELINE_TREE']:
+            refuse('%s: side A is %r, not the frozen baseline %r' % (doc['name'], trees['A'], k['BASELINE_TREE']))
+        if candidate and trees['B'] != CANDIDATE_TREE:
+            refuse('%s: side B is %r, not %r' % (doc['name'], trees['B'], CANDIDATE_TREE))
+        if not candidate and trees['B'] != trees['A']:
+            refuse('%s: an A/A file must have B equal to A' % doc['name'])
+        for side in 'AB':
+            for workload in GATING:
+                if (side, workload) not in doc['rows']:
+                    refuse('%s: workload %s on side %s is missing' % (doc['name'], workload, side))
+    for workload in GATING:
+        if pooled(docs, 'A', workload)[1] != pooled(docs, 'B', workload)[1]:
+            refuse('%s: retired_per_sample differs between side A and side B for %s' % (label, workload))
+
+
+def check_comparable(aa, cand):
+    """One sitting: twelve different invocations of one toolchain doing the same baseline work."""
+    seen = {}
+    for doc in aa + cand:
+        measured = (doc['trees']['A'], doc['trees']['B'], tuple(sorted(doc['rows'].items())))
+        if measured in seen:
+            refuse('%s: the same invocation is given twice (also %s)' % (doc['name'], seen[measured]))
+        seen[measured] = doc['name']
+        if doc['toolchain'] != aa[0]['toolchain']:
+            refuse('%s: host, compiler or flags differ from %s' % (doc['name'], aa[0]['name']))
+    for workload in GATING:
+        pooled(aa + cand, 'A', workload)  # refuses a baseline work count that differs between sets
+
+
+def judge(aa, cand, k):
+    """Returns (decision, noise, ratio). Raises VerdictError on refused input."""
+    check_set(aa, '--aa', k, False)
+    check_set(cand, '--candidate', k, True)
+    check_comparable(aa, cand)
+
+    def over_a(docs, workload):
+        return Fraction(pooled(docs, 'B', workload)[0], pooled(docs, 'A', workload)[0])
+
+    noise = {w: over_a(aa, w) for w in GATING}
+    ratio = {w: over_a(cand, w) for w in GATING}
+    if not all(max(v, 1 / v) <= k['NOISE_BOUND'] for v in noise.values()):
+        return 'invalid-noise', noise, ratio
+    if not all(ratio[w] <= k[w] for w in GATING):
+        return 'stop-regression', noise, ratio
+    return 'proceed', noise, ratio
+
+
+def informational(docs, workload):
+    """B over A of the smallest minima for a non-gating row, or n/a. Never refuses."""
+    if not all(('A', workload) in d['rows'] and ('B', workload) in d['rows'] for d in docs):
+        return 'n/a'
+    low = {side: min(d['rows'][(side, workload)][0] for d in docs) for side in 'AB'}
+    return '%.3f' % (low['B'] / low['A'])
+
+
+def report_lines(decision, noise, ratio, aa, cand):
+    lines = ['%-10s A/A %.3f (noise bound %.2f)  B/A %.3f (bound %.2f)'
+             % (w, noise[w], NOISE_BOUND, ratio[w], RATIOS[w]) for w in GATING]
+    lines += ['%-10s A/A %s  B/A %s  (non-gating)' % (w, informational(aa, w), informational(cand, w))
+              for w in NON_GATING]
+    return lines + ['BENCH_VERDICT decision=%s' % decision]
+
+
+# ---------------------------------------------------------------- self-test
+
+SYNTH_BASE = 100000
+SYNTH_RETIRED = 4096
+
+
+def synth(trees, b_over_a=None, count=6, drop=None, retired=None, extra=None, samples=15,
+          toolchain=None):
+    """count documents; the pooled minima are those of file 0, B being A times b_over_a[workload]."""
+    b_over_a = b_over_a or {}
+    docs = []
+    for index in range(count):
+        results = {}
+        for side in 'AB':
+            rows = {}
+            for workload in GATING:
+                value = SYNTH_BASE
+                if side == 'B':
+                    scaled = SYNTH_BASE * b_over_a.get(workload, Fraction(1))
+                    value = -(-scaled.numerator // scaled.denominator)  # round up
+                work = (retired or {}).get((side, workload), SYNTH_RETIRED)
+                if drop != (side, workload):
+                    rows[workload] = {'min_ns': value + 7 * index, 'retired_per_sample': work}
+            for workload, values in (extra or {}).items():
+                rows[workload] = {'min_ns': values[side], 'retired_per_sample': SYNTH_RETIRED}
+            results[side] = rows
+        docs.append(read_document(json.dumps({'trees': trees, 'rounds': 1, 'samples_per_round': samples,
+                                              'results': results,
+                                              **{'host': 'synthetic', 'compiler': 'synthetic',
+                                                 'flags': ['-O3'], **(toolchain or {})}}),
+                                  'synthetic-%d' % index))
+    return docs
+
+
+def aa_docs(noise=None, tree=BASELINE_TREE, b_tree=None, **kw):
+    return synth({'A': tree, 'B': b_tree or tree}, noise, **kw)
+
+
+def cand_docs(ratios=None, tree=BASELINE_TREE, b_tree=CANDIDATE_TREE, **kw):
+    return synth({'A': tree, 'B': b_tree}, ratios, **kw)
+
+
+def boundary_suite(k):
+    """Every bound exactly at and just over, judged under the constants k. Returns (name, ok) pairs."""
+    just_over = Fraction('1.0001')
+    results = []
+    for workload in GATING:
+        # Inputs come from the frozen constants, not from k, so that a mutated k is noticed.
+        bound = RATIOS[workload]
+        results.append((workload + ' at its bound',
+                        judge(aa_docs(), cand_docs({workload: bound}), k)[0] == 'proceed'))
+        results.append((workload + ' over its bound',
+                        judge(aa_docs(), cand_docs({workload: bound * just_over}), k)[0] == 'stop-regression'))
+        results.append((workload + ' noise at its bound',
+                        judge(aa_docs({workload: NOISE_BOUND}), cand_docs(), k)[0] == 'proceed'))
+        results.append((workload + ' noise over its bound',
+                        judge(aa_docs({workload: NOISE_BOUND * just_over}), cand_docs(), k)[0] == 'invalid-noise'))
+        results.append((workload + ' noise at its lower bound',
+                        judge(aa_docs({workload: 1 / NOISE_BOUND}), cand_docs(), k)[0] == 'proceed'))
+        results.append((workload + ' noise under its lower bound',
+                        judge(aa_docs({workload: 1 / (NOISE_BOUND * just_over)}), cand_docs(), k)[0]
+                        == 'invalid-noise'))
+    return results
+
+
+def strict_json(text):
+    def pairs(rows):
+        result = {}
+        for key, value in rows:
+            if key in result:
+                raise ValueError('duplicate JSON key ' + key)
+            result[key] = value
+        return result
+    return json.loads(text, object_pairs_hook=pairs)
+
+
+def bounds_differences(bounds):
+    """Names of the fields of bounds.json that do not equal the frozen constants."""
+    expected = {
+        'schema': 'gamecubicle.cpu-bounds.v1',
+        'baseline_revision': BASELINE_REVISION,
+        'ratios': RATIOS,
+        'noise': NOISE_BOUND,
+        'min_files': MIN_FILES,
+        'min_samples': MIN_SAMPLES,
+        'non_gating': list(NON_GATING),
+        'runtime_seconds': RUNTIME_SECONDS,
+    }
+    found = dict(bounds)
+    note = found.pop('note', None)
+    if type(found.get('ratios')) is dict:
+        found['ratios'] = {w: Fraction(v) for w, v in found['ratios'].items() if type(v) is str}
+    if type(found.get('noise')) is str:
+        found['noise'] = Fraction(found['noise'])
+    differences = sorted(set(found) ^ set(expected))
+    differences += sorted(key for key in set(found) & set(expected) if found[key] != expected[key])
+    if type(note) is not str or not note:
+        differences.append('note')
+    return differences
+
+
+def self_test():
+    cases = 0
+    k = frozen()
+
+    def require(condition, message):
+        nonlocal cases
+        if not condition:
+            print('CPU_BENCH_VERDICT_SELFTEST_FAIL %s' % message, file=sys.stderr)
+            raise SystemExit(1)
+        cases += 1
+
+    def refused(call, needle):
+        try:
+            call()
+        except VerdictError as error:
+            return needle in str(error)
+        return False
+
+    for name, ok in boundary_suite(k):
+        require(ok, 'boundary case failed: ' + name)
+
+    # Each constant scaled down and up is noticed by the boundary suite.
+    for name in ('NOISE_BOUND',) + GATING:
+        for factor in (Fraction('0.99'), Fraction('1.01')):
+            mutant = dict(k)
+            mutant[name] = k[name] * factor
+            require(not all(ok for _, ok in boundary_suite(mutant)), 'mutant of %s x %s escaped' % (name, factor))
+
+    aa, cand = aa_docs(), cand_docs()
+    require(EXIT == {'proceed': 0, 'stop-regression': 1, 'invalid-noise': 4}, 'exit table')
+    decision, noise, ratio = judge(aa, cand, k)
+    require(report_lines(decision, noise, ratio, aa, cand)[-1] == 'BENCH_VERDICT decision=proceed' and
+            len(report_lines(decision, noise, ratio, aa, cand)) == len(GATING) + len(NON_GATING) + 1,
+            'report shape')
+    require(judge(aa_docs({'surface': Fraction(2)}), cand_docs({'surface': Fraction(2)}), k)[0] == 'invalid-noise',
+            'noise did not take precedence over a regression')
+    slow = cand_docs(extra={'int_guest': {'A': 100, 'B': 900}})
+    require(judge(aa, slow, k)[0] == 'proceed', 'int_guest was judged')
+
+    halved = {'surface': Fraction(1, 2)}
+    require(judge(aa_docs(halved), cand_docs(halved), k)[0] == 'invalid-noise',
+            'an A/A speed-up hid a disturbed side')
+
+    # Refusals.
+    require(refused(lambda: judge(aa[:1] * 6, cand, k), 'given twice'), 'one A/A run six times accepted')
+    require(refused(lambda: judge(aa, cand[:1] * 6, k), 'given twice'), 'one candidate run six times accepted')
+    require(refused(lambda: judge(aa, cand[:5] + cand[:1], k), 'given twice'), 'one repeated run accepted')
+    for key, value in (('host', 'other'), ('compiler', 'other'), ('flags', ['-O0'])):
+        require(refused(lambda: judge(aa, cand_docs(toolchain={key: value}), k), 'differ from'),
+                'candidate with another %s accepted' % key)
+        require(refused(lambda: aa_docs(toolchain={key: None}), 'is missing'), 'file without %s accepted' % key)
+    for workload in GATING:
+        more = {(side, workload): SYNTH_RETIRED + 1 for side in 'AB'}
+        require(refused(lambda: judge(aa, cand_docs(retired=more), k), 'differs between files'),
+                'sets with other baseline work accepted for ' + workload)
+    wrong = 'rev 000000000000'
+    require(refused(lambda: judge(aa_docs(tree=wrong), cand, k), 'frozen baseline'), 'wrong A/A baseline accepted')
+    require(refused(lambda: judge(aa, cand_docs(tree=wrong), k), 'frozen baseline'), 'wrong candidate baseline accepted')
+    require(refused(lambda: judge(aa, cand, dict(k, BASELINE_TREE=wrong)), 'frozen baseline'), 'baseline mutant escaped')
+    require(refused(lambda: judge(aa_docs(b_tree=wrong), cand, k), 'A/A file'), 'A/A with another B accepted')
+    require(refused(lambda: judge(aa, cand_docs(b_tree=BASELINE_TREE), k), 'working tree'), 'candidate B accepted')
+    require(refused(lambda: judge(aa_docs(count=5), cand, k), 'at least 6'), 'five A/A files accepted')
+    require(refused(lambda: judge(aa, cand_docs(count=5), k), 'at least 6'), 'five candidate files accepted')
+    for side in 'AB':
+        for workload in GATING:
+            require(refused(lambda: judge(aa, cand_docs(drop=(side, workload)), k), 'is missing'),
+                    'candidate without %s on %s accepted' % (workload, side))
+            require(refused(lambda: judge(aa_docs(drop=(side, workload)), cand, k), 'is missing'),
+                    'A/A without %s on %s accepted' % (workload, side))
+    for workload in GATING:
+        unequal = {('B', workload): SYNTH_RETIRED + 1}
+        require(refused(lambda: judge(aa, cand_docs(retired=unequal), k), 'between side A and side B'),
+                'unequal candidate work accepted for ' + workload)
+        require(refused(lambda: judge(aa_docs(retired=unequal), cand, k), 'between side A and side B'),
+                'unequal A/A work accepted for ' + workload)
+    require(refused(lambda: aa_docs(samples=MIN_SAMPLES - 1), 'samples_per_round'), 'short sample count accepted')
+    require(bench_verdict.MIN_SAMPLES == MIN_SAMPLES, 'the shared parser has another sample minimum')
+    require(refused(lambda: read_document('{"trees": ', 'bad'), 'malformed'), 'malformed JSON accepted')
+    require(refused(lambda: load(BOUNDS_FILE.with_name('absent.json')), 'absent.json'), 'missing file accepted')
+
+    # The committed bounds equal the constants, and a changed copy is noticed.
+    bounds = strict_json(BOUNDS_FILE.read_text())
+    require(not bounds_differences(bounds), 'bounds.json differs: %s' % bounds_differences(bounds))
+    for key, value in (('baseline_revision', '0' * 40), ('noise', '1.11'), ('min_files', 5), ('min_samples', 14),
+                       ('non_gating', []), ('ratios', dict(bounds['ratios'], surface='1.16')),
+                       ('runtime_seconds', dict(bounds['runtime_seconds'], ctest_timeout=31))):
+        require(bounds_differences(dict(bounds, **{key: value})) == [key], 'changed bounds field accepted: ' + key)
+    print('CPU_BENCH_VERDICT_SELFTEST_PASS cases=%d' % cases)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--aa', nargs='+', metavar='FILE', default=[])
+    parser.add_argument('--candidate', nargs='+', metavar='FILE', default=[])
+    parser.add_argument('--self-test', action='store_true')
+    args = parser.parse_args(argv)
+    if args.self_test:
+        self_test()
+        return 0
+    try:
+        aa = [load(p) for p in args.aa]
+        cand = [load(p) for p in args.candidate]
+        decision, noise, ratio = judge(aa, cand, frozen())
+    except VerdictError as error:
+        print('BENCH_VERDICT_ERROR: %s' % error, file=sys.stderr)
+        return 2
+    print('\n'.join(report_lines(decision, noise, ratio, aa, cand)))
+    return EXIT[decision]
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))

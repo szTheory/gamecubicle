@@ -1,5 +1,8 @@
 #include "homebrew_support.h"
 #include "test_alloc.h"
+#include "test_ai.h"
+#include "test_int.h"
+#include "test_si.h"
 
 static int alloc_constructor(void) {
     CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
@@ -154,25 +157,56 @@ static int guest_time(const gc_machine *m,uint64_t *ticks,uint64_t *timebase) {
     CHECK(t.ticks_per_retired==3u && t.model_version==1u);
     *ticks=t.ticks;*timebase=t.timebase;return 0;
 }
-static int vi_info(gc_machine *m,gc_profile_id id,uint32_t caps) {
+static int homebrew_info(gc_machine *m,gc_profile_id id,const char *name,uint32_t caps) {
     gc_profile_info info;uint32_t got;
     CHECK(gc_query_profile(m,&info)==GC_OK && info.id==id && info.ram_base==UINT32_C(0x80000000) && info.ram_size==UINT32_C(0x1800000));
-    CHECK(strcmp(info.name,id==GC_PROFILE_HOMEBREW_SI?"homebrew-si-1":id==GC_PROFILE_HOMEBREW_VI?"homebrew-vi-1":"homebrew-flat-mem1-1")==0);
+    CHECK(strcmp(info.name,name)==0);
     CHECK(gc_query_capabilities(m,&got)==GC_OK && got==caps);
     return 0;
 }
 
+static int audio_read_refused(const gc_machine *m, gc_audio_cursor cursor, uint32_t size, gc_status expected);
+static int audio_query_refused(const gc_machine *m, uint32_t size, gc_status expected);
+static int audio_constructor(void);
+static int no_audio_capability(gc_machine *m) {
+    CHECK(audio_query_refused(m,1,GC_UNSUPPORTED_CAPABILITY)==0);
+    CHECK(audio_read_refused(m,(gc_audio_cursor){1,0},1,GC_UNSUPPORTED_CAPABILITY)==0);
+    CHECK(!gc_test_audio_set_generation(m,1) && !gc_test_audio_flip_oldest_sample(m) &&
+          gc_test_audio_ring_hash(m)==0);
+    return 0;
+}
 static int alloc_ex_constructor(void) {
     CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
-    const gc_profile_id profiles[]={GC_PROFILE_HOMEBREW,GC_PROFILE_HOMEBREW_VI,GC_PROFILE_HOMEBREW_SI};
-    const uint32_t caps_of[]={1543u,7719u,7735u};
-    for(unsigned pi=0;pi<3;++pi) {
-        const gc_profile_id profile=profiles[pi];const uint32_t caps=caps_of[pi];
+    const uint8_t loop[]={0x48,0,0,0};
+    gc_machine *synthetic=NULL;
+    CHECK(gc_test_alloc_fail_at(2) && gc_create(loop,sizeof(loop),&synthetic)==GC_OK &&
+          gc_test_alloc_attempts()==1 && gc_test_alloc_outstanding()==1);
+    gc_machine *synthetic_out=synthetic;
+    CHECK(gc_test_alloc_fail_at(1) && gc_create(loop,sizeof(loop),&synthetic_out)==GC_OUT_OF_MEMORY &&
+          synthetic_out==synthetic && gc_test_alloc_attempts()==1 && gc_test_alloc_outstanding()==1);
+    CHECK(no_audio_capability(synthetic)==0);
+    gc_destroy(synthetic);
+    CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    static const struct {
+        gc_profile_id profile;
+        const char *name;
+        uint32_t caps;
+        unsigned owned;
+    } profiles[]={
+        {GC_PROFILE_HOMEBREW,"homebrew-flat-mem1-1",1543u,3},
+        {GC_PROFILE_HOMEBREW_VI,"homebrew-vi-1",7719u,4},
+        {GC_PROFILE_HOMEBREW_SI,"homebrew-si-1",7735u,4},
+        {GC_PROFILE_HOMEBREW_INT,"homebrew-int-1",15927u,4}
+    };
+    for(size_t pi=0;pi<VI_COUNT(profiles);++pi) {
+        const gc_profile_id profile=profiles[pi].profile;
+        const uint32_t caps=profiles[pi].caps;
+        const char *name=profiles[pi].name;
+        const unsigned attempts=profiles[pi].owned;
         gc_machine *sentinel=NULL;struct state before;
-        CHECK(ex_create(profile,GC_CONTENT_DOL,original_dol_bytes,396,&sentinel)==GC_OK && vi_info(sentinel,profile,caps)==0);
-        /* Owned allocations per constructor: payload, machine and RAM, plus the field-end latch buffer on the
-         * video profile only (attempt 4, whose failure must free RAM, payload and machine). */
-        const unsigned attempts=pi?4u:3u; /* flat 3; vi and si 4 */
+        CHECK(ex_create(profile,GC_CONTENT_DOL,original_dol_bytes,396,&sentinel)==GC_OK &&
+              homebrew_info(sentinel,profile,name,caps)==0 && no_audio_capability(sentinel)==0);
+        /* Each profile owns payload, machine and RAM. Video-capable profiles also own the latch. */
         size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==attempts && capture(sentinel,&before)==0);
         for(unsigned f=0;f<2;++f) {
             gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t size;const uint8_t *bytes=fixture_bytes(format,&size);
@@ -183,7 +217,7 @@ static int alloc_ex_constructor(void) {
             }
             gc_machine *out=NULL;CHECK(gc_test_alloc_fail_at(attempts+1));
             CHECK(ex_create(profile,format,bytes,size,&out)==GC_OK && gc_test_alloc_attempts()==attempts && gc_test_alloc_outstanding()==baseline+attempts);
-            CHECK(vi_info(out,profile,caps)==0);
+            CHECK(homebrew_info(out,profile,name,caps)==0 && no_audio_capability(out)==0);
             gc_destroy(out);CHECK(gc_test_alloc_outstanding()==baseline);
             /* Argument errors are found before the first allocation attempt, with failure at attempt 1 armed. */
             const gc_create_options good={sizeof(good),0,profile,format};
@@ -205,7 +239,29 @@ static int alloc_ex_constructor(void) {
         }
         free(before.memory);gc_destroy(sentinel);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
     }
-    return 0;
+    /* homebrew-cpu-1: payload, machine, RAM, latch, audio and GX; it has audio, so it is not a row above. */
+    {
+        const uint32_t caps=65143u;
+        gc_machine *sentinel=NULL;struct state before;
+        CHECK(ex_create(GC_PROFILE_HOMEBREW_CPU,GC_CONTENT_DOL,original_dol_bytes,396,&sentinel)==GC_OK &&
+              homebrew_info(sentinel,GC_PROFILE_HOMEBREW_CPU,"homebrew-cpu-1",caps)==0);
+        const size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==6 && capture(sentinel,&before)==0);
+        for(unsigned f=0;f<2;++f) {
+            gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t size;const uint8_t *bytes=fixture_bytes(format,&size);
+            for(unsigned index=1;index<=6;++index) {
+                gc_machine *out=sentinel;CHECK(gc_test_alloc_fail_at(index));
+                CHECK(ex_create(GC_PROFILE_HOMEBREW_CPU,format,bytes,size,&out)==GC_OUT_OF_MEMORY && out==sentinel);
+                CHECK(gc_test_alloc_attempts()==index && gc_test_alloc_outstanding()==baseline && unchanged(sentinel,&before)==0);
+            }
+            gc_machine *out=NULL;CHECK(gc_test_alloc_fail_at(7));
+            CHECK(ex_create(GC_PROFILE_HOMEBREW_CPU,format,bytes,size,&out)==GC_OK && gc_test_alloc_attempts()==6 &&
+                  gc_test_alloc_outstanding()==baseline+6);
+            CHECK(homebrew_info(out,GC_PROFILE_HOMEBREW_CPU,"homebrew-cpu-1",caps)==0);
+            gc_destroy(out);CHECK(gc_test_alloc_outstanding()==baseline);
+        }
+        free(before.memory);gc_destroy(sentinel);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    }
+    return audio_constructor();
 }
 /* Run a fresh idle machine in full calls until its first field end (2,702,700 retired instructions)
  * has passed; the display is disabled at reset, so the latch is a zero-size blank. */
@@ -256,6 +312,409 @@ static int video_lifecycle_steps(void) {
     gc_destroy(v);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
     return 0;
 }
+
+/* Enable one aligned PCM block, then program an out-of-range start for its reload.
+ * The guest writes a RAM marker and stops after the second block (invalid silence).
+ * The enable store starts at tick 15, so the first block is due at 15 + 80,928. */
+enum { AUDIO_FIRST_BLOCK_RETIRED = 26981, AUDIO_STOP_RETIRED = 60014 };
+#define AUDIO_PCM_ADDRESS UINT32_C(0x80003200)
+#define AUDIO_MARKER_ADDRESS UINT32_C(0x80003300)
+#define AUDIO_STOP_PC (VI_ENTRY + 17u * 4u)
+static const uint32_t audio_guest[] = {
+    VI_LIS(3,0xcc00), VI_ORI(3,3,0x5000),
+    VI_ADDI(4,0,0x3200), VI_STH(4,3,50), VI_ADDI(4,0,0x8001), VI_STH(4,3,54),
+    VI_ADDI(4,0,0x180), VI_STH(4,3,48), VI_ADDI(4,0,0x14), VI_STH(4,3,10),
+    VI_LIS(5,0x8000), VI_ADDI(6,0,9), VI_STW(6,5,0x3300),
+    VI_ADDI(7,0,20000), VI_ADDI(7,7,-1), VI_W_D(11,0,7,0), VI_BNE(-8), 0,
+    [64] = UINT32_C(0x80004080), UINT32_C(0x81004081), UINT32_C(0x82004082), UINT32_C(0x83004083),
+    UINT32_C(0x84004084), UINT32_C(0x85004085), UINT32_C(0x86004086), UINT32_C(0x87004087)
+};
+static const int16_t audio_pcm[] = {
+    -32768,16512, -32512,16513, -32256,16514, -32000,16515,
+    -31744,16516, -31488,16517, -31232,16518, -30976,16519
+};
+static int clock_audio(gc_machine *m, uint32_t retired) {
+    while (retired) {
+        const uint32_t budget = retired < GC_MAX_BUDGET ? retired : GC_MAX_BUDGET;
+        gc_progress p;
+        CHECK(gc_advance(m,budget,&p)==GC_OK && p.retired==budget && p.stop==GC_BUDGET_EXHAUSTED);
+        retired -= budget;
+    }
+    return 0;
+}
+static int audio_stopped(gc_machine *m) {
+    gc_progress p;
+    CHECK(gc_advance(m,1,&p)==GC_OK && p.stop==GC_UNSUPPORTED && p.retired==0 &&
+          p.pc==AUDIO_STOP_PC && p.instruction==0);
+    return 0;
+}
+static int produce_audio(gc_machine *m) {
+    uint8_t marker[4];
+    CHECK(clock_audio(m,AUDIO_STOP_RETIRED)==0 && audio_stopped(m)==0);
+    CHECK(gc_read_memory(m,AUDIO_MARKER_ADDRESS,marker,sizeof(marker))==GC_OK && vi_word(marker)==9);
+    return 0;
+}
+struct audio_guest_state {
+    uint64_t ticks, timebase, int_hash, si_hash;
+    uint64_t ai_anchor, ai_events, captures, dma_current, dma_refusals, dma_due;
+    uint32_t ai_count, ai_compare, ai_control, dma_remaining, dma_status;
+    uint8_t pcm[32];
+    gc_interrupt_state pi;
+    gc_control_registers control;
+    gc_count_registers count;
+};
+static int observe_audio_guest(const gc_machine *m, struct audio_guest_state *s) {
+    uint64_t slices;
+    CHECK(guest_time(m,&s->ticks,&s->timebase)==0);
+    s->int_hash=gc_test_int_state_hash(m);
+    s->si_hash=gc_test_si_state_hash(m);
+    CHECK(s->int_hash!=0 && s->si_hash!=0);
+    CHECK(gc_test_ai_snapshot(m,&s->ai_count,&s->ai_compare,&s->ai_control,&s->ai_anchor,&s->ai_events,&slices));
+    CHECK(gc_test_ai_pcm(m,s->pcm,&s->captures));
+    CHECK(gc_test_ai_dma_snapshot(m,&s->dma_current,&s->dma_remaining,&s->dma_status,&s->dma_refusals,&s->dma_due));
+    s->pi.struct_size=sizeof(s->pi);
+    CHECK(gc_read_interrupt_state(m,&s->pi)==GC_OK);
+    CHECK(gc_read_control_registers(m,&s->control)==GC_OK && gc_read_count_registers(m,&s->count)==GC_OK);
+    return 0;
+}
+struct audio_output {
+    gc_audio_info window;
+    gc_audio_read_info blocks[2];
+    int16_t samples[2][18];
+    uint64_t fingerprint;
+};
+static int observe_audio_output(const gc_machine *m, struct audio_output *s) {
+    memset(s,0,sizeof(*s));
+    s->window.struct_size=sizeof(s->window);
+    CHECK(gc_query_audio(m,&s->window)==GC_OK && s->window.capacity_frames==16384);
+    for (unsigned i=0;i<2;++i) {
+        s->blocks[i].struct_size=sizeof(s->blocks[i]);
+        s->samples[i][16]=12345;
+        s->samples[i][17]=-12345;
+        const gc_audio_cursor cursor={s->window.generation,8u*i};
+        CHECK(gc_read_audio(m,cursor,&s->blocks[i],s->samples[i],9)==GC_OK);
+        CHECK(s->samples[i][16]==12345 && s->samples[i][17]==-12345);
+    }
+    s->fingerprint=gc_test_audio_ring_hash(m);
+    return 0;
+}
+static int audio_output_expected(const struct audio_output *s, uint64_t generation) {
+    const gc_audio_info window={sizeof(window),16384,generation,0,16,1};
+    const gc_audio_read_info pcm={sizeof(pcm),8,GC_AUDIO_SOURCE_PCM,486000000,10116,0,0,10131,8,0};
+    const gc_audio_read_info invalid={sizeof(invalid),8,GC_AUDIO_SOURCE_INVALID,486000000,10116,0,8,91059,16,0};
+    const int16_t silence[16]={0};
+    CHECK(memcmp(&s->window,&window,sizeof(window))==0);
+    CHECK(memcmp(&s->blocks[0],&pcm,sizeof(pcm))==0 && memcmp(&s->blocks[1],&invalid,sizeof(invalid))==0);
+    CHECK(memcmp(s->samples[0],audio_pcm,sizeof(audio_pcm))==0);
+    CHECK(memcmp(s->samples[1],silence,sizeof(silence))==0);
+    return 0;
+}
+static int audio_read_refused(const gc_machine *m, gc_audio_cursor cursor, uint32_t size,
+                              gc_status expected) {
+    gc_audio_read_info info, before;
+    int16_t samples[20], original[20];
+    memset(&info,0xa5,sizeof(info)); info.struct_size=size;
+    memcpy(&before,&info,sizeof(info));
+    memset(samples,0x5a,sizeof(samples)); memcpy(original,samples,sizeof(samples));
+    CHECK(gc_read_audio(m,cursor,&info,samples+2,8)==expected);
+    CHECK(memcmp(&info,&before,sizeof(info))==0 && memcmp(samples,original,sizeof(samples))==0);
+    return 0;
+}
+static int audio_query_refused(const gc_machine *m, uint32_t size, gc_status expected) {
+    gc_audio_info info, before;
+    memset(&info,0xa5,sizeof(info)); info.struct_size=size;
+    memcpy(&before,&info,sizeof(info));
+    CHECK(gc_query_audio(m,&info)==expected && memcmp(&info,&before,sizeof(info))==0);
+    return 0;
+}
+static int audio_reader_arguments(gc_machine *m, gc_audio_cursor cursor) {
+    gc_audio_read_info info, before;
+    int16_t samples[2]={12345,-12345};
+    CHECK(audio_read_refused(NULL,cursor,sizeof(info),GC_INVALID_ARGUMENT)==0);
+    CHECK(gc_read_audio(m,cursor,NULL,samples,1)==GC_INVALID_ARGUMENT &&
+          samples[0]==12345 && samples[1]==-12345);
+    CHECK(audio_read_refused(m,cursor,sizeof(info)-1,GC_INVALID_ARGUMENT)==0);
+    CHECK(audio_read_refused(m,cursor,sizeof(info)+1,GC_INVALID_ARGUMENT)==0);
+    CHECK(audio_read_refused(m,(gc_audio_cursor){cursor.generation-1,0},sizeof(info),GC_INVALID_ARGUMENT)==0);
+    CHECK(audio_read_refused(m,(gc_audio_cursor){cursor.generation+1,0},sizeof(info),GC_INVALID_ARGUMENT)==0);
+    CHECK(audio_read_refused(m,(gc_audio_cursor){cursor.generation,17},sizeof(info),GC_INVALID_ARGUMENT)==0);
+    CHECK(audio_query_refused(NULL,sizeof(gc_audio_info),GC_INVALID_ARGUMENT)==0);
+    CHECK(gc_query_audio(m,NULL)==GC_INVALID_ARGUMENT);
+    CHECK(audio_query_refused(m,sizeof(gc_audio_info)-1,GC_INVALID_ARGUMENT)==0);
+    CHECK(audio_query_refused(m,sizeof(gc_audio_info)+1,GC_INVALID_ARGUMENT)==0);
+    memset(&info,0xa5,sizeof(info)); info.struct_size=sizeof(info);
+    memcpy(&before,&info,sizeof(info));
+    CHECK(gc_read_audio(m,cursor,&info,NULL,1)==GC_INVALID_ARGUMENT && memcmp(&info,&before,sizeof(info))==0);
+    cursor.serial=3;
+    const gc_audio_read_info empty={.struct_size=sizeof(empty),.next_serial=3};
+    CHECK(gc_read_audio(m,cursor,&info,NULL,0)==GC_OK && memcmp(&info,&empty,sizeof(info))==0);
+    return 0;
+}
+static int audio_reset_image(const gc_machine *m, uint64_t generation, uint32_t entry, uint32_t instruction) {
+    gc_audio_info info={.struct_size=sizeof(info)};
+    const gc_audio_info empty={sizeof(empty),16384,generation,0,0,0};
+    gc_registers registers;
+    uint8_t word[4];
+    uint64_t ticks, timebase;
+    CHECK(gc_query_audio(m,&info)==GC_OK && memcmp(&info,&empty,sizeof(info))==0);
+    CHECK(gc_read_registers(m,&registers)==GC_OK && registers.pc==entry && registers.cr==0);
+    for (unsigned i=0;i<32;++i) CHECK(registers.gpr[i]==0);
+    CHECK(gc_read_memory(m,entry,word,sizeof(word))==GC_OK && vi_word(word)==instruction);
+    CHECK(gc_read_memory(m,AUDIO_MARKER_ADDRESS,word,sizeof(word))==GC_OK && vi_word(word)==0);
+    CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
+    return 0;
+}
+static int audio_owned_reset_image(const gc_machine *m, uint64_t generation) {
+    uint8_t word[4];
+    CHECK(audio_reset_image(m,generation,VI_ENTRY,audio_guest[0])==0);
+    CHECK(gc_read_memory(m,AUDIO_PCM_ADDRESS,word,sizeof(word))==GC_OK && vi_word(word)==audio_guest[64]);
+    return 0;
+}
+static int audio_guest_unchanged(gc_machine *m, const struct state *ram, const struct audio_guest_state *before) {
+    struct audio_guest_state now;
+    CHECK(unchanged(m,ram)==0 && audio_stopped(m)==0 && observe_audio_guest(m,&now)==0);
+    CHECK(now.ticks==before->ticks && now.timebase==before->timebase);
+    CHECK(now.int_hash==before->int_hash && now.si_hash==before->si_hash);
+    CHECK(now.ai_anchor==before->ai_anchor && now.ai_events==before->ai_events && now.captures==before->captures);
+    CHECK(now.ai_count==before->ai_count && now.ai_compare==before->ai_compare && now.ai_control==before->ai_control);
+    CHECK(now.dma_current==before->dma_current && now.dma_refusals==before->dma_refusals && now.dma_due==before->dma_due);
+    CHECK(now.dma_remaining==before->dma_remaining && now.dma_status==before->dma_status);
+    CHECK(memcmp(now.pcm,before->pcm,sizeof(now.pcm))==0 && memcmp(&now.pi,&before->pi,sizeof(now.pi))==0);
+    CHECK(now.control.lr==before->control.lr && now.count.ctr==before->count.ctr);
+    return 0;
+}
+static int audio_unchanged(gc_machine *m, const struct state *ram,
+                           const struct audio_guest_state *guest, const struct audio_output *output) {
+    struct audio_output now_output;
+    CHECK(audio_guest_unchanged(m,ram,guest)==0);
+    CHECK(observe_audio_output(m,&now_output)==0);
+    CHECK(memcmp(&now_output.window,&output->window,sizeof(now_output.window))==0 &&
+          memcmp(now_output.blocks,output->blocks,sizeof(now_output.blocks))==0 &&
+          memcmp(now_output.samples,output->samples,sizeof(now_output.samples))==0 &&
+          now_output.fingerprint==output->fingerprint);
+    return 0;
+}
+static int audio_constructor_steps(gc_machine *peer, struct state *ram) {
+    const size_t baseline=5;
+    struct audio_guest_state guest;
+    struct audio_output output;
+    CHECK(gc_test_alloc_attempts()==baseline && gc_test_alloc_outstanding()==baseline);
+    CHECK(produce_audio(peer)==0 && capture(peer,ram)==0 && observe_audio_guest(peer,&guest)==0);
+    CHECK(observe_audio_output(peer,&output)==0 && audio_output_expected(&output,1)==0);
+    /* Payload, machine, RAM, VI latch, audio ring. Each failed attempt must unwind only the candidate. */
+    const gc_content_format formats[]={GC_CONTENT_DOL,GC_CONTENT_ELF};
+    for (unsigned i=0;i<VI_COUNT(formats);++i) {
+        size_t size;
+        const uint8_t *bytes=fixture_bytes(formats[i],&size);
+        for (unsigned site=1;site<=baseline;++site) {
+            gc_machine *out=peer;
+            CHECK(gc_test_alloc_fail_at(site));
+            CHECK(ex_create(GC_PROFILE_HOMEBREW_AUDIO,formats[i],bytes,size,&out)==GC_OUT_OF_MEMORY && out==peer);
+            CHECK(gc_test_alloc_attempts()==site && gc_test_alloc_outstanding()==baseline);
+            CHECK(audio_unchanged(peer,ram,&guest,&output)==0);
+        }
+        gc_machine *out=NULL;
+        CHECK(gc_test_alloc_fail_at(6) && ex_create(GC_PROFILE_HOMEBREW_AUDIO,formats[i],bytes,size,&out)==GC_OK);
+        CHECK(gc_test_alloc_attempts()==5 && gc_test_alloc_outstanding()==baseline+5);
+        CHECK(homebrew_info(out,GC_PROFILE_HOMEBREW_AUDIO,"homebrew-audio-1",15991u)==0);
+        CHECK(audio_reset_image(out,1,ENTRY,vi_word(bytes+260))==0 && !gc_test_audio_flip_oldest_sample(out));
+        CHECK(audio_unchanged(peer,ram,&guest,&output)==0);
+        gc_destroy(out);
+        CHECK(gc_test_alloc_outstanding()==baseline && audio_unchanged(peer,ram,&guest,&output)==0);
+    }
+    return 0;
+}
+static int audio_constructor(void) {
+    uint8_t image[256+sizeof(audio_guest)];
+    const size_t image_size=vi_program(audio_guest,VI_COUNT(audio_guest),image,sizeof(image));
+    gc_machine *peer=NULL;
+    CHECK(image_size && ex_create(GC_PROFILE_HOMEBREW_AUDIO,GC_CONTENT_DOL,image,image_size,&peer)==GC_OK);
+    struct state ram={0};
+    const int result=audio_constructor_steps(peer,&ram);
+    free(ram.memory);
+    gc_destroy(peer);
+    CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    return result;
+}
+static int audio_lifecycle_steps(gc_machine *m, const uint8_t *image, size_t image_size,
+                                 struct state *ram) {
+    const gc_content_format formats[]={GC_CONTENT_DOL,GC_CONTENT_ELF};
+    const size_t baseline=gc_test_alloc_outstanding();
+    CHECK(audio_owned_reset_image(m,1)==0);
+    CHECK(!gc_test_audio_set_generation(NULL,1) && gc_test_audio_ring_hash(NULL)==0);
+    uint64_t generation=1;
+    for (unsigned i=0;i<2;++i,++generation) {
+        const gc_content_format format=formats[i];
+        size_t size;
+        const uint8_t *candidate=fixture_bytes(format,&size);
+        const uint8_t malformed[396]={0};
+        struct audio_guest_state guest;
+        struct audio_output output;
+        CHECK(produce_audio(m)==0 && capture(m,ram)==0);
+        CHECK(observe_audio_guest(m,&guest)==0 && guest.dma_refusals==1 && guest.captures==2 &&
+              (guest.pi.pi_intsr & UINT32_C(0x40))!=0);
+        CHECK(observe_audio_output(m,&output)==0 && audio_output_expected(&output,generation)==0);
+        const gc_audio_cursor cursor={generation,0};
+        CHECK(!gc_test_audio_set_generation(m,0) && audio_reader_arguments(m,cursor)==0);
+        CHECK(audio_unchanged(m,ram,&guest,&output)==0);
+        CHECK(gc_test_alloc_fail_at(1));
+        CHECK(gc_load_homebrew(m,format,malformed,sizeof(malformed))==GC_MALFORMED_CONTENT);
+        CHECK(gc_load_homebrew(m,(gc_content_format)99,candidate,size)==GC_UNSUPPORTED_CONTENT);
+        if (format==GC_CONTENT_ELF) {
+            uint8_t unsupported[396];
+            CHECK(size==sizeof(unsupported));
+            memcpy(unsupported,candidate,size); unsupported[4]=2;
+            CHECK(gc_load_homebrew(m,format,unsupported,size)==GC_UNSUPPORTED_CONTENT);
+        }
+        CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+        CHECK(audio_unchanged(m,ram,&guest,&output)==0);
+        CHECK(gc_load_homebrew(m,format,candidate,size)==GC_OUT_OF_MEMORY && gc_test_alloc_attempts()==1);
+        CHECK(gc_test_alloc_outstanding()==baseline && audio_unchanged(m,ram,&guest,&output)==0);
+        free(ram->memory);
+        ram->memory=NULL;
+        CHECK(gc_reset(m)==GC_OK && audio_owned_reset_image(m,generation+1)==0);
+        CHECK(audio_read_refused(m,cursor,sizeof(gc_audio_read_info),GC_INVALID_ARGUMENT)==0);
+        CHECK(gc_test_alloc_attempts()==1 && gc_test_alloc_outstanding()==baseline);
+    }
+    for (unsigned i=0;i<2;++i,++generation) {
+        const gc_content_format format=formats[i];
+        size_t size;
+        const uint8_t *candidate=fixture_bytes(format,&size);
+        const gc_audio_cursor cursor={generation,0};
+        gc_audio_info nonempty={.struct_size=sizeof(nonempty)};
+        CHECK(clock_audio(m,AUDIO_FIRST_BLOCK_RETIRED)==0 && gc_query_audio(m,&nonempty)==GC_OK &&
+              nonempty.generation==generation && nonempty.end_serial==8);
+        CHECK(gc_test_alloc_fail_at(2) && gc_load_homebrew(m,format,candidate,size)==GC_OK);
+        CHECK(gc_test_alloc_attempts()==1 && gc_test_alloc_outstanding()==baseline);
+        CHECK(audio_reset_image(m,generation+1,ENTRY,vi_word(candidate+260))==0);
+        CHECK(audio_read_refused(m,cursor,sizeof(gc_audio_read_info),GC_INVALID_ARGUMENT)==0);
+    }
+    CHECK(gc_test_audio_set_generation(m,UINT64_MAX-1));
+    CHECK(gc_test_alloc_fail_at(2) && gc_load_homebrew(m,GC_CONTENT_DOL,image,image_size)==GC_OK);
+    CHECK(audio_owned_reset_image(m,UINT64_MAX)==0);
+    struct audio_guest_state guest;
+    struct audio_output output;
+    CHECK(produce_audio(m)==0 && capture(m,ram)==0 && observe_audio_guest(m,&guest)==0);
+    CHECK(observe_audio_output(m,&output)==0 && audio_output_expected(&output,UINT64_MAX)==0);
+    CHECK(gc_test_alloc_fail_at(1) && gc_reset(m)==GC_INVALID_ARGUMENT);
+    CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline &&
+          audio_unchanged(m,ram,&guest,&output)==0);
+    for (unsigned i=0;i<2;++i) {
+        size_t size;
+        const uint8_t *candidate=fixture_bytes(formats[i],&size);
+        CHECK(gc_load_homebrew(m,formats[i],candidate,size)==GC_INVALID_ARGUMENT);
+        CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline &&
+              audio_unchanged(m,ram,&guest,&output)==0);
+    }
+    CHECK(gc_test_audio_set_generation(m,UINT64_MAX-1) && gc_reset(m)==GC_OK);
+    CHECK(audio_owned_reset_image(m,UINT64_MAX)==0 &&
+          gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+    return 0;
+}
+static int audio_lifecycle(void) {
+    uint8_t image[256+sizeof(audio_guest)];
+    const size_t image_size=vi_program(audio_guest,VI_COUNT(audio_guest),image,sizeof(image));
+    gc_machine *m=NULL;
+    CHECK(image_size && ex_create(GC_PROFILE_HOMEBREW_AUDIO,GC_CONTENT_DOL,image,image_size,&m)==GC_OK);
+    struct state ram={0};
+    const int result=audio_lifecycle_steps(m,image,image_size,&ram);
+    free(ram.memory);
+    gc_destroy(m);
+    CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    return result;
+}
+
+static int audio_peer_steps(gc_machine *a, gc_machine *b, struct state *ram) {
+    const size_t baseline=10;
+    gc_audio_info window={.struct_size=sizeof(window)};
+    gc_audio_read_info read={.struct_size=sizeof(read)};
+    int16_t samples[16];
+    CHECK(gc_test_alloc_outstanding()==baseline && !gc_test_audio_flip_oldest_sample(NULL));
+    CHECK(gc_test_alloc_fail_at(1));
+    CHECK(gc_query_audio(a,&window)==GC_OK && window.end_serial==0);
+    CHECK(gc_read_audio(a,(gc_audio_cursor){1,0},&read,NULL,0)==GC_OK && read.frames_read==0);
+    CHECK(clock_audio(a,AUDIO_FIRST_BLOCK_RETIRED)==0);
+    CHECK(gc_query_audio(a,&window)==GC_OK && window.end_serial==8);
+    CHECK(gc_read_audio(a,(gc_audio_cursor){1,0},&read,samples,3)==GC_OK &&
+          read.next_serial==3 && read.frames_read==3);
+    CHECK(gc_read_audio(a,(gc_audio_cursor){1,read.next_serial},&read,samples+6,5)==GC_OK &&
+          read.next_serial==8 && read.frames_read==5 && memcmp(samples,audio_pcm,sizeof(samples))==0);
+    CHECK(clock_audio(a,AUDIO_STOP_RETIRED-AUDIO_FIRST_BLOCK_RETIRED)==0 && audio_stopped(a)==0);
+    CHECK(gc_read_audio(a,(gc_audio_cursor){1,8},&read,samples,8)==GC_OK &&
+          read.next_serial==16 && read.frames_read==8 && read.source_kind==GC_AUDIO_SOURCE_INVALID);
+    CHECK(gc_read_audio(a,(gc_audio_cursor){1,read.next_serial},&read,samples,8)==GC_OK &&
+          read.frames_read==0 && read.next_serial==16);
+    /* B has reached the same guest state before its first host read. */
+    CHECK(produce_audio(b)==0 && capture(b,ram)==0);
+    struct audio_guest_state guest;
+    struct audio_output peer_output, changed;
+    CHECK(observe_audio_guest(b,&guest)==0 && observe_audio_output(b,&peer_output)==0);
+    CHECK(audio_output_expected(&peer_output,1)==0 && audio_unchanged(a,ram,&guest,&peer_output)==0);
+    CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+
+    CHECK(gc_test_audio_set_generation(a,11));
+    CHECK(observe_audio_output(a,&changed)==0 && audio_output_expected(&changed,11)==0 &&
+          changed.fingerprint!=peer_output.fingerprint);
+    CHECK(audio_guest_unchanged(a,ram,&guest)==0);
+    CHECK(gc_test_audio_set_generation(a,1) && gc_test_audio_ring_hash(a)==peer_output.fingerprint);
+    CHECK(gc_test_audio_flip_oldest_sample(a) && observe_audio_output(a,&changed)==0);
+    CHECK(changed.fingerprint!=peer_output.fingerprint && changed.samples[0][0]==-32767);
+    CHECK(memcmp(&changed.window,&peer_output.window,sizeof(changed.window))==0 &&
+          memcmp(changed.blocks,peer_output.blocks,sizeof(changed.blocks))==0 &&
+          memcmp(changed.samples[0]+1,peer_output.samples[0]+1,sizeof(changed.samples[0])-sizeof(int16_t))==0 &&
+          memcmp(changed.samples[1],peer_output.samples[1],sizeof(changed.samples[1]))==0);
+    CHECK(audio_guest_unchanged(a,ram,&guest)==0 && audio_unchanged(b,ram,&guest,&peer_output)==0);
+    CHECK(gc_test_audio_flip_oldest_sample(a) && gc_test_audio_ring_hash(a)==peer_output.fingerprint);
+
+    CHECK(gc_reset(a)==GC_OK && audio_owned_reset_image(a,2)==0);
+    CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+    CHECK(audio_unchanged(b,ram,&guest,&peer_output)==0);
+    CHECK(produce_audio(a)==0 && observe_audio_output(a,&changed)==0 && audio_output_expected(&changed,2)==0);
+    CHECK(audio_unchanged(b,ram,&guest,&peer_output)==0);
+    CHECK(gc_test_alloc_attempts()==0 && gc_test_alloc_outstanding()==baseline);
+
+    /* Sensitivity control: ordinary guest MMIO stores change both observed device digests. */
+    const uint32_t mmio[]={
+        VI_LIS(3,0xcc00), VI_ORI(3,3,0x3000), VI_ADDI(4,0,0x40), VI_STW(4,3,4),
+        VI_LIS(3,0xcc00), VI_STW(4,3,0x6400), VI_B(0)
+    };
+    uint8_t replacement[256+sizeof(mmio)];
+    const size_t size=vi_program(mmio,VI_COUNT(mmio),replacement,sizeof(replacement));
+    CHECK(size && gc_test_alloc_fail_at(2) && gc_load_homebrew(a,GC_CONTENT_DOL,replacement,size)==GC_OK);
+    CHECK(gc_test_alloc_attempts()==1 && gc_test_alloc_outstanding()==baseline);
+    CHECK(audio_reset_image(a,3,VI_ENTRY,mmio[0])==0 && audio_unchanged(b,ram,&guest,&peer_output)==0);
+    CHECK(clock_audio(a,6)==0);
+    struct audio_guest_state different;
+    CHECK(observe_audio_guest(a,&different)==0 && different.ticks==18 && different.ticks!=guest.ticks);
+    CHECK(different.pi.pi_intmr==UINT32_C(0x40) && different.pi.pi_intmr!=guest.pi.pi_intmr);
+    CHECK(different.int_hash!=guest.int_hash && different.si_hash!=guest.si_hash);
+    CHECK(gc_test_alloc_attempts()==1 && gc_test_alloc_outstanding()==baseline);
+    CHECK(audio_unchanged(b,ram,&guest,&peer_output)==0);
+    return 0;
+}
+static int audio_peers(void) {
+    uint8_t image[256+sizeof(audio_guest)];
+    const size_t size=vi_program(audio_guest,VI_COUNT(audio_guest),image,sizeof(image));
+    gc_machine *a=NULL,*b=NULL;
+    CHECK(size && ex_create(GC_PROFILE_HOMEBREW_AUDIO,GC_CONTENT_DOL,image,size,&a)==GC_OK &&
+          ex_create(GC_PROFILE_HOMEBREW_AUDIO,GC_CONTENT_DOL,image,size,&b)==GC_OK);
+    struct state ram={0};
+    const int result=audio_peer_steps(a,b,&ram);
+    /* Capture B before destroying A, then verify the survivor's full state afterwards. */
+    struct audio_guest_state guest;
+    struct audio_output output;
+    if (!result) {
+        CHECK(observe_audio_guest(b,&guest)==0 && observe_audio_output(b,&output)==0);
+        CHECK(audio_output_expected(&output,1)==0);
+    }
+    gc_destroy(a);
+    if (!result) CHECK(gc_test_alloc_outstanding()==5 && audio_unchanged(b,&ram,&guest,&output)==0);
+    free(ram.memory);
+    gc_destroy(b);
+    CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    return result;
+}
+
 static int alloc_ex_lifecycle(void) {
     CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
     /* First image: store 0x0123 to VTR (offset 0 of the VI block) early, read it back later. */
@@ -273,7 +732,7 @@ static int alloc_ex_lifecycle(void) {
     CHECK(gc_test_alloc_fail_at(1));
     CHECK(gc_reset(m)==GC_OK && gc_read_registers(m,&r)==GC_OK && r.pc==VI_ENTRY);
     CHECK(gc_read_memory(m,VI_ENTRY,word,4)==GC_OK && vi_word(word)==store_read[0]);
-    CHECK(vi_info(m,GC_PROFILE_HOMEBREW_VI,7719u)==0 && gc_require_capabilities(m,7719u)==GC_OK);
+    CHECK(homebrew_info(m,GC_PROFILE_HOMEBREW_VI,"homebrew-vi-1",7719u)==0 && gc_require_capabilities(m,7719u)==GC_OK);
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
     CHECK(gc_advance(m,4,&p)==GC_OK && p.retired==4 && p.stop==GC_BUDGET_EXHAUSTED && p.pc==VI_ENTRY+16); /* the VTR store retired */
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==12 && timebase==1);
@@ -281,7 +740,8 @@ static int alloc_ex_lifecycle(void) {
     /* A failed replacement preserves profile, capabilities, ticks, registers, RAM and the VI state. */
     struct state before;CHECK(capture(m,&before)==0);
     CHECK(gc_load_homebrew(m,GC_CONTENT_DOL,second,second_size)==GC_OUT_OF_MEMORY && gc_test_alloc_attempts()==1);
-    CHECK(gc_test_alloc_outstanding()==baseline && unchanged(m,&before)==0 && vi_info(m,GC_PROFILE_HOMEBREW_VI,7719u)==0);
+    CHECK(gc_test_alloc_outstanding()==baseline && unchanged(m,&before)==0 &&
+          homebrew_info(m,GC_PROFILE_HOMEBREW_VI,"homebrew-vi-1",7719u)==0);
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==12 && timebase==1);
     CHECK(gc_read_registers(m,&r)==GC_OK && r.pc==VI_ENTRY+16 && r.gpr[5]==0x0123u);
     free(before.memory);
@@ -290,11 +750,13 @@ static int alloc_ex_lifecycle(void) {
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==18 && timebase==1);
     /* A successful replacement keeps the profile, restarts the clock and restores the VI reset values. */
     CHECK(gc_load_homebrew(m,GC_CONTENT_DOL,second,second_size)==GC_OK && gc_test_alloc_outstanding()==baseline);
-    CHECK(vi_info(m,GC_PROFILE_HOMEBREW_VI,7719u)==0 && guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
+    CHECK(homebrew_info(m,GC_PROFILE_HOMEBREW_VI,"homebrew-vi-1",7719u)==0 &&
+          guest_time(m,&ticks,&timebase)==0 && ticks==0 && timebase==0);
     CHECK(gc_advance(m,3,&p)==GC_OK && p.retired==3 && gc_read_registers(m,&r)==GC_OK && r.gpr[3]==UINT32_C(0x0F06));
     CHECK(guest_time(m,&ticks,&timebase)==0 && ticks==9 && timebase==0);
     gc_destroy(m);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
-    return video_lifecycle_steps();
+    CHECK(video_lifecycle_steps()==0 && audio_lifecycle()==0 && audio_peers()==0);
+    return 0;
 }
 /* Guest registers after a program: the named GPRs against expected values. */
 struct expect_reg {unsigned reg;uint32_t value;};

@@ -1,0 +1,35 @@
+{
+  "schema": "gamecubicle.game-2048.rights.v1",
+  "guest_sources": {
+    "paths": ["guest.c", "link.ld", "start.s", "include/stdio.h"],
+    "origin": "Original freestanding GameCubicle 2048 platform layer, layout and shims",
+    "uses_copied_guest_code": false,
+    "external_assets": []
+  },
+  "upstream": {
+    "name": "mevdschee/2048.c",
+    "commit": "90343eb209e84fa9687d596f5d5eecfdf7d4df51",
+    "path": "2048.c",
+    "size_bytes": 12762,
+    "sha256": "90f794c675a696aa10980dd120d1f0503ee4ed33a61fef92c7df8f443f5b18a8",
+    "license": "MIT",
+    "notice": "Copyright (c) 2024 Maurits van der Schee",
+    "use": "local use only; compiled into a local DOL and not redistributed"
+  },
+  "expectations": {
+    "origin": "Original independent 2048 rules, literal direction tape and 128x128 grey frames derived from the frozen contract",
+    "derived_from_emulator_output": false
+  },
+  "producer": {
+    "origin": "Existing authenticated official Zig host distribution",
+    "bundled": false,
+    "linked_runtime_members": []
+  },
+  "products": {
+    "origin": "Generated locally using the admitted source and producer only",
+    "names": ["game-2048.elf", "game-2048.dol"],
+    "local_use": true,
+    "redistribution_authorized": false
+  },
+  "publication_authorized": false
+}

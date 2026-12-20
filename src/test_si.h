@@ -26,4 +26,6 @@ int gc_test_si_poll(gc_machine *machine, unsigned port);
  * after filling out, and 0 with nothing written for a NULL machine or out, or a machine without the input
  * capability. */
 int gc_test_si_events(const gc_machine *machine, uint32_t out[5]);
+/* Observe port 0's high/low reply and SISR without consuming or locking it. */
+int gc_test_si_port0_reply(const gc_machine *machine, uint32_t out[3]);
 #endif

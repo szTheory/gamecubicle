@@ -1,0 +1,375 @@
+# Closed CPU instruction inventory of profile homebrew-cpu-1.
+# Everything not listed here is refused.
+#
+# Columns: form_id, class, disposition, encoding (asm: the pinned assembler produces the word;
+# manual: composed by hand from the manual; none: no word recorded), assembler (sample lines
+# separated by ";", registers as bare numbers, or "-"), policy (labels below, or "-").
+#
+# Dispositions:
+#   admit: homebrew-cpu-1 executes the form; it is modelled and has vectors.
+#   refuse: homebrew-cpu-1 refuses the form; it has at least one refusal vector.
+#   inherited: already run by the earlier profiles, unchanged here and not modelled.
+#
+# State: r0 to r31, CR, PC, LR, CTR and XER as 32-bit words; big-endian RAM 0x80000000 to
+# 0x817FFFFF. Everything is zero unless a case sets it.
+# Execution: one instruction executed at 0x80010000.
+#
+# Outcomes: a retired instruction is stop=GC_BUDGET_EXHAUSTED; a refusal is stop=GC_UNSUPPORTED;
+# an alignment or mapping fault is stop=GC_MEMORY_FAULT. A refused or faulting instruction changes
+# no register or memory byte and leaves PC at the instruction. A refused or faulting word delivers
+# no guest program exception.
+#
+# Vector scope: vector memory lies only in 0x80100000 to 0x801000FF and 0x817FFF00 to 0x817FFFFF.
+# Fault cases use effective addresses in 0x81800000 to 0xBFFFFFFF or a span crossing 0x81800000.
+# Device windows, address aliases, interrupts and time are out of vector scope.
+#
+# Project policies:
+# policy project_unlisted_refused: unlisted words are refused.
+# inherited words: the words recorded for mftb_tbl and mftb_tbu are the mfspr spelling with SPR 268 and 269. Those words are inherited time-base reads for every destination register, so they are not mfspr_other and are not refused.
+# policy project_invalid_form_refused: forms the manual calls invalid and words with a nonzero reserved field are refused.
+# policy project_trap_refused: a taken tw or twi is refused; an untaken one retires.
+# policy project_divide_undefined: divide by zero, and 0x80000000 divided by -1 (signed), write 0, set OV and SO only in the o forms, and record forms set CR0 from the written 0 (project-defined, taken from no emulator).
+# policy project_misaligned_single_ok: single-register loads and stores to cached RAM succeed misaligned.
+# policy project_multiple_align_fault: misaligned lmw and stmw fault.
+# policy project_unmapped_fault: any access with a byte outside RAM faults.
+# policy project_cache_noop_checked: dcbf dcbst icbi only require the addressed byte to be mapped and change no data; the touch hints dcbt dcbtst change nothing and never fault.
+# policy project_sync_noop: sync isync eieio change nothing.
+# policy project_dcbz_ram: RAM is treated as cacheable and unlocked and dcbz writes 32 zero bytes, namely the 32-byte block, aligned on a 32-byte boundary, that contains the effective address.
+# policy project_proposed_xer_reserved_zero: author-proposed, adopted by the project, not stated by the manual: a write to XER keeps only the bits in mask 0xE000FF7F (SO, OV, CA, XER bits 16 to 23, byte count); the rest read as zero.
+# policy project_proposed_bo_z_ignored: author-proposed, adopted by the project, not stated by the manual: a branch whose BO z bits are set executes with those bits ignored.
+#
+# Decode interface: decode(word) returns None for a word refused because of the word itself and
+# otherwise (form_id, operands), with operands as integers in the order and signedness written in
+# the assembler column: a sample operand d(rA) gives d then rA, and .+N or .-N gives N or -N.
+# Taken traps and faults still decode. Inherited words are not checked.
+# expect(word, inputs) takes the word as an integer and the text after "in:" and returns the text
+# after "out:".
+#
+# Model command line: --generate writes fixtures/cpu-oracle/vectors.txt; --check regenerates,
+# byte-compares and prints "CPU_REF_PASS forms=N cases=N"; --self-test also runs every known answer
+# and prints "CPU_REF_SELFTEST_PASS cases=N".
+#
+# Vector grammar: ASCII, LF, "#" comments, one case per line as five space-separated fields
+#   case=form_id/N word=8 hex digits label=one policy label or - in:comma list or - out:stop=NAME,comma list
+# Keys are r0 to r31, cr, xer, lr, ctr, pc (out only) and m@ followed by 8 hex address digits.
+# Register values are 8 lowercase hex digits; memory values are even-length hex. The expected final
+# state is the input state overlaid with the out entries. pc is listed on every retired case.
+# At least one case per admit and refuse row and per policy label; at most 3000 cases and 4 MiB.
+#
+# Known answers: fixtures/cpu-oracle/known-answers.txt, written by hand from the manuals and not
+# produced by running the model, one per line as the five vector fields followed by
+# cite= (PEM:section or 750CL:section, several joined by "+") and edge= (a comma list of tags or -).
+# The tags are carry, overflow, record_cr0, ra_zero, register_overlap, rotate_wrap, branch_taken
+# and branch_not_taken. At least one known answer for every admit row, each citing its manual
+# section, and at least one for every tag.
+#
+# Encoding exception: the pinned assembler does not produce or check the word of mcrxr (rejected at
+# -mcpu 750, 604, 603e, 601, 970, pwr4 and 440) or any word used for a row with encoding none,
+# including invalid_form and illegal_word. Every vector and known-answer line of a row with
+# encoding manual or none carries the extra field origin=manual: followed by PEM:section or
+# 750CL:section, placed directly after out:. Lines of other rows carry no origin field.
+form_id	class	disposition	encoding	assembler	policy
+add	arithmetic	admit	asm	add 3,4,5	-
+add.	arithmetic	admit	asm	add. 3,4,5	-
+addo	arithmetic	admit	asm	addo 3,4,5	-
+addo.	arithmetic	admit	asm	addo. 3,4,5	-
+addc	arithmetic	admit	asm	addc 3,4,5	-
+addc.	arithmetic	admit	asm	addc. 3,4,5	-
+addco	arithmetic	admit	asm	addco 3,4,5	-
+addco.	arithmetic	admit	asm	addco. 3,4,5	-
+adde	arithmetic	admit	asm	adde 3,4,5	-
+adde.	arithmetic	admit	asm	adde. 3,4,5	-
+addeo	arithmetic	admit	asm	addeo 3,4,5	-
+addeo.	arithmetic	admit	asm	addeo. 3,4,5	-
+addme	arithmetic	admit	asm	addme 3,4	-
+addme.	arithmetic	admit	asm	addme. 3,4	-
+addmeo	arithmetic	admit	asm	addmeo 3,4	-
+addmeo.	arithmetic	admit	asm	addmeo. 3,4	-
+addze	arithmetic	admit	asm	addze 3,4	-
+addze.	arithmetic	admit	asm	addze. 3,4	-
+addzeo	arithmetic	admit	asm	addzeo 3,4	-
+addzeo.	arithmetic	admit	asm	addzeo. 3,4	-
+subf	arithmetic	admit	asm	subf 3,4,5	-
+subf.	arithmetic	admit	asm	subf. 3,4,5	-
+subfo	arithmetic	admit	asm	subfo 3,4,5	-
+subfo.	arithmetic	admit	asm	subfo. 3,4,5	-
+subfc	arithmetic	admit	asm	subfc 3,4,5	-
+subfc.	arithmetic	admit	asm	subfc. 3,4,5	-
+subfco	arithmetic	admit	asm	subfco 3,4,5	-
+subfco.	arithmetic	admit	asm	subfco. 3,4,5	-
+subfe	arithmetic	admit	asm	subfe 3,4,5	-
+subfe.	arithmetic	admit	asm	subfe. 3,4,5	-
+subfeo	arithmetic	admit	asm	subfeo 3,4,5	-
+subfeo.	arithmetic	admit	asm	subfeo. 3,4,5	-
+subfme	arithmetic	admit	asm	subfme 3,4	-
+subfme.	arithmetic	admit	asm	subfme. 3,4	-
+subfmeo	arithmetic	admit	asm	subfmeo 3,4	-
+subfmeo.	arithmetic	admit	asm	subfmeo. 3,4	-
+subfze	arithmetic	admit	asm	subfze 3,4	-
+subfze.	arithmetic	admit	asm	subfze. 3,4	-
+subfzeo	arithmetic	admit	asm	subfzeo 3,4	-
+subfzeo.	arithmetic	admit	asm	subfzeo. 3,4	-
+neg	arithmetic	admit	asm	neg 3,4	-
+neg.	arithmetic	admit	asm	neg. 3,4	-
+nego	arithmetic	admit	asm	nego 3,4	-
+nego.	arithmetic	admit	asm	nego. 3,4	-
+mullw	arithmetic	admit	asm	mullw 3,4,5	-
+mullw.	arithmetic	admit	asm	mullw. 3,4,5	-
+mullwo	arithmetic	admit	asm	mullwo 3,4,5	-
+mullwo.	arithmetic	admit	asm	mullwo. 3,4,5	-
+divw	arithmetic	admit	asm	divw 3,4,5	project_divide_undefined
+divw.	arithmetic	admit	asm	divw. 3,4,5	project_divide_undefined
+divwo	arithmetic	admit	asm	divwo 3,4,5	project_divide_undefined
+divwo.	arithmetic	admit	asm	divwo. 3,4,5	project_divide_undefined
+divwu	arithmetic	admit	asm	divwu 3,4,5	project_divide_undefined
+divwu.	arithmetic	admit	asm	divwu. 3,4,5	project_divide_undefined
+divwuo	arithmetic	admit	asm	divwuo 3,4,5	project_divide_undefined
+divwuo.	arithmetic	admit	asm	divwuo. 3,4,5	project_divide_undefined
+mulhw	arithmetic	admit	asm	mulhw 3,4,5	-
+mulhw.	arithmetic	admit	asm	mulhw. 3,4,5	-
+mulhwu	arithmetic	admit	asm	mulhwu 3,4,5	-
+mulhwu.	arithmetic	admit	asm	mulhwu. 3,4,5	-
+addi	arithmetic	admit	asm	addi 3,4,-5	-
+addis	arithmetic	admit	asm	addis 3,4,0x1234	-
+addic	arithmetic	admit	asm	addic 3,4,-6	-
+addic.	arithmetic	admit	asm	addic. 3,4,-6	-
+subfic	arithmetic	admit	asm	subfic 3,4,-7	-
+mulli	arithmetic	admit	asm	mulli 3,4,-9	-
+and	logical	admit	asm	and 3,4,5	-
+and.	logical	admit	asm	and. 3,4,5	-
+andc	logical	admit	asm	andc 3,4,5	-
+andc.	logical	admit	asm	andc. 3,4,5	-
+or	logical	admit	asm	or 3,4,5	-
+or.	logical	admit	asm	or. 3,4,5	-
+orc	logical	admit	asm	orc 3,4,5	-
+orc.	logical	admit	asm	orc. 3,4,5	-
+xor	logical	admit	asm	xor 3,4,5	-
+xor.	logical	admit	asm	xor. 3,4,5	-
+nand	logical	admit	asm	nand 3,4,5	-
+nand.	logical	admit	asm	nand. 3,4,5	-
+nor	logical	admit	asm	nor 3,4,5	-
+nor.	logical	admit	asm	nor. 3,4,5	-
+eqv	logical	admit	asm	eqv 3,4,5	-
+eqv.	logical	admit	asm	eqv. 3,4,5	-
+andi.	logical	admit	asm	andi. 3,4,0x8001	-
+andis.	logical	admit	asm	andis. 3,4,0x8001	-
+ori	logical	admit	asm	ori 3,4,0x8001	-
+oris	logical	admit	asm	oris 3,4,0x8001	-
+xori	logical	admit	asm	xori 3,4,0x8001	-
+xoris	logical	admit	asm	xoris 3,4,0x8001	-
+extsb	logical	admit	asm	extsb 3,4	-
+extsb.	logical	admit	asm	extsb. 3,4	-
+extsh	logical	admit	asm	extsh 3,4	-
+extsh.	logical	admit	asm	extsh. 3,4	-
+cntlzw	logical	admit	asm	cntlzw 3,4	-
+cntlzw.	logical	admit	asm	cntlzw. 3,4	-
+rlwimi	rotate_shift	admit	asm	rlwimi 3,4,5,6,7	-
+rlwimi.	rotate_shift	admit	asm	rlwimi. 3,4,5,6,7	-
+rlwinm	rotate_shift	admit	asm	rlwinm 3,4,5,6,7	-
+rlwinm.	rotate_shift	admit	asm	rlwinm. 3,4,5,6,7	-
+rlwnm	rotate_shift	admit	asm	rlwnm 3,4,5,6,7	-
+rlwnm.	rotate_shift	admit	asm	rlwnm. 3,4,5,6,7	-
+slw	rotate_shift	admit	asm	slw 3,4,5	-
+slw.	rotate_shift	admit	asm	slw. 3,4,5	-
+srw	rotate_shift	admit	asm	srw 3,4,5	-
+srw.	rotate_shift	admit	asm	srw. 3,4,5	-
+sraw	rotate_shift	admit	asm	sraw 3,4,5	-
+sraw.	rotate_shift	admit	asm	sraw. 3,4,5	-
+srawi	rotate_shift	admit	asm	srawi 3,4,5	-
+srawi.	rotate_shift	admit	asm	srawi. 3,4,5	-
+cmp	compare	admit	asm	cmp 5,0,3,4	-
+cmpi	compare	admit	asm	cmpi 5,0,3,-7	-
+cmpl	compare	admit	asm	cmpl 5,0,3,4	-
+cmpli	compare	admit	asm	cmpli 5,0,3,0x8001	-
+crand	cr	admit	asm	crand 1,2,3	-
+crandc	cr	admit	asm	crandc 1,2,3	-
+creqv	cr	admit	asm	creqv 1,2,3	-
+crnand	cr	admit	asm	crnand 1,2,3	-
+crnor	cr	admit	asm	crnor 1,2,3	-
+cror	cr	admit	asm	cror 1,2,3	-
+crorc	cr	admit	asm	crorc 1,2,3	-
+crxor	cr	admit	asm	crxor 1,2,3	-
+mcrf	cr	admit	asm	mcrf 5,2	-
+mfcr	cr	admit	asm	mfcr 3	-
+mtcrf	cr	admit	asm	mtcrf 0xa5,3	-
+mcrxr	cr	admit	manual	mcrxr 5	-
+mfspr_xer	spr	admit	asm	mfspr 3,1	-
+mtspr_xer	spr	admit	asm	mtspr 1,3	-
+mfspr_lr	spr	admit	asm	mfspr 3,8	-
+mtspr_lr	spr	admit	asm	mtspr 8,3	-
+mfspr_ctr	spr	admit	asm	mfspr 3,9	-
+mtspr_ctr	spr	admit	asm	mtspr 9,3	-
+b	branch	admit	asm	b .+16	-
+ba	branch	admit	asm	ba 0x1200	-
+bl	branch	admit	asm	bl .-12	-
+bla	branch	admit	asm	bla 0x2400	-
+bc	branch	admit	asm	bc 12,2,.+24	-
+bca	branch	admit	asm	bca 4,10,0x1300	-
+bcl	branch	admit	asm	bcl 16,5,.-20	-
+bcla	branch	admit	asm	bcla 8,6,0x1400	-
+bclr	branch	admit	asm	bclr 12,2	-
+bclrl	branch	admit	asm	bclrl 4,9	-
+bcctr	branch	admit	asm	bcctr 12,6	-
+bcctrl	branch	admit	asm	bcctrl 4,9	-
+lbz	load	admit	asm	lbz 5,-8(6)	project_unmapped_fault
+lbzu	load	admit	asm	lbzu 5,-8(6)	project_unmapped_fault
+lbzx	load	admit	asm	lbzx 3,4,5	project_unmapped_fault
+lbzux	load	admit	asm	lbzux 3,4,5	project_unmapped_fault
+lhz	load	admit	asm	lhz 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+lhzu	load	admit	asm	lhzu 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+lhzx	load	admit	asm	lhzx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lhzux	load	admit	asm	lhzux 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lha	load	admit	asm	lha 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+lhau	load	admit	asm	lhau 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+lhax	load	admit	asm	lhax 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lhaux	load	admit	asm	lhaux 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lwz	load	admit	asm	lwz 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+lwzu	load	admit	asm	lwzu 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+lwzx	load	admit	asm	lwzx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lwzux	load	admit	asm	lwzux 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lhbrx	load	admit	asm	lhbrx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lwbrx	load	admit	asm	lwbrx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+lmw	multiple	admit	asm	lmw 29,-16(4)	project_multiple_align_fault,project_unmapped_fault
+stb	store	admit	asm	stb 5,-8(6)	project_unmapped_fault
+stbu	store	admit	asm	stbu 5,-8(6)	project_unmapped_fault
+stbx	store	admit	asm	stbx 3,4,5	project_unmapped_fault
+stbux	store	admit	asm	stbux 3,4,5	project_unmapped_fault
+sth	store	admit	asm	sth 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+sthu	store	admit	asm	sthu 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+sthx	store	admit	asm	sthx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+sthux	store	admit	asm	sthux 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+stw	store	admit	asm	stw 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+stwu	store	admit	asm	stwu 5,-8(6)	project_misaligned_single_ok,project_unmapped_fault
+stwx	store	admit	asm	stwx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+stwux	store	admit	asm	stwux 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+sthbrx	store	admit	asm	sthbrx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+stwbrx	store	admit	asm	stwbrx 3,4,5	project_misaligned_single_ok,project_unmapped_fault
+stmw	multiple	admit	asm	stmw 29,-16(4)	project_multiple_align_fault,project_unmapped_fault
+dcbz	cache	admit	asm	dcbz 3,4	project_dcbz_ram,project_unmapped_fault
+dcbf	cache	admit	asm	dcbf 3,4	project_cache_noop_checked,project_unmapped_fault
+dcbst	cache	admit	asm	dcbst 3,4	project_cache_noop_checked,project_unmapped_fault
+dcbt	cache	admit	asm	dcbt 3,4	project_cache_noop_checked
+dcbtst	cache	admit	asm	dcbtst 3,4	project_cache_noop_checked
+icbi	cache	admit	asm	icbi 3,4	project_cache_noop_checked,project_unmapped_fault
+isync	sync	admit	asm	isync	project_sync_noop
+sync	sync	admit	asm	sync	project_sync_noop
+eieio	sync	admit	asm	eieio	project_sync_noop
+tw	trap	admit	asm	tw 4,3,5	project_trap_refused
+twi	trap	admit	asm	twi 8,3,-7	project_trap_refused
+mfmsr	system	inherited	asm	mfmsr 7	-
+mtmsr	system	inherited	asm	mtmsr 7	-
+rfi	system	inherited	asm	rfi	-
+mfspr_srr0	spr	inherited	asm	mfspr 3,26	-
+mtspr_srr0	spr	inherited	asm	mtspr 26,3	-
+mfspr_srr1	spr	inherited	asm	mfspr 3,27	-
+mtspr_srr1	spr	inherited	asm	mtspr 27,3	-
+mfspr_dec	spr	inherited	asm	mfspr 3,22	-
+mtspr_dec	spr	inherited	asm	mtspr 22,3	-
+mftb_tbl	time_base	inherited	asm	mftb 3,268	-
+mftb_tbu	time_base	inherited	asm	mftb 3,269	-
+fadd	float	refuse	asm	fadd 3,4,5	-
+fadds	float	refuse	asm	fadds 3,4,5	-
+fsub	float	refuse	asm	fsub 3,4,5	-
+fsubs	float	refuse	asm	fsubs 3,4,5	-
+fmul	float	refuse	asm	fmul 3,4,5	-
+fmuls	float	refuse	asm	fmuls 3,4,5	-
+fdiv	float	refuse	asm	fdiv 3,4,5	-
+fdivs	float	refuse	asm	fdivs 3,4,5	-
+fmadd	float	refuse	asm	fmadd 3,4,5,6	-
+fmadds	float	refuse	asm	fmadds 3,4,5,6	-
+fmsub	float	refuse	asm	fmsub 3,4,5,6	-
+fmsubs	float	refuse	asm	fmsubs 3,4,5,6	-
+fnmadd	float	refuse	asm	fnmadd 3,4,5,6	-
+fnmadds	float	refuse	asm	fnmadds 3,4,5,6	-
+fnmsub	float	refuse	asm	fnmsub 3,4,5,6	-
+fnmsubs	float	refuse	asm	fnmsubs 3,4,5,6	-
+fsel	float	refuse	asm	fsel 3,4,5,6	-
+fres	float	refuse	asm	fres 3,4	-
+frsqrte	float	refuse	asm	frsqrte 3,4	-
+fabs	float	refuse	asm	fabs 3,4	-
+fneg	float	refuse	asm	fneg 3,4	-
+fnabs	float	refuse	asm	fnabs 3,4	-
+fmr	float	refuse	asm	fmr 3,4	-
+frsp	float	refuse	asm	frsp 3,4	-
+fctiw	float	refuse	asm	fctiw 3,4	-
+fctiwz	float	refuse	asm	fctiwz 3,4	-
+fcmpo	float	refuse	asm	fcmpo 5,3,4	-
+fcmpu	float	refuse	asm	fcmpu 5,3,4	-
+mffs	float	refuse	asm	mffs 3	-
+mtfsf	float	refuse	asm	mtfsf 0xa5,3	-
+mtfsfi	float	refuse	asm	mtfsfi 5,9	-
+mtfsb0	float	refuse	asm	mtfsb0 7	-
+mtfsb1	float	refuse	asm	mtfsb1 7	-
+mcrfs	float	refuse	asm	mcrfs 5,2	-
+lfs	float	refuse	asm	lfs 3,-8(4)	-
+lfsu	float	refuse	asm	lfsu 3,-8(4)	-
+lfd	float	refuse	asm	lfd 3,-8(4)	-
+lfdu	float	refuse	asm	lfdu 3,-8(4)	-
+stfs	float	refuse	asm	stfs 3,-8(4)	-
+stfsu	float	refuse	asm	stfsu 3,-8(4)	-
+stfd	float	refuse	asm	stfd 3,-8(4)	-
+stfdu	float	refuse	asm	stfdu 3,-8(4)	-
+lfsx	float	refuse	asm	lfsx 3,4,5	-
+lfsux	float	refuse	asm	lfsux 3,4,5	-
+lfdx	float	refuse	asm	lfdx 3,4,5	-
+lfdux	float	refuse	asm	lfdux 3,4,5	-
+stfsx	float	refuse	asm	stfsx 3,4,5	-
+stfsux	float	refuse	asm	stfsux 3,4,5	-
+stfdx	float	refuse	asm	stfdx 3,4,5	-
+stfdux	float	refuse	asm	stfdux 3,4,5	-
+stfiwx	float	refuse	asm	stfiwx 3,4,5	-
+ps_abs	paired_single	refuse	none	-	-
+ps_add	paired_single	refuse	none	-	-
+ps_cmpo0	paired_single	refuse	none	-	-
+ps_cmpo1	paired_single	refuse	none	-	-
+ps_cmpu0	paired_single	refuse	none	-	-
+ps_cmpu1	paired_single	refuse	none	-	-
+ps_div	paired_single	refuse	none	-	-
+ps_madd	paired_single	refuse	none	-	-
+ps_madds0	paired_single	refuse	none	-	-
+ps_madds1	paired_single	refuse	none	-	-
+ps_merge00	paired_single	refuse	none	-	-
+ps_merge01	paired_single	refuse	none	-	-
+ps_merge10	paired_single	refuse	none	-	-
+ps_merge11	paired_single	refuse	none	-	-
+ps_mr	paired_single	refuse	none	-	-
+ps_msub	paired_single	refuse	none	-	-
+ps_mul	paired_single	refuse	none	-	-
+ps_muls0	paired_single	refuse	none	-	-
+ps_muls1	paired_single	refuse	none	-	-
+ps_nabs	paired_single	refuse	none	-	-
+ps_neg	paired_single	refuse	none	-	-
+ps_nmadd	paired_single	refuse	none	-	-
+ps_nmsub	paired_single	refuse	none	-	-
+ps_res	paired_single	refuse	none	-	-
+ps_rsqrte	paired_single	refuse	none	-	-
+ps_sel	paired_single	refuse	none	-	-
+ps_sub	paired_single	refuse	none	-	-
+ps_sum0	paired_single	refuse	none	-	-
+ps_sum1	paired_single	refuse	none	-	-
+psq_lux	paired_single	refuse	none	-	-
+psq_lx	paired_single	refuse	none	-	-
+psq_stux	paired_single	refuse	none	-	-
+psq_stx	paired_single	refuse	none	-	-
+dcbz_l	cache	refuse	none	-	-
+dcbi	cache	refuse	asm	dcbi 3,4	-
+tlbie	mmu	refuse	asm	tlbie 5	-
+tlbsync	mmu	refuse	asm	tlbsync	-
+mfsr	mmu	refuse	asm	mfsr 3,5	-
+mtsr	mmu	refuse	asm	mtsr 5,3	-
+mfsrin	mmu	refuse	asm	mfsrin 3,4	-
+mtsrin	mmu	refuse	asm	mtsrin 3,4	-
+lswi	string	refuse	asm	lswi 3,4,5	-
+lswx	string	refuse	none	-	-
+stswi	string	refuse	asm	stswi 3,4,5	-
+stswx	string	refuse	none	-	-
+lwarx	atomic	refuse	asm	lwarx 3,4,5	-
+stwcx.	atomic	refuse	asm	stwcx. 3,4,5	-
+sc	system	refuse	asm	sc	-
+eciwx	external	refuse	none	-	-
+ecowx	external	refuse	none	-	-
+mftb_other	time_base	refuse	asm	mftb 3,270	-
+mfspr_other	spr	refuse	asm	mfspr 3,1008	-
+mtspr_other	spr	refuse	asm	mtspr 1008,3	-
+invalid_form	other	refuse	none	-	project_invalid_form_refused
+illegal_word	other	refuse	none	-	project_unlisted_refused

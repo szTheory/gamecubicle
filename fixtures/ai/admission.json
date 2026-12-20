@@ -1,0 +1,138 @@
+{
+  "bindings_sha256": {
+    ".planning/phases/22-gate-cost-and-oracle/22-ORACLE-SOURCES.md": "ea140b2a08616b893893b72f5380c6c93136122ea2d3440223e96c2184791bdd",
+    "fixtures/ai-oracle/freeze.json": "04fda2b5eff9db4ba5ba083e2ca34b3dc1684819e1bcabc27195963c8e41ac76",
+    "fixtures/ai-oracle/vectors.json": "f4c8bb7ea70388ec5632141de8eb16936dd9c7529c695c214cdde5874600c3bb",
+    "fixtures/ai-probe/fallback.s": "bb688dd1132329bf99b62d10092f1c46f653e86e66404c6ced0a9632b01b9f66",
+    "fixtures/ai-probe/form-rule.json": "09dd373efa7c87d1124ed5fed13c864f3aa0e4a16243fd37398825861728a2d8",
+    "fixtures/ai-probe/gate-decision.json": "0cf981ea6a4590c10f309cf0c28a360d7622e46d989bdcdc07f7f939eec2f4e4",
+    "fixtures/ai-probe/guest.c": "21e958715e26bfa79d8dd8ab67d3d93abb20472778efecfbf30b8f4ce97a9dda",
+    "fixtures/ai-probe/link.ld": "e54fd6f0ed16ff238dc66a54a86595d7197162a7e77f26e5c27f328d1893f947",
+    "fixtures/ai-probe/probe-report.json": "872f26073a03a5e844cdbaabbd1fc67292c61e4ee9c74828496a0e23765fd660",
+    "fixtures/ai-probe/probe.elf": "85c28c98e211c2b73cd71955b787dfc45a89de2e34118b036469a777dccc2d34",
+    "fixtures/ai-probe/start.s": "bafd5bc8f7531faa1a008400e85a5220b3c83ba305ca764277d51e72caa7f32d",
+    "fixtures/ai/oracle.json": "3ee37e1695af108480e2b1d10029861f8679584af984b641fc3875a8b8702778",
+    "fixtures/ai/recipe.json": "161f7037552880f8b3446833de3138f4a6d6cf5ca4599d66cb78cc46793daa32",
+    "tools/ai_reference.py": "6c3ac180b78dffb5dae4f60e9f9f445f0039580605c4989107b010315f64a3aa",
+    "tools/probe_ai.py": "dd20ba9d3354e483a79f7dd63719b5a87ce548aa965d521901424fecd0b8d0a7"
+  },
+  "expected_output": {
+    "bytes": 16384,
+    "channels": [
+      "left",
+      "right"
+    ],
+    "disabled_prefix_frames": 8,
+    "first_disabled_tick": 10116,
+    "first_frame_tick": 169965,
+    "frames": 4096,
+    "last_frame_tick": 41594985,
+    "rate_denominator": 10116,
+    "rate_numerator": 486000000,
+    "sha256": "da1b8834f99810837f819698bfdf06857dbceff4619153b9eb682d54eefa3aa2"
+  },
+  "gate": {
+    "cut_verdict": "within-cut",
+    "form_rule_commit": "e119ba4cfc564fafb253072fa2f7ff88718aa831",
+    "selected_route": "selected-compiled",
+    "sources_commit": "394ed38b9bd0ffd5fbcc6770563097e1bfb69212"
+  },
+  "product": {
+    "bytes": 1240,
+    "entry": 2147496192,
+    "forms": {
+      ".fill": {
+        "attribution": "emergent",
+        "forms": {
+          "add": 1,
+          "addi": 8,
+          "addis": 2,
+          "bdnz": 1,
+          "blr": 1,
+          "mtctr": 1,
+          "or": 2,
+          "ori": 2,
+          "rlwinm": 3,
+          "stwu": 1
+        },
+        "words": 22
+      },
+      ".isr": {
+        "attribution": "declared",
+        "forms": {
+          "addi": 8,
+          "addis": 1,
+          "andi.": 2,
+          "b": 1,
+          "bc-bo12": 4,
+          "cmpi": 2,
+          "lwz": 3,
+          "mfspr-tbl": 1,
+          "rfi": 1,
+          "rlwinm": 2,
+          "sth": 3,
+          "stw": 8
+        },
+        "words": 36
+      },
+      ".main": {
+        "attribution": "emergent",
+        "forms": {
+          "addi": 8,
+          "addis": 3,
+          "bl": 1,
+          "blr": 1,
+          "lwz": 1,
+          "mflr": 1,
+          "mtlr": 1,
+          "ori": 3,
+          "sth": 5,
+          "stw": 5,
+          "stwu": 1
+        },
+        "words": 30
+      },
+      ".start": {
+        "attribution": "declared",
+        "forms": {
+          "addi": 4,
+          "addis": 3,
+          "b": 1,
+          "bc-bo4": 1,
+          "bdnz": 1,
+          "bl": 1,
+          "cmpi": 1,
+          "lwz": 1,
+          "mtctr": 1,
+          "mtmsr": 2,
+          "ori": 1,
+          "sth": 1,
+          "stw": 2
+        },
+        "words": 20
+      },
+      ".vector": {
+        "attribution": "declared",
+        "forms": {
+          "b": 1
+        },
+        "words": 1
+      }
+    },
+    "path": "fixtures/ai-probe/probe.elf",
+    "sha256": "85c28c98e211c2b73cd71955b787dfc45a89de2e34118b036469a777dccc2d34"
+  },
+  "profile": "homebrew-audio-1",
+  "rights": {
+    "assets": "Integer-generated samples only; no audio assets or other external content.",
+    "builder": "Project-owned probe and authenticated repository producer helpers.",
+    "fallback.s": "Original equivalent setup and generator in existing PowerPC forms.",
+    "guest.c": "Original freestanding setup and asymmetric integer PCM generator.",
+    "link.ld": "Original fixed direct-entry memory layout.",
+    "product": "Locally generated probe evidence, retained with source and build identities.",
+    "redistribution": "No permission granted by this admission.",
+    "start.s": "Original direct entry, external vector and interrupt handler shared by both routes.",
+    "use": "Local installed and native qualification"
+  },
+  "version": 1
+}
