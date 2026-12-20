@@ -1,0 +1,55 @@
+{
+  "schema": "gamecubicle.game-2048.contract.v1",
+  "geometry": {
+    "width": 128,
+    "height": 128
+  },
+  "board": {
+    "size": 4,
+    "cell": 32,
+    "border": 2
+  },
+  "palette": {
+    "background": 16,
+    "digit": 235,
+    "tiles": [16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192]
+  },
+  "glyphs": {
+    "width": 3,
+    "height": 5,
+    "scale": 2,
+    "digits": [
+      [7, 5, 5, 5, 7],
+      [2, 6, 2, 2, 7],
+      [7, 1, 7, 4, 7],
+      [7, 1, 7, 1, 7],
+      [5, 5, 7, 1, 1],
+      [7, 4, 7, 1, 7],
+      [7, 4, 7, 5, 7],
+      [7, 1, 1, 1, 1],
+      [7, 5, 7, 5, 7],
+      [7, 5, 7, 1, 7]
+    ]
+  },
+  "rng": {
+    "multiplier": 1103515245,
+    "increment": 12345,
+    "shift": 16,
+    "mask": 32767,
+    "seed": 0
+  },
+  "vi": {
+    "vtr": 2048,
+    "dcr": 1,
+    "vto": 269,
+    "vte": 269,
+    "picture": 2056,
+    "horizontal_scale": 0,
+    "base": 69632
+  },
+  "si": {
+    "control": 4194560,
+    "command": 16777344
+  },
+  "field_timebase": 675675
+}
