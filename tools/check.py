@@ -218,7 +218,15 @@ HISTORICAL_PIN = ("16a", "16b", "17", "18g", "18m", "18") + IRQ_TABLE
 AUDIO_ORDER = ("22o", "22p", "23d", "24a", "25g", "25m", "25d", "27g", "28g", "28p")
 GAME_GX_STAGE = "31g"
 CPU_STAGE_ORDER = ("46c", "46s", "46f", "46o", "46r")
-EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER
+CPU_PROFILE_HEADINGS = ("Scope and non-claims", "Instruction subset", "Memory and alignment",
+                        "Devices and profile inheritance", "Pad, video and time", "Oracle and independence",
+                        "Project-defined choices and conflicts", "Verification inventory",
+                        "2048 play evidence and limits", "Sources")
+QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 19.559 s",
+                   "cpu_api 30.564 s", "oracle 0.696 s", "relative cost is unmeasured",
+                   "the pre-registered bounds and stop rule are unchanged",
+                   "no further Deck sitting is authorized")
+EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",)
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -447,7 +455,8 @@ CPU_CONTROL_ARGS = {
     "cpu_api": tuple("fixtures/cpu-oracle/" + name for name in ("inventory.tsv", "vectors.txt", "known-answers.txt")),
     "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
     "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",)}
-CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls"})
+CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
+                              "deck_core_observe_controls", "deck_core_oracle"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 
 
@@ -769,6 +778,37 @@ SI_STAGES = (
                     cpu_hook("tools/run_workloads.py", ("check",), "WORKLOADS_CHECK_PASS", "WORKLOADS_CHECK_PASS programs=13"),
                     cpu_hook("tools/run_workloads.py", ("--self-test",), "WORKLOADS_SELF_TEST_PASS",
                              "WORKLOADS_SELF_TEST_PASS cases=13"))),
+    si_stage("47p", "docs/homebrew-cpu-profile.md", requires="46r",
+             ctest=("deck_core_observe_controls", "deck_core_oracle"),
+             sources=("docs/homebrew-cpu-profile.md", "README.md", "docs/steam-deck.md",
+                      "libretro/deck/README.md", "libretro/deck-core/README.md",
+                      "docs/upstream-workloads.md", "docs/devkit.md", "docs/qualification.md",
+                      "tools/game_2048_reference.py", "tools/build_game_2048.py",
+                      "tools/deck_core_observe.py", "tools/deck_candidate.py",
+                      "libretro/core.c", "libretro/smoke.c", "CMakeLists.txt", "fixtures/si-stages.txt",
+                      "tests/deck_core_observe_controls.py",
+                      "fixtures/game-2048/admission.json", "fixtures/game-2048/contract.json",
+                      "fixtures/game-2048/freeze.json", "fixtures/game-2048/oracle.json",
+                      "fixtures/game-2048/producer.json", "fixtures/game-2048/recipe.json",
+                      "fixtures/game-2048/rights.json", "fixtures/game-2048/tape.json",
+                      "fixtures/game-2048/guest.c", "fixtures/game-2048/link.ld",
+                      "fixtures/game-2048/start.s"),
+             globs=("fixtures/game-2048/include/*.h",),
+             docs={"docs/homebrew-cpu-profile.md": CPU_PROFILE_HEADINGS,
+                   "docs/qualification.md": ("Installed 2048 play qualification",)},
+             phrases={"docs/homebrew-cpu-profile.md": ("homebrew-cpu-1", "65143", "hardware-unverified"),
+                      "README.md": ("Paddle, Route and 2048", "homebrew-cpu-1"),
+                      "libretro/deck/README.md": ("Paddle, Route and 2048",),
+                      "libretro/deck-core/README.md": ("Paddle, Route and 2048",),
+                      "docs/steam-deck.md": QUAL_02_PHRASES + ("three exact local DOLs", "per-title geometry"),
+                      "docs/qualification.md": QUAL_02_PHRASES,
+                      "docs/upstream-workloads.md": ("test mode", "playable guest"),
+                      "docs/devkit.md": ("playable guest",)},
+             hooks=(cpu_hook("tools/game_2048_reference.py", ("--check",), "GAME_2048_REFERENCE_PASS",
+                             "GAME_2048_REFERENCE_PASS checkpoints=3"),
+                    cpu_hook("tools/game_2048_reference.py", ("--self-test",),
+                             "GAME_2048_REFERENCE_SELF_TEST_PASS",
+                             "GAME_2048_REFERENCE_SELF_TEST_PASS mutants=5"))),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -3837,9 +3877,14 @@ def package_stale_control(build, expected):
             elif target.suffix == ".json":
                 value = strict_json(original.decode())
                 if target.name == "recipe.json":
-                    value["argv"][0] += "-stale-probe"
+                    if target == source / "fixtures/game-2048/recipe.json":
+                        value["schema"] += ".stale-probe"
+                    else:
+                        value["argv"][0] += "-stale-probe"
                 elif target.name == "oracle.json":
-                    if target == source / "fixtures/ai/oracle.json":
+                    if target == source / "fixtures/game-2048/oracle.json":
+                        value["schema"] += ".stale-probe"
+                    elif target == source / "fixtures/ai/oracle.json":
                         value["ancestry"]["derivation"] += " Stale probe."
                     elif target == source / "fixtures/game-gx/oracle.json":
                         value["evidence_class"] += " Stale probe."

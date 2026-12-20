@@ -446,6 +446,12 @@ if(BUILD_TESTING)
   add_test(NAME deck_archive_controls COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/deck_archive_controls.py")
   set_tests_properties(deck_archive_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME deck_core_observe_controls COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/deck_core_observe_controls.py")
+  set_tests_properties(deck_core_observe_controls PROPERTIES TIMEOUT 30)
+  add_test(NAME deck_core_oracle COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/deck_core_observe.py" --check-oracle)
+  set_tests_properties(deck_core_oracle PROPERTIES TIMEOUT 30)
   add_test(NAME game_admission COMMAND "${Python3_EXECUTABLE}" -I
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_game.py" --offline-suite)
   set_tests_properties(game_admission PROPERTIES TIMEOUT 15)
