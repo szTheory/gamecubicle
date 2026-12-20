@@ -112,8 +112,9 @@ jobs:
       - name: Require a green CI run for this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
         run: |
+          # A dispatch runs from main; the commit under release is the checked-out tag.
+          SHA="$(git rev-parse HEAD)"
           conclusion="$(gh run list --workflow check.yml --commit "$SHA" --limit 20 --json conclusion,headSha \
             --jq "[.[] | select(.headSha == \"$SHA\" and .conclusion == \"success\")] | length")"
           test "$conclusion" -ge 1
