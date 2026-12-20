@@ -16,6 +16,7 @@ import platform
 import re
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -56,6 +57,12 @@ OBSERVER_SOURCES = (
 PADDLE_PASS = "libretro_smoke_pass frames=103 cue=4800 partial_batch=handled"
 ROUTE_PASS = "libretro_route_smoke_pass"
 GAME_2048_PASS = "libretro_2048_smoke_pass"
+SCRIPTED_TIMEOUT = 90
+# The guest latches a fresh edge on each SI poll, so a key held across fields
+# would move once per field. Advance exactly one frame with the key down and
+# one with it up, all from the frontend, while the emulator is paused.
+FRAME_WAIT = 0.5
+KEYS = {"left": "Left", "right": "Right", "up": "Up", "down": "Down"}
 # RetroArch 1.14.0 reads this key, not screenshot_gpu. With its default the PNG
 # is the scaled window surface, saved upside down, not the frame it was given.
 FRONTEND_CONFIG = RETROARCH_CONFIG + 'video_gpu_screenshot = "false"\n'
@@ -405,6 +412,148 @@ def frontend(title, launcher, core, dol, work, env, oracle):
     return check_picture(png, oracle), [(png, png.name), (log, log.name)]
 
 
+def free_port():
+    """Pick a free loopback port by binding and closing a socket."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def require_xdotool(work, env):
+    """xdotool must be provisioned while the container still has its network."""
+    if shutil.which("xdotool", path=PATH):
+        return
+    try:
+        command(["apt-get", "install", "-y", "xdotool"], work, env, timeout=120)
+    except (subprocess.SubprocessError, ValueError):
+        pass
+    require(shutil.which("xdotool", path=PATH), "observer:xdotool_missing")
+
+
+def scripted_config(path, port, shots):
+    path.write_text(FRONTEND_CONFIG + (
+        'pause_nonactive = "false"\n'
+        'quit_press_twice = "false"\n'
+        'network_cmd_enable = "true"\n'
+        f'network_cmd_port = "{port}"\n'
+        f'screenshot_directory = "{shots}/"\n'
+        'auto_screenshot_filename = "false"\n'
+        'input_player1_left = "left"\n'
+        'input_player1_right = "right"\n'
+        'input_player1_up = "up"\n'
+        'input_player1_down = "down"\n'
+    ))
+
+
+def scripted_script(log, shots, port, launcher, dol, directions):
+    keys = shlex.join(KEYS[direction] for direction in directions)
+    load = shlex.quote(LOAD_MESSAGES["2048"])
+    return f"""#!/bin/sh
+set -eu
+log={shlex.quote(str(log))}
+shots={shlex.quote(str(shots))}
+port={port}
+launcher={shlex.quote(str(launcher))}
+dol={shlex.quote(str(dol))}
+"$launcher" "$dol" >"$log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+i=0
+while [ "$i" -lt 600 ]; do
+    if grep -qF {load} "$log" 2>/dev/null; then break; fi
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 0.1
+    i=$((i+1))
+done
+grep -qF {load} "$log" || {{ echo "scripted: load line missing" >&2; exit 1; }}
+wid=$(xdotool search --sync --name RetroArch 2>/dev/null | tail -1)
+[ -n "$wid" ] || {{ echo "scripted: window not found" >&2; exit 1; }}
+xdotool windowfocus "$wid"
+sleep 0.5
+python3 - "$port" "$shots" {keys} <<'PY'
+import glob, os, socket, subprocess, sys, time
+port = int(sys.argv[1])
+shots = sys.argv[2]
+keys = sys.argv[3:]
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def send(text):
+    sock.sendto(text.encode("ascii"), ("127.0.0.1", port))
+def advance():
+    send("FRAMEADVANCE")
+    time.sleep({FRAME_WAIT})
+send("PAUSE_TOGGLE")
+time.sleep(0.3)
+for key in keys:
+    subprocess.run(["xdotool", "keydown", key], check=True)
+    advance()
+    subprocess.run(["xdotool", "keyup", key], check=True)
+    advance()
+send("SCREENSHOT")
+deadline = time.monotonic() + 30
+seen = None
+while time.monotonic() < deadline:
+    files = glob.glob(os.path.join(shots, "*.png"))
+    if files:
+        size = os.path.getsize(files[0])
+        if seen == size:
+            break
+        seen = size
+    time.sleep(0.1)
+time.sleep(0.3)
+send("QUIT")
+PY
+wait "$pid"
+"""
+
+
+def scripted_frontend(checkpoint, directions, launcher, dol, work, env, oracle):
+    """One headless RetroArch process per checkpoint, with frontend-delivered keys."""
+    retroarch = shutil.which("retroarch", path=PATH)
+    xvfb = shutil.which("xvfb-run", path=PATH)
+    require(retroarch and xvfb, "real RetroArch and xvfb-run are required")
+    probes = work / "scripted bin"
+    probes.mkdir(exist_ok=True)
+    write_script(probes / "flatpak", "#!/bin/sh\nexit 1\n")
+    attempts = []
+    for attempt in range(2):
+        port = free_port()
+        attempts.append(port)
+        shots = work / f"scripted shots {checkpoint} {attempt}"
+        shots.mkdir(exist_ok=True)
+        log = work / f"scripted {checkpoint} {attempt}.log"
+        config = work / f"scripted {checkpoint} {attempt}.cfg"
+        scripted_config(config, port, shots)
+        write_script(probes / "retroarch", "#!/bin/sh\nexec " + shlex.join(
+            [retroarch, "--verbose", "--config", str(config)]) + ' "$@"\n')
+        script = work / f"scripted {checkpoint} {attempt}.sh"
+        write_script(script, scripted_script(log, shots, port, launcher, dol, directions))
+        headless_env = env | {"PATH": f"{probes}:{PATH}", "SDL_AUDIODRIVER": "dummy",
+                              "SDL_RENDER_DRIVER": "software"}
+        started = time.monotonic()
+        try:
+            command([xvfb, "-a", script], work, headless_env, timeout=SCRIPTED_TIMEOUT)
+        except (subprocess.SubprocessError, ValueError):
+            text = log.read_text() if log.exists() else ""
+            if attempt == 0 and "already in use" in text.lower():
+                continue
+            raise
+        seconds = round(time.monotonic() - started, 3)
+        text = log.read_text()
+        if attempt == 0 and "already in use" in text.lower():
+            continue
+        require(LOAD_MESSAGES["2048"] in text, "scripted RetroArch did not load the 2048 game")
+        require("SET_GEOMETRY: 128x128" in text,
+                "scripted RetroArch did not report the 128x128 geometry")
+        require("[libretro ERROR]" not in text, "scripted RetroArch logged a libretro error")
+        pngs = sorted(shots.glob("*.png"))
+        require(len(pngs) == 1, f"scripted run wrote {len(pngs)} screenshots")
+        picture = check_picture(pngs[0], oracle)
+        picture.update({"checkpoint": checkpoint, "seconds": seconds, "ports": attempts})
+        return picture, pngs[0], [(pngs[0], f"scripted-{checkpoint}.png"),
+                                  (log, f"scripted-{checkpoint}.log")]
+    raise ValueError("scripted RetroArch could not bind its network command port")
+
+
 def observe(args):
     output = args.output.absolute()
     require(not output.exists() and not output.is_symlink(), "observation output already exists")
@@ -423,6 +572,7 @@ def observe(args):
                "TMPDIR": str(work / "tmp")}
         Path(env["HOME"]).mkdir()
         Path(env["TMPDIR"]).mkdir()
+        require_xdotool(work, env)
 
         dols = admitted(args.paddle_dol, args.route_dol, args.game_2048_dol, work)
         oracles = {"Paddle": paddle_oracle(), "Route": route_oracle()}
@@ -472,7 +622,43 @@ def observe(args):
             for wrong in (oracles[title][::-1], other):
                 refused("screen mismatch", check_picture, png, wrong)
 
+        # 2048: one press first, then one process per frozen checkpoint.
+        tape = strict_json(read_input(ROOT / "fixtures/game-2048/tape.json", TEXT_LIMIT))
+        directions = [event["direction"] for event in tape["events"]]
+        checkpoints = game_2048_oracle()
+        require(len(checkpoints) == len(directions) + 1,
+                "2048 tape and oracle checkpoints differ")
+        scripted, scripted_paths, scripted_cases = {}, {}, []
+        tracer_name, tracer_oracle = checkpoints[1]
+        picture, png, files = scripted_frontend(tracer_name, directions[:1], launcher,
+                                                content["2048"], work, env, tracer_oracle)
+        require(checkpoints[0][1] != tracer_oracle, "the first tape press does not change the board")
+        refused("screen mismatch", check_picture, png, checkpoints[0][1])
+        scripted[tracer_name], scripted_paths[tracer_name] = picture, png
+        scripted_cases.append(f"retroarch_scripted_2048_{tracer_name}")
+        artifacts += files
+        mark = timed("scripted_2048_tracer", mark)
+        for index, (name, oracle) in enumerate(checkpoints):
+            if index == 1:
+                continue
+            picture, png, files = scripted_frontend(name, directions[:index], launcher,
+                                                    content["2048"], work, env, oracle)
+            scripted[name], scripted_paths[name] = picture, png
+            scripted_cases.append(f"retroarch_scripted_2048_{name}")
+            artifacts += files
+            mark = timed(f"scripted_2048_{name}", mark)
+        pictures["2048"] = scripted
+
+        # Every real 2048 capture must be refused upside down and as another checkpoint.
+        for name, oracle in checkpoints:
+            other = next((rows for other_name, rows in checkpoints
+                          if other_name != name and rows != oracle), None)
+            require(other is not None, f"2048 checkpoint {name} has no distinct picture")
+            for wrong in (oracle[::-1], other):
+                refused("screen mismatch", check_picture, scripted_paths[name], wrong)
+
         retroarch_version = command(["retroarch", "--version"], work, env).splitlines()[0]
+        geometry = sorted({(p["width"], p["height"], p["scale"]) for p in scripted.values()})
         timings["total"] = round(time.monotonic() - start, 3)
         receipt = {
             "status": "passed",
@@ -486,7 +672,13 @@ def observe(args):
             "build_record_sha256": sha(record_path),
             "dol_sha256": {title: identity(data)["sha256"] for title, data in dols.items()},
             "pictures": pictures,
-            "picture_negative_controls": ["vertically_flipped", "other_title"],
+            "picture_negative_controls": ["vertically_flipped", "other_title",
+                                          "2048_vertically_flipped", "2048_other_checkpoint"],
+            "scripted_cases": scripted_cases,
+            "scripted_geometry": [{"width": w, "height": h, "scale": s}
+                                  for w, h, s in geometry],
+            "scripted_timings": {name: p["seconds"] for name, p in scripted.items()},
+            "scripted_ports": {name: p["ports"] for name, p in scripted.items()},
             "callback_replay": replays,
             "harness_negative_control": harness_control,
             "wrong_tape_control": wrong_tape,
