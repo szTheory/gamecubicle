@@ -3,10 +3,12 @@
 The optional Linux x86-64 adapter consumes the installed GameCubicle C
 archive. RetroArch supplies the frontend, and ES-DE can launch the separate
 GameCubicle system through the included wrapper. The current adapter accepts
-two exact local DOLs. Paddle uses `homebrew-gx-audio-1`, and Route uses
-`homebrew-si-1` with four directions and no guest audio. The Linux binary
+three exact local DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
+`homebrew-si-1` with four directions and no guest audio, and 2048 uses
+`homebrew-cpu-1` with four directions and a grey board. The Linux binary
 requires glibc 2.34 or later. The physical device and Flatpak runtime remain
-field tests. [Deck setup](../libretro/deck/README.md)
+field tests. [Deck setup](../libretro/deck/README.md) ·
+[profile-7 document](homebrew-cpu-profile.md)
 
 ## Build and verify the private candidate
 
@@ -84,7 +86,7 @@ docker run -d --platform linux/amd64 --name gamecubicle-core-preview \
   sleep infinity
 docker exec gamecubicle-core-preview sh -c 'apt-get update && apt-get install -y \
   --no-install-recommends build-essential cmake libssl-dev python3 \
-  retroarch xvfb xauth'
+  retroarch xvfb xauth xdotool'
 docker network disconnect bridge gamecubicle-core-preview
 docker exec gamecubicle-core-preview mkdir -p /work/trusted/tools /work/a \
   "/work/second run/nested"
@@ -114,39 +116,67 @@ docker exec gamecubicle-core-preview sh -c '
 
 Then observe the ZIP the first run built. Copy a `git archive` of the commit
 saved at export time into the container, because the observer is not part of
-the export, and supply the two exact local DOLs by path. `build/core-preview`
+the export, and supply the three exact local DOLs by path. `build/core-preview`
 must not already exist, or `docker cp` puts the results one level deeper.
+`xdotool` is installed with the packages above, before the network is
+disconnected, so the scripted 2048 run needs no network after provisioning.
 
 ```sh
 docker exec gamecubicle-core-preview mkdir /work/tree /work/dols
 git archive "$commit" | docker exec -i gamecubicle-core-preview tar -xf - -C /work/tree
 docker cp /path/to/paddle.dol gamecubicle-core-preview:/work/dols/paddle.dol
 docker cp /path/to/route.dol gamecubicle-core-preview:/work/dols/route.dol
+docker cp /path/to/2048.dol gamecubicle-core-preview:/work/dols/2048.dol
 docker exec gamecubicle-core-preview python3 -B /work/tree/tools/deck_core_observe.py \
   --export /work/a/export --export-sha256 "$DIGEST" --build /work/a/out/build \
   --zip /work/a/out/gamecubicle-core-preview-linux-x86_64.zip \
   --paddle-dol /work/dols/paddle.dol --route-dol /work/dols/route.dol \
+  --game-2048-dol /work/dols/2048.dol \
   --commit "$commit" --output /work/a/observed
 docker cp gamecubicle-core-preview:/work/a/observed build/core-preview
 docker rm -f gamecubicle-core-preview
 ```
 
-The observer replays both games on the extracted core and refuses a changed
-Route DOL, runs the installer in an isolated home, checks the launcher's
-RetroArch arguments, and starts each game with headless RetroArch. Each 32x12
-screenshot must equal, at every pixel, a screen taken from the frozen tests.
-`build/core-preview` then holds the ZIP with `candidate.json` beside it, which
-records the ZIP and picture digests. The logs and pictures are saved beside it.
-The observer refuses a tree whose exported files differ from the export. It
-cannot prove the commit: the receipt records it as `caller_commit`, with digests
-of the observer and its oracle sources to compare with that commit.
+The observer replays the three games on the extracted core and refuses a changed
+Route or 2048 DOL, runs the installer in an isolated home, checks the launcher's
+RetroArch arguments, and starts each game with headless RetroArch. It reports
+`per-title geometry`: Paddle and Route render 32x12 and 2048 renders 128x128.
+The Paddle and Route checks are passive first screens; the 2048 check is a
+scripted run under Xvfb that sends the fixed direction tape with `xdotool` and
+a loopback network command interface, then compares each settled screenshot to
+the frozen oracle. Every captured frame must equal its expected screen at every
+pixel. `build/core-preview` then holds the ZIP with `candidate.json` beside it,
+which records the ZIP and picture digests, the scripted case names, the geometry
+and the per-checkpoint timings. The logs and pictures are saved beside it. The
+observer refuses a tree whose exported files differ from the export. It cannot
+prove the commit: the receipt records it as `caller_commit`, with digests of the
+observer and its oracle sources to compare with that commit.
 `python3 -B tools/deck_core_observe.py --check-oracle` checks the comparison
 itself on any host.
 
 These checks cover headless Linux only. The screenshot is the frame RetroArch
-received from the core, not what a display showed. The RetroArch runs show load
-and the first screen only, with no input or progression. The physical Deck, the real
-Flatpak runtime and the interactive ES-DE menu are unobserved.
+received from the core, not what a display showed. The Paddle and Route runs
+show load and the first screen only, with no input or progression; that passive
+statement does not apply to the scripted 2048 run. The 2048 board is grey, not
+color, and there is no GX or EFB rendering and no audio output. The physical
+Deck, the real Flatpak runtime and the interactive ES-DE menu are unobserved.
+
+## QUAL-02 Deck runtime limitation
+
+The recorded Deck qualification is a limitation, not a pass. On the
+`steam-deck-zen2-4c8t-linux-x86_64` host class, the final clang sitting with the
+performance profile and quiet readings missed the normal 20 s median at
+`cpu_api 22.919 s` and `cpu_sweep_api 20.148 s`, while `cpu_fuzz_api 19.559 s`
+passes. The sanitizer lane passed at `cpu_api 30.564 s` against 80 s and the
+oracle at `oracle 0.696 s` against 20 s. The compiler changed the normal lane by
+less than one percent, so the miss is the Deck's sustained throughput, not code
+generation.
+
+`relative cost is unmeasured` because the cost sitting never ran, and the cost
+ratios are host-relative. The statement `the pre-registered bounds and stop rule are unchanged` holds; no bound, baseline or verdict file was edited. The rule `no further Deck sitting is authorized` holds. QUAL-02 stays open as a limitation. If relative cost
+becomes necessary for a specific decision, the document explains what it would
+settle and proposes the quiet Mac run first. No Deck measurement was taken for
+this phase.
 
 ## Run the local Route puzzle
 

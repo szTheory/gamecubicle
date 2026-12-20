@@ -1,9 +1,9 @@
 # GameCubicle core preview
 
 This local bundle holds the GameCubicle libretro core and its ES-DE and
-RetroArch setup files. It holds no DOL and no game. The two admitted demos,
-Paddle and Route, are supplied separately, and the core accepts only those
-exact files. The Linux x86-64 core requires glibc 2.34 or later.
+RetroArch setup files. It holds no DOL and no game. The admitted demos
+Paddle, Route and 2048 are supplied separately, and the core accepts only
+those exact files. The Linux x86-64 core requires glibc 2.34 or later.
 
 ## Install
 
@@ -22,8 +22,8 @@ exact files. The Linux x86-64 core requires glibc 2.34 or later.
    sh install-on-deck.sh "/path/to/ES-DE" "/path/to/ROMs"
    ```
 
-3. Copy the exact Paddle or Route DOL into the `gamecubicle` folder under your
-   ROM directory.
+3. Copy the exact Paddle, Route or 2048 DOL into the `gamecubicle` folder under
+   your ROM directory.
 4. Restart ES-DE and open **GameCubicle**. If you already had a custom
    `es_systems.xml`, add the supplied GameCubicle `<system>` entry inside its
    `<systemList>` and restart. The installer preserves existing custom entries.
@@ -40,11 +40,17 @@ If both RetroArch distributions are present, the launcher selects the Flatpak.
 It grants read-only access to the two needed directories for that launch.
 [RetroArch documentation](https://docs.libretro.com/guides/install-linux/)
 
-## Limits
+## Controls and limits
 
-The physical Steam Deck, the real Flatpak runtime and the interactive ES-DE
-menu are unobserved. Saves and save states are not supported. Retail discs,
-firmware and other homebrew are outside the preview. Keep this bundle local.
+Paddle uses **Start** or **A** to start and **D-pad Left/Right** to move. Route
+and 2048 use all four **D-pad** directions; Route returns to its starting tile
+with **Start** or **A**. The 2048 play evidence is a scripted headless Linux
+run with a grey 128x128 board and a fixed direction tape; it is not physical
+play and claims no color or GX rendering, audio output or third-party
+compatibility. The physical Steam Deck, the real Flatpak runtime and the
+interactive ES-DE menu are unobserved. Saves and save states are not supported.
+Retail discs, firmware and other homebrew are outside the preview. Keep this
+bundle local.
 
 The included LICENSE contains the Apache-2.0 text. The two third-party notices,
 `LIBRETRO-NOTICE.txt` and `OPENSSL-NOTICE.txt`, are alongside it.

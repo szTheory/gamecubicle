@@ -2,8 +2,8 @@
 
 Use this local preview with ES-DE and either the standalone RetroArch
 Flatpak (`org.libretro.RetroArch`) or a native RetroArch executable. It
-runs the supplied GameCubicle Paddle demo. The Linux x86-64 core requires
-glibc 2.34 or later.
+runs the admitted demos Paddle, Route and 2048. The Linux x86-64 core
+requires glibc 2.34 or later.
 
 ## Install on the Deck
 
@@ -38,19 +38,26 @@ It grants read-only access to the two needed directories for that launch.
 
 ## Play
 
-- Press **Start** or the RetroPad **A** button to start or restart.
-- Use **D-pad Left/Right** to move the paddle.
-- Leave the paddle centered on the first serve to see a return and hear
-  the cue. On a fresh round, move all the way to the right to cause a miss.
+- Paddle: press **Start** or the RetroPad **A** button to start or restart,
+  and use **D-pad Left/Right** to move the paddle. Leave the paddle centered on
+  the first serve to see a return and hear the cue. On a fresh round, move all
+  the way to the right to cause a miss.
+- Route: use the **D-pad** in all four directions to move, and **Start** or
+  **A** to return to the starting tile.
+- 2048: use the **D-pad** in all four directions. Each press is one move; the
+  board merges equal tiles and adds a tile after a move that changes it.
 - Quit through RetroArch's menu or configured quit shortcut.
 
 ## Preview limits
 
 The core was exercised in Linux x86-64 RetroArch and in a callback replay
 covering input, displayed fields, the return cue, restart, and rejected
-content. The physical Steam Deck, its Flatpak runtime and the ES-DE menu
-remain the field test. This preview accepts the exact supplied demo only.
-Retail discs, firmware, other homebrew, saves and save states are outside
-the preview. The demo is approved for local testing. Keep this bundle
-private. The included LICENSE contains the full Apache-2.0 text, with
-third-party notices provided alongside it.
+content. The 2048 play evidence is a scripted headless Linux run: a grey
+128x128 board driven by a fixed direction tape and compared with a frozen
+oracle. It is not physical play, color or GX rendering, audio output or a
+third-party compatibility claim. The physical Steam Deck, its Flatpak runtime
+and the ES-DE menu remain the field test. This preview accepts the exact
+supplied DOLs only. Retail discs, firmware, other homebrew, saves and save
+states are outside the preview. The demos are approved for local testing. Keep
+this bundle private. The included LICENSE contains the full Apache-2.0 text,
+with third-party notices provided alongside it.

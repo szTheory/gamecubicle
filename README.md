@@ -46,9 +46,12 @@ guest VI video and guest PCM. See the [desktop setup and verification guide](doc
 
 ## Steam Deck preview
 
-The optional Linux x86-64 libretro adapter supports the exact Paddle demo
-through RetroArch, with a separate ES-DE system entry. See the
-[Steam Deck preview build and setup](docs/steam-deck.md).
+The optional Linux x86-64 libretro adapter supports the exact local DOLs for
+Paddle, Route and 2048 through RetroArch, with a separate ES-DE system entry.
+Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 uses
+`homebrew-cpu-1`; see [the profile-7 document](docs/homebrew-cpu-profile.md).
+The [Steam Deck preview build and setup](docs/steam-deck.md) covers the build,
+the scripted 2048 run and the limits.
 
 ## Reproduce the fixture
 
@@ -215,6 +218,11 @@ capture, interrupt causes and a raw left-then-right PCM ring. Its exact rate and
 rules are hardware-unverified; it has no DSP execution or playback. See the
 [profile guide](docs/homebrew-audio-profile.md) and its
 [installed qualification](docs/qualification.md#installed-audio-qualification).
+
+The 2048 play evidence is a scripted headless Linux x86-64 run in RetroArch: a grey 128-by-128
+board driven by a fixed direction tape, compared frame by frame with a frozen oracle. It is not
+physical play and makes no color, GX/EFB, audio or third-party compatibility claim. The Steam Deck
+runtime miss recorded under QUAL-02 remains a limitation, not a pass.
 
 Instruction work is not hardware cycles. This exact Zig fixture does not qualify general
 C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hardware edges,

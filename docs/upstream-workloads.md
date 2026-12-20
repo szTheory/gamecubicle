@@ -10,10 +10,16 @@ commands, and what is not claimed.
   MD2, MD5, ROT-13) pass the known answers of their own upstream test files. SHA-1 and SHA-256 pass in a separate
   soak. This is not "unmodified software": the upstream `main` functions are renamed and the upstream test
   functions are called by a project harness.
-- 2048: third-party game logic with a project platform layer. The upstream `2048.c` is built without edits, with its
-  `main` renamed, and run with the argument `test`. It passes when it returns its own success status and its own
-  all-tests-passed summary line is found in the guest log. The platform layer logs a format string only, so the log
+- 2048 test mode: third-party game logic with a project platform layer. The upstream `2048.c` is built without edits,
+  with its `main` renamed, and run with the argument `test`. It passes when it returns its own success status and its
+  own all-tests-passed summary line is found in the guest log. The platform layer logs a format string only, so the log
   shows the format text and not the number of tests. The count is not claimed from the log.
+- 2048 playable guest: a second use of the same pinned upstream revision. The playable guest calls the upstream
+  exported logic through a project platform layer and runs the game rather than its `test` entry point. The test mode
+  proves that the upstream's own checks pass; the playable guest proves that the project can drive the upstream rules
+  through the profile-7 devices with a fixed direction tape. The two prove different things, and neither is a
+  third-party GameCube compatibility result. `2048.c` is MIT and local-use only; its DOL and the captured frames are
+  not published.
 - heatshrink: a second third-party library (compression), built with its static configuration (input buffer 32,
   window bits 8, lookahead bits 4). Five seeded inputs (empty, one byte, a 512-byte run, 512 pseudo-random bytes and
   1,024 bytes of text-like data) are compressed and decompressed by one shared project runner. The guest builds at

@@ -407,6 +407,32 @@ audible behavior. It does not establish GameCube hardware accuracy, physical tim
 or retail compatibility. See the Phase32 execution record for the actual local
 normal, ASan/UBSan and installed-prefix evidence and measured costs.
 
+## Installed 2048 play qualification
+
+The core-only observer replays three exact local DOLs on the extracted Linux x86-64 core. Paddle is
+the `homebrew-gx-audio-1` demo, Route is the `homebrew-si-1` puzzle, and 2048 is the
+`homebrew-cpu-1` guest. The observer reports `per-title geometry`: Paddle and Route render 32x12,
+and 2048 renders 128x128. The 2048 DOL is 10,246 bytes with SHA-256
+`eab79b23fe6902d55498af4049cb5ee09998242b1ed1f4d3d5d7d43978afd9aa`. It was built from the
+MIT-licensed upstream `mevdschee/2048.c` at commit
+`90343eb209e84fa9687d596f5d5eecfdf7d4df51` with a project platform layer, and it is local use only.
+
+The run is scripted and headless: RetroArch 1.14.0 under Xvfb, with the frontend delivering the
+six-event tape `right, right, down, left, up, down` one frame at a time through `xdotool` and a
+loopback network command interface. The observer compares the settled 128x128 frame after each
+press with the frozen oracle at `initial` and `move_1` through `move_6`. The second `right` is
+rejected, so `move_1` and `move_2` share a frame; the later down, up and down moves merge. Paddle
+and Route keep their passive 32x12 first-screen checks. The observer receipt records the three
+pictures and their digests, the seven scripted case names, the per-title geometry and the
+per-checkpoint timings. The independent oracle, tape and frame digests were frozen before the build
+or any emulator frame.
+
+Limits: this is a scripted headless Linux result, not physical play and not a Steam Deck run. The
+board is grey, not color, and there is no GX or EFB rendering and no audio output. The screenshot
+is the frame RetroArch received from the core, not what a display showed. The upstream logic
+passing its own rules does not establish third-party GameCube compatibility. No network benchmark
+ran. The Deck host-class runtime miss below stays a limitation.
+
 ## Installed pad qualification
 
 The same two installed and relocated consumer builds run `--pad <file> <partition>` on the exact
@@ -795,6 +821,21 @@ average 3 to 8), not hardware cycles, not a hosted estimate and not emulator thr
   sample. One valid sitting (six interleaved invocations of 15 samples with an A/A control) read 3.439 ns per
   retired instruction against 2.575 for the same tree's guest with external interrupts never enabled, a ratio of
   1.34 against a registered bound of 1.5. The frozen bench verdict does not read the row and is unchanged.
+
+## QUAL-02 Deck limitation
+
+The final recorded Deck qualification is a limitation, not a pass. On the
+`steam-deck-zen2-4c8t-linux-x86_64` host class with the performance profile and quiet readings, the
+normal lane missed the 20 s median at `cpu_api 22.919 s` and `cpu_sweep_api 20.148 s`, while `cpu_fuzz_api 19.559 s` passes.
+The sanitizer lane passed at `cpu_api 30.564 s` against 80 s and the oracle at `oracle 0.696 s` against 20 s.
+The clang comparison changed the normal lane by less than one percent, so the miss is the Deck's
+sustained throughput, not code generation.
+
+`relative cost is unmeasured` because the cost sitting never ran, and the cost ratios are
+host-relative. The statement `the pre-registered bounds and stop rule are unchanged` holds, and no bound, baseline or verdict file was edited.
+The rule `no further Deck sitting is authorized` holds. QUAL-02 stays open as a limitation. If
+relative cost becomes necessary for a specific decision, the document explains what it would
+settle and proposes the quiet Mac run first. No Deck measurement was taken for this phase.
 
 ## Limits and next scope
 

@@ -18,6 +18,10 @@ shim headers in `devkit/include`, then scans the result and refuses to write it 
 (default) or `--opt Os` selects the optimization level. `--dol FILE` also writes the converted DOL. `gcrun` runs an
 ELF or DOL in bounded slices (`--max-instructions N`, 1 to 1000000000, default 200000000).
 
+The 2048 platform layer is a playable guest built the same way: it uses the kit's producer and `libc.c`, but
+supplies its own link script, renderer and random-number generator. It is a guest, not a kit example, and the
+kit does not claim that its own examples exercise the same path.
+
 ## Report and exit codes
 
 `gcrun` prints one `key=value` per line, in this order: `format` (`gcrun-1`), `outcome`, `stop`, `pc`,
@@ -74,6 +78,8 @@ ELF.
 - Hardware behavior is unverified.
 - No SDK or libogc compatibility is claimed.
 - It works with the pinned Zig producer only; other LLVM builds are untested.
+- The playable 2048 guest is a scripted headless Linux result with a grey board, not physical play, color or
+  GX rendering, audio output or third-party compatibility.
 - Local use only; no license is selected.
 
 ## What is not verified
