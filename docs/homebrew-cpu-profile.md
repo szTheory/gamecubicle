@@ -192,7 +192,7 @@ first screens. Its receipt records the three pictures, the seven scripted case n
 per-title geometry and the per-checkpoint timings.
 
 Limits: this is a scripted headless run, not physical play and not a Steam Deck run. The board is
-grey, not color, and there is no GX or EFI rendering. There is no audio output. The screenshot is
+grey, not color, and there is no GX or EFB rendering. There is no audio output. The screenshot is
 the frame RetroArch received from the core, not what a display showed. The upstream logic passing
 its own answers does not establish third-party GameCube compatibility, and no network benchmark
 ran. The Deck host-class limitation is recorded on the qualification page.

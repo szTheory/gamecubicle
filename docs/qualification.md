@@ -831,8 +831,8 @@ The sanitizer lane passed at `cpu_api 30.564 s` against 80 s and the oracle at `
 The clang comparison changed the normal lane by less than one percent, so the miss is the Deck's
 sustained throughput, not code generation.
 
-`relative cost is unmeasured` because the cost sitting never ran, and the cost ratios are
-host-relative. The statement `the pre-registered bounds and stop rule are unchanged` holds, and no bound, baseline or verdict file was edited.
+`relative cost is unmeasured` because no valid cost sitting exists: the macOS sitting was
+refused as noisy and the Deck cost was not run, and the cost ratios are host-relative. The statement `the pre-registered bounds and stop rule are unchanged` holds, and no bound, baseline or verdict file was edited.
 The rule `no further Deck sitting is authorized` holds. QUAL-02 stays open as a limitation. If
 relative cost becomes necessary for a specific decision, the document explains what it would
 settle and proposes the quiet Mac run first. No Deck measurement was taken for this phase.
