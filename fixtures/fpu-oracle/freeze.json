@@ -1,0 +1,23 @@
+{
+  "fpu_model_version": 1,
+  "phase_start": "74fa9e694996d08f1de0cc48efcfa83ed6206e5b",
+  "inputs_sha256": {
+    "tools/fpu_reference.py": "92f7032893faa680467a854e4051600099f04e65974bc1a836e799fe6d0bf78d",
+    "fixtures/fpu-oracle/vectors.txt": "8f1f14f8c2279d95da80fcdf359cb669a098735a5285b55ba391828bc1a0035d",
+    "fixtures/fpu-oracle/known-answers.txt": "227eabdaeba0507dc60cc5b6e71ac6c503061a2b9216cbce25d29e4ab170d01c",
+    "fixtures/fpu-oracle/bulk-digests.txt": "b1466ea5c42ed86a207f9047be843e1a398d90c3231902d350097960e7b6e154",
+    "fixtures/fpu-oracle/sweep-verdicts.txt": "7211495d9170bba602a89901054373ae881f62863c97ebc6712321852ed25f36",
+    "fixtures/fpu-oracle/inventory.tsv": "61153cdc4a562bbe27063cff0f3e74e95ef5b7c52f1d70165af5b63b28d6503a",
+    "fixtures/fpu-oracle/encodings.s": "d4a226bf3c250671a8b2b4360b37ba94f51406b99c76111befdcea08b0dfedd5",
+    "fixtures/fpu-oracle/encodings.json": "fe4b127bff15d7b1be6994ec40f6ba544e825714ffd0238b133516357011f7e2",
+    "fixtures/fpu-oracle/semantics-ledger.tsv": "ec1bf7c610965b6e1eeb895afa3c42b0c1783d988e488e4765f8d4f18e7d20f2",
+    "fixtures/fpu-oracle/contradiction-ledger.tsv": "5c38629ae42e691f4dd577b929ca1c639b4f88312441ae42270a1525fdba0bee",
+    "fixtures/fpu-oracle/source-inventory.md": "6a389480f1f62dc016e4c7ef1b836d2ea4d252dc773aa503f478153d3860843c",
+    "fixtures/fpu-oracle/bounds.json": "d89e08dcd470681a16a205a6ff8844f92aca0ba085c0a5277b51552616b56d1f",
+    "fixtures/fpu-oracle/baseline.md": "36484598acefcbe14c3497eb83fac9923c8d85c0cd624e98acb632b371c6c566",
+    "fixtures/fpu-oracle/model-baseline.md": "7fe29ea45fb27fce5ad84b8cd12b2abb9132f96ebc4871838334655fa2042d1f",
+    "fixtures/fpu-oracle/testfloat-receipt.md": "3f9408af07c34f6e64d9516d3c4507c42145ab46eaf9c026d21947342c4a70c5",
+    "fixtures/fpu-oracle/host-differential-receipt.md": "e088dfb1038aef3f2e0d50c14ffe233d569acaddf13621ab54a8e191364ffacf",
+    "fixtures/fpu-oracle/qemu-receipt.md": "203a70cfa4ba99ef7733a58129aa8204ab14884997810244e901ec7575a7a4c0"
+  }
+}

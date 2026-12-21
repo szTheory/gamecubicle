@@ -169,29 +169,33 @@ REQUIRED_CONTRADICTIONS = {
     'C4_ps_lane_order': 'ps_lane_order',
     'C5_opcode59': 'fres_frsqrte_refused'}
 
-# The freeze/history seam. The real manifest and its anchored digests land in plan
-# 49-05; here the seam is proven on a scratch repository in --self-test.
+# The freeze/history seam. The manifest, the empty amendments file and these two
+# digests are the freeze commit; --check-history proves the order on the real tree.
 MODEL = 'tools/fpu_reference.py'
 VECTORS = FIXTURES + '/vectors.txt'
 ANSWERS = FIXTURES + '/known-answers.txt'
+BULK = FIXTURES + '/bulk-digests.txt'
+SWEEP = FIXTURES + '/sweep-verdicts.txt'
 FREEZE = FIXTURES + '/freeze.json'
 AMENDMENTS = FIXTURES + '/amendments.json'
 PHASE_START = '74fa9e694996d08f1de0cc48efcfa83ed6206e5b'
-FREEZE_SHA256 = '0' * 64
-AMENDMENTS_SHA256 = '0' * 64
-UNAMENDABLE = (BOUNDS, FIXTURES + '/baseline.md')
-FROZEN = (MODEL, VECTORS, ANSWERS, INVENTORY, WORDS, SEMANTICS, CONTRADICTIONS,
-          SOURCE_INVENTORY, CPU_INVENTORY, CPU_WORDS, BOUNDS,
-          FIXTURES + '/baseline.md', 'fixtures/upstream/admission.json',
-          'fixtures/compiled/admission.json')
+FREEZE_SHA256 = '7383a9e100de5eae7d300ba5222d44f4bb70b2657724e540358cf20aee095d56'
+AMENDMENTS_SHA256 = 'c5457faf47c1d7aa22566d2c53bcd25591eec95358a6b926ce93ba0e2c635681'
+MODEL_BASELINE = FIXTURES + '/model-baseline.md'
+TESTFLOAT_RECEIPT = FIXTURES + '/testfloat-receipt.md'
+HOST_RECEIPT = FIXTURES + '/host-differential-receipt.md'
+QEMU_RECEIPT = FIXTURES + '/qemu-receipt.md'
+# The 17 frozen inputs: the model, every vector input, the Phase-48 ledgers, encodings and
+# inventory, the measured bounds and baselines, and the three development receipts.
+UNAMENDABLE = (BOUNDS, FIXTURES + '/baseline.md', MODEL_BASELINE)
+FROZEN = (MODEL, VECTORS, ANSWERS, BULK, SWEEP, INVENTORY, SOURCE, WORDS, SEMANTICS,
+          CONTRADICTIONS, SOURCE_INVENTORY, BOUNDS, FIXTURES + '/baseline.md',
+          MODEL_BASELINE, TESTFLOAT_RECEIPT, HOST_RECEIPT, QEMU_RECEIPT)
 PRODUCTION = ('src', 'include')
 PREFIX = 'model amendment:'
 
 # Development-time differential receipts. Only the receipts cross into the public tree;
 # no generated case file may be committed.
-TESTFLOAT_RECEIPT = FIXTURES + '/testfloat-receipt.md'
-HOST_RECEIPT = FIXTURES + '/host-differential-receipt.md'
-QEMU_RECEIPT = FIXTURES + '/qemu-receipt.md'
 RECEIPTS = (TESTFLOAT_RECEIPT, HOST_RECEIPT, QEMU_RECEIPT)
 RECEIPT_LIMIT = 1024 * 1024
 HEX40 = re.compile(r'[0-9a-f]{40}')
@@ -1121,9 +1125,8 @@ KNOWN_MAX = 80
 ARITH_FORMS = ('fadd', 'fadds', 'fsub', 'fsubs', 'fmul', 'fmuls', 'fdiv', 'fdivs',
                'fmadd', 'fmadds', 'fmsub', 'fmsubs', 'fnmadd', 'fnmadds',
                'fnmsub', 'fnmsubs')
-# The structured bulk families and the per-form sweep (plan 49-04).
-BULK = FIXTURES + '/bulk-digests.txt'
-SWEEP = FIXTURES + '/sweep-verdicts.txt'
+# The structured bulk families and the per-form sweep (plan 49-04). The BULK and SWEEP
+# paths are named with the freeze constants above.
 BULK_FAMILIES = 16
 BULK_CASES = 256
 SWEEP_FORM_WORDS = 64
@@ -1789,7 +1792,8 @@ def check_history(root, freeze_sha256=FREEZE_SHA256, amendments_sha256=AMENDMENT
         require(sha256(read_bytes(root, path)) == effective[path],
                 'frozen input changed: ' + path)
 
-    counts = {'amendments': len(amendments), 'pinned': len(frozen)}
+    counts = {'pinned': len(frozen),
+              'amendments': 'empty' if not amendments else len(amendments)}
     reason = unavailable(root)
     if reason:
         if reason == 'shallow':
@@ -1850,8 +1854,9 @@ def scratch_git(repo, *args):
     return result.stdout.decode('ascii').strip()
 
 
-def history_scratch(repo, root, frozen, reorder):
-    """A scratch repository with one phase-start commit and one freeze commit."""
+def history_scratch(repo, root, frozen, reorder=False,
+                    amendments_text='{"amendments": []}\n', commit_freeze=True):
+    """A scratch repository with one phase-start commit and, optionally, one freeze commit."""
     repo.mkdir()
     scratch_git(repo, 'init', '-q')
     for path in frozen:
@@ -1860,7 +1865,7 @@ def history_scratch(repo, root, frozen, reorder):
         destination.write_bytes((root / path).read_bytes())
     amendments = repo / AMENDMENTS
     amendments.parent.mkdir(parents=True, exist_ok=True)
-    amendments.write_text('{"amendments": []}\n', encoding='ascii')
+    amendments.write_text(amendments_text, encoding='ascii')
     scratch_git(repo, 'add', '-A')
     scratch_git(repo, 'commit', '-q', '-m', 'phase start')
     start = scratch_git(repo, 'rev-parse', 'HEAD')
@@ -1868,26 +1873,27 @@ def history_scratch(repo, root, frozen, reorder):
     manifest = {'fpu_model_version': 1, 'phase_start': start, 'inputs_sha256': pins}
     (repo / FREEZE).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n',
                                encoding='ascii')
-    scratch_git(repo, 'add', '-A')
-    scratch_git(repo, 'commit', '-q', '-m', 'freeze')
-    if reorder:
-        freeze = scratch_git(repo, 'rev-parse', 'HEAD')
-        manifest['phase_start'] = freeze
-        (repo / FREEZE).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n',
-                                   encoding='ascii')
+    if commit_freeze:
         scratch_git(repo, 'add', '-A')
-        scratch_git(repo, 'commit', '-q', '--amend', '-m', 'freeze')
-        start = freeze
+        scratch_git(repo, 'commit', '-q', '-m', 'freeze')
+        if reorder:
+            freeze = scratch_git(repo, 'rev-parse', 'HEAD')
+            manifest['phase_start'] = freeze
+            (repo / FREEZE).write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n',
+                                       encoding='ascii')
+            scratch_git(repo, 'add', '-A')
+            scratch_git(repo, 'commit', '-q', '--amend', '-m', 'freeze')
+            start = freeze
     return (repo, sha256((repo / FREEZE).read_bytes()),
-            sha256((repo / AMENDMENTS).read_bytes()), start)
+            sha256((repo / AMENDMENTS).read_bytes()), start, pins)
 
 
 def history_self_test(root):
-    """The history seam on a scratch repository: the faults must be caught by name."""
+    """The history seam on scratch repositories: every fault is caught by name."""
     caught = []
     with tempfile.TemporaryDirectory(prefix='fpu-oracle-history-') as name:
-        repo, freeze_sha, amendments_sha, start = history_scratch(
-            Path(name) / 'repo', root, FROZEN, False)
+        repo, freeze_sha, amendments_sha, start, _ = history_scratch(
+            Path(name) / 'repo', root, FROZEN)
         check_history(repo, freeze_sha, amendments_sha, start)
         victim = repo / VECTORS
         victim.write_bytes(victim.read_bytes() + b'\n')
@@ -1895,12 +1901,56 @@ def history_self_test(root):
                        lambda: check_history(repo, freeze_sha, amendments_sha, start))
     caught.append('history_frozen_input_changed')
     with tempfile.TemporaryDirectory(prefix='fpu-oracle-history-') as name:
-        repo, freeze_sha, amendments_sha, start = history_scratch(
-            Path(name) / 'repo', root, FROZEN, True)
+        repo, freeze_sha, amendments_sha, start, _ = history_scratch(
+            Path(name) / 'repo', root, FROZEN, reorder=True)
         expect_failure('history_phase_start_reordered',
                        'phase_start must strictly precede the freeze',
                        lambda: check_history(repo, freeze_sha, amendments_sha, start))
     caught.append('history_phase_start_reordered')
+    # A non-empty amendments file at the freeze is refused.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-history-') as name:
+        pins = {path: sha256((root / path).read_bytes()) for path in FROZEN}
+        amendment = {'amendments': [{'reason': 'self-test', 'manual_section': 'self-test',
+                                     'inputs_sha256': {MODEL: pins[MODEL]}}]}
+        repo, freeze_sha, amendments_sha, start, _ = history_scratch(
+            Path(name) / 'repo', root, FROZEN,
+            amendments_text=json.dumps(amendment, indent=2, sort_keys=True) + '\n')
+        expect_failure('history_amendments_not_empty',
+                       'amendments.json is not empty at the freeze',
+                       lambda: check_history(repo, freeze_sha, amendments_sha, start))
+    caught.append('history_amendments_not_empty')
+    # A manifest written but never committed has no introducing commit.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-history-') as name:
+        repo, freeze_sha, amendments_sha, start, _ = history_scratch(
+            Path(name) / 'repo', root, FROZEN, commit_freeze=False)
+        expect_failure('history_missing_freeze_commit',
+                       'expected exactly one commit adding freeze.json',
+                       lambda: check_history(repo, freeze_sha, amendments_sha, start))
+    caught.append('history_missing_freeze_commit')
+    # A shallow clone reports the limitation, never a pass.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-history-') as name:
+        repo, freeze_sha, amendments_sha, start, _ = history_scratch(
+            Path(name) / 'repo', root, FROZEN)
+        clone = Path(name) / 'clone'
+        result = subprocess.run(['git', 'clone', '-q', '--depth', '1',
+                                 'file://' + str(repo.resolve()), str(clone)],
+                                capture_output=True, env=git_environment())
+        require(not result.returncode, 'self-test shallow clone failed: %s'
+                % result.stderr.decode('ascii', 'replace').strip())
+        counts = check_history(clone, freeze_sha, amendments_sha, start)
+        require(counts['status'] == 'history_unavailable' and counts.get('reason') == 'shallow',
+                'shallow checkout was not reported as history_unavailable')
+    caught.append('history_shallow_unavailable')
+    # A plain export with no git data reports the limitation, never a pass.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-history-') as name:
+        repo, freeze_sha, amendments_sha, start, _ = history_scratch(
+            Path(name) / 'repo', root, FROZEN)
+        export = Path(name) / 'export'
+        shutil.copytree(repo, export, ignore=shutil.ignore_patterns('.git'))
+        counts = check_history(export, freeze_sha, amendments_sha, start)
+        require(counts['status'] == 'history_unavailable' and counts.get('reason') == 'export',
+                'export checkout was not reported as history_unavailable')
+    caught.append('history_export_unavailable')
     return caught
 
 
