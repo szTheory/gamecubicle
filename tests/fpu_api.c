@@ -16,7 +16,10 @@
  * (mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1) run every frozen vector and known answer through the seam. The
  * fixed policy cases prove that each enable bit with a condition refuses with no mutation, that a
  * pre-existing FEX refuses even an exact operation, and that an FPSCR move writing an enabled exception
- * still retires with FEX set.
+ * still retires with FEX set. The fixed refusal class runs every inventory refusal row, every double
+ * form, a reserved-field variant, an unlisted XO and an unlisted primary against a nonzero machine and
+ * compares FPRs, FPSCR, CR, MSR, RAM and ticks; --class refuse runs only that class. The lfsu case whose
+ * rA number equals the destination FPR number proves the frozen model's rA=0-only update rule.
  * --only and --class (comma lists) narrow the run; the class is
  * the form id before the slash of a case id. --wrong-result corrupts one field of the expected result of the
  * first selected retiring case and exits 42 when exactly that field's difference is reported. The field is one of
@@ -499,15 +502,20 @@ static gc_machine *make_profile(gc_profile_id profile) {
     return m;
 }
 
-static unsigned run_named(const char *name, gc_profile_id profile, const struct vcase *c, int fpu) {
+static unsigned run_named_full(const char *name, gc_profile_id profile, const struct vcase *c, int fpu,
+                               int full_ram) {
     gc_machine *m = make_profile(profile);
-    const unsigned diff = run_case(m, c, fpu, 0);
+    const unsigned diff = run_case(m, c, fpu, full_ram);
     gc_destroy(m);
     if (diff) {
         fprintf(stderr, "FPU_API_DIFF case=%s word=%08x diff=0x%x\n", name, (unsigned)c->word, diff);
         return 1;
     }
     return 0;
+}
+
+static unsigned run_named(const char *name, gc_profile_id profile, const struct vcase *c, int fpu) {
+    return run_named_full(name, profile, c, fpu, 0);
 }
 
 static int wanted(const char *name) { return !only_list || listed(only_list, name); }
@@ -782,6 +790,153 @@ static void enabled_exception_policy(void) {
     CHECK(failures == 0);
 }
 
+/* ---- exhaustive refusal class ------------------------------------------------------------------------- */
+
+/* Every refused word runs from one nonzero machine state and must leave the FPR file, FPSCR, CR, MSR,
+ * the GPR file, all of RAM and the model clock byte-identical. The inventory's 16 refusal rows are the
+ * 13 assembler-accepted nonexistent forms plus fres and frsqrte plus ps_sqrt; ps_sqrt has encoding none
+ * (the pinned assembler rejects it), so it has no word to run and is counted by inventory_refusal_rows.
+ * The double forms are Phase 51 scope and must refuse here. The reserved-field variants prove a form
+ * that decodes to its admitted case still refuses on a bad field. The unlisted XO and primary words
+ * prove the default branches. */
+
+static const struct refusal_word { const char *name; uint32_t word; } refusal_words[] = {
+    /* Phase-48 inventory refusal set, the 15 rows with a word. */
+    {"inventory_fres", UINT32_C(0xec602030)},
+    {"inventory_frsqrte", UINT32_C(0xfc602034)},
+    {"inventory_fsqrt", UINT32_C(0xfc60202c)},
+    {"inventory_fsqrts", UINT32_C(0xec60202c)},
+    {"inventory_fre", UINT32_C(0xfc602030)},
+    {"inventory_frsqrtes", UINT32_C(0xec602034)},
+    {"inventory_fcfid", UINT32_C(0xfc60269c)},
+    {"inventory_fctid", UINT32_C(0xfc60265c)},
+    {"inventory_fctidz", UINT32_C(0xfc60265e)},
+    {"inventory_frin", UINT32_C(0xfc602310)},
+    {"inventory_friz", UINT32_C(0xfc602350)},
+    {"inventory_frip", UINT32_C(0xfc602390)},
+    {"inventory_frim", UINT32_C(0xfc6023d0)},
+    {"inventory_lfiwax", UINT32_C(0x7c642eae)},
+    {"inventory_lfiwzx", UINT32_C(0x7c642eee)},
+    /* The double forms: D-form primaries 50, 51, 54 and 55; indexed XO 599, 631, 727, 759 and 983;
+     * the eight double A-forms on opcode 63. */
+    {"double_lfd", UINT32_C(0xc864fff8)},
+    {"double_lfdu", UINT32_C(0xcc64fff8)},
+    {"double_lfdx", UINT32_C(0x7c642cae)},
+    {"double_lfdux", UINT32_C(0x7c642cee)},
+    {"double_stfd", UINT32_C(0xd864fff8)},
+    {"double_stfdu", UINT32_C(0xdc64fff8)},
+    {"double_stfdx", UINT32_C(0x7c642dae)},
+    {"double_stfdux", UINT32_C(0x7c642dee)},
+    {"double_stfiwx", UINT32_C(0x7c642fae)},
+    {"double_fadd", UINT32_C(0xfc64282a)},
+    {"double_fsub", UINT32_C(0xfc642828)},
+    {"double_fmul", UINT32_C(0xfc640172)},
+    {"double_fdiv", UINT32_C(0xfc642824)},
+    {"double_fmadd", UINT32_C(0xfc64317a)},
+    {"double_fmsub", UINT32_C(0xfc643178)},
+    {"double_fnmadd", UINT32_C(0xfc64317e)},
+    {"double_fnmsub", UINT32_C(0xfc64317c)},
+    /* Reserved-field variants: Rc on fadds, FR-A on fctiw, bit 31 on lfsx. */
+    {"reserved_fadds_rc", UINT32_C(0xec64282b)},
+    {"reserved_fctiw_fra", UINT32_C(0xfc61201c)},
+    {"reserved_lfsx_bit31", UINT32_C(0x7c642c2f)},
+    /* An unlisted XO on opcode 59 and 63, and an unlisted primary opcode (ps_cmpu0, a paired-single form). */
+    {"unlisted_xo59", UINT32_C(0xec642800)},
+    {"unlisted_xo63", UINT32_C(0xfc642802)},
+    {"unlisted_primary", UINT32_C(0x10000000)},
+    /* The Phase-48 privileged and SPR-refused classes: mfsr (opcode 31 XO 595) and an unlisted SPR number
+     * (the GQR/HID2/HID4 shape), plus the psq_l primary opcode. */
+    {"privileged_mfsr", UINT32_C(0x7c6504a6)},
+    {"unlisted_spr", UINT32_C(0x7c70faa6)},
+    {"psq_l_primary", UINT32_C(0xe0000000)},
+};
+
+/* A machine state in which every compared field is distinguishable from reset: nonzero FPRs, a benign
+ * nonzero FPSCR, a CR pattern, XER/LR/CTR, a base register pointing at four input bytes and MSR[FP] set. */
+static struct state refusal_state(void) {
+    struct state s;
+    memset(&s, 0, sizeof(s));
+    s.msr = UINT32_C(0x00002000);
+    s.fpscr = UINT32_C(0x00004000);
+    s.cr = UINT32_C(0xa5a5a5a5);
+    s.xer = UINT32_C(0x20000000);
+    s.lr = UINT32_C(0x80001234);
+    s.ctr = UINT32_C(0x00000007);
+    for (unsigned i = 0; i < 32; ++i) s.fpr[i] = UINT64_C(0x3ff0000000000000) + i;
+    s.gpr[4] = FPU_WINDOW;
+    s.gpr[5] = UINT32_C(0x00000004);
+    s.mems = 1;
+    s.mem[0].address = FPU_WINDOW;
+    s.mem[0].size = 4;
+    s.mem[0].bytes[0] = 0x40; /* 2.0f */
+    return s;
+}
+
+/* One refusal: the word must stop unsupported at TEST_PC with the whole machine unchanged. */
+static int refusal_case(const char *name, uint32_t word, const struct state *in) {
+    struct vcase c;
+    memset(&c, 0, sizeof(c));
+    snprintf(c.id, sizeof(c.id), "%s", name);
+    c.word = word;
+    c.stop = GC_UNSUPPORTED;
+    c.in = *in;
+    c.out = *in;
+    c.out.pc = TEST_PC;
+    return (int)run_named_full(name, GC_PROFILE_HOMEBREW_FPU, &c, 1, 1);
+}
+
+/* The inventory must carry exactly the 16 refusal rows and fctidz must be one of them. */
+static void inventory_refusal_rows(void) {
+    unsigned refusals = 0, fctidz = 0, ps_sqrt = 0;
+    for (unsigned i = 0; i < form_count; ++i) {
+        if (!forms[i].refuse) continue;
+        ++refusals;
+        fctidz += !strcmp(forms[i].name, "fctidz");
+        ps_sqrt += !strcmp(forms[i].name, "ps_sqrt");
+    }
+    CHECK(refusals == 16 && fctidz == 1 && ps_sqrt == 1);
+}
+
+static unsigned refusal_cases(unsigned *checks) {
+    inventory_refusal_rows();
+    const struct state in = refusal_state();
+    unsigned failures = 0;
+    *checks = 0;
+    for (size_t i = 0; i < sizeof(refusal_words) / sizeof(refusal_words[0]); ++i) {
+        ++*checks;
+        failures += (unsigned)refusal_case(refusal_words[i].name, refusal_words[i].word, &in);
+    }
+    /* A pre-existing FEX refuses an exact arithmetic operation that raises no new condition. */
+    struct state fex = in;
+    fex.fpscr = UINT32_C(0x01000080); /* VXSNAN with VE set: the derived FEX is already set */
+    fex.fpr[4] = fex.fpr[5] = UINT64_C(0x3ff0000000000000);
+    ++*checks;
+    failures += (unsigned)refusal_case("preexisting_fex_fadds", UINT32_C(0xec64282a), &fex);
+    return failures;
+}
+
+/* The frozen model refuses only rA=0 for an update form; an lfsu whose rA number equals the destination
+ * FPR number is admitted because the GPR and FPR files are distinct. rA and frD are both 3, so the load
+ * writes fr3 and then r3 receives the effective address. */
+static void lfsu_rA_equals_destination(void) {
+    struct vcase c;
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfsu_rA_equals_frD");
+    c.word = UINT32_C(0xc4630004); /* lfsu 3,4(3) */
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[3] = FPU_WINDOW;
+    c.in.mems = 1;
+    c.in.mem[0].address = FPU_WINDOW + 4u;
+    c.in.mem[0].size = 4;
+    c.in.mem[0].bytes[0] = 0x3f; c.in.mem[0].bytes[1] = 0x80; /* 1.0f */
+    c.out = c.in;
+    c.out.gpr[3] = FPU_WINDOW + 4u;
+    c.out.fpr[3] = UINT64_C(0x3ff0000000000000);
+    c.out.pc = TEST_PC + 4u;
+    CHECK(run_named_full("lfsu_rA_equals_frD", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+}
+
 /* ---- the model vector runner ------------------------------------------------------------------------- */
 
 /* The --wrong-result controls: one corruption of the expected result per compared field class. */
@@ -931,13 +1086,18 @@ int main(int argc, char **argv) {
     CHECK(ram_actual && ram_expected);
 
     const int fixed = !only_list && !class_list;
+    const int refusal_only = class_list && listed(class_list, "refuse");
     unsigned failures = 0;
+    unsigned refusal_checks = 0;
+    if (refusal_only) failures += refusal_cases(&refusal_checks);
     if (fixed) {
         inspector_cases();
         handler_fadds();
         profile4_entry_clears_fp();
         guest_clear_refusals();
         enabled_exception_policy();
+        lfsu_rA_equals_destination();
+        failures += refusal_cases(&refusal_checks);
     }
     const int tracer_ran = !class_list && wanted("fadds_zero");
     const int profile7_ran = !class_list && wanted("fadds_profile7_refused");
@@ -956,16 +1116,20 @@ int main(int argc, char **argv) {
     free(ram_actual);
     free(ram_expected);
 
+    /* The six fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias) each
+     * count once in the pass line; every refusal case counts individually so --class refuse reports the
+     * exact number exercised. */
+    const unsigned fixed_groups = fixed ? 6u : 0u;
     if (failures) {
         fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures,
-                (unsigned)((fixed ? 5u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
+                (unsigned)(fixed_groups + refusal_checks + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
                            (profile7_lfs_ran ? 1u : 0u) + admit + refuse));
         return 1;
     }
     CHECK(!wrong_result); /* the control found no case to corrupt */
-    if (only_list || class_list) CHECK(admit + refuse);
+    if (only_list || class_list) CHECK(admit + refuse || refusal_checks);
 
-    const unsigned executed = (fixed ? 5u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
+    const unsigned executed = fixed_groups + refusal_checks + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
                               (profile7_lfs_ran ? 1u : 0u) + admit + refuse;
     printf("FPU_API_PASS cases=%u admit=%u refuse=%u vectors=%u known=%u\n", executed, admit, refuse, vectors, known);
 #ifdef NDEBUG
@@ -980,7 +1144,9 @@ int main(int argc, char **argv) {
         report_entry("fpu_profile4_entry", 1);
         report_entry("fpu_guest_clear_refusals", 1);
         report_entry("fpu_enabled_exception_policy", 9);
+        report_entry("fpu_lfsu_update_alias", 1);
     }
+    if (refusal_only || fixed) report_entry("fpu_refusal_class", refusal_checks);
     if (tracer_ran) report_entry("fpu_profile8_tracer", 1);
     if (profile7_ran) report_entry("fpu_profile7_refusal", 1);
     if (profile7_lfs_ran) report_entry("fpu_profile7_load_refusal", 1);

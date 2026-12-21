@@ -5,8 +5,10 @@
  * src/cpu.h. The integer kernels it calls live in src/fpu.h.
  *
  * Every executor reads m->fpu and commits through fpu_finish, so a refused result leaves the
- * FPR file and FPSCR untouched. The return value is a step() result: GC_BUDGET_EXHAUSTED when
- * the instruction retires, otherwise the stop status (GC_UNSUPPORTED for a refusal). */
+ * FPR file and FPSCR untouched. The decoder checks the fp flag, MSR[FP] and each form's reserved
+ * fields before any executor runs, so a refused or unlisted word never reaches one. The return value
+ * is a step() result: GC_BUDGET_EXHAUSTED when the instruction retires, otherwise the stop status
+ * (GC_UNSUPPORTED for a refusal). */
 
 /* Write one 4-bit condition-register field, the same shape as cpu.h's set_cr_field. */
 static inline void fpu_set_cr_field(gc_machine *m, unsigned field, uint32_t value) {

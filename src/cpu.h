@@ -533,7 +533,11 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
                 goto retire;
             }
             break;
-        default: break;
+        default:
+            /* Every opcode-31 word not matched above, including the indexed double forms (lfdx 599, lfdux 631,
+             * stfdx 727, stfdux 759, stfiwx 983), lfiwax/lfiwzx, the paired-single words and every unlisted
+             * XO, reaches this one refusal before any register, memory or clock change. */
+            break;
         }
         return GC_UNSUPPORTED;
     case 19:
@@ -838,9 +842,15 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_mtfsb(m, rt, xo == 38u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
+        /* Every unmatched opcode-63 word, including the eight double A-forms (fadd, fsub, fmul, fdiv,
+         * fmadd, fmsub, fnmadd, fnmsub), the Phase-48 refusal XOs and every unlisted XO, reaches this one
+         * refusal before any register, memory or clock change. */
         return GC_UNSUPPORTED;
     }
-    default: return GC_UNSUPPORTED;
+    default:
+        /* The double D-form primaries (lfd 50, lfdu 51, stfd 54, stfdu 55), the paired-single and psq
+         * primaries and every other unlisted primary reach this one refusal before any state change. */
+        return GC_UNSUPPORTED;
     }
 retire:
     r->pc = next;
