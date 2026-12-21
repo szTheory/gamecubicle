@@ -80,6 +80,20 @@ POLICY_LABELS = ("-", "project_fp_unavailable", "project_alignment_fault",
 # A label under which an admitted form's word may legitimately fail to decode.
 DECODE_REFUSED_LABELS = frozenset(("project_update_ra_zero", "project_indexed_rc",
                                    "project_reserved_field", "project_unlisted_refused"))
+# Every policy label names the one stop its condition implies. This is the single
+# source: the model and the checker both read it, so --check and --check-vectors
+# cannot drift. The two memory-fault labels stop with GC_MEMORY_FAULT, the other
+# project refusals stop with GC_UNSUPPORTED, and an ordinary "-" case retires.
+EXPECTED_STOPS = {
+    "-": RETIRED,
+    "project_fp_unavailable": UNSUPPORTED,
+    "project_alignment_fault": MEMFAULT,
+    "project_memory_window": MEMFAULT,
+    "project_update_ra_zero": UNSUPPORTED,
+    "project_indexed_rc": UNSUPPORTED,
+    "project_reserved_field": UNSUPPORTED,
+    "project_unlisted_refused": UNSUPPORTED,
+}
 ARITH_FORMS = ("fadd", "fadds", "fsub", "fsubs", "fmul", "fmuls", "fdiv", "fdivs",
                "fmadd", "fmadds", "fmsub", "fmsubs", "fnmadd", "fnmadds",
                "fnmsub", "fnmsubs")
@@ -1428,16 +1442,7 @@ def validate_vectors(text, rows, refuse_words, not_assembled):
     missing = [label for label in POLICY_LABELS if label not in labelled]
     if missing:
         raise ValueError("policy label with no case: " + min(missing))
-    expected_stops = {
-        "project_alignment_fault": MEMFAULT,
-        "project_memory_window": MEMFAULT,
-        "project_fp_unavailable": UNSUPPORTED,
-        "project_update_ra_zero": UNSUPPORTED,
-        "project_indexed_rc": UNSUPPORTED,
-        "project_reserved_field": UNSUPPORTED,
-        "project_unlisted_refused": UNSUPPORTED,
-        "-": RETIRED,
-    }
+    expected_stops = EXPECTED_STOPS
     for case in cases:
         if case["stop"] != expected_stops[case["label"]]:
             raise ValueError("label/stop mismatch: " + case["case"])

@@ -180,7 +180,7 @@ FREEZE = FIXTURES + '/freeze.json'
 AMENDMENTS = FIXTURES + '/amendments.json'
 PHASE_START = '74fa9e694996d08f1de0cc48efcfa83ed6206e5b'
 FREEZE_SHA256 = '7383a9e100de5eae7d300ba5222d44f4bb70b2657724e540358cf20aee095d56'
-AMENDMENTS_SHA256 = '3e73fe711b4bcc6eabf6f47ce071f44469fb7feef02cb267df9f86896d6fe2b5'
+AMENDMENTS_SHA256 = 'b9644c30e9947a90c6827babbbbb3495780f46991c01f1a9ce4791cb2e156abd'
 MODEL_BASELINE = FIXTURES + '/model-baseline.md'
 TESTFLOAT_RECEIPT = FIXTURES + '/testfloat-receipt.md'
 HOST_RECEIPT = FIXTURES + '/host-differential-receipt.md'
@@ -1255,16 +1255,7 @@ def check_vectors(root):
     labels = {case['label'] for case in cases}
     for label in model.POLICY_LABELS:
         require(label in labels, 'policy label with no case: ' + label)
-    expected_stops = {
-        'project_alignment_fault': model.MEMFAULT,
-        'project_memory_window': model.MEMFAULT,
-        'project_fp_unavailable': model.UNSUPPORTED,
-        'project_update_ra_zero': model.UNSUPPORTED,
-        'project_indexed_rc': model.UNSUPPORTED,
-        'project_reserved_field': model.UNSUPPORTED,
-        'project_unlisted_refused': model.UNSUPPORTED,
-        '-': model.RETIRED,
-    }
+    expected_stops = model.EXPECTED_STOPS
     for case in cases:
         require(case['stop'] == expected_stops[case['label']],
                 'label/stop mismatch: ' + case['case'])

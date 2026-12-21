@@ -1,4 +1,4 @@
-# generator=fpu_sweep_gen.py set=fpu-form-words words=231 profile7_keys=117 profile8_keys=166 model_sha256=7084c098fcb57f3c4b20f446c1bdd178a08b13a0cabc5ddb62dd9eba723f948d
+# generator=fpu_sweep_gen.py set=fpu-form-words words=231 profile7_keys=117 profile8_keys=166 model_sha256=7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084
 # one line per word: profile8 is the admitted-key verdict and profile7 the legacy refusal set
 word=7C64281A profile8=refuse profile7=refuse
 word=7C64284E profile8=refuse profile7=refuse

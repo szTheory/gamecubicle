@@ -7,6 +7,14 @@
       },
       "manual_section": "tools/fpu_reference.py validate_vectors (ORAC-06 policy label/stop mapping)",
       "reason": "Phase 49 review WR-02: a policy label must stop with the condition it names, so validate_vectors enforces the label-to-stop mapping; the sweep header records the new model digest."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/sweep-verdicts.txt": "cf1f14aed748c887cc70d9d829082199a12f10b38542700d31b54821af8d8f41",
+        "tools/fpu_reference.py": "7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084"
+      },
+      "manual_section": "tools/fpu_reference.py EXPECTED_STOPS (ORAC-06 policy label/stop single source)",
+      "reason": "Phase 49 review IN-01: the label-to-stop map is single-sourced in the model as EXPECTED_STOPS so --check and --check-vectors cannot drift; the sweep header records the new model digest."
     }
   ]
 }
