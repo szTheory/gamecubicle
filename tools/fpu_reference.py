@@ -1428,6 +1428,19 @@ def validate_vectors(text, rows, refuse_words, not_assembled):
     missing = [label for label in POLICY_LABELS if label not in labelled]
     if missing:
         raise ValueError("policy label with no case: " + min(missing))
+    expected_stops = {
+        "project_alignment_fault": MEMFAULT,
+        "project_memory_window": MEMFAULT,
+        "project_fp_unavailable": UNSUPPORTED,
+        "project_update_ra_zero": UNSUPPORTED,
+        "project_indexed_rc": UNSUPPORTED,
+        "project_reserved_field": UNSUPPORTED,
+        "project_unlisted_refused": UNSUPPORTED,
+        "-": RETIRED,
+    }
+    for case in cases:
+        if case["stop"] != expected_stops[case["label"]]:
+            raise ValueError("label/stop mismatch: " + case["case"])
     admits = sum(1 for case in cases if case["stop"] == RETIRED)
     refuses = sum(1 for case in cases if case["stop"] != RETIRED)
     if admits < ADMIT_CASES_MIN:
@@ -2380,6 +2393,21 @@ def rejected(function, *args):
     return None
 
 
+def _retired_under_policy_label(text):
+    """The lfs/12 alignment-fault case changed to a retired one, keeping its label."""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith("case=lfs/12 "):
+            word = re.search(r"word=([0-9a-f]{8})", line)
+            if word is None:
+                break
+            new_in = "r4=80100000,m@80100000=40400000"
+            out = expect(int(word.group(1), 16), new_in)
+            lines[index] = re.sub(r"in:\S+ out:\S+", "in:" + new_in + " out:" + out, line)
+            return "\n".join(lines)
+    raise ValueError("negative control anchor missing: case=lfs/12")
+
+
 def negative_controls(text, rows, refuse_words):
     lines = text.split("\n")
     first = next(i for i, line in enumerate(lines) if line.startswith("case="))
@@ -2395,6 +2423,8 @@ def negative_controls(text, rows, refuse_words):
         ("admitted form with no case",
          "\n".join(line for line in lines
                    if not line.startswith("case=fadd/")), "admit form with no vector: fadd"),
+        ("policy label with a retired stop",
+         _retired_under_policy_label(text), "label/stop mismatch"),
     )
     for name, mutated, reason in controls:
         message = rejected(validate_vectors, mutated, rows, refuse_words, set())

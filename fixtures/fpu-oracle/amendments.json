@@ -1,3 +1,12 @@
 {
-  "amendments": []
+  "amendments": [
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/sweep-verdicts.txt": "b47384fd963f593a53955ebeea4074a2e929b6948313420d3a3e765329b081a9",
+        "tools/fpu_reference.py": "7084c098fcb57f3c4b20f446c1bdd178a08b13a0cabc5ddb62dd9eba723f948d"
+      },
+      "manual_section": "tools/fpu_reference.py validate_vectors (ORAC-06 policy label/stop mapping)",
+      "reason": "Phase 49 review WR-02: a policy label must stop with the condition it names, so validate_vectors enforces the label-to-stop mapping; the sweep header records the new model digest."
+    }
+  ]
 }

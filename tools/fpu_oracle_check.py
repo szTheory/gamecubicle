@@ -180,7 +180,7 @@ FREEZE = FIXTURES + '/freeze.json'
 AMENDMENTS = FIXTURES + '/amendments.json'
 PHASE_START = '74fa9e694996d08f1de0cc48efcfa83ed6206e5b'
 FREEZE_SHA256 = '7383a9e100de5eae7d300ba5222d44f4bb70b2657724e540358cf20aee095d56'
-AMENDMENTS_SHA256 = 'c5457faf47c1d7aa22566d2c53bcd25591eec95358a6b926ce93ba0e2c635681'
+AMENDMENTS_SHA256 = '3e73fe711b4bcc6eabf6f47ce071f44469fb7feef02cb267df9f86896d6fe2b5'
 MODEL_BASELINE = FIXTURES + '/model-baseline.md'
 TESTFLOAT_RECEIPT = FIXTURES + '/testfloat-receipt.md'
 HOST_RECEIPT = FIXTURES + '/host-differential-receipt.md'
@@ -1255,6 +1255,19 @@ def check_vectors(root):
     labels = {case['label'] for case in cases}
     for label in model.POLICY_LABELS:
         require(label in labels, 'policy label with no case: ' + label)
+    expected_stops = {
+        'project_alignment_fault': model.MEMFAULT,
+        'project_memory_window': model.MEMFAULT,
+        'project_fp_unavailable': model.UNSUPPORTED,
+        'project_update_ra_zero': model.UNSUPPORTED,
+        'project_indexed_rc': model.UNSUPPORTED,
+        'project_reserved_field': model.UNSUPPORTED,
+        'project_unlisted_refused': model.UNSUPPORTED,
+        '-': model.RETIRED,
+    }
+    for case in cases:
+        require(case['stop'] == expected_stops[case['label']],
+                'label/stop mismatch: ' + case['case'])
     for case in cases:
         decoded = model.decode(int(case['word'], 16))
         if rows[case['form']]['disposition'] == 'admit':
@@ -1512,6 +1525,24 @@ def vector_known_faults():
     def change_all(name, old, new):
         return lambda root: edit_all(root, name, old, new)
 
+    def retired_under_policy_label(root):
+        """Make the faulting lfs/12 case retire while keeping its policy label."""
+        model = load_model(root, ('expect',))
+        path = root / VECTORS
+        lines = path.read_text(encoding='ascii').split('\n')
+        for index, line in enumerate(lines):
+            if not line.startswith('case=lfs/12 '):
+                continue
+            word = re.search(r'word=([0-9a-f]{8})', line)
+            require(word is not None, 'self-test mutation anchor missing: lfs/12 word')
+            new_in = 'r4=80100000,m@80100000=40400000'
+            out = model.expect(int(word.group(1), 16), new_in)
+            lines[index] = re.sub(r'in:\S+ out:\S+', 'in:' + new_in + ' out:' + out, line)
+            break
+        else:
+            raise ValueError('self-test mutation anchor missing: case=lfs/12')
+        path.write_text('\n'.join(lines), encoding='ascii')
+
     return [
         ('vector_changed_line', 'vector differs from model',
          change(VECTORS, 'pc=80010004', 'pc=80010008'), check_vectors),
@@ -1520,6 +1551,8 @@ def vector_known_faults():
         ('vector_policy_label_without_case',
          'policy label with no case: project_fp_unavailable',
          change_all(VECTORS, 'label=project_fp_unavailable', 'label=-'), check_vectors),
+        ('vector_label_stop_mismatch', 'label/stop mismatch: lfs/12',
+         retired_under_policy_label, check_vectors),
         ('vector_missing_mode', 'mode discrimination missing: fadd RZ',
          lambda root: drop_lines(root, VECTORS,
                                  lambda line: line.startswith('case=fadd/')
