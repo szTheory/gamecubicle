@@ -481,6 +481,41 @@ static inline uint64_t fpu_round_ratio(int sign, uint64_t num, uint64_t den, int
     return result;
 }
 
+/* Round mag*2**exp to a signed integer under mode; report whether the value was inexact. This is the model's
+ * _to_int. The result saturates outside the int64 range, which the conversion clamp treats as out of range. */
+static inline int64_t fpu_to_int(int sign, uint64_t mag, int exp, int mode, int *inexact) {
+    *inexact = 0;
+    if (exp >= 0) {
+        if (exp >= 64 || mag > (UINT64_MAX >> (unsigned)exp)) return sign ? INT64_MIN : INT64_MAX;
+        const uint64_t v = mag << (unsigned)exp;
+        if (sign) {
+            if (v >= (UINT64_C(1) << 63)) return INT64_MIN;
+            return -(int64_t)v;
+        }
+        if (v > (uint64_t)INT64_MAX) return INT64_MAX;
+        return (int64_t)v;
+    }
+    const unsigned shift = (unsigned)(-exp);
+    uint64_t whole, rem;
+    if (shift >= 64) { whole = 0; rem = mag; }
+    else { whole = mag >> shift; rem = mag & ((UINT64_C(1) << shift) - 1u); }
+    *inexact = rem != 0;
+    if (rem) {
+        if (mode == FPU_RN) {
+            int greater = 0, equal = 0;
+            if (shift < 64) {
+                const uint64_t half = UINT64_C(1) << (shift - 1u);
+                greater = rem > half;
+                equal = rem == half;
+            }
+            if (greater || (equal && (whole & 1u))) ++whole;
+        } else if (mode == FPU_RP) { if (sign == 0) ++whole; }
+        else if (mode == FPU_RM) { if (sign == 1) ++whole; }
+    }
+    if (sign) return -(int64_t)whole;
+    return (int64_t)whole;
+}
+
 /* Widen a binary32 pattern to binary64 exactly. */
 static inline uint64_t fpu_single_to_double(uint32_t word) {
     fpu_val v;
@@ -526,6 +561,25 @@ static inline uint64_t fpu_select_nan(const uint64_t *ops, unsigned n, int *snan
     return UINT64_C(0x7FF8000000000000);
 }
 
+/* Compare two non-NaN values; return -1, 0 or 1. This is the model's _compare_values: infinities and zeros first,
+ * then a sign disagreement, then the exact aligned significands compared in the fixed-width integer. */
+static inline int fpu_compare_values(int ka, int sa, uint64_t ma, int ea,
+                                     int kb, int sb, uint64_t mb, int eb) {
+    if (ka == FPU_INF && kb == FPU_INF) return sa == sb ? 0 : (sa == 0 ? 1 : -1);
+    if (ka == FPU_INF) return sa ? -1 : 1;
+    if (kb == FPU_INF) return sb ? 1 : -1;
+    if (ma == 0 && mb == 0) return 0;
+    if (ma == 0) return sb == 0 ? -1 : 1;
+    if (mb == 0) return sa == 0 ? 1 : -1;
+    if (sa != sb) return sa ? -1 : 1;
+    const int exponent = ea < eb ? ea : eb;
+    fpu_big left, right;
+    fpu_big_set_shifted(&left, ma, (unsigned)(ea - exponent));
+    fpu_big_set_shifted(&right, mb, (unsigned)(eb - exponent));
+    const int order = fpu_big_cmp(&left, &right);
+    return sa ? -order : order;
+}
+
 /* Recompute the derived VX and FEX bits. */
 static inline uint32_t fpu_derived_fpscr(uint32_t value) {
     const uint32_t vx = value & FPU_VX_SOURCES;
@@ -541,7 +595,13 @@ static inline uint32_t fpu_derived_fpscr(uint32_t value) {
 }
 
 /* Set sticky flags, FR/FI/FPRF and FX on a 0-to-1 transition, then the derived bits.
- * refused reports an enabled-exception condition (FEX set). */
+ * refused reports an enabled-exception condition (FEX set).
+ *
+ * Enabled-exception policy: a form that calls this seam (every arithmetic, conversion and compare form) refuses
+ * with no mutation whenever the resulting FPSCR has FEX set, whether or not it raises a new condition. A
+ * pre-existing FEX therefore refuses every later arithmetic, conversion and compare form, even an exact operation
+ * that raises nothing. The FPSCR moves (mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1 and mcrfs) do not call this seam: they
+ * retire after writing the status and may leave FEX set. */
 static inline uint32_t fpu_fpscr_apply(uint32_t old, uint32_t raised, int fr, int fi, uint32_t cls,
                                        int *refused) {
     uint32_t newv = old | raised;
@@ -551,6 +611,29 @@ static inline uint32_t fpu_fpscr_apply(uint32_t old, uint32_t raised, int fr, in
     if (fr) newv |= FPU_FR;
     if (fi) newv |= FPU_FI;
     newv |= (cls & 0x1Fu) << FPU_FPRF_SHIFT;
+    *refused = (newv & FPU_FEX) != 0;
+    return newv;
+}
+
+/* Like fpu_fpscr_apply but leaves the FPRF field unchanged (the fctiw/fctiwz conversion policy). */
+static inline uint32_t fpu_fpscr_keep_fprf(uint32_t old, uint32_t raised, int fr, int fi, int *refused) {
+    uint32_t newv = old | raised;
+    if (raised & ~old) newv |= FPU_FX;
+    newv = fpu_derived_fpscr(newv);
+    newv &= ~(FPU_FR | FPU_FI);
+    if (fr) newv |= FPU_FR;
+    if (fi) newv |= FPU_FI;
+    *refused = (newv & FPU_FEX) != 0;
+    return newv;
+}
+
+/* The compare update: FPCC replaces bits 16-19 (FL/FG/FE/FU) while C (bit 15) and the exceptions are kept. */
+static inline uint32_t fpu_fpscr_fpcc(uint32_t old, uint32_t fpcc, uint32_t raised, int *refused) {
+    uint32_t newv = old | raised;
+    if (raised & ~old) newv |= FPU_FX;
+    newv = fpu_derived_fpscr(newv);
+    newv &= ~FPU_FPCC_MASK;
+    newv |= (fpcc & 0xFu) << FPU_FPCC_SHIFT;
     *refused = (newv & FPU_FEX) != 0;
     return newv;
 }

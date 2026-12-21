@@ -60,7 +60,8 @@ struct form { char name[32]; int admit, refuse, executed, scanned; };
 static const char *supported_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
                                         "fadds", "fsubs", "fmuls", "fdivs",
                                         "fmadds", "fmsubs", "fnmadds", "fnmsubs",
-                                        "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp"};
+                                        "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp",
+                                        "fctiw", "fctiwz", "fcmpo", "fcmpu", "mcrfs"};
 
 static struct form forms[MAX_FORMS];
 static unsigned form_count;
@@ -719,16 +720,25 @@ static const char *decoded_form(uint32_t word) {
         if (xo == 30u) return "fnmsubs";
     }
     if (op == 63u) {
-        /* fsel is the A-form (XO 23); the X-form moves are the 10-bit XO. Reserved-field and Rc words keep
-         * their form so their refusal case runs. */
+        /* fsel is the A-form (XO 23); the X-form moves, conversions, compares and FPSCR moves are the 10-bit
+         * XO. A double A-form word is not a Phase-50 form. Reserved-field and Rc words keep their form so their
+         * refusal case runs. */
         const unsigned xo5 = (word >> 1) & 0x1fu;
         if (xo5 == 23u) return "fsel";
+        if (xo5 == 18u || xo5 == 20u || xo5 == 21u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
+            xo5 == 31u)
+            return NULL;
         const unsigned xo = (word >> 1) & 0x3ffu;
         if (xo == 40u) return "fneg";
         if (xo == 264u) return "fabs";
         if (xo == 136u) return "fnabs";
         if (xo == 72u) return "fmr";
         if (xo == 12u) return "frsp";
+        if (xo == 14u) return "fctiw";
+        if (xo == 15u) return "fctiwz";
+        if (xo == 0u) return "fcmpu";
+        if (xo == 32u) return "fcmpo";
+        if (xo == 64u) return "mcrfs";
     }
     return NULL;
 }

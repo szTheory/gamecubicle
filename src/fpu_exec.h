@@ -8,6 +8,12 @@
  * FPR file and FPSCR untouched. The return value is a step() result: GC_BUDGET_EXHAUSTED when
  * the instruction retires, otherwise the stop status (GC_UNSUPPORTED for a refusal). */
 
+/* Write one 4-bit condition-register field, the same shape as cpu.h's set_cr_field. */
+static inline void fpu_set_cr_field(gc_machine *m, unsigned field, uint32_t value) {
+    const unsigned shift = 28u - 4u * field;
+    m->registers.cr = (m->registers.cr & ~(UINT32_C(0xF) << shift)) | ((value & 0xFu) << shift);
+}
+
 /* fadds and fsubs. fmt is 32 for the single forms. The model computes on the binary64 operands,
  * rounds once to the requested format, then widens a single result exactly. */
 static inline int fpu_exec_addsub(gc_machine *m, unsigned frt, unsigned fra, unsigned frb, int fmt,
@@ -260,6 +266,82 @@ static inline int fpu_exec_frsp(gc_machine *m, unsigned frt, unsigned frb) {
     const uint32_t cls = fpu_fprf_class(bits, 32);
     bits = fpu_single_to_double((uint32_t)bits);
     if (fpu_finish(&m->fpu, frt, bits, raised, raised ? 1 : 0, raised ? 1 : 0, cls)) return GC_UNSUPPORTED;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* fctiw and fctiwz: convert to a 32-bit signed integer. fctiw rounds under the current RN mode, fctiwz toward
+ * zero. NaN and infinity clamp with VXCVI (VXSNAN too for a signalling NaN); an out-of-range finite value clamps
+ * with VXCVI; an inexact value sets XX. FR and FI are set on any of those, and FPRF is left unchanged. The FPR
+ * takes the 32-bit pattern zero-extended, and the commit happens only after the enabled-exception check. */
+static inline int fpu_exec_fctiw(gc_machine *m, unsigned frt, unsigned frb, int toward_zero) {
+    fpu_val v;
+    fpu_unpack(m->fpu.fpr[frb], 64, &v);
+    const int mode = toward_zero ? FPU_RZ : (int)(m->fpu.fpscr & 3u);
+    uint32_t raised = 0;
+    int fr = 0, fi = 0;
+    int64_t value;
+    if (v.kind == FPU_QNAN || v.kind == FPU_SNAN) {
+        value = INT32_MIN;
+        raised |= FPU_VXCVI;
+        if (v.kind == FPU_SNAN) raised |= FPU_VXSNAN;
+        fr = fi = 1;
+    } else if (v.kind == FPU_INF) {
+        value = v.sign ? INT32_MIN : INT32_MAX;
+        raised |= FPU_VXCVI;
+        fr = fi = 1;
+    } else if (v.kind == FPU_ZERO) {
+        value = 0;
+    } else {
+        int inexact;
+        value = fpu_to_int(v.sign, v.mag, v.exp, mode, &inexact);
+        if (value > INT32_MAX) { value = INT32_MAX; raised |= FPU_VXCVI; fr = fi = 1; }
+        else if (value < INT32_MIN) { value = INT32_MIN; raised |= FPU_VXCVI; fr = fi = 1; }
+        if (inexact) { raised |= FPU_XX; fr = fi = 1; }
+    }
+    int refused;
+    const uint32_t newv = fpu_fpscr_keep_fprf(m->fpu.fpscr, raised, fr, fi, &refused);
+    if (refused) return GC_UNSUPPORTED;
+    m->fpu.fpr[frt] = (uint64_t)(uint32_t)value;
+    m->fpu.fpscr = newv;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* fcmpo and fcmpu. A signalling NaN sets VXSNAN, and an unordered pair sets VXVC for the ordered form only; the
+ * CR field is 1 (unordered). Otherwise the CR field is the CR-ordered LT/GT/EQ nibble and FPSCR's FPCC takes the
+ * same 4-bit value at bits 16-19. CR and FPSCR are written only after the enabled-exception check succeeds. */
+static inline int fpu_exec_compare(gc_machine *m, unsigned bf, unsigned fra, unsigned frb, int ordered) {
+    fpu_val va, vb;
+    fpu_unpack(m->fpu.fpr[fra], 64, &va);
+    fpu_unpack(m->fpu.fpr[frb], 64, &vb);
+    uint32_t raised = 0;
+    if (va.kind == FPU_SNAN || vb.kind == FPU_SNAN) raised |= FPU_VXSNAN;
+    const int unordered = va.kind == FPU_QNAN || va.kind == FPU_SNAN ||
+                          vb.kind == FPU_QNAN || vb.kind == FPU_SNAN;
+    uint32_t field;
+    if (unordered) {
+        if (ordered) raised |= FPU_VXVC;
+        field = 1u;
+    } else {
+        const int order = fpu_compare_values(va.kind, va.sign, va.mag, va.exp,
+                                             vb.kind, vb.sign, vb.mag, vb.exp);
+        field = (order < 0 ? 8u : 0u) | (order > 0 ? 4u : 0u) | (order == 0 ? 2u : 0u);
+    }
+    int refused;
+    const uint32_t newv = fpu_fpscr_fpcc(m->fpu.fpscr, field, raised, &refused);
+    if (refused) return GC_UNSUPPORTED;
+    fpu_set_cr_field(m, bf, field);
+    m->fpu.fpscr = newv;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* mcrfs: copy the selected 4-bit FPSCR field to CR field bf, then clear the copied exception bits except FEX
+ * and VX, which are derived. The CR write and the derived FPSCR are committed together. */
+static inline int fpu_exec_mcrfs(gc_machine *m, unsigned bf, unsigned bfa) {
+    const unsigned shift = 28u - 4u * bfa;
+    const uint32_t field = (m->fpu.fpscr >> shift) & 0xFu;
+    const uint32_t clear = (UINT32_C(0xF) << shift) & ~(FPU_FEX | FPU_VX);
+    m->fpu.fpscr = fpu_derived_fpscr(m->fpu.fpscr & ~clear);
+    fpu_set_cr_field(m, bf, field);
     return GC_BUDGET_EXHAUSTED;
 }
 

@@ -773,31 +773,42 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         if (xo5 == 18u || xo5 == 20u || xo5 == 21u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
             xo5 == 31u)
             return GC_UNSUPPORTED;
-        if (ra != 0u) return GC_UNSUPPORTED;
         const unsigned xo = (word >> 1) & 0x3ffu;
-        if (xo == 40u) {
-            /* fneg frD,frB (XO 40). */
-            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FNEG) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+        if (xo == 14u || xo == 15u) {
+            /* fctiw frD,frB (XO 14) and fctiwz frD,frB (XO 15); FR-A is reserved. */
+            if (ra != 0u) return GC_UNSUPPORTED;
+            if (fpu_exec_fctiw(m, rt, rb, xo == 15u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        if (xo == 264u) {
-            /* fabs frD,frB (XO 264). */
-            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FABS) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+        if (xo == 40u || xo == 264u || xo == 136u || xo == 72u || xo == 12u) {
+            /* The X-form moves reserve FR-A: fneg (40), fabs (264), fnabs (136), fmr (72), frsp (12). */
+            if (ra != 0u) return GC_UNSUPPORTED;
+            if (xo == 40u) {
+                if (fpu_exec_move(m, rt, rb, FPU_MOVE_FNEG) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            } else if (xo == 264u) {
+                if (fpu_exec_move(m, rt, rb, FPU_MOVE_FABS) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            } else if (xo == 136u) {
+                if (fpu_exec_move(m, rt, rb, FPU_MOVE_FNABS) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            } else if (xo == 72u) {
+                if (fpu_exec_move(m, rt, rb, FPU_MOVE_FMR) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            } else {
+                if (fpu_exec_frsp(m, rt, rb) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            }
             break;
         }
-        if (xo == 136u) {
-            /* fnabs frD,frB (XO 136). */
-            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FNABS) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+        if (xo == 0u || xo == 32u) {
+            /* fcmpu (XO 0) and fcmpo (XO 32): bits 21-22 are reserved, BF is bits 23-25, frA is bits 16-20. */
+            if (rt & 3u) return GC_UNSUPPORTED;
+            const unsigned bf = (word >> 23) & 7u;
+            if (fpu_exec_compare(m, bf, ra, rb, xo == 32u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        if (xo == 72u) {
-            /* fmr frD,frB (XO 72). */
-            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FMR) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
-            break;
-        }
-        if (xo == 12u) {
-            /* frsp frD,frB (XO 12). */
-            if (fpu_exec_frsp(m, rt, rb) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+        if (xo == 64u) {
+            /* mcrfs BF,BFA (XO 64): bits 21-22, the low two bits of FR-A and FR-B are reserved. */
+            if ((rt & 3u) || (ra & 3u) || rb) return GC_UNSUPPORTED;
+            const unsigned bf = (word >> 23) & 7u;
+            const unsigned bfa = (word >> 18) & 7u;
+            if (fpu_exec_mcrfs(m, bf, bfa) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
         return GC_UNSUPPORTED;
