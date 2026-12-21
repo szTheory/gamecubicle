@@ -733,6 +733,18 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_addsub(m, rt, ra, rb, 32, xo == 20u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
+        if (xo == 25u) {
+            /* fmuls frD,frA,frC (XO 25): the frB field is reserved zero and frC is the second operand. */
+            if (((word >> 11) & 31u) != 0u) return GC_UNSUPPORTED;
+            if (fpu_exec_mul(m, rt, ra, (word >> 6) & 31u, 32) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 18u) {
+            /* fdivs frD,frA,frB (XO 18). */
+            if (((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
+            if (fpu_exec_div(m, rt, ra, rb, 32) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
         return GC_UNSUPPORTED;
     }
     default: return GC_UNSUPPORTED;

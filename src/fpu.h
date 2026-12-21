@@ -196,6 +196,54 @@ static inline uint64_t fpu_big_extract(const fpu_big *b, unsigned shift, unsigne
     return q;
 }
 
+static inline void fpu_big_from_u64(fpu_big *b, uint64_t v) {
+    fpu_big_clear(b);
+    b->w[0] = (uint32_t)v;
+    b->w[1] = (uint32_t)(v >> 32);
+}
+
+/* Word k of (b << i). Bits shifted past the top are dropped; callers keep the shift in range. */
+static inline uint32_t fpu_big_shifted_word(const fpu_big *b, unsigned i, unsigned k) {
+    const unsigned wb = i >> 5, sb = i & 31u;
+    if (k < wb) return 0;
+    uint32_t v = 0;
+    if (k - wb < FPU_BIG_WORDS) v = b->w[k - wb] << sb;
+    if (sb && k - wb >= 1u && k - wb - 1u < FPU_BIG_WORDS) v |= b->w[k - wb - 1u] >> (32u - sb);
+    return v;
+}
+
+/* Compare a with (b << i). */
+static inline int fpu_big_cmp_shifted(const fpu_big *a, const fpu_big *b, unsigned i) {
+    for (int k = (int)FPU_BIG_WORDS - 1; k >= 0; --k) {
+        const uint32_t bv = fpu_big_shifted_word(b, i, (unsigned)k);
+        if (a->w[k] != bv) return a->w[k] < bv ? -1 : 1;
+    }
+    return 0;
+}
+
+/* out = a - (b << i), requiring a >= (b << i). */
+static inline void fpu_big_sub_shifted(fpu_big *out, const fpu_big *a, const fpu_big *b, unsigned i) {
+    uint64_t borrow = 0;
+    for (unsigned k = 0; k < FPU_BIG_WORDS; ++k) {
+        const uint64_t diff = (uint64_t)a->w[k] - fpu_big_shifted_word(b, i, k) - borrow;
+        out->w[k] = (uint32_t)diff;
+        borrow = (diff >> 32) & 1u;
+    }
+}
+
+/* out = in << i; the shift must keep the value inside the fixed width. */
+static inline void fpu_big_shift_left(fpu_big *out, const fpu_big *in, unsigned i) {
+    const unsigned wb = i >> 5, sb = i & 31u;
+    for (int k = (int)FPU_BIG_WORDS - 1; k >= 0; --k) {
+        uint32_t v = 0;
+        if ((unsigned)k >= wb) {
+            v = in->w[(unsigned)k - wb] << sb;
+            if (sb && (unsigned)k - wb >= 1u) v |= in->w[(unsigned)k - wb - 1u] >> (32u - sb);
+        }
+        out->w[k] = v;
+    }
+}
+
 /* The exact sum (-1)**sign * mag * 2**exp of two finite operands. Zero signs follow IEEE. */
 static inline void fpu_exact_add(int sa, uint64_t ma, int ea, int sb, uint64_t mb, int eb, int mode,
                                  int *sign, fpu_big *mag, int *exp) {
@@ -226,6 +274,31 @@ static inline void fpu_exact_add(int sa, uint64_t ma, int ea, int sb, uint64_t m
     }
     if (order > 0) { fpu_big_sub(mag, &left, &right); *sign = sa; }
     else { fpu_big_sub(mag, &right, &left); *sign = sb; }
+}
+
+/* Portable 64x64 -> 128-bit multiply (no __int128): split into 32-bit limbs. */
+static inline void fpu_mul64(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo) {
+    const uint64_t a0 = (uint32_t)a, a1 = a >> 32;
+    const uint64_t b0 = (uint32_t)b, b1 = b >> 32;
+    const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    const uint64_t mid = (p00 >> 32) + (uint32_t)p01 + (uint32_t)p10;
+    *lo = (mid << 32) | (uint32_t)p00;
+    *hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+
+/* The exact product (-1)**sign * mag * 2**exp of two finite operands (53x53 into a 106-bit product). */
+static inline void fpu_exact_mul(int sa, uint64_t ma, int ea, int sb, uint64_t mb, int eb,
+                                 int *sign, fpu_big *mag, int *exp) {
+    *sign = sa ^ sb;
+    if (ma == 0 || mb == 0) { fpu_big_clear(mag); *exp = 0; return; }
+    uint64_t hi, lo;
+    fpu_mul64(ma, mb, &hi, &lo);
+    fpu_big_clear(mag);
+    mag->w[0] = (uint32_t)lo;
+    mag->w[1] = (uint32_t)(lo >> 32);
+    mag->w[2] = (uint32_t)hi;
+    mag->w[3] = (uint32_t)(hi >> 32);
+    *exp = ea + eb;
 }
 
 static inline uint64_t fpu_overflow_bits(int sign, int mode, int fmt) {
@@ -290,6 +363,82 @@ static inline uint64_t fpu_round_pack(int sign, const fpu_big *mag, int exp, int
         const uint64_t efield = (uint64_t)(exact_exponent + bias);
         result = ((uint64_t)(sign & 1) << (total - 1u)) | (efield << fracbits) |
                  (q - (UINT64_C(1) << fracbits));
+    }
+    if (inexact && exact_tiny) *raised |= FPU_UX;
+    return result;
+}
+
+/* Round the exact quotient (-1)**sign * (num/den) * 2**exp2 to fmt; return the bit pattern and the raised
+ * flags. This is the model's _round_position with den == 1 reduced to fpu_round_pack. The exact quotient is
+ * formed with the fixed-width integer and a bit-by-bit long division, so no host arithmetic is involved. */
+static inline uint64_t fpu_round_ratio(int sign, uint64_t num, uint64_t den, int exp2, int fmt, int mode,
+                                       uint32_t *raised) {
+    const unsigned p = fmt == 32 ? 24u : 53u;
+    const int emin = fmt == 32 ? -126 : -1022;
+    const int emax = fmt == 32 ? 127 : 1023;
+    const int bias = fmt == 32 ? 127 : 1023;
+    const unsigned fracbits = p - 1u;
+    const unsigned total = fmt == 32 ? 32u : 64u;
+    *raised = 0;
+    if (num == 0) return (uint64_t)(sign & 1) << (total - 1u);
+    fpu_big n, d;
+    fpu_big_from_u64(&n, num);
+    fpu_big_from_u64(&d, den);
+    int k = fpu_big_bits(&n) - fpu_big_bits(&d);
+    if (k >= 0) {
+        if (fpu_big_cmp_shifted(&n, &d, (unsigned)k) < 0) --k;
+    } else if (fpu_big_cmp_shifted(&d, &n, (unsigned)(-k)) > 0) {
+        --k;
+    }
+    const int exact_exponent = k + exp2;
+    const int exact_tiny = exact_exponent < emin;
+    const int quantum = exact_tiny ? emin - (int)fracbits : exact_exponent - (int)fracbits;
+    const int shift = quantum - exp2;
+    fpu_big numer, denom;
+    if (shift <= 0) {
+        fpu_big_shift_left(&numer, &n, (unsigned)(-shift));
+        denom = d;
+    } else {
+        numer = n;
+        fpu_big_shift_left(&denom, &d, (unsigned)shift);
+    }
+    /* mag = floor(numer/denom) and rem = numer % denom. The quotient is at most p bits. */
+    fpu_big rem = numer;
+    uint64_t mag = 0;
+    for (int i = 53; i >= 0; --i) {
+        if (fpu_big_cmp_shifted(&rem, &denom, (unsigned)i) >= 0) {
+            fpu_big_sub_shifted(&rem, &rem, &denom, (unsigned)i);
+            mag |= UINT64_C(1) << i;
+        }
+    }
+    const int inexact = !fpu_big_zero_p(&rem);
+    if (inexact) {
+        if (mode == FPU_RN) {
+            fpu_big half;
+            fpu_big_sub(&half, &denom, &rem); /* denom - rem > 0 */
+            const int c = fpu_big_cmp(&rem, &half);
+            if (c > 0 || (c == 0 && (mag & 1u))) ++mag;
+        } else if (mode == FPU_RP) { if (sign == 0) ++mag; }
+        else if (mode == FPU_RM) { if (sign == 1) ++mag; }
+        *raised |= FPU_XX;
+    }
+    uint64_t result;
+    if (exact_tiny) {
+        if (mag >= (UINT64_C(1) << fracbits))
+            result = ((uint64_t)(sign & 1) << (total - 1u)) | (UINT64_C(1) << fracbits) |
+                     (mag - (UINT64_C(1) << fracbits));
+        else
+            result = ((uint64_t)(sign & 1) << (total - 1u)) | mag;
+    } else {
+        int exponent = exact_exponent;
+        if (mag >= (UINT64_C(1) << p)) { mag >>= 1; ++exponent; }
+        if (exponent > emax) {
+            *raised |= FPU_OX | FPU_XX;
+            return fpu_overflow_bits(sign, mode, fmt);
+        }
+        const uint64_t efield = (uint64_t)(exponent + bias);
+        result = ((uint64_t)(sign & 1) << (total - 1u)) | (efield << fracbits) |
+                 (mag - (UINT64_C(1) << fracbits));
     }
     if (inexact && exact_tiny) *raised |= FPU_UX;
     return result;

@@ -51,6 +51,100 @@ static inline int fpu_exec_addsub(gc_machine *m, unsigned frt, unsigned fra, uns
     return GC_BUDGET_EXHAUSTED;
 }
 
+/* fmuls: frA times frC (frB is reserved zero, checked by the decoder). The single form computes on the 64-bit
+ * operands, rounds once to binary32, takes the FPRF class from the 32-bit result, then widens exactly. */
+static inline int fpu_exec_mul(gc_machine *m, unsigned frt, unsigned fra, unsigned frc, int fmt) {
+    const uint64_t a = m->fpu.fpr[fra], c = m->fpu.fpr[frc];
+    fpu_val va, vc;
+    fpu_unpack(a, 64, &va);
+    fpu_unpack(c, 64, &vc);
+    if (va.kind == FPU_QNAN || va.kind == FPU_SNAN || vc.kind == FPU_QNAN || vc.kind == FPU_SNAN) {
+        const uint64_t ops[2] = {a, c};
+        int snan;
+        const uint64_t bits = fpu_select_nan(ops, 2, &snan);
+        const uint32_t raised = snan ? FPU_VXSNAN : 0u;
+        if (fpu_finish(&m->fpu, frt, bits, raised, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    const int mode = (int)(m->fpu.fpscr & 3u);
+    if ((va.kind == FPU_INF && vc.kind == FPU_ZERO) || (va.kind == FPU_ZERO && vc.kind == FPU_INF)) {
+        int snan;
+        const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
+        if (fpu_finish(&m->fpu, frt, bits, FPU_VXIMZ, 0, 0, fpu_fprf_class(bits, 64)))
+            return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    if (va.kind == FPU_INF || vc.kind == FPU_INF) {
+        const int s = va.sign ^ vc.sign;
+        const uint64_t bits = ((uint64_t)(s & 1) << 63) | (UINT64_C(0x7FF) << 52);
+        if (fpu_finish(&m->fpu, frt, bits, 0u, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    int sign, exp;
+    fpu_big mag;
+    fpu_exact_mul(va.sign, va.mag, va.exp, vc.sign, vc.mag, vc.exp, &sign, &mag, &exp);
+    uint32_t raised;
+    uint64_t bits = fpu_round_pack(sign, &mag, exp, fmt, mode, &raised);
+    const uint32_t cls = fpu_fprf_class(bits, fmt);
+    if (fmt == 32) bits = fpu_single_to_double((uint32_t)bits);
+    if (fpu_finish(&m->fpu, frt, bits, raised, raised ? 1 : 0, raised ? 1 : 0, cls)) return GC_UNSUPPORTED;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* fdivs: frA divided by frB. The same round-once-to-binary32-then-widen order applies, with the quotient formed
+ * by the exact integer long division. */
+static inline int fpu_exec_div(gc_machine *m, unsigned frt, unsigned fra, unsigned frb, int fmt) {
+    const uint64_t a = m->fpu.fpr[fra], b = m->fpu.fpr[frb];
+    fpu_val va, vb;
+    fpu_unpack(a, 64, &va);
+    fpu_unpack(b, 64, &vb);
+    if (va.kind == FPU_QNAN || va.kind == FPU_SNAN || vb.kind == FPU_QNAN || vb.kind == FPU_SNAN) {
+        const uint64_t ops[2] = {a, b};
+        int snan;
+        const uint64_t bits = fpu_select_nan(ops, 2, &snan);
+        const uint32_t raised = snan ? FPU_VXSNAN : 0u;
+        if (fpu_finish(&m->fpu, frt, bits, raised, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    const int mode = (int)(m->fpu.fpscr & 3u);
+    const int sign = va.sign ^ vb.sign;
+    if (va.kind == FPU_INF && vb.kind == FPU_INF) {
+        int snan;
+        const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
+        if (fpu_finish(&m->fpu, frt, bits, FPU_VXIDI, 0, 0, fpu_fprf_class(bits, 64)))
+            return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    if (va.kind == FPU_ZERO && vb.kind == FPU_ZERO) {
+        int snan;
+        const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
+        if (fpu_finish(&m->fpu, frt, bits, FPU_VXZDZ, 0, 0, fpu_fprf_class(bits, 64)))
+            return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    if (vb.kind == FPU_ZERO) {
+        const uint64_t bits = ((uint64_t)(sign & 1) << 63) | (UINT64_C(0x7FF) << 52);
+        if (fpu_finish(&m->fpu, frt, bits, FPU_ZX, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    if (va.kind == FPU_INF) {
+        const uint64_t bits = ((uint64_t)(sign & 1) << 63) | (UINT64_C(0x7FF) << 52);
+        if (fpu_finish(&m->fpu, frt, bits, 0u, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    if (vb.kind == FPU_INF || va.kind == FPU_ZERO) {
+        const uint64_t bits = (uint64_t)(sign & 1) << 63;
+        if (fpu_finish(&m->fpu, frt, bits, 0u, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    uint32_t raised;
+    uint64_t bits = fpu_round_ratio(sign, va.mag, vb.mag, va.exp - vb.exp, fmt, mode, &raised);
+    const uint32_t cls = fpu_fprf_class(bits, fmt);
+    if (fmt == 32) bits = fpu_single_to_double((uint32_t)bits);
+    if (fpu_finish(&m->fpu, frt, bits, raised, raised ? 1 : 0, raised ? 1 : 0, cls)) return GC_UNSUPPORTED;
+    return GC_BUDGET_EXHAUSTED;
+}
+
 /* The D-form and indexed single-precision loads. The effective address is computed in 32 bits by the caller;
  * natural 4-byte alignment and the mapped RAM/alias range are checked before any byte or register changes, so a
  * fault leaves the FPR file, the GPR file and memory untouched. The 32-bit pattern is widened exactly; FPSCR is

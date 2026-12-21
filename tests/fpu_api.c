@@ -10,7 +10,8 @@
  * the private allocation-test seam. It is read back and checked in full before the instruction runs.
  *
  * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux) and the
- * single add/sub arithmetic classes (fadds, fsubs) run every frozen vector and known answer through the seam.
+ * single add/sub/mul/div arithmetic classes (fadds, fsubs, fmuls, fdivs) run every frozen vector and known
+ * answer through the seam.
  * --only and --class (comma lists) narrow the run; the class is
  * the form id before the slash of a case id. --wrong-result corrupts one field of the expected result of the
  * first selected retiring case and exits 42 when exactly that field's difference is reported. The field is one of
@@ -53,9 +54,9 @@ struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; }
 struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
 struct form { char name[32]; int admit, refuse, executed, scanned; };
 
-/* The forms this plan executes: the eight single loads/stores and the single add/sub arithmetic. */
+/* The forms this plan executes: the eight single loads/stores and the single add/sub/mul/div arithmetic. */
 static const char *supported_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
-                                        "fadds", "fsubs"};
+                                        "fadds", "fsubs", "fmuls", "fdivs"};
 
 static struct form forms[MAX_FORMS];
 static unsigned form_count;
@@ -706,6 +707,8 @@ static const char *decoded_form(uint32_t word) {
         const unsigned xo = (word >> 1) & 0x1fu;
         if (xo == 21u) return "fadds";
         if (xo == 20u) return "fsubs";
+        if (xo == 25u) return "fmuls";
+        if (xo == 18u) return "fdivs";
     }
     return NULL;
 }
