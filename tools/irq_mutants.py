@@ -89,8 +89,8 @@ MUTANTS = (
      "    if (!external) external = (pi_device_bits(m) & (m->intr.pi_mask ? m->intr.pi_mask : UINT32_MAX)) != 0;\n",
      "irq_unit_mask_off", UNIT + ("int_lines_api",)),
     ("edge_vs_level_ext", "src/machine.c",
-     "    m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);\n",
-     "    m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);\n"
+     "    m->registers.pc = intr_enter_preserve(&m->intr, m->registers.pc, vector, fp);\n",
+     "    m->registers.pc = intr_enter_preserve(&m->intr, m->registers.pc, vector, fp);\n"
      "    if (vector == GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT) { m->vi.int_status = 0; }\n",
      "irq_unit_level_ack_missing", UNIT + ("int_lines_api",)),
     ("level_vs_edge_dec", "src/interrupt.h",
@@ -108,17 +108,17 @@ MUTANTS = (
      "    if (external) return GC_INT_VECTOR_BASE + GC_INT_OFFSET_EXT;\n    return 0;\n",
      "irq_unit_ext_over_dec", UNIT + ("int_dec_api", "int_delivery_api")),
     ("entry_keeps_ee", "src/interrupt.h",
-     "    s->msr &= ~GC_MSR_ENTRY_CLEAR;\n",
-     "    s->msr &= ~(GC_MSR_ENTRY_CLEAR & ~GC_MSR_EE);\n",
+     "    s->msr &= ~(GC_MSR_ENTRY_CLEAR & ~(preserve_fp ? GC_MSR_FP : 0u));\n",
+     "    s->msr &= ~(GC_MSR_ENTRY_CLEAR & ~(GC_MSR_EE | (preserve_fp ? GC_MSR_FP : 0u)));\n",
      "irq_unit_ee_set_with_pending", UNIT + ("int_delivery_api",)),
     ("ack_not_cleared", "src/vi.h",
      "        v->int_status &= (uint8_t)~(1u << ((offset - 0x30u) >> 2));\n",
      "        v->int_status |= (uint8_t)0u;\n",
      "irq_unit_level_ack_missing", UNIT + ("int_lines_api",)),
     ("delivery_late", "src/machine.c",
-     "            const uint32_t vector = pending_vector(m);\n            if (vector) deliver_exception(m, vector);\n",
+     "            const uint32_t vector = pending_vector(m);\n            if (vector) deliver_exception(m, vector, fp);\n",
      "            const uint32_t vector = pending_vector(m);\n"
-     "            if (vector && m->intr.dec_armed) { m->intr.dec_armed = 0; deliver_exception(m, vector); }\n"
+     "            if (vector && m->intr.dec_armed) { m->intr.dec_armed = 0; deliver_exception(m, vector, fp); }\n"
      "            else m->intr.dec_armed = vector != 0;\n",
      "irq_unit_ee_set_with_pending", UNIT + ("int_delivery_api",)),
     ("refused_state_leak", "src/cpu.h",

@@ -450,12 +450,28 @@ CPU_API_CASES = Floor((
 CPU_API_FIELDS = ("xer", "gpr", "cr", "lr", "ctr", "pc", "mem", "stop")
 CPU_SWEEP_CASES = Floor(("cpu_sweep_verdicts", "cpu_sweep_primaries", "cpu_sweep_extended", "cpu_sweep_key_table"))
 CPU_FUZZ_CASES = Floor(("cpu_fuzz_words", "cpu_fuzz_partitions", "cpu_fuzz_rechecks", "cpu_fuzz_full_ram"))
+# Phase 50 (50p): the fpu_api report's exact case inventory and the four wrong-result fields. The names are the
+# measured output of tests/fpu_api.c: the fixed policy/state groups, the refusal class, the tracer/refusal pairs
+# and one case per supported form.
+FPU_API_CASES = Floor((
+    "fpu_inspector_seam", "fpu_handler_fadds", "fpu_profile4_entry", "fpu_guest_clear_refusals",
+    "fpu_enabled_exception_policy", "fpu_lfsu_update_alias", "fpu_refusal_class", "fpu_profile8_tracer",
+    "fpu_profile7_refusal", "fpu_profile7_load_refusal",
+    "fpu_fadds", "fpu_fsubs", "fpu_fmuls", "fpu_fdivs", "fpu_fmadds", "fpu_fmsubs", "fpu_fnmadds",
+    "fpu_fnmsubs", "fpu_fsel", "fpu_fabs", "fpu_fneg", "fpu_fnabs", "fpu_fmr", "fpu_frsp", "fpu_fctiw",
+    "fpu_fctiwz", "fpu_fcmpo", "fpu_fcmpu", "fpu_mffs", "fpu_mtfsf", "fpu_mtfsfi", "fpu_mtfsb0",
+    "fpu_mtfsb1", "fpu_mcrfs", "fpu_lfs", "fpu_lfsu", "fpu_stfs", "fpu_stfsu", "fpu_lfsx", "fpu_lfsux",
+    "fpu_stfsx", "fpu_stfsux"))
+FPU_API_FIELDS = ("fpr", "fpscr", "msr", "stop")
 # Native tests whose pass line precedes one JSON report line, and the fixture arguments their exit-42 controls need.
-CPU_REPORT_PASS = {"cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ", "cpu_fuzz_api": "CPU_FUZZ_PASS "}
+CPU_REPORT_PASS = {"cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
+                   "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS "}
 CPU_CONTROL_ARGS = {
     "cpu_api": tuple("fixtures/cpu-oracle/" + name for name in ("inventory.tsv", "vectors.txt", "known-answers.txt")),
     "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
-    "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",)}
+    "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",),
+    "fpu_api": tuple("fixtures/fpu-oracle/" + name for name in
+                     ("inventory.tsv", "vectors.txt", "known-answers.txt"))}
 CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
                               "deck_core_observe_controls", "deck_core_oracle", "fpu_controls",
                               "fpu_oracle_controls"})
@@ -854,7 +870,7 @@ SI_STAGES = (
                              "FPU_ORACLE_PASS mode=check-public files=38"),
                     {"script": FPU_ORACLE_SCRIPT, "when": "self_test", "isolated": True,
                      "args": ("--self-test",), "pattern": FPU_ORACLE_SELF_TEST_LINE,
-                     "sample": "FPU_ORACLE_PASS mode=self-test cases=56 caught=duplicate_form_id,wrong_admit_count,key_collision,missing_float_row,wrong_word,private_path,spike_missing_floor,spike_wrong_producer,spike_tests_sum,spike_private_path,ledger_unresolved,ledger_missing_rule,ledger_resolved_project_cite,ledger_project_manual_cite,ledger_private_path,contradiction_missing_rule,contradiction_wrong_status,contradiction_missing_claim,bounds_missing_runtime_key,bounds_nonpositive,receipt_missing,receipt_no_archive_hash,receipt_private_path,receipt_generated_case,receipt_divergence_no_resolution,receipt_qemu_pass_without_model,receipt_table_sum,receipt_case_count_line,receipt_total_row,receipt_zero_exclusion,spike_stop_refused,spike_expect_stop_pass,spike_stop_malformed,vector_changed_line,vector_form_without_case,vector_policy_label_without_case,vector_label_stop_mismatch,vector_missing_mode,known_without_derivation,known_count_below_60,known_unknown_cite,known_edge_without_answer,known_missing_form,known_model_disagrees,bulk_flipped_digest,bulk_cases_255,bulk_crlf_block,sweep_flipped_word,sweep_profile7_accept,sweep_missing_form_word,history_frozen_input_changed,history_phase_start_reordered,history_amendments_not_empty,history_missing_freeze_commit,history_shallow_unavailable,history_export_unavailable",
+                     "sample": "FPU_ORACLE_PASS mode=self-test cases=58 caught=duplicate_form_id,wrong_admit_count,key_collision,missing_float_row,wrong_word,private_path,spike_missing_floor,spike_wrong_producer,spike_tests_sum,spike_private_path,ledger_unresolved,ledger_missing_rule,ledger_resolved_project_cite,ledger_project_manual_cite,ledger_private_path,contradiction_missing_rule,contradiction_wrong_status,contradiction_missing_claim,bounds_missing_runtime_key,bounds_nonpositive,receipt_missing,receipt_no_archive_hash,receipt_private_path,receipt_generated_case,receipt_divergence_no_resolution,receipt_qemu_pass_without_model,receipt_table_sum,receipt_case_count_line,receipt_total_row,receipt_zero_exclusion,spike_stop_refused,spike_expect_stop_pass,spike_stop_malformed,vector_changed_line,vector_form_without_case,vector_policy_label_without_case,vector_label_stop_mismatch,vector_missing_mode,known_without_derivation,known_count_below_60,known_unknown_cite,known_edge_without_answer,known_missing_form,known_model_disagrees,bulk_flipped_digest,bulk_cases_255,bulk_crlf_block,sweep_flipped_word,sweep_profile7_accept,sweep_missing_form_word,sweep50_flipped_word,sweep50_missing_form_word,history_frozen_input_changed,history_phase_start_reordered,history_amendments_not_empty,history_missing_freeze_commit,history_shallow_unavailable,history_export_unavailable",
                      "exact_line": True})),
     si_stage("48b", "fixtures/fpu-oracle/bounds.json", requires="48i",
              sources=("fixtures/fpu-oracle/bounds.json", "fixtures/fpu-oracle/baseline.md",
@@ -902,7 +918,22 @@ SI_STAGES = (
              sources=("tests/fpu_oracle_controls.py", "CMakeLists.txt"),
              hooks=(cpu_hook("tests/fpu_oracle_controls.py", (), "FPU_ORACLE_CONTROLS_PASS",
                              "FPU_ORACLE_CONTROLS_PASS cases=10"),)),
-    si_stage("50p", "src/fpu.h", requires="49r", sources=("src/fpu.h",)),
+    si_stage("50p", "tests/fpu_phase50_controls.py", requires="49r", ctest=("fpu_api",),
+             inventories={"fpu_api": FPU_API_CASES},
+             exit42=cpu_exact_controls("fpu_api", tuple(
+                 ("--wrong-result=" + field, "EXPECTED_FPU_API_WRONG_RESULT") for field in FPU_API_FIELDS)),
+             sources=("src/fpu.h", "src/fpu_exec.h", "src/test_fpu.h", "src/cpu.h", "src/machine.c",
+                      "include/gamecubicle/gamecubicle.h", "tests/fpu_api.c", "tests/fpu_phase50_controls.py",
+                      "tests/cpu_sweep_api.c", "tests/cpu_fuzz_api.c", "tools/fpu_sweep_gen.py",
+                      "tools/fpu_oracle_check.py", "CMakeLists.txt", "fixtures/fpu-oracle/inventory.tsv",
+                      "fixtures/fpu-oracle/vectors.txt", "fixtures/fpu-oracle/known-answers.txt",
+                      "fixtures/fpu-oracle/sweep-verdicts-50.txt"),
+             hooks=(cpu_hook("tools/fpu_sweep_gen.py", ("--check-phase50",), "FPU_SWEEP_GEN_PHASE50_PASS",
+                             "FPU_SWEEP_GEN_PHASE50_PASS words=231 accept=32"),
+                    {"script": "tests/fpu_phase50_controls.py", "when": "check", "isolated": True,
+                     "args": ("{B}",), "timeout": 70,
+                     "pattern": re.compile(r"FPU_PHASE50_CONTROLS_PASS cases=[1-9][0-9]*"),
+                     "sample": "FPU_PHASE50_CONTROLS_PASS cases=8"})),
     si_stage("51p", "docs/homebrew-fpu-profile.md", requires="50p",
              sources=("docs/homebrew-fpu-profile.md",)),
     si_stage("52g", "fixtures/fpu-oracle/render/expectation.json", requires="51p",
