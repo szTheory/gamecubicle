@@ -176,6 +176,7 @@ VECTORS = FIXTURES + '/vectors.txt'
 ANSWERS = FIXTURES + '/known-answers.txt'
 BULK = FIXTURES + '/bulk-digests.txt'
 SWEEP = FIXTURES + '/sweep-verdicts.txt'
+SWEEP50 = FIXTURES + '/sweep-verdicts-50.txt'
 FREEZE = FIXTURES + '/freeze.json'
 AMENDMENTS = FIXTURES + '/amendments.json'
 PHASE_START = '74fa9e694996d08f1de0cc48efcfa83ed6206e5b'
@@ -1156,6 +1157,20 @@ SWEEP_ACCEPT = 49
 # The frozen sweep header records the Phase-49 model digest. The file is decode-only, so a
 # later model amendment must not rewrite it; check the header against this pin, not the model.
 SWEEP_MODEL_SHA256 = '7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084'
+# The Phase-50 sweep is the same 231-word set filtered to the 32 scalar single-precision forms.
+# The header carries the Phase-50 key count (117 CPU + 32 single forms) and the live model digest,
+# so the frozen Phase-49 file and this one can be checked independently.
+PHASE50_PROFILE7_KEYS = 117
+PHASE50_PROFILE8_KEYS = 149
+PHASE50_ACCEPT = 32
+PHASE50_REFUSE = 199
+PHASE50_FORMS = frozenset((
+    'lfs', 'lfsu', 'stfs', 'stfsu', 'lfsx', 'lfsux', 'stfsx', 'stfsux',
+    'fadds', 'fsubs', 'fmuls', 'fdivs',
+    'fmadds', 'fmsubs', 'fnmadds', 'fnmsubs',
+    'fsel', 'fneg', 'fabs', 'fnabs', 'fmr', 'frsp',
+    'fctiw', 'fctiwz', 'fcmpo', 'fcmpu', 'mcrfs',
+    'mffs', 'mtfsf', 'mtfsfi', 'mtfsb0', 'mtfsb1'))
 
 
 def load_model(root, names):
@@ -1421,6 +1436,95 @@ def check_sweep(root):
     refuses = sum(1 for entry in entries if entry['profile7'] == 'refuse')
     return {'words': len(entries), 'profile8_accept': accept,
             'profile7_refuse': refuses}
+
+
+def check_sweep_phase50(root):
+    """Re-derive the Phase-50 file: the 32 single-form accepts over the same 231 words.
+
+    Each word's profile-8 verdict is the model's decoded form filtered to the Phase-50 single
+    forms; every other word (the 17 double forms and the invalid neighbors) must refuse. Profile 7
+    refuses every word. The header records the Phase-50 key count and the live model digest.
+    """
+    rows, _refuse_words, not_assembled = read_forms(root)
+    words = {}
+    for path in (WORDS, CPU_WORDS):
+        for entry in strict_json(read_text(root / path, WORDS_LIMIT))['words']:
+            words[entry['form_id']] = int(entry['word'], 16)
+    form_words = {}
+    for form, row in rows.items():
+        if row['disposition'] == 'admit':
+            form_words[form] = words[form]
+        elif row['disposition'] == 'refuse' and form in words and form not in not_assembled:
+            form_words[form] = words[form]
+    require(len(form_words) == SWEEP_FORM_WORDS,
+            'Phase-50 sweep form words are %d, expected %d'
+            % (len(form_words), SWEEP_FORM_WORDS))
+    keys7 = devkit_scan.admitted_keys(7, root)
+    text = read_text(root / SWEEP50, WORDS_LIMIT)
+    count, header7, header8 = sweep_header(text)
+    require(header7 == PHASE50_PROFILE7_KEYS,
+            'Phase-50 sweep header profile-7 keys are %d, expected %d'
+            % (header7, PHASE50_PROFILE7_KEYS))
+    require(header8 == PHASE50_PROFILE8_KEYS,
+            'Phase-50 sweep header profile-8 keys are %d, expected %d'
+            % (header8, PHASE50_PROFILE8_KEYS))
+    require('model_sha256=' + hashlib.sha256((root / MODEL).read_bytes()).hexdigest()
+            in text.split('\n')[0],
+            'Phase-50 sweep header model digest differs from the live model')
+    entries, seen = [], set()
+    for line in text.split('\n'):
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split(' ')
+        require(len(fields) == 3, 'Phase-50 sweep line field count: ' + line)
+        names = ('word=', 'profile8=', 'profile7=')
+        require(all(field.startswith(prefix) for field, prefix in zip(fields, names)),
+                'Phase-50 sweep line shape: ' + line)
+        value = fields[0][5:]
+        require(re.fullmatch(r'[0-9A-F]{8}', value) is not None, 'Phase-50 sweep word: ' + value)
+        word = int(value, 16)
+        require(word not in seen, 'duplicate Phase-50 sweep word: %08X' % word)
+        seen.add(word)
+        profile8, profile7 = fields[1][9:], fields[2][9:]
+        require(profile8 in ('accept', 'refuse') and profile7 in ('accept', 'refuse'),
+                'Phase-50 sweep verdict: ' + line)
+        entries.append({'word': word, 'profile8': profile8, 'profile7': profile7})
+    present = {entry['word'] for entry in entries}
+    for form in sorted(form_words):
+        require(form_words[form] in present, 'Phase-50 sweep file lacks form word: ' + form)
+    require(len(entries) == count,
+            'Phase-50 sweep file has %d word lines, header says %d' % (len(entries), count))
+    model = load_model(root, ('decode',))
+    accept = 0
+    for entry in entries:
+        word = entry['word']
+        decoded = model.decode(word)
+        want8 = 'accept' if decoded is not None and decoded[0] in PHASE50_FORMS else 'refuse'
+        want7 = 'accept' if devkit_scan.key_of(word) in keys7 else 'refuse'
+        if entry['profile8'] == 'accept' and entry['profile7'] != 'refuse':
+            raise ValueError('Phase-50 profile-7 admits a profile-8 form: word=%08X' % word)
+        require(entry['profile8'] == want8,
+                'Phase-50 sweep profile-8 verdict differs at word=%08X: %s expected %s'
+                % (word, entry['profile8'], want8))
+        require(entry['profile7'] == want7,
+                'Phase-50 sweep profile-7 verdict differs at word=%08X: %s expected %s'
+                % (word, entry['profile7'], want7))
+        if want8 == 'accept':
+            accept += 1
+    require(accept == PHASE50_ACCEPT,
+            'Phase-50 sweep profile8=accept words are %d, expected %d'
+            % (accept, PHASE50_ACCEPT))
+    refuse8 = sum(1 for entry in entries if entry['profile8'] == 'refuse')
+    require(refuse8 == PHASE50_REFUSE,
+            'Phase-50 sweep profile8=refuse words are %d, expected %d'
+            % (refuse8, PHASE50_REFUSE))
+    refuses = sum(1 for entry in entries if entry['profile7'] == 'refuse')
+    require(refuses == count,
+            'Phase-50 sweep profile7=refuse words are %d, expected %d' % (refuses, count))
+    require(not_assembled == {'ps_sqrt'},
+            'not-assembled forms are ' + ','.join(sorted(not_assembled)))
+    return {'words': len(entries), 'profile8_accept': accept,
+            'profile8_refuse': refuse8, 'profile7_refuse': refuses}
 
 
 def known_matches(model, case):
@@ -2021,6 +2125,35 @@ def self_test(root):
             (copy / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, copy / name)
 
+    def sweep50_sample(copy):
+        for name in (INVENTORY, WORDS, CPU_INVENTORY, CPU_WORDS, SWEEP50, MODEL,
+                     CPU_FIXTURES + '/vectors.txt'):
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, copy / name)
+
+    def sweep50_flip_verdict(copy):
+        path = copy / SWEEP50
+        lines = path.read_text(encoding='ascii').split('\n')
+        for index, line in enumerate(lines):
+            if 'profile8=accept' in line:
+                lines[index] = line.replace('profile8=accept', 'profile8=refuse', 1)
+                break
+        else:
+            raise ValueError('self-test mutation anchor missing: Phase-50 profile8 accept')
+        path.write_text('\n'.join(lines), encoding='ascii')
+
+    def sweep50_drop_form_word(copy):
+        words = {}
+        for name in (WORDS, CPU_WORDS):
+            for entry in strict_json((copy / name).read_text(encoding='ascii'))['words']:
+                words.setdefault(entry['form_id'], int(entry['word'], 16))
+        target = 'word=%08X' % words['fadds']
+        path = copy / SWEEP50
+        lines = path.read_text(encoding='ascii').split('\n')
+        kept = [line for line in lines if not line.startswith(target)]
+        require(len(kept) < len(lines), 'self-test mutation anchor missing: fadds word')
+        path.write_text('\n'.join(kept), encoding='ascii')
+
     def duplicate_form_id(copy):
         line = next(text for text in (copy / INVENTORY).read_text(encoding='ascii').split('\n')
                     if text.startswith('fadds\t'))
@@ -2304,6 +2437,22 @@ def self_test(root):
             mutate(copy)
             expect_failure(label, diagnostic, lambda: check(copy))
         caught.append(label)
+    # The unchanged Phase-50 sweep baseline passes before any planted fault.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        sweep50_sample(copy)
+        check_sweep_phase50(copy)
+    for label, diagnostic, mutate in (
+            ('sweep50_flipped_word', 'Phase-50 sweep profile-8 verdict differs at word=',
+             sweep50_flip_verdict),
+            ('sweep50_missing_form_word', 'Phase-50 sweep file lacks form word: fadds',
+             sweep50_drop_form_word)):
+        with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+            copy = Path(name)
+            sweep50_sample(copy)
+            mutate(copy)
+            expect_failure(label, diagnostic, lambda: check_sweep_phase50(copy))
+        caught.append(label)
     caught.extend(history_self_test(root))
     return {'cases': len(caught), 'caught': ','.join(caught)}
 
@@ -2314,8 +2463,8 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('check-ledger', 'check-inventory', 'check-encodings', 'check-upstream',
                  'check-recipe', 'check-spike', 'check-public', 'check-runtime',
-                 'check-vectors', 'check-known', 'check-sweep', 'check-history',
-                 'check-receipts', 'assemble', 'self-test'):
+                 'check-vectors', 'check-known', 'check-sweep', 'check-sweep-phase50',
+                 'check-history', 'check-receipts', 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -2337,7 +2486,7 @@ def main():
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
                       'check-public': check_public, 'check-runtime': check_runtime,
                       'check-vectors': check_vectors, 'check-known': check_known,
-                      'check-sweep': check_sweep,
+                      'check-sweep': check_sweep, 'check-sweep-phase50': check_sweep_phase50,
                       'check-history': check_history, 'check-receipts': check_receipts,
                       'self-test': self_test}[args.mode](ROOT)
     except SpikeStop as error:

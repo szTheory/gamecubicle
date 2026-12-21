@@ -5,6 +5,8 @@ usage:
   python3 -I tools/fpu_sweep_gen.py            write fixtures/fpu-oracle/sweep-verdicts.txt
   python3 -I tools/fpu_sweep_gen.py --check    re-derive the file and fail on any difference
   python3 -I tools/fpu_sweep_gen.py --self-test  prove --check fails on a flipped verdict
+  python3 -I tools/fpu_sweep_gen.py --write-phase50  write fixtures/fpu-oracle/sweep-verdicts-50.txt
+  python3 -I tools/fpu_sweep_gen.py --check-phase50  re-derive the Phase-50 file (32 accept / 199 refuse)
 
 This is the decode-evidence half of the FPU oracle. It loads the frozen model
 through its public seam and the pinned scan key, then writes one line per word:
@@ -36,16 +38,32 @@ import devkit_scan  # noqa: E402
 import fpu_reference  # noqa: E402
 
 OUTPUT = ROOT / 'fixtures' / 'fpu-oracle' / 'sweep-verdicts.txt'
+OUTPUT50 = ROOT / 'fixtures' / 'fpu-oracle' / 'sweep-verdicts-50.txt'
 MODEL_PATH = ROOT / 'tools' / 'fpu_reference.py'
 CPU_WORDS = ROOT / 'fixtures' / 'cpu-oracle' / 'encodings.json'
 FPU_WORDS = ROOT / 'fixtures' / 'fpu-oracle' / 'encodings.json'
 NAME = 'fpu_sweep_gen.py'
 SET_NAME = 'fpu-form-words'
+SET_NAME50 = 'fpu-form-words-phase50'
 PROFILE7_KEYS = 117
 PROFILE8_KEYS = 166
+PHASE50_PROFILE7_KEYS = 117
+PHASE50_PROFILE8_KEYS = 149
+PHASE50_ACCEPT = 32
+PHASE50_REFUSE = 199
 FORM_WORDS = 64
 ADMIT_WORDS = 49
 REFUSE_WORDS = 15
+# The 32 scalar single-precision forms Phase 50 implements. The other 17 overlay admits are the
+# double forms, which stay refused until Phase 51, so the Phase-50 verdict file marks exactly
+# these form words accept and every other word in the same 231-word set refuse.
+PHASE50_FORMS = frozenset((
+    'lfs', 'lfsu', 'stfs', 'stfsu', 'lfsx', 'lfsux', 'stfsx', 'stfsux',
+    'fadds', 'fsubs', 'fmuls', 'fdivs',
+    'fmadds', 'fmsubs', 'fnmadds', 'fnmsubs',
+    'fsel', 'fneg', 'fabs', 'fnabs', 'fmr', 'frsp',
+    'fctiw', 'fctiwz', 'fcmpo', 'fcmpu', 'mcrfs',
+    'mffs', 'mtfsf', 'mtfsfi', 'mtfsb0', 'mtfsb1'))
 # The frozen sweep header records the Phase-49 model digest. The file is decode-only, so a
 # later model amendment must not rewrite it; render it with this pin, not the live digest.
 FROZEN_MODEL_SHA256 = '7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084'
@@ -142,13 +160,42 @@ def render(set_name=SET_NAME, model_sha256=FROZEN_MODEL_SHA256):
 
 
 def render_phase50():
-    """The Phase-50 render path: same word set, live model digest.
+    """The Phase-50 render path: the same 231-word set, filtered to the 32 single forms.
 
-    Plan 50-08 narrows the accepted forms to the 32 single-precision forms and writes
-    sweep-verdicts-50.txt. Keeping the live-digest path separate lets the frozen Phase-49
-    file stay byte-identical to its recorded header while the model is amended.
+    The frozen Phase-49 file marks every overlay admit accepted (49 words, 166 keys). Phase 50
+    implements only the 32 scalar single-precision forms, so this file marks exactly those form
+    words accept and every other word in the set (the 17 double form words and the invalid
+    neighbors) refuse. The header carries the Phase-50 key count and the live model digest, so a
+    model amendment does not require rewriting the frozen Phase-49 file.
     """
-    return render(set_name='fpu-form-words-phase50', model_sha256=model_digest())
+    keys7 = devkit_scan.admitted_keys(7, ROOT)
+    keys8 = devkit_scan.admitted_keys(8, ROOT)
+    require(len(keys7) == PHASE50_PROFILE7_KEYS,
+            'profile-7 key count is %d, expected %d' % (len(keys7), PHASE50_PROFILE7_KEYS))
+    words, forms = word_set(keys8)
+    phase50_keys = set(keys7)
+    for form, word, kind in forms:
+        if kind == 'admit' and form in PHASE50_FORMS:
+            phase50_keys.add(devkit_scan.key_of(word))
+    require(len(phase50_keys) == PHASE50_PROFILE8_KEYS,
+            'Phase-50 key count is %d, expected %d' % (len(phase50_keys), PHASE50_PROFILE8_KEYS))
+    lines = ['# generator=%s set=%s words=%d profile7_keys=%d profile8_keys=%d model_sha256=%s'
+             % (NAME, SET_NAME50, len(words), len(keys7), len(phase50_keys), model_digest()),
+             '# one line per word: profile8 is the Phase-50 single-form admit set and profile7 the legacy refusal set']
+    accept = 0
+    for word in words:
+        decoded = fpu_reference.decode(word)
+        admitted = decoded is not None and decoded[0] in PHASE50_FORMS
+        if admitted:
+            accept += 1
+        lines.append('word=%08X profile8=%s profile7=%s'
+                     % (word, 'accept' if admitted else 'refuse',
+                        'accept' if devkit_scan.key_of(word) in keys7 else 'refuse'))
+    require(accept == PHASE50_ACCEPT,
+            'Phase-50 accept words are %d, expected %d' % (accept, PHASE50_ACCEPT))
+    require(len(words) - accept == PHASE50_REFUSE,
+            'Phase-50 refuse words are %d, expected %d' % (len(words) - accept, PHASE50_REFUSE))
+    return '\n'.join(lines) + '\n'
 
 
 def word_count(text):
@@ -163,6 +210,17 @@ def check(text):
             if a != b:
                 return 'verdict file differs at line %d: %r expected %r' % (number, a, b)
         return 'verdict file has %d lines, expected %d' % (len(got), len(want))
+    return None
+
+
+def check_phase50(text):
+    expected = render_phase50()
+    if text != expected:
+        got, want = text.splitlines(), expected.splitlines()
+        for number, (a, b) in enumerate(zip(got, want), 1):
+            if a != b:
+                return 'Phase-50 verdict file differs at line %d: %r expected %r' % (number, a, b)
+        return 'Phase-50 verdict file has %d lines, expected %d' % (len(got), len(want))
     return None
 
 
@@ -195,6 +253,21 @@ def main(argv):
                 return 1
             print('FPU_SWEEP_GEN_PASS words=%d' % word_count(text))
             return 0
+        if mode == '--write-phase50':
+            text = render_phase50()
+            OUTPUT50.write_bytes(text.encode('ascii'))
+            print('FPU_SWEEP_GEN_PHASE50_WROTE words=%d accept=%d'
+                  % (word_count(text), text.count('profile8=accept')))
+            return 0
+        if mode == '--check-phase50':
+            text = OUTPUT50.read_text(encoding='ascii')
+            problem = check_phase50(text)
+            if problem:
+                print('FPU_SWEEP_GEN_ERROR ' + problem)
+                return 1
+            print('FPU_SWEEP_GEN_PHASE50_PASS words=%d accept=%d'
+                  % (word_count(text), text.count('profile8=accept')))
+            return 0
         if mode == '--self-test':
             text = OUTPUT.read_text(encoding='ascii')
             if check(text) is not None:
@@ -210,7 +283,7 @@ def main(argv):
     except (OSError, ValueError) as error:
         print('FPU_SWEEP_GEN_ERROR ' + str(error))
         return 1
-    print('usage: fpu_sweep_gen.py [--write|--check|--self-test]')
+    print('usage: fpu_sweep_gen.py [--write|--check|--self-test|--write-phase50|--check-phase50]')
     return 2
 
 
