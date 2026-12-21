@@ -14,6 +14,7 @@
 #include "test_si.h"
 #include "test_int.h"
 #include "test_ai.h"
+#include "test_fpu.h"
 static unsigned allocation_failure;
 static size_t allocation_attempts, allocation_outstanding;
 int gc_test_alloc_fail_at(unsigned index) {
@@ -768,6 +769,16 @@ int gc_test_int_snapshot(const gc_machine *m, uint32_t out[16]) {
 int gc_test_int_set_line(gc_machine *m, unsigned level) {
     if (!m || !m->has_intr || level > 1u) return 0;
     m->intr.line = (uint8_t)level;
+    return 1;
+}
+/* Floating-point seam (src/test_fpu.h). It refuses a machine without the floating-point flag, which is exactly
+ * homebrew-fpu-1. The whole copy is one commit after the last check; a refusal changes nothing. */
+int gc_test_fpu_set(gc_machine *m, const gc_float_registers *regs, uint32_t msr) {
+    if (!m || !m->fp || !regs || regs->struct_size != sizeof(gc_float_registers)) return 0;
+    memcpy(m->fpu.fpr, regs->fpr, sizeof(m->fpu.fpr));
+    m->fpu.fpscr = regs->fpscr;
+    if (msr & GC_MSR_FP) m->intr.msr |= GC_MSR_FP;
+    else m->intr.msr &= ~GC_MSR_FP;
     return 1;
 }
 int gc_test_vi_consistent(const gc_machine *m) {

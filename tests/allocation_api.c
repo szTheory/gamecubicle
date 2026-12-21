@@ -261,6 +261,29 @@ static int alloc_ex_constructor(void) {
         }
         free(before.memory);gc_destroy(sentinel);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
     }
+    /* homebrew-fpu-1: payload, machine, RAM, latch, audio and GX; the floating-point state is embedded, so it
+     * adds no allocation. */
+    {
+        const uint32_t caps=130679u;
+        gc_machine *sentinel=NULL;struct state before;
+        CHECK(ex_create(GC_PROFILE_HOMEBREW_FPU,GC_CONTENT_DOL,original_dol_bytes,396,&sentinel)==GC_OK &&
+              homebrew_info(sentinel,GC_PROFILE_HOMEBREW_FPU,"homebrew-fpu-1",caps)==0);
+        const size_t baseline=gc_test_alloc_outstanding();CHECK(baseline==6 && capture(sentinel,&before)==0);
+        for(unsigned f=0;f<2;++f) {
+            gc_content_format format=f?GC_CONTENT_ELF:GC_CONTENT_DOL;size_t size;const uint8_t *bytes=fixture_bytes(format,&size);
+            for(unsigned index=1;index<=6;++index) {
+                gc_machine *out=sentinel;CHECK(gc_test_alloc_fail_at(index));
+                CHECK(ex_create(GC_PROFILE_HOMEBREW_FPU,format,bytes,size,&out)==GC_OUT_OF_MEMORY && out==sentinel);
+                CHECK(gc_test_alloc_attempts()==index && gc_test_alloc_outstanding()==baseline && unchanged(sentinel,&before)==0);
+            }
+            gc_machine *out=NULL;CHECK(gc_test_alloc_fail_at(7));
+            CHECK(ex_create(GC_PROFILE_HOMEBREW_FPU,format,bytes,size,&out)==GC_OK && gc_test_alloc_attempts()==6 &&
+                  gc_test_alloc_outstanding()==baseline+6);
+            CHECK(homebrew_info(out,GC_PROFILE_HOMEBREW_FPU,"homebrew-fpu-1",caps)==0);
+            gc_destroy(out);CHECK(gc_test_alloc_outstanding()==baseline);
+        }
+        free(before.memory);gc_destroy(sentinel);CHECK(gc_test_alloc_outstanding()==0 && gc_test_alloc_fail_at(0));
+    }
     return audio_constructor();
 }
 /* Run a fresh idle machine in full calls until its first field end (2,702,700 retired instructions)

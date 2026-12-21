@@ -9,6 +9,7 @@
  * The frozen oracle files are parsed here so the grammar is exercised; the seam-backed vector run arrives with
  * the private test seam. */
 #include <gamecubicle/gamecubicle.h>
+#include "test_fpu.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -287,6 +288,16 @@ static unsigned run_case(gc_profile_id profile, const struct vcase *c, int fpu) 
     const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
     CHECK(gc_create_homebrew_ex(&options, im.bytes, im.size, &m) == GC_OK);
 
+    /* The private seam supplies the FPR/FPSCR/MSR state the public API cannot write. It exists only for the
+     * floating-point profile; profile 7 refuses it, so it is applied only there. */
+    if (fpu) {
+        gc_float_registers regs;
+        regs.struct_size = (uint32_t)sizeof(regs);
+        memcpy(regs.fpr, c->in.fpr, sizeof(regs.fpr));
+        regs.fpscr = c->in.fpscr;
+        CHECK(gc_test_fpu_set(m, &regs, c->in.msr) == 1);
+    }
+
     gc_progress p;
     CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK);
     struct state before = c->in;
@@ -339,13 +350,94 @@ static const struct vcase profile7_case = {
 };
 
 static unsigned run_named(const char *name, gc_profile_id profile, const struct vcase *c, int fpu) {
-    if (only_list && !listed(only_list, name)) return 0;
     const unsigned diff = run_case(profile, c, fpu);
     if (diff) {
         fprintf(stderr, "FPU_API_DIFF case=%s word=%08x diff=0x%x\n", name, (unsigned)c->word, diff);
         return 1;
     }
     return 0;
+}
+
+static int wanted(const char *name) { return !only_list || listed(only_list, name); }
+
+/* ---- inspector, seam and load-zeroing cases ----------------------------------------------------------- */
+
+static void poison_float(gc_float_registers *r) { memset(r, 0xA5, sizeof(*r)); }
+
+static gc_machine *make_profile(gc_profile_id profile) {
+    const uint32_t nop = UINT32_C(0x60000000);
+    static struct image im;
+    const struct state none = {0};
+    build_image(&im, &nop, 1, &none);
+    gc_machine *m = NULL;
+    const gc_create_options o = {sizeof(o), 0, profile, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
+    return m;
+}
+
+static void inspector_cases(void) {
+    CHECK(sizeof(gc_float_registers) == 264);
+    CHECK(offsetof(gc_float_registers, struct_size) == 0 && offsetof(gc_float_registers, fpscr) == 4 &&
+          offsetof(gc_float_registers, fpr) == 8);
+    gc_machine *m = make_profile(GC_PROFILE_HOMEBREW_FPU);
+    gc_machine *legacy = make_profile(GC_PROFILE_HOMEBREW_CPU);
+    gc_float_registers r, ref;
+    poison_float(&r); r.struct_size = (uint32_t)sizeof(r); ref = r;
+    CHECK(gc_read_float_registers(NULL, &r) == GC_INVALID_ARGUMENT && !memcmp(&r, &ref, sizeof(r)));
+    CHECK(gc_read_float_registers(m, NULL) == GC_INVALID_ARGUMENT);
+    CHECK(gc_read_float_registers(NULL, NULL) == GC_INVALID_ARGUMENT);
+    /* The capability answer comes before struct_size is read. */
+    poison_float(&r); ref = r;
+    CHECK(gc_read_float_registers(legacy, &r) == GC_UNSUPPORTED_CAPABILITY && !memcmp(&r, &ref, sizeof(r)));
+    poison_float(&r); r.struct_size = (uint32_t)sizeof(r); ref = r;
+    CHECK(gc_read_float_registers(legacy, &r) == GC_UNSUPPORTED_CAPABILITY && !memcmp(&r, &ref, sizeof(r)));
+    /* Every size other than the exact one is invalid and leaves the output untouched. */
+    {
+        static const uint32_t bad[] = {0u, 1u, 263u, 265u, 528u, UINT32_MAX};
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+            poison_float(&r); r.struct_size = bad[i]; ref = r;
+            CHECK(gc_read_float_registers(m, &r) == GC_INVALID_ARGUMENT && !memcmp(&r, &ref, sizeof(r)));
+        }
+    }
+    /* Success writes the whole struct; a second read is identical and the registers are unchanged. */
+    gc_registers before, after;
+    CHECK(gc_read_registers(m, &before) == GC_OK);
+    r.struct_size = (uint32_t)sizeof(r);
+    CHECK(gc_read_float_registers(m, &r) == GC_OK && r.struct_size == 264u);
+    gc_float_registers again;
+    again.struct_size = (uint32_t)sizeof(again);
+    CHECK(gc_read_float_registers(m, &again) == GC_OK && !memcmp(&r, &again, sizeof(r)));
+    CHECK(gc_read_registers(m, &after) == GC_OK && !memcmp(&before, &after, sizeof(before)));
+
+    /* The seam refuses NULL, a short struct and a machine without the capability, changing nothing. */
+    gc_float_registers seam;
+    seam.struct_size = (uint32_t)sizeof(seam);
+    for (unsigned i = 0; i < 32; ++i) seam.fpr[i] = UINT64_C(0x3ff0000000000000) + i;
+    seam.fpscr = UINT32_C(0x00004000);
+    CHECK(gc_test_fpu_set(NULL, &seam, UINT32_C(0x2000)) == 0);
+    CHECK(gc_test_fpu_set(m, NULL, UINT32_C(0x2000)) == 0);
+    gc_float_registers shortreg = seam;
+    shortreg.struct_size = (uint32_t)sizeof(seam) - 1u;
+    CHECK(gc_test_fpu_set(m, &shortreg, UINT32_C(0x2000)) == 0);
+    CHECK(gc_test_fpu_set(legacy, &seam, UINT32_C(0x2000)) == 0);
+    CHECK(gc_test_fpu_set(m, &seam, UINT32_C(0x2000)) == 1);
+    gc_float_registers got;
+    got.struct_size = (uint32_t)sizeof(got);
+    CHECK(gc_read_float_registers(m, &got) == GC_OK);
+    for (unsigned i = 0; i < 32; ++i) CHECK(got.fpr[i] == seam.fpr[i]);
+    CHECK(got.fpscr == seam.fpscr);
+
+    /* A successful load zeroes the FPRs and FPSCR even after the seam set nonzero state. */
+    const uint32_t nop = UINT32_C(0x60000000);
+    static struct image im;
+    const struct state none = {0};
+    build_image(&im, &nop, 1, &none);
+    CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, im.bytes, im.size) == GC_OK);
+    got.struct_size = (uint32_t)sizeof(got);
+    CHECK(gc_read_float_registers(m, &got) == GC_OK && got.fpscr == 0);
+    for (unsigned i = 0; i < 32; ++i) CHECK(got.fpr[i] == 0);
+    gc_destroy(legacy);
+    gc_destroy(m);
 }
 
 int main(int argc, char **argv) {
@@ -359,9 +451,15 @@ int main(int argc, char **argv) {
     const unsigned known = parse_file(argv[3], 1);
 
     unsigned failures = 0, cases = 0;
-    failures += run_named("fadds_zero", GC_PROFILE_HOMEBREW_FPU, &tracer_case, 1);
-    failures += run_named("fadds_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &profile7_case, 0);
-    cases = 2;
+    if (!only_list) { inspector_cases(); ++cases; }
+    if (wanted("fadds_zero")) {
+        failures += run_named("fadds_zero", GC_PROFILE_HOMEBREW_FPU, &tracer_case, 1);
+        ++cases;
+    }
+    if (wanted("fadds_profile7_refused")) {
+        failures += run_named("fadds_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &profile7_case, 0);
+        ++cases;
+    }
 
     if (failures) {
         fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures, cases);
@@ -376,6 +474,7 @@ int main(int argc, char **argv) {
     printf("{\"ndebug\":%s,\"cases\":[", ndebug);
     printf("{\"name\":\"fpu_profile8_tracer\",\"checks\":1,\"status\":\"passed\"}");
     printf(",{\"name\":\"fpu_profile7_refusal\",\"checks\":1,\"status\":\"passed\"}");
+    if (!only_list) printf(",{\"name\":\"fpu_inspector_seam\",\"checks\":1,\"status\":\"passed\"}");
     printf("]}\n");
     return 0;
 }
