@@ -58,17 +58,13 @@ UNSUPPORTED = "GC_UNSUPPORTED"
 MEMFAULT = "GC_MEMORY_FAULT"
 STOPS = (RETIRED, UNSUPPORTED, MEMFAULT)
 
-# FPRF/FPCC edge tags the hand-derived answers may carry.
 EDGE_TAGS = ("fma_cancellation", "nan_payload", "tininess", "signed_zero",
              "subnormal", "directed_round", "stfs_truncate", "stfs_overflow",
              "conversion", "fpscr_rule", "memory_rule")
+REQUIRED_EDGES = ("fma_cancellation", "nan_payload", "tininess", "signed_zero",
+                  "subnormal", "directed_round", "stfs_truncate", "stfs_overflow",
+                  "conversion")
 
-# ---------------------------------------------------------------------------
-# Formats and FPSCR bit positions
-# ---------------------------------------------------------------------------
-
-# p: precision in bits, emin/emax: exponent range, bias, efield_max: the exponent
-# field of infinity/NaN, total: the bit width.
 FORMATS = {
     32: {"p": 24, "emin": -126, "emax": 127, "bias": 127, "efield_max": 255,
          "ebits": 8, "total": 32},
@@ -112,14 +108,13 @@ FPRF_MASK = 0
 for _n in range(15, 20):
     FPRF_MASK |= bit(_n)
 FPRF_SHIFT = 12
+FPCC_SHIFT = 13
 
 VX_SOURCES = VXSNAN | VXISI | VXIDI | VXZDZ | VXIMZ | VXVC | VXSOFT | VXSQRT | VXCVI
 STICKY = VX_SOURCES | OX | UX | ZX | XX
 
-# Rounding modes, FPSCR[RN] bits 30-31.
 RN_MODE, RZ_MODE, RP_MODE, RM_MODE = 0, 1, 2, 3
 
-# FPRF classes, PEM Table 2-5.
 FPRF_QNAN = 17
 FPRF_NEG_INF = 9
 FPRF_NEG_NORMAL = 8
@@ -132,22 +127,22 @@ FPRF_POS_INF = 5
 QNAN_BIT = {32: 1 << 22, 64: 1 << 51}
 GENERATED_QNAN = {32: 0x7FC00000, 64: 0x7FF8000000000000}
 
+SINGLE_FORMS = frozenset(("fadds", "fsubs", "fmuls", "fdivs", "fmadds", "fmsubs",
+                          "fnmadds", "fnmsubs"))
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
 
 def _mode(fpscr):
-    """The active rounding mode from FPSCR[RN]."""
-    return (fpscr >> 30) & 3
+    """The active rounding mode: FPSCR[RN] is the two least significant bits."""
+    return fpscr & 3
 
-
-# ---------------------------------------------------------------------------
-# Value decomposition and rounding
-# ---------------------------------------------------------------------------
 
 def unpack(bits, fmt):
-    """Decompose a bit pattern into (kind, sign, significand, exponent).
-
-    kind is zero, subnormal, normal, inf, qnan or snan. For a NaN the significand
-    is the fraction field, including the quiet bit.
-    """
+    """Decompose a bit pattern into (kind, sign, significand, exponent)."""
     spec = FORMATS[fmt]
     total, fracbits, ebits = spec["total"], spec["p"] - 1, spec["ebits"]
     sign = (bits >> (total - 1)) & 1
@@ -168,10 +163,6 @@ def unpack(bits, fmt):
 
 def is_nan(bits, fmt):
     return unpack(bits, fmt)[0] in ("qnan", "snan")
-
-
-def is_snan(bits, fmt):
-    return unpack(bits, fmt)[0] == "snan"
 
 
 def fprf_class(bits, fmt):
@@ -202,11 +193,7 @@ def overflow_bits(sign, mode, fmt):
 
 
 def _tiny(exact_tiny, bits, fmt):
-    """Tininess test seam: true when underflow is detected.
-
-    The default tests the exact value before rounding (PEM 3.3.6.2.2). The
-    after-rounding mutant tests the rounded result instead.
-    """
+    """Tininess seam: the default tests the exact value before rounding."""
     return exact_tiny
 
 
@@ -216,11 +203,7 @@ def _tiny_after_rounding(exact_tiny, bits, fmt):
 
 
 def _round_position(sign, num, den, exp2, fmt, mode):
-    """Round (-1)**sign * (num/den) * 2**exp2 to fmt.
-
-    Returns (bits, raised) where raised is the set of exception names this value
-    raises: ox, ux, xx.
-    """
+    """Round (-1)**sign * (num/den) * 2**exp2 to fmt; return (bits, raised)."""
     spec = FORMATS[fmt]
     p, emin, emax, bias, fracbits = (spec["p"], spec["emin"], spec["emax"],
                                      spec["bias"], spec["p"] - 1)
@@ -265,7 +248,6 @@ def _round_position(sign, num, den, exp2, fmt, mode):
     else:
         if mag >= (1 << p):
             mag >>= 1
-            quantum += 1
             exact_exponent += 1
         if exact_exponent > emax:
             raised.add("ox")
@@ -282,10 +264,6 @@ def round_pack(sign, mag, exp, fmt, mode):
     """Round the exact (-1)**sign * mag * 2**exp to fmt."""
     return _round_position(sign, mag, 1, exp, fmt, mode)
 
-
-# ---------------------------------------------------------------------------
-# Exact arithmetic
-# ---------------------------------------------------------------------------
 
 def exact_mul(sa, ma, ea, sb, mb, eb):
     """The exact product as (sign, significand, exponent)."""
@@ -325,14 +303,12 @@ def _fma_double_rounded(product, addend, fmt, mode):
     """Mutant: round the product to fmt first, then add the addend."""
     bits, _raised = round_pack(product[0], product[1], product[2], fmt, mode)
     kind, sign, mag, exp = unpack(bits, fmt)
-    if kind not in ("zero", "subnormal", "normal"):
-        return (sign, mag, exp) if kind != "zero" else (sign, 0, 0)
-    return exact_add(sign, mag, exp, addend[0], addend[1], addend[2], mode)
+    if kind == "zero":
+        return exact_add(sign, 0, 0, addend[0], addend[1], addend[2], mode)
+    if kind in ("subnormal", "normal"):
+        return exact_add(sign, mag, exp, addend[0], addend[1], addend[2], mode)
+    return (sign, 0, 0)
 
-
-# ---------------------------------------------------------------------------
-# FPSCR update
-# ---------------------------------------------------------------------------
 
 EXC_BIT = {"ox": OX, "ux": UX, "zx": ZX, "xx": XX, "vxsnan": VXSNAN,
            "vxisi": VXISI, "vxidi": VXIDI, "vxzdz": VXZDZ, "vximz": VXIMZ,
@@ -340,7 +316,7 @@ EXC_BIT = {"ox": OX, "ux": UX, "zx": ZX, "xx": XX, "vxsnan": VXSNAN,
 
 
 def derived_fpscr(value):
-    """Recompute the derived VX and FEX bits in place and return the value."""
+    """Recompute the derived VX and FEX bits and return the value."""
     vx = value & VX_SOURCES
     if vx:
         value |= VX
@@ -365,10 +341,7 @@ def derived_fpscr(value):
 
 
 def fpscr_apply(old, raised, fr, fi, cls):
-    """Set sticky flags, FR/FI/FPRF, FX on a 0->1 transition, derived VX/FEX.
-
-    Returns (new_fpscr, refused) where refused means an enabled exception fired.
-    """
+    """Set sticky flags, FR/FI/FPRF, FX on a 0->1 transition, derived VX/FEX."""
     mask = 0
     for name in raised:
         mask |= EXC_BIT[name]
@@ -385,6 +358,23 @@ def fpscr_apply(old, raised, fr, fi, cls):
     return new, bool(new & FEX)
 
 
+def fpscr_keep_fprf(old, raised, fr, fi):
+    """Like fpscr_apply but leaves FPRF unchanged (the conversion policy)."""
+    mask = 0
+    for name in raised:
+        mask |= EXC_BIT[name]
+    new = old | mask
+    if mask & ~old:
+        new |= FX
+    new = derived_fpscr(new)
+    new = new & ~(FR | FI)
+    if fr:
+        new |= FR
+    if fi:
+        new |= FI
+    return new, bool(new & FEX)
+
+
 def fpscr_fpcc(old, fpcc, raised):
     """Compare update: FPCC replaces bits 15-19, exceptions are sticky."""
     mask = 0
@@ -395,13 +385,9 @@ def fpscr_fpcc(old, fpcc, raised):
         new |= FX
     new = derived_fpscr(new)
     new = new & ~FPRF_MASK
-    new |= (fpcc & 0x1F) << FPRF_SHIFT
+    new |= (fpcc & 0xF) << FPCC_SHIFT
     return new, bool(new & FEX)
 
-
-# ---------------------------------------------------------------------------
-# State
-# ---------------------------------------------------------------------------
 
 class State:
     def __init__(self):
@@ -458,36 +444,121 @@ def set_cr_field(state, field, value):
 # Decode
 # ---------------------------------------------------------------------------
 
-def decode(word):
-    """Return (form, operands), or None if the word is refused.
+A_FORM_63 = frozenset((18, 20, 21, 23, 25, 28, 29, 30, 31))
+SINGLE_A = {18: "fdivs", 20: "fsubs", 21: "fadds", 25: "fmuls",
+            28: "fmsubs", 29: "fmadds", 30: "fnmsubs", 31: "fnmadds"}
+DOUBLE_A = {18: "fdiv", 20: "fsub", 21: "fadd", 23: "fsel", 25: "fmul",
+            28: "fmsub", 29: "fmadd", 30: "fnmsub", 31: "fnmadd"}
+A_REFUSE = frozenset((22, 24, 26))
+X_MOVES = {264: "fabs", 40: "fneg", 136: "fnabs", 72: "fmr", 12: "frsp",
+           14: "fctiw", 15: "fctiwz"}
+X_REFUSE = frozenset((846, 814, 815, 392, 424, 456, 488))
+D_FORM = {48: "lfs", 49: "lfsu", 50: "lfd", 51: "lfdu", 52: "stfs",
+          53: "stfsu", 54: "stfd", 55: "stfdu"}
+D_UPDATE = frozenset(("lfsu", "lfdu", "stfsu", "stfdu"))
+INDEXED = {535: "lfsx", 567: "lfsux", 599: "lfdx", 631: "lfdux",
+           663: "stfsx", 695: "stfsux", 727: "stfdx", 759: "stfdux", 983: "stfiwx"}
+INDEXED_UPDATE = frozenset(("lfsux", "lfdux", "stfsux", "stfdux"))
+INDEXED_REFUSE = frozenset((855, 887))
 
-    Task 1 recognises only the A-form fadds word; later tasks extend this.
-    """
+
+def decode(word):
+    """Return (form, operands), or None if the word is refused."""
     word &= MASK32
-    if word >> 26 != 59:
-        return None
-    xo = (word >> 1) & 0x1F
-    if xo != 21 or (word & 1):
-        return None
+    op = word >> 26
     frt = (word >> 21) & 31
     fra = (word >> 16) & 31
     frb = (word >> 11) & 31
     frc = (word >> 6) & 31
-    if frc != 0:
+    if op == 59:
+        xo = (word >> 1) & 0x1F
+        if word & 1 or xo in A_REFUSE:
+            return None
+        name = SINGLE_A.get(xo)
+        if name is None:
+            return None
+        if name in ("fadds", "fsubs", "fdivs"):
+            if frc:
+                return None
+            return (name, (frt, fra, frb))
+        if name == "fmuls":
+            if frb:
+                return None
+            return (name, (frt, fra, frc))
+        return (name, (frt, fra, frb, frc))
+    if op == 63:
+        if word & 1:
+            return None
+        xo5 = (word >> 1) & 0x1F
+        if xo5 in A_FORM_63:
+            name = DOUBLE_A[xo5]
+            if name in ("fadd", "fsub", "fdiv"):
+                if frc:
+                    return None
+                return (name, (frt, fra, frb))
+            if name == "fmul":
+                if frb:
+                    return None
+                return (name, (frt, fra, frc))
+            return (name, (frt, fra, frb, frc))
+        xo = (word >> 1) & 0x3FF
+        if xo in A_REFUSE or xo in X_REFUSE:
+            return None
+        if xo in X_MOVES:
+            if fra:
+                return None
+            return (X_MOVES[xo], (frt, frb))
+        if xo in (0, 32):
+            if (word >> 21) & 3:
+                return None
+            return ("fcmpu" if xo == 0 else "fcmpo", ((word >> 23) & 7, fra, frb))
+        if xo == 583:
+            if fra or frb:
+                return None
+            return ("mffs", (frt,))
+        if xo == 711:
+            if ((word >> 25) & 1) or ((word >> 16) & 1):
+                return None
+            return ("mtfsf", ((word >> 17) & 0xFF, frb))
+        if xo == 134:
+            if (word >> 21) & 3 or (word >> 16) & 31 or (word >> 11) & 1:
+                return None
+            return ("mtfsfi", ((word >> 23) & 7, (word >> 12) & 0xF))
+        if xo in (70, 38):
+            if fra or frb:
+                return None
+            return ("mtfsb0" if xo == 70 else "mtfsb1", ((word >> 21) & 31,))
+        if xo == 64:
+            if (word >> 21) & 3 or (word >> 16) & 3 or frb:
+                return None
+            return ("mcrfs", ((word >> 23) & 7, (word >> 18) & 7))
         return None
-    return ("fadds", (frt, fra, frb))
+    if op in D_FORM:
+        name = D_FORM[op]
+        disp = word & 0xFFFF
+        if disp & 0x8000:
+            disp -= 0x10000
+        if name in D_UPDATE and fra == 0:
+            return None
+        return (name, (frt, fra, disp))
+    if op == 31:
+        if word & 1:
+            return None
+        xo = (word >> 1) & 0x3FF
+        if xo in INDEXED_REFUSE:
+            return None
+        name = INDEXED.get(xo)
+        if name is None:
+            return None
+        if name in INDEXED_UPDATE and fra == 0:
+            return None
+        return (name, (frt, fra, frb))
+    return None
 
 
 # ---------------------------------------------------------------------------
-# Execution
+# Execution helpers
 # ---------------------------------------------------------------------------
-
-def _arith_nan(state, operands, fmt):
-    """Select the NaN operand, else the generated QNaN; return (bits, raised)."""
-    bits, snan = _select_nan(operands)
-    raised = {"vxsnan"} if snan else set()
-    return bits, raised
-
 
 def _select_nan(operand_bits):
     """NaN selection seam: frA, else frB, else frC, else the generated QNaN."""
@@ -503,64 +574,472 @@ def _select_nan_canonical(operand_bits):
     return GENERATED_QNAN[64], False
 
 
-def _execute_add(state, ops, fmt):
-    """fadd/fadds: frD = frA + frB."""
+def _single_to_double(word):
+    """Widen a binary32 pattern to binary64 exactly."""
+    kind, sign, mag, exp = unpack(word, 32)
+    if kind == "zero":
+        return sign << 63
+    if kind == "inf":
+        return (sign << 63) | (0x7FF << 52)
+    if kind in ("qnan", "snan"):
+        return (sign << 63) | (0x7FF << 52) | (mag << 29)
+    return _round_position(sign, mag, 1, exp, 64, RN_MODE)[0]
+
+
+def _double_to_single_truncate(bits):
+    """Truncate a binary64 value toward zero to binary32; no flags (stfs)."""
+    kind, sign, mag, exp = unpack(bits, 64)
+    if kind == "zero":
+        return sign << 31
+    if kind == "inf":
+        return (sign << 31) | (0xFF << 23)
+    if kind in ("qnan", "snan"):
+        frac = (mag >> 29) | (1 << 22)
+        return (sign << 31) | (0xFF << 23) | frac
+    result, _raised = round_pack(sign, mag, exp, 32, RZ_MODE)
+    return result
+
+
+def _finish(state, frt, bits, raised, fr, fi, cls=None):
+    """Update FPSCR and commit the FPR, or refuse with no mutation."""
+    if cls is None:
+        cls = fprf_class(bits, 64)
+    new, refused = fpscr_apply(state.fpscr, raised, fr, fi, cls)
+    if refused:
+        return UNSUPPORTED
+    state.f[frt] = bits
+    state.fpscr = new
+    return RETIRED
+
+
+def _arith_nan(state, frt, operands):
+    bits, snan = _select_nan(operands)
+    raised = {"vxsnan"} if snan else set()
+    return _finish(state, frt, bits, raised, False, False)
+
+
+def _execute_addsub(state, ops, fmt, subtract):
     frt, fra, frb = ops
     a, b = state.f[fra], state.f[frb]
-    if not (state.msr & GC_MSR_FP):
-        return UNSUPPORTED
     ka, sa, ma, ea = unpack(a, 64)
     kb, sb, mb, eb = unpack(b, 64)
     if ka in ("qnan", "snan") or kb in ("qnan", "snan"):
-        bits, raised = _arith_nan(state, [a, b], fmt)
-        state.f[frt] = bits
-        state.fpscr, refused = fpscr_apply(state.fpscr, raised, True, True,
-                                           fprf_class(bits, 64))
-        return UNSUPPORTED if refused else RETIRED
+        return _arith_nan(state, frt, [a, b])
+    sb = sb ^ (1 if subtract else 0)
     mode = _mode(state.fpscr)
     if ka == "inf" or kb == "inf":
         if ka == "inf" and kb == "inf" and sa != sb:
-            bits, raised = _arith_nan(state, [], fmt)
-            raised = {"vxisi"}
-            state.f[frt] = bits
-            state.fpscr, refused = fpscr_apply(state.fpscr, raised, False, False,
-                                               fprf_class(bits, 64))
-            return UNSUPPORTED if refused else RETIRED
+            bits, _snan = _select_nan([])
+            return _finish(state, frt, bits, {"vxisi"}, False, False)
         if ka == "inf":
             bits = (sa << 63) | (0x7FF << 52)
         else:
             bits = (sb << 63) | (0x7FF << 52)
-        state.f[frt] = bits
-        state.fpscr, refused = fpscr_apply(state.fpscr, set(), False, False,
-                                           fprf_class(bits, 64))
-        return UNSUPPORTED if refused else RETIRED
+        return _finish(state, frt, bits, set(), False, False)
     sign, mag, exp = exact_add(sa, ma, ea, sb, mb, eb, mode)
     bits, raised = round_pack(sign, mag, exp, fmt, mode)
-    state.f[frt] = bits if fmt == 64 else _widen(bits, 32)
-    state.fpscr, refused = fpscr_apply(state.fpscr, raised, bool(raised),
-                                       bool(raised), fprf_class(state.f[frt], 64))
-    return UNSUPPORTED if refused else RETIRED
+    cls = fprf_class(bits, fmt)
+    if fmt == 32:
+        bits = _single_to_double(bits)
+    return _finish(state, frt, bits, raised, bool(raised), bool(raised), cls)
 
 
-def _widen(bits, fmt):
-    """Widen a finite/inf/NaN binary32 pattern to the binary64 pattern."""
-    kind, sign, mag, exp = unpack(bits, fmt)
-    total = 64
-    if kind == "zero":
-        return sign << (total - 1)
-    if kind == "inf":
-        return (sign << (total - 1)) | (0x7FF << 52)
+def _execute_mul(state, ops, fmt):
+    frt, fra, frc = ops
+    a, c = state.f[fra], state.f[frc]
+    ka, sa, ma, ea = unpack(a, 64)
+    kc, sc, mc, ec = unpack(c, 64)
+    if ka in ("qnan", "snan") or kc in ("qnan", "snan"):
+        return _arith_nan(state, frt, [a, c])
+    mode = _mode(state.fpscr)
+    if (ka == "inf" and kc == "zero") or (ka == "zero" and kc == "inf"):
+        bits, _snan = _select_nan([])
+        return _finish(state, frt, bits, {"vximz"}, False, False)
+    if ka == "inf" or kc == "inf":
+        bits = ((sa ^ sc) << 63) | (0x7FF << 52)
+        return _finish(state, frt, bits, set(), False, False)
+    sign, mag, exp = exact_mul(sa, ma, ea, sc, mc, ec)
+    bits, raised = round_pack(sign, mag, exp, fmt, mode)
+    cls = fprf_class(bits, fmt)
+    if fmt == 32:
+        bits = _single_to_double(bits)
+    return _finish(state, frt, bits, raised, bool(raised), bool(raised), cls)
+
+
+def _execute_div(state, ops, fmt):
+    frt, fra, frb = ops
+    a, b = state.f[fra], state.f[frb]
+    ka, sa, ma, ea = unpack(a, 64)
+    kb, sb, mb, eb = unpack(b, 64)
+    if ka in ("qnan", "snan") or kb in ("qnan", "snan"):
+        return _arith_nan(state, frt, [a, b])
+    mode = _mode(state.fpscr)
+    sign = sa ^ sb
+    if ka == "inf" and kb == "inf":
+        bits, _snan = _select_nan([])
+        return _finish(state, frt, bits, {"vxidi"}, False, False)
+    if ka == "zero" and kb == "zero":
+        bits, _snan = _select_nan([])
+        return _finish(state, frt, bits, {"vxzdz"}, False, False)
+    if kb == "zero":
+        bits = (sign << 63) | (0x7FF << 52)
+        return _finish(state, frt, bits, {"zx"}, False, False)
+    if ka == "inf":
+        bits = (sign << 63) | (0x7FF << 52)
+        return _finish(state, frt, bits, set(), False, False)
+    if kb == "inf" or ka == "zero":
+        bits = sign << 63
+        return _finish(state, frt, bits, set(), False, False)
+    bits, raised = _round_position(sign, ma, mb, ea - eb, fmt, mode)
+    cls = fprf_class(bits, fmt)
+    if fmt == 32:
+        bits = _single_to_double(bits)
+    return _finish(state, frt, bits, raised, bool(raised), bool(raised), cls)
+
+
+def _execute_fma(state, ops, fmt, kind):
+    frt, fra, frb, frc = ops
+    a, b, c = state.f[fra], state.f[frb], state.f[frc]
+    ka, sa, ma, ea = unpack(a, 64)
+    kb, sb, mb, eb = unpack(b, 64)
+    kc, sc, mc, ec = unpack(c, 64)
+    if ka in ("qnan", "snan") or kb in ("qnan", "snan") or kc in ("qnan", "snan"):
+        return _arith_nan(state, frt, [a, b, c])
+    mode = _mode(state.fpscr)
+    product_inf = ka == "inf" or kc == "inf"
+    product_zero = ka == "zero" or kc == "zero"
+    if product_inf and product_zero:
+        bits, _snan = _select_nan([])
+        return _finish(state, frt, bits, {"vximz"}, False, False)
+    product_sign = sa ^ sc
+    addend_sign = sb
+    base = kind[:-1] if kind in ("fmadds", "fmsubs", "fnmadds", "fnmsubs") else kind
+    if base == "fmsub":
+        addend_sign ^= 1
+    elif base == "fnmadd":
+        product_sign ^= 1
+        addend_sign ^= 1
+    elif base == "fnmsub":
+        product_sign ^= 1
+    if product_inf or kb == "inf":
+        if product_inf and kb == "inf" and product_sign != addend_sign:
+            bits, _snan = _select_nan([])
+            return _finish(state, frt, bits, {"vxisi"}, False, False)
+        if product_inf:
+            bits = (product_sign << 63) | (0x7FF << 52)
+        else:
+            bits = (addend_sign << 63) | (0x7FF << 52)
+        return _finish(state, frt, bits, set(), False, False)
+    product = exact_mul(sa, ma, ea, sc, mc, ec)
+    product = (product_sign, product[1], product[2])
+    addend = (addend_sign, mb, eb)
+    sign, mag, exp = _fma_exact(product, addend, fmt, mode)
+    bits, raised = round_pack(sign, mag, exp, fmt, mode)
+    cls = fprf_class(bits, fmt)
+    if fmt == 32:
+        bits = _single_to_double(bits)
+    return _finish(state, frt, bits, raised, bool(raised), bool(raised), cls)
+
+
+def _execute_fsel(state, ops):
+    frt, fra, frb, frc = ops
+    kind, sign, _mag, _exp = unpack(state.f[fra], 64)
+    choose_c = kind not in ("qnan", "snan") and sign == 0
+    state.f[frt] = state.f[frc] if choose_c else state.f[frb]
+    return RETIRED
+
+
+def _execute_move(state, ops, kind):
+    frt, frb = ops
+    src = state.f[frb]
+    if kind == "fneg":
+        bits = src ^ (1 << 63)
+    elif kind == "fabs":
+        bits = src & ~(1 << 63)
+    elif kind == "fnabs":
+        bits = src | (1 << 63)
+    else:
+        bits = src
+    state.f[frt] = bits
+    return RETIRED
+
+
+def _execute_frsp(state, ops):
+    frt, frb = ops
+    src = state.f[frb]
+    kind, sign, mag, exp = unpack(src, 64)
     if kind in ("qnan", "snan"):
-        frac = mag << 29
-        return (sign << (total - 1)) | (0x7FF << 52) | frac
-    if kind == "subnormal":
-        return _round_position(sign, mag, 1, exp, 64, RN_MODE)[0]
-    return _round_position(sign, mag, 1, exp, 64, RN_MODE)[0]
+        frac = (mag & ~((1 << 29) - 1)) | QNAN_BIT[64]
+        bits = (sign << 63) | (0x7FF << 52) | frac
+        raised = {"vxsnan"} if kind == "snan" else set()
+        return _finish(state, frt, bits, raised, False, False)
+    if kind in ("inf", "zero"):
+        return _finish(state, frt, src, set(), False, False)
+    mode = _mode(state.fpscr)
+    bits32, raised = round_pack(sign, mag, exp, 32, mode)
+    cls = fprf_class(bits32, 32)
+    bits = _single_to_double(bits32)
+    return _finish(state, frt, bits, raised, bool(raised), bool(raised), cls)
+
+
+def _to_int(sign, mag, exp, mode):
+    """Round mag*2**exp to a signed integer; return (value, inexact)."""
+    if exp >= 0:
+        return (-(mag << exp) if sign else (mag << exp)), False
+    whole, remainder = divmod(mag, 1 << (-exp))
+    inexact = remainder != 0
+    if inexact:
+        half = 1 << (-exp - 1)
+        if mode == RN_MODE:
+            if remainder > half or (remainder == half and (whole & 1)):
+                whole += 1
+        elif mode == RP_MODE:
+            if sign == 0:
+                whole += 1
+        elif mode == RM_MODE:
+            if sign == 1:
+                whole += 1
+    return (-whole if sign else whole), inexact
+
+
+def _execute_fctiw(state, ops, toward_zero):
+    frt, frb = ops
+    src = state.f[frb]
+    kind, sign, mag, exp = unpack(src, 64)
+    mode = RZ_MODE if toward_zero else _mode(state.fpscr)
+    raised, fr, fi = set(), False, False
+    if kind in ("qnan", "snan"):
+        value = -0x80000000
+        raised.add("vxcvi")
+        if kind == "snan":
+            raised.add("vxsnan")
+        fr = fi = True
+    elif kind == "inf":
+        value = 0x7FFFFFFF if sign == 0 else -0x80000000
+        raised.add("vxcvi")
+        fr = fi = True
+    elif kind == "zero":
+        value = 0
+    else:
+        value, inexact = _to_int(sign, mag, exp, mode)
+        if value > 0x7FFFFFFF:
+            value = 0x7FFFFFFF
+            raised.add("vxcvi")
+            fr = fi = True
+        elif value < -0x80000000:
+            value = -0x80000000
+            raised.add("vxcvi")
+            fr = fi = True
+        if inexact:
+            raised.add("xx")
+            fr = fi = True
+    new, refused = fpscr_keep_fprf(state.fpscr, raised, fr, fi)
+    if refused:
+        return UNSUPPORTED
+    state.f[frt] = value & MASK32
+    state.fpscr = new
+    return RETIRED
+
+
+def _compare_values(ka, sa, ma, ea, kb, sb, mb, eb):
+    """Compare two non-NaN values; return -1, 0 or 1."""
+    if ka == "inf" and kb == "inf":
+        return 0 if sa == sb else (1 if sa == 0 else -1)
+    if ka == "inf":
+        return -1 if sa else 1
+    if kb == "inf":
+        return 1 if sb else -1
+    if ma == 0 and mb == 0:
+        return 0
+    if ma == 0:
+        return -1 if sb == 0 else 1
+    if mb == 0:
+        return 1 if sa == 0 else -1
+    if sa != sb:
+        return -1 if sa else 1
+    exponent = min(ea, eb)
+    left = ma << (ea - exponent)
+    right = mb << (eb - exponent)
+    order = (left > right) - (left < right)
+    return -order if sa else order
+
+
+def _execute_compare(state, ops, ordered):
+    bf, fra, frb = ops
+    a, b = state.f[fra], state.f[frb]
+    ka, sa, ma, ea = unpack(a, 64)
+    kb, sb, mb, eb = unpack(b, 64)
+    raised = set()
+    if ka == "snan" or kb == "snan":
+        raised.add("vxsnan")
+    unordered = ka in ("qnan", "snan") or kb in ("qnan", "snan")
+    if unordered:
+        if ordered:
+            raised.add("vxvc")
+        field = 1
+    else:
+        order = _compare_values(ka, sa, ma, ea, kb, sb, mb, eb)
+        field = (8 if order < 0 else 0) | (4 if order > 0 else 0) | (2 if order == 0 else 0)
+    new, refused = fpscr_fpcc(state.fpscr, field, raised)
+    if refused:
+        return UNSUPPORTED
+    set_cr_field(state, bf, field)
+    state.fpscr = new
+    return RETIRED
+
+
+def _execute_mffs(state, ops):
+    frt, = ops
+    state.f[frt] = state.fpscr & MASK32
+    return RETIRED
+
+
+def _execute_mtfsf(state, ops):
+    fm, frb = ops
+    source = state.f[frb] & MASK32
+    mask = 0
+    for i in range(8):
+        if (fm >> (7 - i)) & 1:
+            mask |= 0xF << (28 - 4 * i)
+    writable = mask & ~(FEX | VX)
+    old = state.fpscr
+    new = (old & ~writable) | (source & writable)
+    if (new & STICKY) & ~(old & STICKY):
+        new |= FX
+    state.fpscr = derived_fpscr(new)
+    return RETIRED
+
+
+def _execute_mtfsfi(state, ops):
+    bf, u = ops
+    shift = 28 - 4 * bf
+    writable = (0xF << shift) & ~(FEX | VX)
+    old = state.fpscr
+    new = (old & ~writable) | ((u << shift) & writable)
+    if (new & STICKY) & ~(old & STICKY):
+        new |= FX
+    state.fpscr = derived_fpscr(new)
+    return RETIRED
+
+
+def _execute_mtfsb(state, ops, set_bit):
+    bt, = ops
+    if bt in (1, 2):
+        return RETIRED
+    target = 1 << (31 - bt)
+    old = state.fpscr
+    if set_bit:
+        new = old | target
+        if (target & STICKY) and not (old & target):
+            new |= FX
+    else:
+        new = old & ~target
+    state.fpscr = derived_fpscr(new)
+    return RETIRED
+
+
+def _execute_mcrfs(state, ops):
+    bf, bfa = ops
+    shift = 28 - 4 * bfa
+    field = (state.fpscr >> shift) & 0xF
+    clear = (0xF << shift) & ~(FEX | VX)
+    state.fpscr = derived_fpscr(state.fpscr & ~clear)
+    set_cr_field(state, bf, field)
+    return RETIRED
+
+
+def _execute_load(state, ops, indexed, width, update):
+    frt, ra, off = ops
+    base = 0 if ra == 0 else state.r[ra]
+    offset = state.r[off] if indexed else off
+    ea = (base + offset) & MASK32
+    if not state.mapped(ea, width) or ea % width:
+        return MEMFAULT
+    data = state.read(ea, width)
+    if width == 4:
+        state.f[frt] = _single_to_double(int.from_bytes(data, "big"))
+    else:
+        state.f[frt] = int.from_bytes(data, "big")
+    if update:
+        state.r[ra] = ea
+    return RETIRED
+
+
+def _execute_store(state, ops, indexed, width, update):
+    frt, ra, off = ops
+    base = 0 if ra == 0 else state.r[ra]
+    offset = state.r[off] if indexed else off
+    ea = (base + offset) & MASK32
+    if not state.mapped(ea, width) or ea % width:
+        return MEMFAULT
+    if width == 4:
+        data = _double_to_single_truncate(state.f[frt]).to_bytes(4, "big")
+    else:
+        data = state.f[frt].to_bytes(8, "big")
+    state.write(ea, data)
+    if update:
+        state.r[ra] = ea
+    return RETIRED
+
+
+def _execute_stfiwx(state, ops):
+    frt, ra, rb = ops
+    ea = ((0 if ra == 0 else state.r[ra]) + state.r[rb]) & MASK32
+    if not state.mapped(ea, 4) or ea % 4:
+        return MEMFAULT
+    state.write(ea, (state.f[frt] & MASK32).to_bytes(4, "big"))
+    return RETIRED
 
 
 def execute(form, ops, state):
-    if form == "fadds":
-        return _execute_add(state, ops, 32)
+    if not (state.msr & GC_MSR_FP):
+        return UNSUPPORTED
+    if form in ("fadd", "fsub", "fadds", "fsubs"):
+        return _execute_addsub(state, ops, 32 if form in SINGLE_FORMS else 64,
+                               form in ("fsub", "fsubs"))
+    if form in ("fmul", "fmuls"):
+        return _execute_mul(state, ops, 32 if form in SINGLE_FORMS else 64)
+    if form in ("fdiv", "fdivs"):
+        return _execute_div(state, ops, 32 if form in SINGLE_FORMS else 64)
+    if form in ("fmadd", "fmsub", "fnmadd", "fnmsub", "fmadds", "fmsubs",
+                "fnmadds", "fnmsubs"):
+        return _execute_fma(state, ops, 32 if form in SINGLE_FORMS else 64, form)
+    if form == "fsel":
+        return _execute_fsel(state, ops)
+    if form in ("fabs", "fneg", "fnabs", "fmr"):
+        return _execute_move(state, ops, form)
+    if form == "frsp":
+        return _execute_frsp(state, ops)
+    if form in ("fctiw", "fctiwz"):
+        return _execute_fctiw(state, ops, form == "fctiwz")
+    if form in ("fcmpu", "fcmpo"):
+        return _execute_compare(state, ops, form == "fcmpo")
+    if form == "mffs":
+        return _execute_mffs(state, ops)
+    if form == "mtfsf":
+        return _execute_mtfsf(state, ops)
+    if form == "mtfsfi":
+        return _execute_mtfsfi(state, ops)
+    if form == "mtfsb0":
+        return _execute_mtfsb(state, ops, False)
+    if form == "mtfsb1":
+        return _execute_mtfsb(state, ops, True)
+    if form == "mcrfs":
+        return _execute_mcrfs(state, ops)
+    if form in D_FORM.values():
+        width = 4 if "fs" in form else 8
+        update = form in D_UPDATE
+        if form.startswith("l"):
+            return _execute_load(state, ops, False, width, update)
+        return _execute_store(state, ops, False, width, update)
+    if form == "stfiwx":
+        return _execute_stfiwx(state, ops)
+    if form in INDEXED.values():
+        width = 4 if "fs" in form else 8
+        update = form in INDEXED_UPDATE
+        if form.startswith("l"):
+            return _execute_load(state, ops, True, width, update)
+        return _execute_store(state, ops, True, width, update)
     return UNSUPPORTED
 
 
@@ -578,7 +1057,7 @@ SCALARS = ("cr", "xer", "lr", "ctr", "msr")
 
 
 def parse_assignments(items, allow_pc):
-    """Parse key=value items into (scalars, memory, fpscr)."""
+    """Parse key=value items into (scalars, memory)."""
     values, memory, seen = {}, {}, set()
     for item in items:
         key, sep, value = item.partition("=")
@@ -680,17 +1159,19 @@ def expect(word, inputs):
 
 
 # ---------------------------------------------------------------------------
-# Parsers
+# Inventory and encodings
 # ---------------------------------------------------------------------------
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = "fixtures/fpu-oracle"
 VECTORS = FIXTURES + "/vectors.txt"
 ANSWERS = FIXTURES + "/known-answers.txt"
-
-CASE = re.compile(r"^([a-z0-9_.]+)/([1-9][0-9]*)$")
-CITE = re.compile(r"^(PEM|750CL):[A-Z0-9]+(\.[0-9]+)*"
-                  r"(\+(PEM|750CL):[A-Z0-9]+(\.[0-9]+)*)*$")
+INVENTORY = FIXTURES + "/inventory.tsv"
+FPU_WORDS = FIXTURES + "/encodings.json"
+CPU_WORDS = "fixtures/cpu-oracle/encodings.json"
+COLUMNS = ["form_id", "disposition", "encoding", "asm", "source", "note"]
+ADMITS = 49
+REFUSES = 16
 
 
 def read_text(name, limit=MAX_BYTES):
@@ -710,7 +1191,55 @@ def check_size(text):
         raise ValueError("file over 4 MiB")
 
 
-def parse_cases(text, known):
+def load_forms():
+    """Return (rows, order, refuse_words, not_assembled) from the frozen fixtures."""
+    text = read_text(INVENTORY)
+    rows, order, header = {}, [], False
+    for line in text.split("\n"):
+        if not line or line.startswith("#"):
+            continue
+        cells = line.split("\t")
+        if not header:
+            require(cells == COLUMNS, "unknown inventory header")
+            header = True
+            continue
+        require(len(cells) == len(COLUMNS), "unknown inventory field: " + line)
+        form, disposition, encoding = cells[0], cells[1], cells[2]
+        require(form not in rows, "duplicate form_id: " + form)
+        require(disposition in ("admit", "refuse"), "unknown disposition: " + form)
+        require(encoding in ("cpu", "fpu", "none"), "unknown encoding: " + form)
+        rows[form] = {"disposition": disposition, "encoding": encoding}
+        order.append(form)
+    require(len(rows) == ADMITS + REFUSES, "inventory row count")
+    require(sum(1 for row in rows.values() if row["disposition"] == "admit") == ADMITS,
+            "inventory admit count")
+    words = {}
+    for name in (FPU_WORDS, CPU_WORDS):
+        data = json.loads(read_text(name))
+        for entry in data["words"]:
+            words[entry["form_id"]] = int(entry["word"], 16)
+    not_assembled = {entry["form_id"] for entry in
+                     json.loads(read_text(FPU_WORDS)).get("not_assembled", [])}
+    refuse_words = {}
+    for form in order:
+        if rows[form]["disposition"] != "refuse":
+            continue
+        if form in words and form not in not_assembled:
+            refuse_words[form] = words[form]
+        else:
+            not_assembled.add(form)
+    return rows, order, refuse_words, not_assembled
+
+# ---------------------------------------------------------------------------
+# Parsers and validation
+# ---------------------------------------------------------------------------
+
+CASE = re.compile(r"^([a-z0-9_.]+)/([1-9][0-9]*)$")
+CITE = re.compile(r"^(PEM|750CL):[A-Z0-9]+(\.[0-9]+)*"
+                  r"(\+(PEM|750CL):[A-Z0-9]+(\.[0-9]+)*)*$")
+
+
+def parse_cases(text, known, rows, refuse_words):
     """Parse the vector grammar; known answers add cite= and edge=."""
     check_size(text)
     cases, ids = [], set()
@@ -734,11 +1263,20 @@ def parse_cases(text, known):
             raise ValueError("bad or duplicate case id: " + ident)
         ids.add(ident)
         form = case["form"] = match.group(1)
+        require(form in rows, "case for unknown form: " + ident)
         if not HEX8.match(case["word"]):
             raise ValueError("bad word: " + ident)
-        decoded = decode(int(case["word"], 16))
-        if decoded is None or decoded[0] != form:
-            raise ValueError("word does not decode to form: " + ident)
+        word = int(case["word"], 16)
+        decoded = decode(word)
+        if rows[form]["disposition"] == "admit":
+            if decoded is None or decoded[0] != form:
+                raise ValueError("word does not decode to form: " + ident)
+        else:
+            if decoded is not None:
+                raise ValueError("refused word decodes: " + ident)
+            if form in refuse_words:
+                require(word == refuse_words[form],
+                        "refused word differs from its encoding: " + ident)
         if case["label"] != "-" and not re.fullmatch(r"[a-z0-9_]+", case["label"]):
             raise ValueError("unknown label: " + ident)
         if known:
@@ -752,19 +1290,34 @@ def parse_cases(text, known):
     return cases
 
 
-def validate_vectors(text):
-    cases = parse_cases(text, known=False)
+def validate_vectors(text, rows, refuse_words, not_assembled):
+    cases = parse_cases(text, False, rows, refuse_words)
     if len(cases) > MAX_CASES:
         raise ValueError("too many cases")
     for case in cases:
         stop, before, after = run(int(case["word"], 16), case["in"])
         if format_out(stop, before, after) != case["out"]:
             raise ValueError("vector differs from model: " + case["case"])
+    covered = {case["form"] for case in cases}
+    for form, row in rows.items():
+        if row["disposition"] == "admit" and form not in covered:
+            raise ValueError("admit form with no vector: " + form)
+        if row["disposition"] == "refuse" and form in refuse_words and form not in covered:
+            raise ValueError("refuse form with no vector: " + form)
+        if row["disposition"] == "refuse" and form in not_assembled and form in covered:
+            raise ValueError("not-assembled form has a vector: " + form)
     return cases
 
 
-def validate_known(text):
-    cases = parse_cases(text, known=True)
+def _case_mode(case):
+    if case["in"] == "-":
+        return RN_MODE
+    values, _memory = parse_assignments(case["in"].split(","), False)
+    return values.get("fpscr", 0) & 3
+
+
+def validate_known(text, rows):
+    cases = parse_cases(text, True, rows, {})
     for case in cases:
         stop, before, after = run(int(case["word"], 16), case["in"])
         items = case["out"].split(",")
@@ -778,6 +1331,17 @@ def validate_known(text):
         if items[0][5:] != stop or not wanted.same(after):
             raise ValueError("known answer disagrees: %s model says %s"
                              % (case["case"], format_out(stop, before, after)))
+    admitted = {form for form, row in rows.items() if row["disposition"] == "admit"}
+    missing = admitted - {case["form"] for case in cases}
+    if missing:
+        raise ValueError("admit row with no known answer: " + min(missing))
+    tags = {tag for case in cases for tag in case["tags"]}
+    absent = set(REQUIRED_EDGES) - tags
+    if absent:
+        raise ValueError("edge tag with no known answer: " + min(absent))
+    modes = {_case_mode(case) for case in cases if "directed_round" in case["tags"]}
+    if not {RZ_MODE, RP_MODE, RM_MODE} <= modes:
+        raise ValueError("directed rounding modes are not all exercised")
     return cases
 
 
@@ -790,29 +1354,169 @@ def _a(op, frt, fra, frb, frc, xo, rc=0):
             | (frc << 6) | (xo << 1) | rc)
 
 
-def generate_vectors():
-    lines = []
-    word = _a(59, 3, 4, 5, 0, 21)
-    inputs = "f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000"
-    lines.append("case=fadds/1 word=%08x label=- in:%s out:%s"
-                 % (word, inputs, expect(word, inputs)))
+def _x(xo, frt=0, fra=0, frb=0, frc=0, rc=0, op=31):
+    return ((op << 26) | (frt << 21) | (fra << 16) | (frb << 11)
+            | (frc << 6) | (xo << 1) | rc)
+
+
+def _d(op, frt, ra, disp):
+    return (op << 26) | (frt << 21) | (ra << 16) | (disp & 0xFFFF)
+
+
+def admit_word(form):
+    """One minimal positive encoding for each admitted form."""
+    if form in ("fadd", "fadds"):
+        return _a(63 if form == "fadd" else 59, 3, 4, 5, 0, 21)
+    if form in ("fsub", "fsubs"):
+        return _a(63 if form == "fsub" else 59, 3, 4, 5, 0, 20)
+    if form in ("fmul", "fmuls"):
+        return _a(63 if form == "fmul" else 59, 3, 4, 0, 5, 25)
+    if form in ("fdiv", "fdivs"):
+        return _a(63 if form == "fdiv" else 59, 3, 4, 5, 0, 18)
+    fma = {"fmadd": (63, 29), "fmadds": (59, 29), "fmsub": (63, 28),
+           "fmsubs": (59, 28), "fnmadd": (63, 31), "fnmadds": (59, 31),
+           "fnmsub": (63, 30), "fnmsubs": (59, 30)}
+    if form in fma:
+        op, xo = fma[form]
+        return _a(op, 3, 4, 6, 5, xo)
+    if form == "fsel":
+        return _a(63, 3, 4, 6, 5, 23)
+    moves = {"fabs": 264, "fneg": 40, "fnabs": 136, "fmr": 72, "frsp": 12,
+             "fctiw": 14, "fctiwz": 15}
+    if form in moves:
+        return _x(moves[form], 3, 0, 4, op=63)
+    if form == "fcmpo":
+        return _x(32, 1 << 2, 4, 5, op=63)
+    if form == "fcmpu":
+        return _x(0, 2 << 2, 4, 5, op=63)
+    if form == "mffs":
+        return _x(583, 3, op=63)
+    if form == "mtfsf":
+        return _x(711, 0, 0, 4, op=63) | (0xFF << 17)
+    if form == "mtfsfi":
+        return _x(134, 7 << 2, 0, 3 << 1, op=63)
+    if form == "mtfsb0":
+        return _x(70, 3, op=63)
+    if form == "mtfsb1":
+        return _x(38, 3, op=63)
+    if form == "mcrfs":
+        return _x(64, 1 << 2, 1 << 2, 0, op=63)
+    d_form = {"lfs": 48, "lfsu": 49, "lfd": 50, "lfdu": 51, "stfs": 52,
+              "stfsu": 53, "stfd": 54, "stfdu": 55}
+    if form in d_form:
+        disp = 4 if form in D_UPDATE else 0
+        return _d(d_form[form], 3, 4, disp)
+    indexed = {"lfsx": 535, "lfsux": 567, "lfdx": 599, "lfdux": 631,
+               "stfsx": 663, "stfsux": 695, "stfdx": 727, "stfdux": 759,
+               "stfiwx": 983}
+    if form in indexed:
+        return _x(indexed[form], 3, 4, 5)
+    raise ValueError("no admit encoder for " + form)
+
+
+def admit_inputs(form):
+    """The minimal input state for each admitted form's generated vector."""
+    if form in ("fadd", "fadds"):
+        return "f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000"
+    if form in ("fsub", "fsubs"):
+        return "f4=4008000000000000,f5=3ff0000000000000,fpscr=00000000"
+    if form in ("fmul", "fmuls"):
+        return "f4=4000000000000000,f5=4008000000000000,fpscr=00000000"
+    if form in ("fdiv", "fdivs"):
+        return "f4=4018000000000000,f5=4000000000000000,fpscr=00000000"
+    if form in ("fmadd", "fmadds", "fmsub", "fmsubs", "fnmadd", "fnmadds",
+                "fnmsub", "fnmsubs"):
+        return "f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000"
+    if form == "fsel":
+        return "f4=4000000000000000,f5=4008000000000000,f6=4000000000000000,fpscr=00000000"
+    if form in ("fabs", "fneg", "fnabs", "fmr"):
+        return "f4=4008000000000000,fpscr=00000000"
+    if form == "frsp":
+        return "f4=3ff0000000000001,fpscr=00000000"
+    if form in ("fctiw", "fctiwz"):
+        return "f4=400d99999999999a,fpscr=00000000"
+    if form in ("fcmpo", "fcmpu"):
+        return "f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000"
+    if form == "mffs":
+        return "fpscr=00004000"
+    if form == "mtfsf":
+        return "f4=0000000000000000,fpscr=00004000"
+    if form == "mtfsfi":
+        return "fpscr=00000000"
+    if form == "mtfsb0":
+        return "fpscr=90000000"
+    if form == "mtfsb1":
+        return "fpscr=00000000"
+    if form == "mcrfs":
+        return "fpscr=0a000000"
+    if form in ("lfs", "lfd"):
+        return "r4=80100000,m@80100000=" + (
+            "40400000" if form == "lfs" else "4008000000000000")
+    if form in ("lfsu", "lfdu"):
+        return "r4=800ffffc,m@80100000=" + (
+            "40400000" if form == "lfsu" else "4008000000000000")
+    if form in ("stfs", "stfd"):
+        return "f3=4008000000000000,r4=80100000"
+    if form in ("stfsu", "stfdu"):
+        return "f3=4008000000000000,r4=800ffffc"
+    if form in ("lfsx", "lfdx"):
+        return "r4=80100000,r5=00000000,m@80100000=" + (
+            "40400000" if form == "lfsx" else "4008000000000000")
+    if form in ("lfsux", "lfdux"):
+        return "r4=800ffffc,r5=00000004,m@80100000=" + (
+            "40400000" if form == "lfsux" else "4008000000000000")
+    if form in ("stfsx", "stfdx"):
+        return "f3=4008000000000000,r4=80100000,r5=00000000"
+    if form in ("stfsux", "stfdux"):
+        return "f3=4008000000000000,r4=800ffffc,r5=00000004"
+    if form == "stfiwx":
+        return "f3=0000000040400000,r4=80100000,r5=00000000"
+    raise ValueError("no admit inputs for " + form)
+
+
+def generate_vectors(rows, order, refuse_words):
     header = ("# homebrew-fpu-1 vectors, written by tools/fpu_reference.py "
-              "--generate.\n")
+              "--generate.\n"
+              "# State keys: r0-r31, f0-f31 (16 hex digits), fpscr (8 hex digits), "
+              "cr, xer, lr, ctr, pc, optional msr (default 00002000).\n"
+              "# A refused or faulting word changes nothing and has no pc=.\n")
+    lines, counts = [], {}
+    for form in order:
+        if rows[form]["disposition"] != "admit":
+            continue
+        counts[form] = counts.get(form, 0) + 1
+        word = admit_word(form)
+        inputs = admit_inputs(form)
+        lines.append("case=%s/%d word=%08x label=- in:%s out:%s"
+                     % (form, counts[form], word, inputs, expect(word, inputs)))
+    for form in order:
+        if form not in refuse_words:
+            continue
+        counts[form] = counts.get(form, 0) + 1
+        word = refuse_words[form]
+        lines.append("case=%s/%d word=%08x label=- in:- out:%s"
+                     % (form, counts[form], word, expect(word, "-")))
     return header + "\n".join(lines) + "\n"
 
 
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
 def command_generate():
-    text = generate_vectors()
-    validate_vectors(text)
+    rows, order, refuse_words, not_assembled = load_forms()
+    text = generate_vectors(rows, order, refuse_words)
+    validate_vectors(text, rows, refuse_words, not_assembled)
     (ROOT / VECTORS).write_bytes(text.encode("ascii"))
 
 
 def command_check():
+    rows, order, refuse_words, not_assembled = load_forms()
     text = read_text(VECTORS)
-    if text != generate_vectors():
+    if text != generate_vectors(rows, order, refuse_words):
         raise ValueError("vectors.txt differs from regeneration")
-    cases = validate_vectors(text)
-    known = validate_known(read_text(ANSWERS))
+    cases = validate_vectors(text, rows, refuse_words, not_assembled)
+    known = validate_known(read_text(ANSWERS), rows)
     print("FPU_REF_PASS forms=%d cases=%d known=%d"
           % (len({case["form"] for case in cases}), len(cases), len(known)))
     return text
@@ -826,9 +1530,9 @@ def rejected(function, *args):
     return None
 
 
-def negative_controls(text):
+def negative_controls(text, rows, refuse_words):
     lines = text.split("\n")
-    first = next(i for i, line in enumerate(lines) if line.startswith("case=fadds/1 "))
+    first = next(i for i, line in enumerate(lines) if line.startswith("case="))
     changed = list(lines)
     changed[first] = re.sub(r"pc=80010004", "pc=80010008", changed[first])
     controls = (
@@ -838,17 +1542,22 @@ def negative_controls(text):
         ("unknown field",
          "\n".join(lines[:first] + [lines[first] + " extra=1"] + lines[first + 1:]),
          "unknown"),
+        ("admitted form with no case",
+         "\n".join(line for line in lines
+                   if not line.startswith("case=fadd/")), "admit form with no vector: fadd"),
     )
     for name, mutated, reason in controls:
-        message = rejected(validate_vectors, mutated)
+        message = rejected(validate_vectors, mutated, rows, refuse_words, set())
         if message is None or reason not in message:
             raise ValueError("negative control not rejected: %s (%s)" % (name, message))
 
 
 def command_self_test():
     text = command_check()
-    negative_controls(text)
-    print("FPU_REF_SELFTEST_PASS cases=%d" % len(validate_known(read_text(ANSWERS))))
+    rows, _order, refuse_words, _not_assembled = load_forms()
+    negative_controls(text, rows, refuse_words)
+    known = validate_known(read_text(ANSWERS), rows)
+    print("FPU_REF_SELFTEST_PASS cases=%d" % len(known))
 
 
 def main(argv=None):

@@ -4,7 +4,166 @@
 # The v1.5 grammar is extended with f0-f31 (16 hex digits), fpscr (8 hex digits)
 # and an optional msr (8 hex digits; default 00002000 = MSR[FP] set).
 #
-# derive: 1.0 + 2.0 is exactly 3.0. The single form computes on the double
-# operands, rounds once to binary32 (exact here) and stores the single as a double.
-# FPRF is the +normal class 00100 (PEM Table 2-5); no exception bit is set.
+# Arithmetic family: the double forms compute on the two double operands; the
+# single forms compute on the same operands, round once to binary32 and store the
+# single as a double. 1.0, 2.0, 3.0, 5.0, 6.0 and 7.0 are exact in both formats,
+# and the FPRF class is +normal (00100, PEM Table 2-5) with no exception bit.
+
+# derive: 1.0 + 2.0 = 3.0 exactly; FPRF +normal.
+case=fadd/1 word=fc64282a label=- in:f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: the single form of 1.0 + 2.0 = 3.0; 3.0 is exact in binary32.
 case=fadds/1 word=ec64282a label=- in:f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: 3.0 - 1.0 = 2.0 exactly; FPRF +normal.
+case=fsub/1 word=fc642828 label=- in:f4=4008000000000000,f5=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4000000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: the single form of 3.0 - 1.0 = 2.0; 2.0 is exact in binary32.
+case=fsubs/1 word=ec642828 label=- in:f4=4008000000000000,f5=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4000000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: 2.0 * 3.0 = 6.0 exactly; fmul multiplies frA by frC.
+case=fmul/1 word=fc640172 label=- in:f4=4000000000000000,f5=4008000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4018000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: the single form of 2.0 * 3.0 = 6.0; exact in binary32.
+case=fmuls/1 word=ec640172 label=- in:f4=4000000000000000,f5=4008000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4018000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: 6.0 / 2.0 = 3.0 exactly; no zero divide or inexact.
+case=fdiv/1 word=fc642824 label=- in:f4=4018000000000000,f5=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: the single form of 6.0 / 2.0 = 3.0; exact in binary32.
+case=fdivs/1 word=ec642824 label=- in:f4=4018000000000000,f5=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,fpscr=00004000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=-
+# derive: fmadd is (frA * frC) + frB = 2.0 * 3.0 + 1.0 = 7.0 with one rounding.
+case=fmadd/1 word=fc64317a label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=401c000000000000,fpscr=00004000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: the single form of (2.0 * 3.0) + 1.0 = 7.0; exact in binary32.
+case=fmadds/1 word=ec64317a label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=401c000000000000,fpscr=00004000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: fmsub is (frA * frC) - frB = 2.0 * 3.0 - 1.0 = 5.0 with one rounding.
+case=fmsub/1 word=fc643178 label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4014000000000000,fpscr=00004000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: the single form of (2.0 * 3.0) - 1.0 = 5.0; exact in binary32.
+case=fmsubs/1 word=ec643178 label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4014000000000000,fpscr=00004000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: fnmadd is -((frA * frC) + frB) = -(2.0 * 3.0 + 1.0) = -7.0; FPRF -normal.
+case=fnmadd/1 word=fc64317e label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=c01c000000000000,fpscr=00008000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: the single form of -(2.0 * 3.0 + 1.0) = -7.0; exact in binary32.
+case=fnmadds/1 word=ec64317e label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=c01c000000000000,fpscr=00008000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: fnmsub is -((frA * frC) - frB) = -(2.0 * 3.0 - 1.0) = -5.0; FPRF -normal.
+case=fnmsub/1 word=fc64317c label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=c014000000000000,fpscr=00008000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: the single form of -(2.0 * 3.0 - 1.0) = -5.0; exact in binary32.
+case=fnmsubs/1 word=ec64317c label=- in:f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=c014000000000000,fpscr=00008000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=-
+# derive: frA = 2.0 is non-negative, so fsel selects frC = 3.0; no FPSCR change.
+case=fsel/1 word=fc64316e label=- in:f4=4000000000000000,f5=4008000000000000,f6=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:12 edge=-
+# derive: fabs clears the sign bit of 3.0; a raw move with no FPSCR change.
+case=fabs/1 word=fc602210 label=- in:f4=4008000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:2.3.4.2 edge=-
+# derive: fneg sets the sign bit of 3.0 to give -3.0; no FPSCR change.
+case=fneg/1 word=fc602050 label=- in:f4=4008000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=c008000000000000,pc=80010004 cite=750CL:2.3.4.2 edge=-
+# derive: fnabs sets the sign bit of 3.0 to give -3.0; no FPSCR change.
+case=fnabs/1 word=fc602110 label=- in:f4=4008000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=c008000000000000,pc=80010004 cite=750CL:2.3.4.2 edge=-
+# derive: fmr copies 3.0 bit for bit; no FPSCR change.
+case=fmr/1 word=fc602090 label=- in:f4=4008000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:2.3.4.2 edge=-
+# derive: 1.0 + 2**-52 rounds to 1.0 in binary32 (nearest), so XX, FR, FI and
+# FX are set; the result is exact in binary64 and FPRF is +normal.
+case=frsp/1 word=fc602018 label=- in:f4=3ff0000000000001,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=3ff0000000000000,fpscr=82064000,pc=80010004 cite=PEM:3.3.1.7+750CL:12 edge=-
+# derive: fctiw rounds 3.7 to nearest, giving integer 4 in the low word; the
+# high word is project-policy zero, FPRF is unchanged, and XX/FR/FI/FX are set.
+case=fctiw/1 word=fc60201c label=- in:f4=400d99999999999a,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=0000000000000004,fpscr=82060000,pc=80010004 cite=750CL:12+PEM:D.4.2 edge=conversion
+# derive: fctiwz rounds 3.7 toward zero, giving integer 3; the flags match fctiw.
+case=fctiwz/1 word=fc60201e label=- in:f4=400d99999999999a,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=0000000000000003,fpscr=82060000,pc=80010004 cite=750CL:12+PEM:D.4.2 edge=conversion
+# derive: 1.0 < 2.0, so the ordered compare sets CR1 to 1000 and FPCC to LT.
+case=fcmpo/1 word=fc842840 label=- in:f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=00010000,cr=08000000,pc=80010004 cite=750CL:12+PEM:2.1.4 edge=-
+# derive: 1.0 < 2.0 in an unordered compare sets CR2 to 1000 and FPCC to LT.
+case=fcmpu/1 word=fd042800 label=- in:f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=00010000,cr=00800000,pc=80010004 cite=750CL:12+PEM:2.1.4 edge=-
+# derive: mffs copies FPSCR 0x00004000 into the low word; the high word is zero.
+case=mffs/1 word=fc60048e label=- in:fpscr=00004000 out:stop=GC_BUDGET_EXHAUSTED,f3=0000000000004000,pc=80010004 cite=750CL:12 edge=fpscr_rule
+# derive: mtfsf with FM=0xff writes every field from 0, clearing FPSCR; FEX/VX
+# stay derived ORs and are zero here.
+case=mtfsf/1 word=fdfe258e label=- in:f4=0000000000000000,fpscr=00004000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=00000000,pc=80010004 cite=750CL:12 edge=fpscr_rule
+# derive: mtfsfi writes field 7 (bits 28-31) with immediate 3, setting RN=11.
+case=mtfsfi/1 word=ff80310c label=- in:fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=00000003,pc=80010004 cite=750CL:12 edge=fpscr_rule
+# derive: mtfsb0 clears OX (bit 3) from 0x90000000, leaving FX set.
+case=mtfsb0/1 word=fc60008c label=- in:fpscr=90000000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=80000000,pc=80010004 cite=750CL:12 edge=fpscr_rule
+# derive: mtfsb1 sets OX (bit 3) on a 0->1 transition, so FX is also set.
+case=mtfsb1/1 word=fc60004c label=- in:fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=90000000,pc=80010004 cite=750CL:12 edge=fpscr_rule
+# derive: mcrfs copies FPSCR field 1 (0xa) to CR1 and clears that field.
+case=mcrfs/1 word=fc840080 label=- in:fpscr=0a000000 out:stop=GC_BUDGET_EXHAUSTED,fpscr=00000000,cr=0a000000,pc=80010004 cite=750CL:12 edge=fpscr_rule
+# derive: lfs reads binary32 3.0 and widens it exactly to binary64 3.0.
+case=lfs/1 word=c0640000 label=- in:r4=80100000,m@80100000=40400000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfsu loads binary32 3.0 from r4+4 and updates r4 to the address.
+case=lfsu/1 word=c4640004 label=- in:r4=800ffffc,m@80100000=40400000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,r4=80100000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfd reads the binary64 3.0 pattern as a raw 8-byte transfer.
+case=lfd/1 word=c8640000 label=- in:r4=80100000,m@80100000=4008000000000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfdu loads binary64 3.0 from r4+4 and updates r4 to the address.
+case=lfdu/1 word=cc640004 label=- in:r4=800ffffc,m@80100000=4008000000000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,r4=80100000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: stfs truncates binary64 3.0 to binary32 3.0 and stores it; no FPSCR change.
+case=stfs/1 word=d0640000 label=- in:f3=4008000000000000,r4=80100000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=40400000 cite=PEM:D.7+750CL:2 edge=memory_rule
+# derive: stfsu stores binary32 3.0 at r4+4 and updates r4 to the address.
+case=stfsu/1 word=d4640004 label=- in:f3=4008000000000000,r4=800ffffc out:stop=GC_BUDGET_EXHAUSTED,r4=80100000,pc=80010004,m@80100000=40400000 cite=PEM:D.7+750CL:2 edge=memory_rule
+# derive: stfd stores the raw 8-byte binary64 3.0 pattern.
+case=stfd/1 word=d8640000 label=- in:f3=4008000000000000,r4=80100000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=4008000000000000 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: stfdu stores binary64 3.0 at r4+4 and updates r4 to the address.
+case=stfdu/1 word=dc640004 label=- in:f3=4008000000000000,r4=800ffffc out:stop=GC_BUDGET_EXHAUSTED,r4=80100000,pc=80010004,m@80100000=4008000000000000 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfsx loads binary32 3.0 from r4+r5 and widens it exactly.
+case=lfsx/1 word=7c642c2e label=- in:r4=80100000,r5=00000000,m@80100000=40400000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfsux loads binary32 3.0 from r4+r5 and updates r4 to that address.
+case=lfsux/1 word=7c642c6e label=- in:r4=800ffffc,r5=00000004,m@80100000=40400000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,r4=80100000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfdx loads the raw binary64 3.0 pattern from r4+r5.
+case=lfdx/1 word=7c642cae label=- in:r4=80100000,r5=00000000,m@80100000=4008000000000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: lfdux loads binary64 3.0 from r4+r5 and updates r4 to that address.
+case=lfdux/1 word=7c642cee label=- in:r4=800ffffc,r5=00000004,m@80100000=4008000000000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4008000000000000,r4=80100000,pc=80010004 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: stfsx truncates binary64 3.0 and stores it at r4+r5.
+case=stfsx/1 word=7c642d2e label=- in:f3=4008000000000000,r4=80100000,r5=00000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=40400000 cite=PEM:D.7+750CL:2 edge=memory_rule
+# derive: stfsux stores binary32 3.0 at r4+r5 and updates r4 to that address.
+case=stfsux/1 word=7c642d6e label=- in:f3=4008000000000000,r4=800ffffc,r5=00000004 out:stop=GC_BUDGET_EXHAUSTED,r4=80100000,pc=80010004,m@80100000=40400000 cite=PEM:D.7+750CL:2 edge=memory_rule
+# derive: stfdx stores the raw binary64 3.0 pattern at r4+r5.
+case=stfdx/1 word=7c642dae label=- in:f3=4008000000000000,r4=80100000,r5=00000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=4008000000000000 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: stfdux stores binary64 3.0 at r4+r5 and updates r4 to that address.
+case=stfdux/1 word=7c642dee label=- in:f3=4008000000000000,r4=800ffffc,r5=00000004 out:stop=GC_BUDGET_EXHAUSTED,r4=80100000,pc=80010004,m@80100000=4008000000000000 cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# derive: stfiwx stores the low 32 bits (0x40400000) of the FPR at r4+r5.
+case=stfiwx/1 word=7c642fae label=- in:f3=0000000040400000,r4=80100000,r5=00000000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=40400000 cite=750CL:2 edge=memory_rule
+
+# ---------------------------------------------------------------------------
+# Risk corners: each derivation is written out; none was produced by the model.
+# ---------------------------------------------------------------------------
+
+# derive: FMA cancellation. frA = 1 + 2**-23 and frC = 1 - 2**-24 as doubles;
+# their exact product is 1 + 2**-24 - 2**-47. Adding frB = -1 leaves
+# 2**-24 - 2**-47, exactly the binary32 value 0x337ffffe (2**-24 - 2*2**-48).
+# Two roundings would round the product to 1.0 and then return 0, so one exact
+# rounding is required; the single result is stored as a double.
+case=fmadds/2 word=ec64317a label=- in:f4=3ff0000020000000,f5=3fefffffe0000000,f6=bff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=3e6fffffc0000000,fpscr=00004000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=fma_cancellation
+# derive: NaN payload. frA is the signaling NaN 0x7ff0000000000001; frB is 1.0.
+# PEM 3.3.1.7 selects frA, quiets it by setting bit 51, and preserves the sign
+# and payload, giving 0x7ff8000000000001; VXSNAN, VX and FX are set and FPRF is
+# the QNaN class 10001.
+case=fadd/2 word=fc64282a label=- in:f4=7ff0000000000001,f5=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=7ff8000000000001,fpscr=a1011000,pc=80010004 cite=PEM:3.3.1.7 edge=nan_payload
+# derive: tininess before rounding. frA = 2**-126 and frB = -2**-151; the exact
+# sum 2**-126 - 2**-151 is tiny (below 2**-126) and inexact in binary32, so UX,
+# XX, FR, FI and FX are set, and nearest-even rounds it up to the minimum normal
+# 2**-126. Testing tininess after rounding would miss UX.
+case=fadds/2 word=ec64282a label=- in:f4=3810000000000000,f5=b680000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=3810000000000000,fpscr=8a064000,pc=80010004 cite=PEM:3.3.6.2.2 edge=tininess
+# derive: division into the subnormal range. 2**-126 / 4.0 = 2**-128 exactly,
+# which is the binary32 subnormal 0x00200000, widened to the double 2**-128;
+# FPRF is +denormal (00110) and no exception bit is set.
+case=fdivs/2 word=ec642824 label=- in:f4=3810000000000000,f5=4010000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=37f0000000000000,fpscr=00006000,pc=80010004 cite=PEM:3.3.4+PEM:2.1.4 edge=subnormal
+# derive: directed rounding, RZ. FPSCR[RN] = 01 (the low two bits), so 1.0 / 3.0
+# truncates to binary32 0x3eaaaaaa instead of the nearest 0x3eaaaaab; XX, FR,
+# FI and FX are set and FPRF is +normal.
+case=fdivs/3 word=ec642824 label=- in:f4=3ff0000000000000,f5=4008000000000000,fpscr=00000001 out:stop=GC_BUDGET_EXHAUSTED,f3=3fd5555540000000,fpscr=82064001,pc=80010004 cite=PEM:2.1.4 edge=directed_round
+# derive: directed rounding, RP. FPSCR[RN] = 10, so -1.0 / 3.0 rounds toward
+# +infinity, i.e. toward zero, to 0xbeaaaaaa; FPRF is -normal.
+case=fdivs/4 word=ec642824 label=- in:f4=bff0000000000000,f5=4008000000000000,fpscr=00000002 out:stop=GC_BUDGET_EXHAUSTED,f3=bfd5555540000000,fpscr=82068002,pc=80010004 cite=PEM:2.1.4 edge=directed_round
+# derive: directed rounding, RM. FPSCR[RN] = 11, so 1.0 / 3.0 rounds toward
+# -infinity to 0x3eaaaaaa; FPRF is +normal.
+case=fdivs/5 word=ec642824 label=- in:f4=3ff0000000000000,f5=4008000000000000,fpscr=00000003 out:stop=GC_BUDGET_EXHAUSTED,f3=3fd5555540000000,fpscr=82064003,pc=80010004 cite=PEM:2.1.4 edge=directed_round
+# derive: signed zero in add. +0.0 + -0.0 is +0.0 under nearest; FPRF is zero.
+case=fadd/3 word=fc64282a label=- in:f4=0000000000000000,f5=8000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=0000000000000000,fpscr=00002000,pc=80010004 cite=PEM:3.3.4 edge=signed_zero
+# derive: signed zero in subtract. +0.0 - +0.0 is +0.0 under nearest; FPRF is zero.
+case=fsub/2 word=fc642828 label=- in:f4=0000000000000000,f5=0000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=0000000000000000,fpscr=00002000,pc=80010004 cite=PEM:3.3.4 edge=signed_zero
+# derive: signed zero in multiply. -0.0 * 1.0 keeps the product sign, so the
+# result is -0.0; FPRF is zero.
+case=fmul/2 word=fc640172 label=- in:f4=8000000000000000,f5=3ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=8000000000000000,fpscr=00002000,pc=80010004 cite=PEM:3.3.4 edge=signed_zero
+# derive: signed zero in FMA. (-0.0 * 1.0) + -0.0 is -0.0 + -0.0 = -0.0; FPRF
+# is zero.
+case=fmadd/2 word=fc64317a label=- in:f4=8000000000000000,f5=3ff0000000000000,f6=8000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=8000000000000000,fpscr=00002000,pc=80010004 cite=750CL:12+PEM:3.3.4 edge=signed_zero
+# derive: stfs truncation. The binary64 minimum subnormal 2**-1074 truncates
+# toward zero to binary32 zero, so the four bytes 0xffffffff in memory become
+# 0x00000000 and no FPSCR bit changes.
+case=stfs/2 word=d0640000 label=- in:f3=0000000000000001,r4=80100000,m@80100000=ffffffff out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=00000000 cite=PEM:D.7+750CL:2 edge=stfs_truncate
+# derive: stfs overflow is project policy. 2**200 is beyond the binary32 range,
+# so truncation stores the largest finite single with the result sign,
+# 0x7f7fffff, never +inf.
+case=stfs/3 word=d0640000 label=- in:f3=4c70000000000000,r4=80100000 out:stop=GC_BUDGET_EXHAUSTED,pc=80010004,m@80100000=7f7fffff cite=PEM:D.7+750CL:2 edge=stfs_overflow
+# derive: fctiw clamp. +inf is not an integer, so PEM D.4.2 gives the largest
+# representable integer 0x7fffffff; VXCVI, VX, FX, FR and FI are set and FPRF is
+# left unchanged by project policy.
+case=fctiw/2 word=fc60201c label=- in:f4=7ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=000000007fffffff,fpscr=a0060200,pc=80010004 cite=750CL:12+PEM:D.4.2 edge=conversion
