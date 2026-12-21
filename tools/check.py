@@ -460,10 +460,11 @@ CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_co
                               "deck_core_observe_controls", "deck_core_oracle", "fpu_controls"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 # Phase 48 rows: the FPU oracle ledgers and records, the producer-spike verdict, the pre-FPU bounds and the profile-8
-# scan controls. The eleven oracle files are the evidence set the checker reads; the script is listed separately.
+# scan controls. The nine oracle files are the evidence set the checker reads and that 48i lands; the pre-FPU bounds
+# and baseline belong to the later 48b row, so 48i never names a later stage's output. The script is listed separately.
 FPU_ORACLE_FILES = tuple("fixtures/fpu-oracle/" + name for name in (
     "semantics-ledger.tsv", "contradiction-ledger.tsv", "inventory.tsv", "encodings.s", "encodings.json",
-    "source-inventory.md", "upstream.json", "recipe-fpu.json", "producer-spike.json", "bounds.json", "baseline.md"))
+    "source-inventory.md", "upstream.json", "recipe-fpu.json", "producer-spike.json"))
 FPU_ORACLE_SCRIPT = "tools/fpu_oracle_check.py"
 FPU_WORKLOAD_SOURCES = tuple("fixtures/fpu-oracle/workloads/" + name for name in (
     "abi/abi_probe.c", "hmm/hmm_subset.c", "kit/libc.c", "kit/devkit/link.ld", "kit/devkit/start.s",
@@ -2082,18 +2083,6 @@ def si_stage_row_controls():
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-    def complete(root):
-        # A stage's source list may name a later stage's marker (48i names FPU_ORACLE_FILES, which includes 48b's
-        # bounds.json). Landing the earlier stage then leaves the later marker present with its own sources missing,
-        # which the real gate refuses. Complete that stage too so the rehearsed world stays consistent and the landed
-        # set remains a prefix of the order tuple.
-        while True:
-            pending = next((stage for stage in SI_STAGES
-                            if (root / stage["marker"]).is_file()
-                            and any(not (root / name).is_file() for name in stage["sources"])), None)
-            if pending is None:
-                return
-            land(root, pending["id"])
     with tempfile.TemporaryDirectory(prefix="gamecubicle-stage-prefix-") as directory:
         root = Path(directory)
         pin = root / SI_STAGE_PIN
@@ -2105,7 +2094,6 @@ def si_stage_row_controls():
             order = EXTENDED_STAGE_ORDER[:count]
             if order:
                 land(root, order[-1])
-                complete(root)
             extended = tuple(si_stages_landed(root)[len(SI_CLOSED_PREFIX):])
             c.expect("rehearsed prefix " + str(count), tuple(extended) == EXTENDED_STAGE_ORDER[:len(extended)])
             write_pin(HISTORICAL_PIN + extended)
@@ -2232,7 +2220,6 @@ def si_stage_row_controls():
         previous = None
         for stage_id in ids:
             land(root, stage_id)
-            complete(root)
             merged = si_requirements(root)
             if previous is not None:
                 c.expect("full-table monotone at " + stage_id, si_merged_superset(previous, merged))
