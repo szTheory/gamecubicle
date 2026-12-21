@@ -4,7 +4,7 @@
  * that logs into the guest result block, atoi, exit and a Newton sqrtf. The sqrtf is within one
  * unit in the last place (<= 1 ulp) of the correctly rounded square root over the finite positive
  * binary32 range (measured over sampled inputs across every exponent, including subnormals);
- * exact squares are exact and a non-positive input returns zero. memcpy/memset/malloc and the
+ * exact squares are exact, a non-positive or NaN input returns zero and +inf returns +inf. memcpy/memset/malloc and the
  * string functions stay in the frozen devkit/libc.c, which is compiled as an additional source.
  *
  * printf never reads a floating vararg. On the hard-float ABI a variadic float is passed in an FPR,
@@ -198,15 +198,19 @@ void exit(int status) {
  * iteration runs on that mantissa, and the result is scaled back by exact powers of two. Scaling by
  * a power of two does not change the relative error, so the single-precision result is within one
  * unit in the last place (<= 1 ulp) of the exact square root over the whole finite positive binary32
- * range, including subnormals; an exactly representable square is exact. A non-positive input
- * returns zero rather than claiming a NaN. */
+ * range, including subnormals; an exactly representable square is exact. A non-positive input or a
+ * NaN returns zero rather than claiming a NaN, and +inf returns +inf because the finite scaling loop
+ * below would never terminate on it. */
 float sqrtf(float value) {
     float scaled;
     float guess;
     int step;
     int scale;
     if (!(value > 0.0f)) {
-        return 0.0f;
+        return 0.0f;  /* negative, -0 and NaN */
+    }
+    if (value > 0x1.fffffep+127f) {
+        return value;  /* +inf: the scaling loop below never terminates on it */
     }
     scaled = value;
     scale = 0;

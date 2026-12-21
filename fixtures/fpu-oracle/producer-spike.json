@@ -1,23 +1,23 @@
 {
   "abi": {
     "build": {
-      "elf_sha256": "3d89b6cdb6ab8b8648a9dae6a358924fd8bd80572237bd7019796ed50cad6b1e",
+      "elf_sha256": "0d837c27555bb96f16e0b441976bfaf971212c7a3f56d57169174fbb2d39e9ff",
       "fpu_form_counts": {
         "add": 39,
         "addi": 140,
-        "addis": 19,
+        "addis": 20,
         "and": 2,
         "b": 45,
         "bc": 105,
         "bcctr": 1,
-        "bclr": 12,
+        "bclr": 13,
         "cmpi": 8,
         "cmpl": 2,
         "cmpli": 83,
         "cntlzw": 1,
         "fadd": 6,
         "fadds": 13,
-        "fcmpu": 5,
+        "fcmpu": 6,
         "fdivs": 9,
         "fmr": 1,
         "fmuls": 14,
@@ -26,7 +26,7 @@
         "lbzu": 12,
         "lbzx": 1,
         "lfd": 7,
-        "lfs": 8,
+        "lfs": 9,
         "lwz": 64,
         "lwzu": 1,
         "mfcr": 4,
@@ -52,7 +52,7 @@
         "subf": 2,
         "xori": 1
       },
-      "text_words": 858
+      "text_words": 862
     },
     "notes": [
       "f1-f8 float arguments, the ninth on the stack",
@@ -64,7 +64,7 @@
       "fadds": 13,
       "fmuls": 14,
       "lfd": 7,
-      "lfs": 8,
+      "lfs": 9,
       "stfd": 31,
       "stfs": 0
     },
@@ -72,7 +72,7 @@
       "keys": 166,
       "profile": 8,
       "refused": [],
-      "words": 858
+      "words": 862
     },
     "status": "pass"
   },
@@ -153,16 +153,16 @@
   "workloads": [
     {
       "build": {
-        "elf_sha256": "2711811df2f6ad5bc2644a4e974b6ecc6f13a5adcabf4f0f06cea932f41c1f76",
+        "elf_sha256": "e6e7cf698554dfe9926840203e5db642f7eb7b873637f314815e72298aa090db",
         "fpu_form_counts": {
           "add": 323,
           "addi": 5947,
-          "addis": 2433,
+          "addis": 2434,
           "and": 2,
           "b": 1731,
           "bc": 2208,
           "bcctr": 2,
-          "bclr": 305,
+          "bclr": 306,
           "cmp": 278,
           "cmpi": 562,
           "cmpl": 10,
@@ -172,7 +172,7 @@
           "crxor": 429,
           "fabs": 122,
           "fadds": 174,
-          "fcmpu": 145,
+          "fcmpu": 146,
           "fdivs": 9,
           "fmr": 328,
           "fmuls": 108,
@@ -181,7 +181,7 @@
           "lbzu": 21,
           "lbzx": 1,
           "lfd": 151,
-          "lfs": 520,
+          "lfs": 521,
           "lfsu": 7,
           "lwz": 3626,
           "lwzu": 274,
@@ -212,7 +212,7 @@
           "subf": 9,
           "xori": 1
         },
-        "text_words": 26227
+        "text_words": 26231
       },
       "name": "handmade-math-subset",
       "registration": {
@@ -257,18 +257,18 @@
         "retired": 499712,
         "tests": 60
       },
-      "registration_elf_sha256": "ec4641d30addc5750ed86ddc1fe98370e35b14cd2a38d8809c3d868147384777",
+      "registration_elf_sha256": "e02b760d4e6645ecb642fa75e188df687de1cc3a007f124aa8ff2277f6efb6ae",
       "registration_scan": {
         "keys": 166,
         "profile": 8,
         "refused": [],
-        "words": 26722
+        "words": 26726
       },
       "scan": {
         "keys": 166,
         "profile": 8,
         "refused": [],
-        "words": 26227
+        "words": 26231
       },
       "upstream": {
         "commit": "661fef0893bccfe30342049e848b8d54e7430234",
@@ -291,16 +291,16 @@
     },
     {
       "build": {
-        "elf_sha256": "d4b58c320b2f7691c20bfeafa05c1eeaf182efd138c65842fa0cef1adafe798e",
+        "elf_sha256": "bd69e5711d795baffcb31a30c6ce6a9387765666f70c3a7d00b3fd552b14fad9",
         "fpu_form_counts": {
           "add": 49,
           "addi": 199,
-          "addis": 43,
+          "addis": 44,
           "and": 2,
           "b": 73,
           "bc": 146,
           "bcctr": 1,
-          "bclr": 37,
+          "bclr": 38,
           "cmp": 2,
           "cmpi": 15,
           "cmpl": 8,
@@ -308,7 +308,7 @@
           "cntlzw": 1,
           "crxor": 3,
           "fadds": 17,
-          "fcmpu": 6,
+          "fcmpu": 7,
           "fctiwz": 1,
           "fdivs": 11,
           "fmr": 4,
@@ -320,7 +320,7 @@
           "lbzu": 21,
           "lbzx": 1,
           "lfd": 16,
-          "lfs": 18,
+          "lfs": 19,
           "lwz": 111,
           "lwzu": 1,
           "mfcr": 6,
@@ -348,7 +348,7 @@
           "xori": 1,
           "xoris": 3
         },
-        "text_words": 1327
+        "text_words": 1331
       },
       "configured": {
         "depth": 16,
@@ -361,7 +361,7 @@
         "keys": 166,
         "profile": 8,
         "refused": [],
-        "words": 1327
+        "words": 1331
       },
       "upstream": {
         "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
