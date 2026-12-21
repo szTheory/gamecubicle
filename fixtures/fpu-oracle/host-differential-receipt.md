@@ -20,7 +20,9 @@ value.
 
 ## Operations and case count
 
-Case count: 928 generated, 884 compared, 44 excluded by the NaN rule.
+- Operations: f32_add, f32_sub, f32_mul, f32_div, f32_mulAdd, f64_add, f64_sub,
+  f64_mul, f64_div, f64_mulAdd, f64_to_f32, f32_to_f64 (12 operations).
+- Case count: 928 generated, 884 compared, 44 excluded by the NaN rule.
 
 | Operation | Compared | Excluded | Generated |
 |---|---:|---:|---:|
@@ -60,8 +62,8 @@ Operations: add, subtract, multiply, divide and FMA in both binary32 and binary6
 
 ## Divergences
 
-Divergences: none. 884 compared cases produced 0 divergences, so no manual resolution
-was required.
+- Divergences: none. 884 compared cases produced 0 divergences, so no manual
+  resolution was required.
 
 One harness defect was found and corrected before this receipt: the operand format for
 the conversion cases was initially taken from the result format, which misclassified

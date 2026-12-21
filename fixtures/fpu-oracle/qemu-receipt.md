@@ -55,7 +55,7 @@ PowerPC-specific behaviour. This is a recorded limitation, not a pass.
 
 ## Divergences
 
-Divergences: none, because no QEMU case was run.
+- Divergences: none, because no QEMU case was run.
 
 ## No committed values
 

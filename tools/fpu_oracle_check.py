@@ -180,6 +180,27 @@ FROZEN = (MODEL, VECTORS, ANSWERS, INVENTORY, WORDS, SEMANTICS, CONTRADICTIONS,
 PRODUCTION = ('src', 'include')
 PREFIX = 'model amendment:'
 
+# Development-time differential receipts. Only the receipts cross into the public tree;
+# no generated case file may be committed.
+TESTFLOAT_RECEIPT = FIXTURES + '/testfloat-receipt.md'
+HOST_RECEIPT = FIXTURES + '/host-differential-receipt.md'
+QEMU_RECEIPT = FIXTURES + '/qemu-receipt.md'
+RECEIPTS = (TESTFLOAT_RECEIPT, HOST_RECEIPT, QEMU_RECEIPT)
+RECEIPT_LIMIT = 1024 * 1024
+HEX40 = re.compile(r'[0-9a-f]{40}')
+GENERATED_CASE = re.compile(
+    r'(?i)^(testfloat|softfloat|host|qemu)[-_].*\.(txt|bin|hex|dat|cases|gen|out)$'
+    r'|\.(cases|gen)$')
+TESTFLOAT_OPERATIONS = frozenset((
+    'f32_add', 'f32_sub', 'f32_mul', 'f32_div', 'f32_mulAdd',
+    'f64_add', 'f64_sub', 'f64_mul', 'f64_div', 'f64_mulAdd',
+    'f64_to_f32', 'f32_to_f64', 'f32_le', 'f32_lt', 'f32_eq',
+    'f64_le', 'f64_lt', 'f64_eq', 'f32_roundToInt', 'f64_roundToInt'))
+HOST_OPERATIONS = frozenset((
+    'f32_add', 'f32_sub', 'f32_mul', 'f32_div', 'f32_mulAdd',
+    'f64_add', 'f64_sub', 'f64_mul', 'f64_div', 'f64_mulAdd',
+    'f64_to_f32', 'f32_to_f64'))
+
 
 class SpikeStop(Exception):
     pass
@@ -933,6 +954,155 @@ def timed_mode(argv, key):
     return elapsed
 
 
+def receipt_text(root, path):
+    """A receipt as bounded ASCII, with no private locator."""
+    text = read_text(root / path, RECEIPT_LIMIT)
+    for kind, pattern in private_patterns():
+        require(pattern not in text,
+                'private text (%s) in %s' % (kind, path.rsplit('/', 1)[-1]))
+    return text
+
+
+def table_operations(text):
+    """The operation rows and the total of a case-count table."""
+    names, total = set(), None
+    for line in text.split('\n'):
+        if not line.startswith('|'):
+            continue
+        cells = [cell.strip() for cell in line.strip('|').split('|')]
+        if len(cells) < 4:
+            continue
+        label = cells[0]
+        if re.fullmatch(r'f(32|64)_[A-Za-z0-9_]+', label):
+            require(label not in names, 'duplicate operation row: ' + label)
+            names.add(label)
+            require(re.fullmatch(r'[0-9]+', cells[1]) is not None,
+                    'case count per operation is not a number: ' + label)
+        elif 'Total' in label:
+            value = cells[1].replace('*', '').replace(',', '').strip()
+            require(re.fullmatch(r'[0-9]+', value) is not None, 'total case count is not a number')
+            total = int(value)
+    return names, total
+
+
+def require_operations(text, expected, label):
+    names, total = table_operations(text)
+    missing = sorted(expected - names)
+    extra = sorted(names - expected)
+    require(not missing, label + ' lacks operations: ' + ' '.join(missing))
+    require(not extra, label + ' has unexpected operations: ' + ' '.join(extra))
+    require(total is not None and total > 0, label + ' total case count is missing or zero')
+    return total
+
+
+def divergence_count(text, label):
+    """Zero for a declared none, otherwise one or more fully described divergences."""
+    match = re.search(r'(?im)^\s*-\s*Divergences:\s*([^\n]+)$', text)
+    require(match is not None, label + ' lacks a Divergences line')
+    value = match.group(1).strip().lower()
+    if value.startswith('none') or value == '0':
+        return 0
+    require('manual resolution' in text.lower(),
+            label + ' divergence row without the manual resolution')
+    require(('model result' in text.lower() and
+             ('tool result' in text.lower() or 'host result' in text.lower())),
+            label + ' divergence row without the model and tool result')
+    return 1
+
+
+def check_testfloat_receipt(text):
+    require(re.search(r'(?im)^\s*-\s*TestFloat release:\s*3e\s*$', text) is not None,
+            'TestFloat receipt release is not 3e')
+    require(re.search(r'(?im)^\s*-\s*TestFloat source commit:\s*`?([0-9a-f]{40})`?', text)
+            is not None, 'TestFloat source commit is not a 40-hex commit')
+    require(re.search(r'(?im)^\s*-\s*TestFloat archive SHA-256:\s*`?([0-9a-f]{64})`?', text)
+            is not None, 'TestFloat archive SHA-256 is not a 64-hex digest')
+    require(re.search(r'(?im)^\s*-\s*SoftFloat release:\s*3e\s*$', text) is not None,
+            'SoftFloat receipt release is not 3e')
+    require(re.search(r'(?im)^\s*-\s*SoftFloat source commit:\s*`?([0-9a-f]{40})`?', text)
+            is not None, 'SoftFloat source commit is not a 40-hex commit')
+    require(re.search(r'(?im)^\s*-\s*SoftFloat archive SHA-256:\s*`?([0-9a-f]{64})`?', text)
+            is not None, 'SoftFloat archive SHA-256 is not a 64-hex digest')
+    require(re.search(r'(?im)^\s*-\s*Compiler:', text) is not None,
+            'TestFloat receipt lacks the build compiler')
+    require(re.search(r'(?im)^\s*-\s*(?:SoftFloat|TestFloat) build flags:', text) is not None,
+            'TestFloat receipt lacks the build flags')
+    require('-DSOFTFLOAT_FAST_INT64' in text,
+            'TestFloat receipt lacks the SoftFloat build flags')
+    require(re.search(r'(?im)^\s*-\s*Operations:', text) is not None,
+            'TestFloat receipt lacks the operations line')
+    require(re.search(r'(?im)^\s*-\s*Case count:', text) is not None,
+            'TestFloat receipt lacks the case count')
+    require(re.search(r'(?im)^\s*-\s*Rounding modes:', text) is not None,
+            'TestFloat receipt lacks the rounding modes')
+    require('-tininessbefore' in text, 'TestFloat receipt lacks -tininessbefore')
+    require(re.search(r'(?im)^\s*-\s*NaN checking:\s*off', text) is not None,
+            'TestFloat receipt does not record NaN checking off')
+    require(re.search(r'(?im)^\s*##\s*Exclusion rule', text) is not None,
+            'TestFloat receipt lacks the exclusion rule')
+    require('No TestFloat or SoftFloat output became a committed expected value' in text,
+            'TestFloat receipt lacks the no-committed-values statement')
+    require('temporary directory outside the repository' in text,
+            'TestFloat receipt lacks the temporary-directory statement')
+    require_operations(text, TESTFLOAT_OPERATIONS, 'TestFloat receipt')
+    return divergence_count(text, 'TestFloat receipt')
+
+
+def check_host_receipt(text):
+    require(re.search(r'(?im)^\s*-\s*Compiler:', text) is not None,
+            'host receipt lacks the compiler')
+    for flag in ('-ffp-contract=off', '-frounding-math', '-fno-fast-math'):
+        require(flag in text, 'host receipt lacks ' + flag)
+    require(re.search(r'(?im)^\s*-\s*Rounding modes:', text) is not None,
+            'host receipt lacks the rounding modes')
+    require(re.search(r'(?im)^\s*-\s*Case count:', text) is not None,
+            'host receipt lacks the case count')
+    require('after-rounding' in text.lower(), 'host receipt lacks the after-rounding exclusion')
+    require('underflow' in text.lower(), 'host receipt lacks the underflow exclusion')
+    require('No host output became a committed expected value' in text,
+            'host receipt lacks the no-committed-values statement')
+    require('temporary directory outside the repository' in text,
+            'host receipt lacks the temporary-directory statement')
+    require_operations(text, HOST_OPERATIONS, 'host receipt')
+    return divergence_count(text, 'host receipt')
+
+
+def check_qemu_receipt(text):
+    require(re.search(r'(?im)^\s*##\s*Probe command', text) is not None,
+            'QEMU receipt lacks the probe command')
+    require('GPL-2.0' in text, 'QEMU receipt lacks the GPL-2.0 notice')
+    require('No QEMU output became a committed expected value' in text,
+            'QEMU receipt lacks the no-committed-values statement')
+    lower = text.lower()
+    if 'unavailable' in lower or 'not found' in lower:
+        require('limitation' in lower, 'QEMU receipt lacks the limitation')
+        require('no qemu result is claimed' in lower,
+                'QEMU receipt must state that no result is claimed')
+        return 0
+    model = re.search(r'(?im)^\s*-\s*CPU model:\s*([^\n]+)$', text)
+    require(model is not None, 'QEMU receipt lacks the CPU model line')
+    require(re.search(r'\b750(?:cl)?\b', model.group(1)) is not None,
+            'QEMU receipt claims a run without an actual CPU model')
+    require(re.search(r'(?im)^\s*-\s*Case count:\s*[1-9][0-9]*', text) is not None,
+            'QEMU receipt claims a run with a zero case count')
+    return divergence_count(text, 'QEMU receipt')
+
+
+def check_receipts(root):
+    """The three receipts, their required fields, and no generated case file."""
+    for path in RECEIPTS:
+        require((root / path).is_file(), 'missing file: ' + path.rsplit('/', 1)[-1])
+    for path in sorted((root / FIXTURES).rglob('*')):
+        if path.is_file() and GENERATED_CASE.search(path.name):
+            raise ValueError('generated case file under the fixtures: ' + path.name)
+    divergences = 0
+    divergences += check_testfloat_receipt(receipt_text(root, TESTFLOAT_RECEIPT))
+    divergences += check_host_receipt(receipt_text(root, HOST_RECEIPT))
+    divergences += check_qemu_receipt(receipt_text(root, QEMU_RECEIPT))
+    return {'receipts': len(RECEIPTS),
+            'divergences': 'none' if divergences == 0 else divergences}
+
+
 def expect_failure(label, diagnostic, action):
     try:
         action()
@@ -1378,6 +1548,35 @@ def self_test(root):
                          'reason': 'the pinned producer failed: synthetic',
                          'next_choices': list(SPIKE_NEXT)}}
 
+    def receipt_missing(copy):
+        (copy / HOST_RECEIPT).unlink()
+
+    def receipt_no_archive_hash(copy):
+        edit(copy, TESTFLOAT_RECEIPT,
+             '38ea6ca7727ba5f22f53cf35128bb74cc5fde9ffbb02d87b01a7499e9e25f122', 'missing')
+
+    def receipt_private_path(copy):
+        path = copy / TESTFLOAT_RECEIPT
+        path.write_text(path.read_text(encoding='ascii') + private_patterns()[6][1] +
+                        'example\n', encoding='ascii')
+
+    def receipt_generated_case(copy):
+        (copy / FIXTURES / 'testfloat-cases.txt').write_text('f32_add 0 0 0\n', encoding='ascii')
+
+    def receipt_divergence_no_resolution(copy):
+        edit(copy, TESTFLOAT_RECEIPT, '- Divergences: none.', '- Divergences: 1.')
+
+    def receipt_qemu_pass_without_model(copy):
+        (copy / QEMU_RECEIPT).write_text(
+            '# QEMU probe receipt\n\n'
+            '## Probe command\n\n'
+            'qemu-system-ppc -cpu 750cl ...\n\n'
+            '- CPU model: none\n'
+            '- GPL-2.0\n'
+            '- Case count: 10\n'
+            '- Divergences: none\n\n'
+            'No QEMU output became a committed expected value.\n', encoding='ascii')
+
     faults = [('duplicate_form_id', 'duplicate form_id', duplicate_form_id, check_inventory),
               ('wrong_admit_count', 'admit count', wrong_admit_count, check_inventory),
               ('key_collision', 'admitted and refused keys collide', key_collision, check_inventory),
@@ -1404,7 +1603,17 @@ def self_test(root):
               ('bounds_missing_runtime_key', 'runtime_seconds lacks',
                bounds_missing_runtime_key, read_bounds),
               ('bounds_nonpositive', 'not a positive whole number',
-               bounds_nonpositive, read_bounds)]
+               bounds_nonpositive, read_bounds),
+              ('receipt_missing', 'missing file', receipt_missing, check_receipts),
+              ('receipt_no_archive_hash', 'TestFloat archive SHA-256',
+               receipt_no_archive_hash, check_receipts),
+              ('receipt_private_path', 'private text', receipt_private_path, check_receipts),
+              ('receipt_generated_case', 'generated case file',
+               receipt_generated_case, check_receipts),
+              ('receipt_divergence_no_resolution', 'manual resolution',
+               receipt_divergence_no_resolution, check_receipts),
+              ('receipt_qemu_pass_without_model', 'without an actual CPU model',
+               receipt_qemu_pass_without_model, check_receipts)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
@@ -1452,7 +1661,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('check-ledger', 'check-inventory', 'check-encodings', 'check-upstream',
                  'check-recipe', 'check-spike', 'check-public', 'check-runtime',
-                 'check-history', 'assemble', 'self-test'):
+                 'check-history', 'check-receipts', 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -1473,7 +1682,7 @@ def main():
                       'check-encodings': check_encodings,
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
                       'check-public': check_public, 'check-runtime': check_runtime,
-                      'check-history': check_history,
+                      'check-history': check_history, 'check-receipts': check_receipts,
                       'self-test': self_test}[args.mode](ROOT)
     except SpikeStop as error:
         print('FPU_SPIKE_STOP: %s' % error)

@@ -41,8 +41,11 @@ repository. Nothing was vendored, linked into the project, or committed.
 
 ## Operations and case count
 
-Case count: 16,000 generated, 15,632 compared, 368 excluded by the NaN rule. Each of
-the 20 operations was run under all four rounding modes with 200 cases per mode.
+- Operations: f32_add, f32_sub, f32_mul, f32_div, f32_mulAdd, f64_add, f64_sub,
+  f64_mul, f64_div, f64_mulAdd, f64_to_f32, f32_to_f64, f32_le, f32_lt, f32_eq,
+  f64_le, f64_lt, f64_eq, f32_roundToInt, f64_roundToInt (20 operations).
+- Case count: 16,000 generated, 15,632 compared, 368 excluded by the NaN rule. Each
+  of the 20 operations was run under all four rounding modes with 200 cases per mode.
 
 | Operation | Compared | Excluded | Generated |
 |---|---:|---:|---:|
@@ -104,8 +107,8 @@ no excluded case was used as an expected value.
 
 ## Divergences
 
-Divergences: none. 15,632 compared cases produced 0 divergences, so no manual
-resolution was required.
+- Divergences: none. 15,632 compared cases produced 0 divergences, so no manual
+  resolution was required.
 
 The differential also checked the comparison harness itself: an initial FMA operand
 ordering error and an initial signed-zero error in the `roundToInt` kernel comparison
