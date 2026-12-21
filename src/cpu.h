@@ -745,6 +745,17 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_div(m, rt, ra, rb, 32) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
+        if (xo == 29u || xo == 28u || xo == 31u || xo == 30u) {
+            /* fmadds (29), fmsubs (28), fnmadds (31) and fnmsubs (30): frD = frA*frC (+/-) frB. All four FR
+             * fields are operands, so only Rc (checked above) is reserved. fmsubs negates the addend only,
+             * fnmadds negates both and fnmsubs negates the product only. */
+            const int negate_product = xo == 31u || xo == 30u;
+            const int negate_addend = xo == 28u || xo == 31u;
+            if (fpu_exec_fma(m, rt, ra, rb, (word >> 6) & 31u, 32, negate_product, negate_addend) !=
+                GC_BUDGET_EXHAUSTED)
+                return GC_UNSUPPORTED;
+            break;
+        }
         return GC_UNSUPPORTED;
     }
     default: return GC_UNSUPPORTED;

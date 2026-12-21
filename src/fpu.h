@@ -9,9 +9,11 @@
  *
  * The exact intermediate is a fixed-width unsigned integer (fpu_big). The widest possible exact
  * sum of two binary64 operands has about 2098 significant bits (a 2045-bit exponent gap plus a
- * 53-bit significand), so 68 32-bit words (2176 bits) hold it with room to spare. Rounding reads
- * the quotient window, the guard bit and the sticky bit from that integer, exactly as the model
- * compares the remainder with one half of the last kept place. */
+ * 53-bit significand). A fused multiply-add is wider still: it aligns a 106-bit exact product
+ * whose exponent can be -2148 (the two smallest subnormals) against a 53-bit addend whose
+ * exponent can be 971, about 3172 significant bits. 128 32-bit words (4096 bits) hold every case
+ * with room to spare. Rounding reads the quotient window, the guard bit and the sticky bit from
+ * that integer, exactly as the model compares the remainder with one half of the last kept place. */
 
 #include <stdint.h>
 
@@ -61,7 +63,7 @@ enum { FPU_RN = 0, FPU_RZ = 1, FPU_RP = 2, FPU_RM = 3 };
 
 enum { FPU_ZERO, FPU_SUBNORMAL, FPU_NORMAL, FPU_INF, FPU_QNAN, FPU_SNAN };
 
-#define FPU_BIG_WORDS 68u
+#define FPU_BIG_WORDS 128u
 
 typedef struct fpu_big { uint32_t w[FPU_BIG_WORDS]; } fpu_big;
 
@@ -299,6 +301,41 @@ static inline void fpu_exact_mul(int sa, uint64_t ma, int ea, int sb, uint64_t m
     mag->w[2] = (uint32_t)hi;
     mag->w[3] = (uint32_t)(hi >> 32);
     *exp = ea + eb;
+}
+
+/* The exact product-plus-addend seam of the fused forms. The product is the exact 106-bit fpu_big from
+ * fpu_exact_mul with the form's sign adjustment already applied; this aligns it against the 53-bit addend and
+ * sums exactly, as the model's _fma_exact delegates to exact_add. Zero signs follow IEEE. */
+static inline void fpu_exact_fma(int sp, const fpu_big *pmag, int pe, int sa, uint64_t ma, int ea, int mode,
+                                 int *sign, fpu_big *mag, int *exp) {
+    const int pzero = fpu_big_zero_p(pmag);
+    if (pzero && ma == 0) {
+        *sign = sp == sa ? sp : (mode == FPU_RM ? 1 : 0);
+        fpu_big_clear(mag);
+        *exp = 0;
+        return;
+    }
+    if (pzero) { *sign = sa; fpu_big_set_shifted(mag, ma, 0); *exp = ea; return; }
+    if (ma == 0) { *sign = sp; *mag = *pmag; *exp = pe; return; }
+    const int exponent = pe < ea ? pe : ea;
+    fpu_big left, right;
+    fpu_big_shift_left(&left, pmag, (unsigned)(pe - exponent));
+    fpu_big_set_shifted(&right, ma, (unsigned)(ea - exponent));
+    *exp = exponent;
+    if (sp == sa) {
+        fpu_big_add(mag, &left, &right);
+        *sign = sp;
+        return;
+    }
+    const int order = fpu_big_cmp(&left, &right);
+    if (order == 0) {
+        fpu_big_clear(mag);
+        *sign = mode == FPU_RM ? 1 : 0;
+        *exp = 0;
+        return;
+    }
+    if (order > 0) { fpu_big_sub(mag, &left, &right); *sign = sp; }
+    else { fpu_big_sub(mag, &right, &left); *sign = sa; }
 }
 
 static inline uint64_t fpu_overflow_bits(int sign, int mode, int fmt) {

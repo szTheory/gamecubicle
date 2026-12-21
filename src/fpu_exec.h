@@ -145,6 +145,68 @@ static inline int fpu_exec_div(gc_machine *m, unsigned frt, unsigned fra, unsign
     return GC_BUDGET_EXHAUSTED;
 }
 
+/* The four single fused multiply-add forms. The exact 106-bit product and the addend are summed before the one
+ * rounding to binary32, so the result rounds once. negate_product and negate_addend carry the form's sign
+ * adjustment: fmadds (0,0), fmsubs (0,1), fnmadds (1,1) and fnmsubs (1,0). The FPRF class is taken from the
+ * 32-bit result and the single is widened exactly. Every path commits through fpu_finish. */
+static inline int fpu_exec_fma(gc_machine *m, unsigned frt, unsigned fra, unsigned frb, unsigned frc, int fmt,
+                               int negate_product, int negate_addend) {
+    const uint64_t a = m->fpu.fpr[fra], b = m->fpu.fpr[frb], c = m->fpu.fpr[frc];
+    fpu_val va, vb, vc;
+    fpu_unpack(a, 64, &va);
+    fpu_unpack(b, 64, &vb);
+    fpu_unpack(c, 64, &vc);
+    if (va.kind == FPU_QNAN || va.kind == FPU_SNAN || vb.kind == FPU_QNAN || vb.kind == FPU_SNAN ||
+        vc.kind == FPU_QNAN || vc.kind == FPU_SNAN) {
+        const uint64_t ops[3] = {a, b, c};
+        int snan;
+        const uint64_t bits = fpu_select_nan(ops, 3, &snan);
+        const uint32_t raised = snan ? FPU_VXSNAN : 0u;
+        if (fpu_finish(&m->fpu, frt, bits, raised, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    const int mode = (int)(m->fpu.fpscr & 3u);
+    const int product_inf = va.kind == FPU_INF || vc.kind == FPU_INF;
+    const int product_zero = va.kind == FPU_ZERO || vc.kind == FPU_ZERO;
+    if (product_inf && product_zero) {
+        int snan;
+        const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
+        if (fpu_finish(&m->fpu, frt, bits, FPU_VXIMZ, 0, 0, fpu_fprf_class(bits, 64)))
+            return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    int product_sign = va.sign ^ vc.sign;
+    int addend_sign = vb.sign;
+    if (negate_product) product_sign ^= 1;
+    if (negate_addend) addend_sign ^= 1;
+    if (product_inf || vb.kind == FPU_INF) {
+        if (product_inf && vb.kind == FPU_INF && product_sign != addend_sign) {
+            int snan;
+            const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
+            if (fpu_finish(&m->fpu, frt, bits, FPU_VXISI, 0, 0, fpu_fprf_class(bits, 64)))
+                return GC_UNSUPPORTED;
+            return GC_BUDGET_EXHAUSTED;
+        }
+        const int s = product_inf ? product_sign : addend_sign;
+        const uint64_t bits = ((uint64_t)(s & 1) << 63) | (UINT64_C(0x7FF) << 52);
+        if (fpu_finish(&m->fpu, frt, bits, 0u, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    int psign, pexp;
+    fpu_big pmag;
+    fpu_exact_mul(va.sign, va.mag, va.exp, vc.sign, vc.mag, vc.exp, &psign, &pmag, &pexp);
+    psign ^= negate_product ? 1 : 0;
+    int sign, exp;
+    fpu_big mag;
+    fpu_exact_fma(psign, &pmag, pexp, addend_sign, vb.mag, vb.exp, mode, &sign, &mag, &exp);
+    uint32_t raised;
+    uint64_t bits = fpu_round_pack(sign, &mag, exp, fmt, mode, &raised);
+    const uint32_t cls = fpu_fprf_class(bits, fmt);
+    if (fmt == 32) bits = fpu_single_to_double((uint32_t)bits);
+    if (fpu_finish(&m->fpu, frt, bits, raised, raised ? 1 : 0, raised ? 1 : 0, cls)) return GC_UNSUPPORTED;
+    return GC_BUDGET_EXHAUSTED;
+}
+
 /* The D-form and indexed single-precision loads. The effective address is computed in 32 bits by the caller;
  * natural 4-byte alignment and the mapped RAM/alias range are checked before any byte or register changes, so a
  * fault leaves the FPR file, the GPR file and memory untouched. The 32-bit pattern is widened exactly; FPSCR is
