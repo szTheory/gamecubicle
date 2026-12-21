@@ -46,6 +46,9 @@ PROFILE8_KEYS = 166
 FORM_WORDS = 64
 ADMIT_WORDS = 49
 REFUSE_WORDS = 15
+# The frozen sweep header records the Phase-49 model digest. The file is decode-only, so a
+# later model amendment must not rewrite it; render it with this pin, not the live digest.
+FROZEN_MODEL_SHA256 = '7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084'
 
 
 def require(ok, reason):
@@ -119,7 +122,7 @@ def word_set(keys8):
     return sorted(words), forms
 
 
-def render():
+def render(set_name=SET_NAME, model_sha256=FROZEN_MODEL_SHA256):
     keys7 = devkit_scan.admitted_keys(7, ROOT)
     keys8 = devkit_scan.admitted_keys(8, ROOT)
     require(len(keys7) == PROFILE7_KEYS,
@@ -128,7 +131,7 @@ def render():
             'profile-8 key count is %d, expected %d' % (len(keys8), PROFILE8_KEYS))
     words, _forms = word_set(keys8)
     lines = ['# generator=%s set=%s words=%d profile7_keys=%d profile8_keys=%d model_sha256=%s'
-             % (NAME, SET_NAME, len(words), len(keys7), len(keys8), model_digest()),
+             % (NAME, set_name, len(words), len(keys7), len(keys8), model_sha256),
              '# one line per word: profile8 is the admitted-key verdict and profile7 the legacy refusal set']
     for word in words:
         key = devkit_scan.key_of(word)
@@ -136,6 +139,16 @@ def render():
                      % (word, 'accept' if key in keys8 else 'refuse',
                         'accept' if key in keys7 else 'refuse'))
     return '\n'.join(lines) + '\n'
+
+
+def render_phase50():
+    """The Phase-50 render path: same word set, live model digest.
+
+    Plan 50-08 narrows the accepted forms to the 32 single-precision forms and writes
+    sweep-verdicts-50.txt. Keeping the live-digest path separate lets the frozen Phase-49
+    file stay byte-identical to its recorded header while the model is amended.
+    """
+    return render(set_name='fpu-form-words-phase50', model_sha256=model_digest())
 
 
 def word_count(text):

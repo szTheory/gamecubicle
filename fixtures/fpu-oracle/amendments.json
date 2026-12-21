@@ -15,6 +15,15 @@
       },
       "manual_section": "tools/fpu_reference.py EXPECTED_STOPS (ORAC-06 policy label/stop single source)",
       "reason": "Phase 49 review IN-01: the label-to-stop map is single-sourced in the model as EXPECTED_STOPS so --check and --check-vectors cannot drift; the sweep header records the new model digest."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/known-answers.txt": "796a62e6fc13a4d88c1a7c2f3fd0a2ae059deb5fdbe6f9bcac3b2b394e73d327",
+        "fixtures/fpu-oracle/vectors.txt": "b504feb451ce8a06f66d2b82ed51bc80b1f9cffb34d7192adfc7e59d961e383d",
+        "tools/fpu_reference.py": "d30a3b9ea5fa04ae6521c3f3a144452e8ab0958e380eb184d52b59ef87168fb0"
+      },
+      "manual_section": "tools/fpu_reference.py fpscr_fpcc (FPCC bit correction: FL/FG/FE/FU at IBM bits 16-19, C preserved at bit 15)",
+      "reason": "PEM Table 2-4 places the compare condition bits FL/FG/FE/FU at FPSCR bits 16-19 with C at bit 15. The frozen model wrote the CR-ordered nibble at shift 13, so LT landed on C and GT/EQ/UN sat one bit high. This amendment shifts the nibble to 12 and clears only bits 16-19, preserving C; it adds GT/EQ/UN known answers with manual derivations. The decode-only sweep verdicts are unchanged."
     }
   ]
 }

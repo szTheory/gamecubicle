@@ -39,14 +39,14 @@ def exact(args, expected, what):
 # ---- cases --------------------------------------------------------------------------------------------------------
 def c_model_check(tmp):
     exact(('tools/fpu_reference.py', '--check'),
-          'FPU_REF_PASS forms=64 cases=2169 known=74 bulk=16', 'model --check line')
+          'FPU_REF_PASS forms=64 cases=2169 known=77 bulk=16', 'model --check line')
 
 
 def c_model_self_test(tmp):
     code, out, err = tool('tools/fpu_reference.py', '--self-test')
     lines = out.strip().splitlines()
-    expect(code == 0 and not err.strip() and lines == ['FPU_REF_PASS forms=64 cases=2169 known=74 bulk=16',
-                                                       'FPU_REF_SELFTEST_PASS cases=74 mutants=4'],
+    expect(code == 0 and not err.strip() and lines == ['FPU_REF_PASS forms=64 cases=2169 known=77 bulk=16',
+                                                       'FPU_REF_SELFTEST_PASS cases=77 mutants=4'],
            'model --self-test lines changed: %d %r %r' % (code, out, err))
 
 
@@ -62,7 +62,7 @@ def c_checker_vectors(tmp):
 
 def c_checker_known(tmp):
     exact(('tools/fpu_oracle_check.py', '--check-known'),
-          'FPU_ORACLE_PASS mode=check-known known=74 forms=49', 'checker --check-known line')
+          'FPU_ORACLE_PASS mode=check-known known=77 forms=49', 'checker --check-known line')
 
 
 def c_checker_sweep(tmp):

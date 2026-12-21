@@ -143,7 +143,11 @@ FPRF_MASK = 0
 for _n in range(15, 20):
     FPRF_MASK |= bit(_n)
 FPRF_SHIFT = 12
-FPCC_SHIFT = 13
+# The four compare condition bits FL/FG/FE/FU are IBM bits 16-19 (PEM Table 2-4).
+# Under bit() that is the mask 0xF << 12; the C bit (IBM bit 15) is FPRF's high bit
+# and is preserved, not written, by a compare.
+FPCC_SHIFT = 12
+FPCC_MASK = 0xF << FPCC_SHIFT
 
 VX_SOURCES = VXSNAN | VXISI | VXIDI | VXZDZ | VXIMZ | VXVC | VXSOFT | VXSQRT | VXCVI
 STICKY = VX_SOURCES | OX | UX | ZX | XX
@@ -418,7 +422,7 @@ def fpscr_keep_fprf(old, raised, fr, fi):
 
 
 def fpscr_fpcc(old, fpcc, raised):
-    """Compare update: FPCC replaces bits 15-19, exceptions are sticky."""
+    """Compare update: FPCC replaces bits 16-19; C (bit 15) and exceptions are kept."""
     mask = 0
     for name in raised:
         mask |= EXC_BIT[name]
@@ -426,7 +430,7 @@ def fpscr_fpcc(old, fpcc, raised):
     if mask & ~old:
         new |= FX
     new = derived_fpscr(new)
-    new = new & ~FPRF_MASK
+    new = new & ~FPCC_MASK
     new |= (fpcc & 0xF) << FPCC_SHIFT
     return new, bool(new & FEX)
 

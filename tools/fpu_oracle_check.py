@@ -180,7 +180,7 @@ FREEZE = FIXTURES + '/freeze.json'
 AMENDMENTS = FIXTURES + '/amendments.json'
 PHASE_START = '74fa9e694996d08f1de0cc48efcfa83ed6206e5b'
 FREEZE_SHA256 = '7383a9e100de5eae7d300ba5222d44f4bb70b2657724e540358cf20aee095d56'
-AMENDMENTS_SHA256 = 'b9644c30e9947a90c6827babbbbb3495780f46991c01f1a9ce4791cb2e156abd'
+AMENDMENTS_SHA256 = '974f22736970a974cbaa5ab5fc26dd79ce9488a74ced6e30a5840ade70400032'
 MODEL_BASELINE = FIXTURES + '/model-baseline.md'
 TESTFLOAT_RECEIPT = FIXTURES + '/testfloat-receipt.md'
 HOST_RECEIPT = FIXTURES + '/host-differential-receipt.md'
@@ -1153,6 +1153,9 @@ SWEEP_FORM_WORDS = 64
 SWEEP_PROFILE7_KEYS = 117
 SWEEP_PROFILE8_KEYS = 166
 SWEEP_ACCEPT = 49
+# The frozen sweep header records the Phase-49 model digest. The file is decode-only, so a
+# later model amendment must not rewrite it; check the header against this pin, not the model.
+SWEEP_MODEL_SHA256 = '7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084'
 
 
 def load_model(root, names):
@@ -1366,9 +1369,11 @@ def check_sweep(root):
     require(header7 == SWEEP_PROFILE7_KEYS,
             'sweep header profile-7 keys are %d, expected %d'
             % (header7, SWEEP_PROFILE7_KEYS))
-    require('model_sha256=' + hashlib.sha256((root / MODEL).read_bytes()).hexdigest()
-            in text.split('\n')[0],
-            'sweep header model digest differs from the model')
+    # The sweep is decode-only evidence and its header is frozen provenance: it records the
+    # Phase-49 model digest, not the live one, so a model amendment (e.g. the Phase-50 FPCC
+    # correction) leaves the frozen file byte-identical.
+    require('model_sha256=' + SWEEP_MODEL_SHA256 in text.split('\n')[0],
+            'sweep header model digest differs from the pinned Phase-49 digest')
     entries, seen = [], set()
     for line in text.split('\n'):
         if not line or line.startswith('#'):
