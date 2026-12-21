@@ -10,8 +10,9 @@
  * the private allocation-test seam. It is read back and checked in full before the instruction runs.
  *
  * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux), the
- * single add/sub/mul/div arithmetic classes (fadds, fsubs, fmuls, fdivs) and the single fused multiply-add
- * classes (fmadds, fmsubs, fnmadds, fnmsubs) run every frozen vector and known answer through the seam.
+ * single add/sub/mul/div arithmetic classes (fadds, fsubs, fmuls, fdivs), the single fused multiply-add
+ * classes (fmadds, fmsubs, fnmadds, fnmsubs) and the move/select classes (fsel, fneg, fabs, fnabs, fmr,
+ * frsp) run every frozen vector and known answer through the seam.
  * --only and --class (comma lists) narrow the run; the class is
  * the form id before the slash of a case id. --wrong-result corrupts one field of the expected result of the
  * first selected retiring case and exits 42 when exactly that field's difference is reported. The field is one of
@@ -54,11 +55,12 @@ struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; }
 struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
 struct form { char name[32]; int admit, refuse, executed, scanned; };
 
-/* The forms this plan executes: the eight single loads/stores, the single add/sub/mul/div arithmetic and the
- * four single fused multiply-add forms. */
+/* The forms this plan executes: the eight single loads/stores, the single add/sub/mul/div arithmetic, the
+ * four single fused multiply-add forms and the move/select forms. */
 static const char *supported_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
                                         "fadds", "fsubs", "fmuls", "fdivs",
-                                        "fmadds", "fmsubs", "fnmadds", "fnmsubs"};
+                                        "fmadds", "fmsubs", "fnmadds", "fnmsubs",
+                                        "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp"};
 
 static struct form forms[MAX_FORMS];
 static unsigned form_count;
@@ -715,6 +717,18 @@ static const char *decoded_form(uint32_t word) {
         if (xo == 28u) return "fmsubs";
         if (xo == 31u) return "fnmadds";
         if (xo == 30u) return "fnmsubs";
+    }
+    if (op == 63u) {
+        /* fsel is the A-form (XO 23); the X-form moves are the 10-bit XO. Reserved-field and Rc words keep
+         * their form so their refusal case runs. */
+        const unsigned xo5 = (word >> 1) & 0x1fu;
+        if (xo5 == 23u) return "fsel";
+        const unsigned xo = (word >> 1) & 0x3ffu;
+        if (xo == 40u) return "fneg";
+        if (xo == 264u) return "fabs";
+        if (xo == 136u) return "fnabs";
+        if (xo == 72u) return "fmr";
+        if (xo == 12u) return "frsp";
     }
     return NULL;
 }

@@ -758,6 +758,50 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         }
         return GC_UNSUPPORTED;
     }
+    case 63: {
+        /* Floating-point A-form and X-form moves. The floating-point capability and MSR[FP] are checked before
+         * any register read, and Rc must be zero. fsel takes all four FR fields; the X-form moves reserve the
+         * FR-A field (bits 16-20) and read frB. The double A-forms are not implemented by this plan and are
+         * refused. */
+        if (!fp || !(m->intr.msr & GC_MSR_FP) || (word & 1u)) return GC_UNSUPPORTED;
+        const unsigned xo5 = (word >> 1) & 0x1fu;
+        if (xo5 == 23u) {
+            /* fsel frD,frA,frB,frC (A-form XO 23). */
+            if (fpu_exec_fsel(m, rt, ra, rb, (word >> 6) & 31u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo5 == 18u || xo5 == 20u || xo5 == 21u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
+            xo5 == 31u)
+            return GC_UNSUPPORTED;
+        if (ra != 0u) return GC_UNSUPPORTED;
+        const unsigned xo = (word >> 1) & 0x3ffu;
+        if (xo == 40u) {
+            /* fneg frD,frB (XO 40). */
+            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FNEG) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 264u) {
+            /* fabs frD,frB (XO 264). */
+            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FABS) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 136u) {
+            /* fnabs frD,frB (XO 136). */
+            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FNABS) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 72u) {
+            /* fmr frD,frB (XO 72). */
+            if (fpu_exec_move(m, rt, rb, FPU_MOVE_FMR) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 12u) {
+            /* frsp frD,frB (XO 12). */
+            if (fpu_exec_frsp(m, rt, rb) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        return GC_UNSUPPORTED;
+    }
     default: return GC_UNSUPPORTED;
     }
 retire:

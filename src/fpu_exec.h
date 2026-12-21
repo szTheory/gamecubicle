@@ -207,6 +207,62 @@ static inline int fpu_exec_fma(gc_machine *m, unsigned frt, unsigned fra, unsign
     return GC_BUDGET_EXHAUSTED;
 }
 
+/* The X-form bit moves. fneg, fabs, fnabs and fmr rewrite frB's bits with no FPSCR change. */
+enum { FPU_MOVE_FMR = 0, FPU_MOVE_FNEG, FPU_MOVE_FABS, FPU_MOVE_FNABS };
+
+/* fsel: frD takes frC exactly when frA is neither NaN nor negative; otherwise it takes frB. A NaN (quiet or
+ * signalling), negative zero, negative normal, negative denormal and negative infinity all select frB. No FPSCR
+ * bit changes, and the operands are read before the write so a frD alias cannot disturb the selection. */
+static inline int fpu_exec_fsel(gc_machine *m, unsigned frt, unsigned fra, unsigned frb, unsigned frc) {
+    fpu_val va;
+    fpu_unpack(m->fpu.fpr[fra], 64, &va);
+    const int choose_c = va.kind != FPU_QNAN && va.kind != FPU_SNAN && va.sign == 0;
+    const uint64_t bits = choose_c ? m->fpu.fpr[frc] : m->fpu.fpr[frb];
+    m->fpu.fpr[frt] = bits;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* fneg, fabs, fnabs and fmr: a bit rewrite of frB with no FPSCR change. */
+static inline int fpu_exec_move(gc_machine *m, unsigned frt, unsigned frb, int kind) {
+    const uint64_t src = m->fpu.fpr[frb];
+    uint64_t bits;
+    if (kind == FPU_MOVE_FNEG) bits = src ^ (UINT64_C(1) << 63);
+    else if (kind == FPU_MOVE_FABS) bits = src & ~(UINT64_C(1) << 63);
+    else if (kind == FPU_MOVE_FNABS) bits = src | (UINT64_C(1) << 63);
+    else bits = src;
+    m->fpu.fpr[frt] = bits;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* frsp: round a binary64 operand to binary32 under the current RN mode, take the FPRF class from the 32-bit
+ * result, then widen the single exactly. A NaN keeps the top 23 fraction bits, clears the low 29 and sets the
+ * quiet bit, raising VXSNAN for a signalling operand. Every path commits through fpu_finish. */
+static inline int fpu_exec_frsp(gc_machine *m, unsigned frt, unsigned frb) {
+    const uint64_t src = m->fpu.fpr[frb];
+    fpu_val v;
+    fpu_unpack(src, 64, &v);
+    if (v.kind == FPU_QNAN || v.kind == FPU_SNAN) {
+        const uint64_t frac = (v.mag & ~((UINT64_C(1) << 29) - 1u)) | (UINT64_C(1) << 51);
+        const uint64_t bits = ((uint64_t)(v.sign & 1) << 63) | (UINT64_C(0x7FF) << 52) | frac;
+        const uint32_t raised = v.kind == FPU_SNAN ? FPU_VXSNAN : 0u;
+        if (fpu_finish(&m->fpu, frt, bits, raised, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    if (v.kind == FPU_INF || v.kind == FPU_ZERO) {
+        if (fpu_finish(&m->fpu, frt, src, 0u, 0, 0, fpu_fprf_class(src, 64))) return GC_UNSUPPORTED;
+        return GC_BUDGET_EXHAUSTED;
+    }
+    const int mode = (int)(m->fpu.fpscr & 3u);
+    fpu_big mag;
+    fpu_big_set_shifted(&mag, v.mag, 0);
+    uint32_t raised;
+    uint64_t bits = fpu_round_pack(v.sign, &mag, v.exp, 32, mode, &raised);
+    const uint32_t cls = fpu_fprf_class(bits, 32);
+    bits = fpu_single_to_double((uint32_t)bits);
+    if (fpu_finish(&m->fpu, frt, bits, raised, raised ? 1 : 0, raised ? 1 : 0, cls)) return GC_UNSUPPORTED;
+    return GC_BUDGET_EXHAUSTED;
+}
+
 /* The D-form and indexed single-precision loads. The effective address is computed in 32 bits by the caller;
  * natural 4-byte alignment and the mapped RAM/alias range are checked before any byte or register changes, so a
  * fault leaves the FPR file, the GPR file and memory untouched. The 32-bit pattern is widened exactly; FPSCR is
