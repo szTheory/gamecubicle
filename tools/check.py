@@ -480,6 +480,12 @@ def cpu_hook(script, args, tag, sample):
                 exact_line=True)
 
 
+# The FPU checker self-test names every caught fault in one comma-joined `caught=` payload, so its hook needs a value
+# pattern wider than the plain positive-count/name one. The sample is the exact measured line.
+FPU_ORACLE_SELF_TEST_LINE = re.compile(
+    r"FPU_ORACLE_PASS mode=self-test cases=([1-9][0-9]*) caught=[a-z0-9_,]+")
+
+
 def cpu_exact_controls(exe, flags_and_markers):
     return tuple({"exe": exe, "flag": flag, "mode": "exact", "text": marker} for flag, marker in flags_and_markers)
 
@@ -845,9 +851,11 @@ SI_STAGES = (
                     cpu_hook(FPU_ORACLE_SCRIPT, ("--check-upstream",), "FPU_ORACLE_PASS mode=check-upstream",
                              "FPU_ORACLE_PASS mode=check-upstream upstreams=2 files=15 licenses=2"),
                     cpu_hook(FPU_ORACLE_SCRIPT, ("--check-public",), "FPU_ORACLE_PASS mode=check-public",
-                             "FPU_ORACLE_PASS mode=check-public files=24"),
-                    cpu_hook(FPU_ORACLE_SCRIPT, ("--self-test",), "FPU_ORACLE_PASS mode=self-test",
-                             "FPU_ORACLE_PASS mode=self-test cases=23"))),
+                             "FPU_ORACLE_PASS mode=check-public files=38"),
+                    {"script": FPU_ORACLE_SCRIPT, "when": "self_test", "isolated": True,
+                     "args": ("--self-test",), "pattern": FPU_ORACLE_SELF_TEST_LINE,
+                     "sample": "FPU_ORACLE_PASS mode=self-test cases=51 caught=duplicate_form_id,wrong_admit_count,key_collision,missing_float_row,wrong_word,private_path,spike_missing_floor,spike_wrong_producer,spike_tests_sum,spike_private_path,ledger_unresolved,ledger_missing_rule,ledger_resolved_project_cite,ledger_project_manual_cite,ledger_private_path,contradiction_missing_rule,contradiction_wrong_status,contradiction_missing_claim,bounds_missing_runtime_key,bounds_nonpositive,receipt_missing,receipt_no_archive_hash,receipt_private_path,receipt_generated_case,receipt_divergence_no_resolution,receipt_qemu_pass_without_model,spike_stop_refused,spike_expect_stop_pass,spike_stop_malformed,vector_changed_line,vector_form_without_case,vector_policy_label_without_case,vector_missing_mode,known_without_derivation,known_count_below_60,known_unknown_cite,known_edge_without_answer,known_missing_form,known_model_disagrees,bulk_flipped_digest,bulk_cases_255,bulk_crlf_block,sweep_flipped_word,sweep_profile7_accept,sweep_missing_form_word,history_frozen_input_changed,history_phase_start_reordered,history_amendments_not_empty,history_missing_freeze_commit,history_shallow_unavailable,history_export_unavailable",
+                     "exact_line": True})),
     si_stage("48b", "fixtures/fpu-oracle/bounds.json", requires="48i",
              sources=("fixtures/fpu-oracle/bounds.json", "fixtures/fpu-oracle/baseline.md",
                       "tools/fpu_bench_verdict.py", "tools/bench.py", "tools/bench_verdict.py", FPU_ORACLE_SCRIPT),
