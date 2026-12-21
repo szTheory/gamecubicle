@@ -1,13 +1,20 @@
 /* homebrew-fpu-1 (profile 8) scalar floating-point tracer and state tests.
  *
- * usage: fpu_api <inventory.tsv> <vectors.txt> <known-answers.txt> [--only forms]
+ * usage: fpu_api <inventory.tsv> <vectors.txt> <known-answers.txt>
+ *                [--only forms] [--class classes] [--wrong-result[=field]]
  *
  * The Phase-50 tracer runs one default-state fadds through gc_advance on profile 8, proves the same word is
- * refused on profile 7, and (as the plan grows) the inspector, the private seam and the handler round trip.
- * The public API has no register or memory writes, so the starting state is built by guest instructions before
- * the instruction under test and by DOL data sections; it is read back and checked before the instruction runs.
- * The frozen oracle files are parsed here so the grammar is exercised; the seam-backed vector run arrives with
- * the private test seam. */
+ * refused on profile 7, and the inspector, the private seam, the handler round trip and the MSR[FP] policy. The
+ * public API has no register or memory writes, so the starting state is built by guest instructions before the
+ * instruction under test and by DOL data sections; the FPR/FPSCR/MSR state the public API cannot write is set by
+ * the private allocation-test seam. It is read back and checked in full before the instruction runs.
+ *
+ * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux) run every
+ * frozen vector and known answer through the seam. --only and --class (comma lists) narrow the run; the class is
+ * the form id before the slash of a case id. --wrong-result corrupts one field of the expected result of the
+ * first selected retiring case and exits 42 when exactly that field's difference is reported. The field is one of
+ * fpr (the default), fpscr, msr and stop (the expected stop reason of the first selected case, a refusal
+ * included), so each compared field class has its own control. */
 #include <gamecubicle/gamecubicle.h>
 #include "test_fpu.h"
 #include "test_int.h"
@@ -17,7 +24,10 @@
 
 #define TEST_PC UINT32_C(0x80010000)
 #define VEC_EXT UINT32_C(0x80000500)
+#define FPU_WINDOW UINT32_C(0x80100000)
+#define FPU_WINDOW_BYTES 4096u
 #define MAX_LINE 1024u
+#define MAX_FORMS 512u
 #define MAX_MEM 8u
 #define MAX_MEM_BYTES 128u
 #define MAX_DATA 11u
@@ -25,7 +35,8 @@
 #define IMAGE_BYTES (256u + 4u * (MAX_PROLOGUE + 4u) + MAX_DATA * MAX_MEM_BYTES)
 
 enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
-       DIFF_XER = 64, DIFF_FPR = 128, DIFF_FPSCR = 256, DIFF_MSR = 512, DIFF_MEMORY = 1024 };
+       DIFF_XER = 64, DIFF_FPR = 128, DIFF_FPSCR = 256, DIFF_MSR = 512, DIFF_MEMORY = 1024,
+       DIFF_RAM = 2048 };
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FPU_API_FAIL line=%d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
@@ -39,8 +50,16 @@ struct state {
 };
 struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; };
 struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
+struct form { char name[32]; int admit, refuse, executed, scanned; };
 
-static const char *only_list;
+static const char *load_store_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux"};
+
+static struct form forms[MAX_FORMS];
+static unsigned form_count;
+static const char *only_list, *class_list;
+static int wrong_result, wrong_stop;
+static unsigned wrong_diff;
+static uint8_t *ram_actual, *ram_expected;
 
 /* ---- parsing ------------------------------------------------------------------------------------------ */
 
@@ -155,8 +174,7 @@ static void parse_case(char *line, int known, struct vcase *c) {
     parse_list(c, out, 1);
 }
 
-/* Parses every case of one oracle file and counts it. The seam-backed execution of these cases arrives with
- * the private test seam; here the parse proves the grammar. */
+/* Parses every case of one oracle file and counts it. Execution is in run_file. */
 static unsigned parse_file(const char *path, int known) {
     char line[MAX_LINE];
     unsigned count = 0;
@@ -170,6 +188,43 @@ static unsigned parse_file(const char *path, int known) {
     }
     CHECK(!fclose(f) && count);
     return count;
+}
+
+/* The FPU inventory: form id and disposition. The load/store forms must be admitted; the refusal surface is
+ * exercised by the vectors and known answers themselves. */
+static void load_inventory(const char *path) {
+    char line[MAX_LINE];
+    FILE *f = fopen(path, "r");
+    CHECK(f);
+    while (read_line(f, line)) {
+        if (line[0] == '#' || !line[0] || !strncmp(line, "form_id\t", 8)) continue;
+        char *name = strtok(line, "\t");
+        char *disp = strtok(NULL, "\t");
+        CHECK(name && disp && form_count < MAX_FORMS);
+        struct form *row = &forms[form_count++];
+        CHECK(strlen(name) < sizeof(row->name));
+        strcpy(row->name, name);
+        row->admit = !strcmp(disp, "admit");
+        row->refuse = !strcmp(disp, "refuse");
+        CHECK(row->admit || row->refuse);
+    }
+    CHECK(!fclose(f) && form_count);
+}
+
+static struct form *find_form_name(const char *name) {
+    for (unsigned i = 0; i < form_count; ++i)
+        if (!strcmp(forms[i].name, name)) return &forms[i];
+    return NULL;
+}
+
+static struct form *find_form(const char *id) {
+    const char *slash = strrchr(id, '/');
+    CHECK(slash);
+    const size_t n = (size_t)(slash - id);
+    for (unsigned i = 0; i < form_count; ++i)
+        if (strlen(forms[i].name) == n && !memcmp(forms[i].name, id, n)) return &forms[i];
+    fprintf(stderr, "FPU_API_FAIL unknown form in case %s\n", id);
+    exit(1);
 }
 
 /* ---- image -------------------------------------------------------------------------------------------- */
@@ -286,28 +341,49 @@ static unsigned compare_registers(const struct observed *o, const struct state *
     return diff;
 }
 
-static unsigned compare_memory(const gc_machine *m, const struct state *s) {
-    unsigned diff = 0;
-    for (unsigned i = 0; i < s->mems; ++i) {
-        uint8_t actual[MAX_MEM_BYTES];
-        CHECK(gc_read_memory(m, s->mem[i].address, actual, s->mem[i].size) == GC_OK);
-        if (memcmp(actual, s->mem[i].bytes, s->mem[i].size)) diff |= DIFF_MEMORY;
-    }
-    return diff;
+static void overlay(uint8_t *window, uint32_t base, const struct state *s) {
+    for (unsigned i = 0; i < s->mems; ++i)
+        if (s->mem[i].address - base < FPU_WINDOW_BYTES)
+            memcpy(window + (s->mem[i].address - base), s->mem[i].bytes, s->mem[i].size);
+}
+
+/* One window covering every load/store vector address: zeros, overlaid with the input entries and then, after
+ * the step, the output entries. It proves a load or a refusal leaves the input memory untouched and a store
+ * writes exactly its bytes. */
+static unsigned compare_window(const gc_machine *m, const struct state *in, const struct state *out) {
+    uint8_t expected[FPU_WINDOW_BYTES] = {0}, actual[FPU_WINDOW_BYTES];
+    overlay(expected, FPU_WINDOW, in);
+    if (out) overlay(expected, FPU_WINDOW, out);
+    CHECK(gc_read_memory(m, FPU_WINDOW, actual, sizeof(actual)) == GC_OK);
+    return memcmp(expected, actual, sizeof(actual)) ? DIFF_MEMORY : 0;
+}
+
+/* All of RAM against the loaded image and the input memory (for a word that must change nothing). */
+static unsigned compare_ram(const gc_machine *m, const struct image *im, const struct state *in) {
+    CHECK(gc_read_memory(m, GC_HOMEBREW_RAM_BASE, ram_actual, GC_HOMEBREW_RAM_SIZE) == GC_OK);
+    memcpy(ram_expected + (im->entry - GC_HOMEBREW_RAM_BASE), im->bytes + 256, 4 * im->words);
+    for (unsigned i = 0; i < in->mems; ++i)
+        memcpy(ram_expected + (in->mem[i].address - GC_HOMEBREW_RAM_BASE), in->mem[i].bytes, in->mem[i].size);
+    const int differs = memcmp(ram_actual, ram_expected, GC_HOMEBREW_RAM_SIZE);
+    memset(ram_expected + (im->entry - GC_HOMEBREW_RAM_BASE), 0, 4 * im->words);
+    for (unsigned i = 0; i < in->mems; ++i)
+        memset(ram_expected + (in->mem[i].address - GC_HOMEBREW_RAM_BASE), 0, in->mem[i].size);
+    return differs ? DIFF_RAM : 0;
 }
 
 /* ---- one case ----------------------------------------------------------------------------------------- */
 
-static unsigned run_case(gc_profile_id profile, const struct vcase *c, int fpu) {
+static unsigned run_case(gc_machine *m, const struct vcase *c, int fpu, int full_ram) {
     static struct image im;
     uint32_t words[MAX_PROLOGUE + 1u];
     const size_t n = prologue(words, &c->in);
     CHECK(n <= MAX_PROLOGUE);
     words[n] = c->word;
     build_image(&im, words, n + 1, &c->in);
-    gc_machine *m = NULL;
-    const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
-    CHECK(gc_create_homebrew_ex(&options, im.bytes, im.size, &m) == GC_OK);
+    CHECK(gc_load_homebrew(m, GC_CONTENT_DOL, im.bytes, im.size) == GC_OK);
+
+    gc_progress p;
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK);
 
     /* The private seam supplies the FPR/FPSCR/MSR state the public API cannot write. It exists only for the
      * floating-point profile; profile 7 refuses it, so it is applied only there. */
@@ -319,25 +395,33 @@ static unsigned run_case(gc_profile_id profile, const struct vcase *c, int fpu) 
         CHECK(gc_test_fpu_set(m, &regs, c->in.msr) == 1);
     }
 
-    gc_progress p;
-    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK);
     struct state before = c->in;
     before.pc = TEST_PC;
     struct observed o = observe(m, fpu);
-    if (p.stop != GC_BUDGET_EXHAUSTED || p.retired != n || compare_registers(&o, &before, fpu)) {
-        gc_destroy(m);
+    if (p.stop != GC_BUDGET_EXHAUSTED || p.retired != n || compare_registers(&o, &before, fpu) ||
+        compare_window(m, &c->in, NULL))
         return DIFF_PRE;
-    }
+
+    gc_guest_time t0;
+    t0.struct_size = (uint32_t)sizeof(t0);
+    CHECK(gc_read_guest_time(m, &t0) == GC_OK);
 
     CHECK(gc_advance(m, 1, &p) == GC_OK);
+
+    gc_guest_time t1;
+    t1.struct_size = (uint32_t)sizeof(t1);
+    CHECK(gc_read_guest_time(m, &t1) == GC_OK);
+
     const int retired = c->stop == GC_BUDGET_EXHAUSTED;
     o = observe(m, fpu);
     unsigned diff = compare_registers(&o, &c->out, fpu);
     if (p.stop != c->stop || p.retired != (retired ? 1u : 0u) || p.pc != c->out.pc ||
         p.instruction != (retired ? 0u : c->word))
         diff |= DIFF_PROGRESS;
-    diff |= compare_memory(m, &c->out);
-    gc_destroy(m);
+    /* A refused or faulting word adds no model time; a retired one adds exactly one retirement. */
+    if (t1.ticks != t0.ticks + (retired ? t0.ticks_per_retired : 0u)) diff |= DIFF_PROGRESS;
+    diff |= compare_window(m, &c->in, &c->out);
+    if (full_ram) diff |= compare_ram(m, &im, &c->in);
     return diff;
 }
 
@@ -350,6 +434,18 @@ static int listed(const char *list, const char *name) {
         at = comma ? comma + 1 : NULL;
     }
     return 0;
+}
+
+static int is_load_store(const char *name) {
+    for (unsigned i = 0; i < sizeof(load_store_names) / sizeof(load_store_names[0]); ++i)
+        if (!strcmp(load_store_names[i], name)) return 1;
+    return 0;
+}
+
+static int selected(const char *id, const char *form_name) {
+    if (!only_list && !class_list) return is_load_store(form_name);
+    if (only_list && (listed(only_list, form_name) || listed(only_list, id))) return 1;
+    return class_list && listed(class_list, form_name);
 }
 
 /* ---- cases -------------------------------------------------------------------------------------------- */
@@ -370,8 +466,29 @@ static const struct vcase profile7_case = {
     {{0}, 0, 0, 0, 0, TEST_PC, 0, {0}, 0, 0, {0}},
 };
 
+/* A load/store word on homebrew-cpu-1: the constant fp flag is false, so it is refused before any address is
+ * formed (an lfs at EA 0 would otherwise fault) and changes nothing. This proves the flag, not only MSR[FP]. */
+static const struct vcase profile7_lfs_case = {
+    "lfs_profile7_refused", UINT32_C(0xc0640000), GC_UNSUPPORTED,
+    {{0}, 0, 0, 0, 0, TEST_PC, 0, {0}, 0, 0, {0}},
+    {{0}, 0, 0, 0, 0, TEST_PC, 0, {0}, 0, 0, {0}},
+};
+
+static gc_machine *make_profile(gc_profile_id profile) {
+    const uint32_t nop = UINT32_C(0x60000000);
+    static struct image im;
+    const struct state none = {0};
+    build_image(&im, &nop, 1, &none);
+    gc_machine *m = NULL;
+    const gc_create_options o = {sizeof(o), 0, profile, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
+    return m;
+}
+
 static unsigned run_named(const char *name, gc_profile_id profile, const struct vcase *c, int fpu) {
-    const unsigned diff = run_case(profile, c, fpu);
+    gc_machine *m = make_profile(profile);
+    const unsigned diff = run_case(m, c, fpu, 0);
+    gc_destroy(m);
     if (diff) {
         fprintf(stderr, "FPU_API_DIFF case=%s word=%08x diff=0x%x\n", name, (unsigned)c->word, diff);
         return 1;
@@ -384,17 +501,6 @@ static int wanted(const char *name) { return !only_list || listed(only_list, nam
 /* ---- inspector, seam and load-zeroing cases ----------------------------------------------------------- */
 
 static void poison_float(gc_float_registers *r) { memset(r, 0xA5, sizeof(*r)); }
-
-static gc_machine *make_profile(gc_profile_id profile) {
-    const uint32_t nop = UINT32_C(0x60000000);
-    static struct image im;
-    const struct state none = {0};
-    build_image(&im, &nop, 1, &none);
-    gc_machine *m = NULL;
-    const gc_create_options o = {sizeof(o), 0, profile, GC_CONTENT_DOL};
-    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
-    return m;
-}
 
 static void inspector_cases(void) {
     CHECK(sizeof(gc_float_registers) == 264);
@@ -563,50 +669,175 @@ static void guest_clear_refusals(void) {
     gc_destroy(m);
 }
 
+/* ---- the model vector runner ------------------------------------------------------------------------- */
+
+/* The --wrong-result controls: one corruption of the expected result per compared field class. */
+static const struct { const char *field; unsigned diff; } wrong_fields[] = {
+    {"fpr", DIFF_FPR}, {"fpscr", DIFF_FPSCR}, {"msr", DIFF_MSR}, {"stop", DIFF_PROGRESS},
+};
+
+static void corrupt(struct state *out) {
+    if (wrong_diff == DIFF_FPR) out->fpr[3] ^= 1u;
+    else if (wrong_diff == DIFF_FPSCR) out->fpscr ^= 1u;
+    else { CHECK(wrong_diff == DIFF_MSR); out->msr ^= 1u; }
+}
+
+/* The eight single-precision load/store encodings, decided from the word itself. The frozen vectors group a
+ * handful of unlisted words under the lfs label; those words are not load/store encodings and the full emulator
+ * may execute them as integer instructions, so the run filters on the decoded form rather than the case label
+ * (the Phase-50 50-02 decision). */
+static const char *decoded_load_store_form(uint32_t word) {
+    const unsigned op = word >> 26;
+    if (op == 48u) return "lfs";
+    if (op == 49u) return "lfsu";
+    if (op == 52u) return "stfs";
+    if (op == 53u) return "stfsu";
+    if (op == 31u) {
+        const unsigned xo = (word >> 1) & 0x3ffu;
+        if (xo == 535u) return "lfsx";
+        if (xo == 567u) return "lfsux";
+        if (xo == 663u) return "stfsx";
+        if (xo == 695u) return "stfsux";
+    }
+    return NULL;
+}
+
+/* Runs every selected line of one oracle file; returns the number of differing cases. */
+static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *admit, unsigned *refuse) {
+    char line[MAX_LINE];
+    unsigned failures = 0;
+    static struct vcase c;
+    FILE *f = fopen(path, "r");
+    CHECK(f);
+    while (read_line(f, line)) {
+        if (line[0] == '#' || !line[0]) continue;
+        parse_case(line, known, &c);
+        struct form *form = find_form(c.id);
+        if (!selected(c.id, form->name)) continue;
+        const char *decoded = decoded_load_store_form(c.word);
+        if (!decoded || strcmp(decoded, form->name)) continue;
+        if (wrong_result) {
+            if (!wrong_stop && c.stop != GC_BUDGET_EXHAUSTED) continue;
+            if (wrong_stop) c.stop = c.stop == GC_UNSUPPORTED ? GC_MEMORY_FAULT : GC_UNSUPPORTED;
+            else corrupt(&c.out);
+            const unsigned diff = run_case(m, &c, 1, 0);
+            if (diff == wrong_diff) {
+                fprintf(stderr, "EXPECTED_FPU_API_WRONG_RESULT\n");
+                exit(42);
+            }
+            fprintf(stderr, "FPU_API_FAIL wrong-result control case=%s diff=0x%x\n", c.id, diff);
+            exit(1);
+        }
+        const int full_ram = c.stop != GC_BUDGET_EXHAUSTED && !form->scanned; /* one full scan per refusal form */
+        form->scanned |= full_ram;
+        const unsigned diff = run_case(m, &c, 1, full_ram);
+        if (diff && ++failures <= 20)
+            fprintf(stderr, "FPU_API_DIFF %s case=%s word=%08x diff=0x%x\n", known ? "known" : "vector", c.id,
+                    (unsigned)c.word, diff);
+        if (c.stop == GC_BUDGET_EXHAUSTED) ++*admit; else ++*refuse;
+        ++form->executed;
+    }
+    CHECK(!fclose(f));
+    return failures;
+}
+
+/* ---- report ------------------------------------------------------------------------------------------- */
+
+static unsigned report_count;
+
+static void report_entry(const char *name, unsigned checks) {
+    printf("%s{\"name\":\"%s\",\"checks\":%u,\"status\":\"passed\"}", report_count ? "," : "", name, checks);
+    ++report_count;
+}
+
 int main(int argc, char **argv) {
     CHECK(argc >= 4);
     for (int i = 4; i < argc; ++i) {
         if (!strcmp(argv[i], "--only") && i + 1 < argc) only_list = argv[++i];
-        else { fprintf(stderr, "FPU_API_FAIL unknown argument %s\n", argv[i]); return 1; }
+        else if (!strcmp(argv[i], "--class") && i + 1 < argc) class_list = argv[++i];
+        else if (!strcmp(argv[i], "--wrong-result")) { wrong_result = 1; wrong_diff = DIFF_FPR; }
+        else if (!strncmp(argv[i], "--wrong-result=", 15)) {
+            const char *field = argv[i] + 15;
+            unsigned found = 0;
+            for (size_t k = 0; k < sizeof(wrong_fields) / sizeof(wrong_fields[0]); ++k)
+                if (!strcmp(wrong_fields[k].field, field)) { wrong_diff = wrong_fields[k].diff; found = 1; }
+            CHECK(found);
+            wrong_result = 1;
+        } else { fprintf(stderr, "FPU_API_FAIL unknown argument %s\n", argv[i]); return 1; }
     }
-    /* Parse the frozen oracle files so the grammar is exercised end to end. */
+    wrong_stop = wrong_diff == DIFF_PROGRESS;
+
+    load_inventory(argv[1]);
+    for (unsigned i = 0; i < sizeof(load_store_names) / sizeof(load_store_names[0]); ++i) {
+        const struct form *row = find_form_name(load_store_names[i]);
+        CHECK(row && row->admit);
+    }
+
     const unsigned vectors = parse_file(argv[2], 0);
     const unsigned known = parse_file(argv[3], 1);
 
-    unsigned failures = 0, cases = 0;
-    if (!only_list) {
+    ram_actual = malloc(GC_HOMEBREW_RAM_SIZE);
+    ram_expected = calloc(1, GC_HOMEBREW_RAM_SIZE);
+    CHECK(ram_actual && ram_expected);
+
+    const int fixed = !only_list && !class_list;
+    unsigned failures = 0;
+    if (fixed) {
         inspector_cases();
         handler_fadds();
         profile4_entry_clears_fp();
         guest_clear_refusals();
-        cases += 4;
     }
-    if (wanted("fadds_zero")) {
-        failures += run_named("fadds_zero", GC_PROFILE_HOMEBREW_FPU, &tracer_case, 1);
-        ++cases;
-    }
-    if (wanted("fadds_profile7_refused")) {
+    const int tracer_ran = !class_list && wanted("fadds_zero");
+    const int profile7_ran = !class_list && wanted("fadds_profile7_refused");
+    const int profile7_lfs_ran = !class_list && wanted("lfs_profile7_refused");
+    if (tracer_ran) failures += run_named("fadds_zero", GC_PROFILE_HOMEBREW_FPU, &tracer_case, 1);
+    if (profile7_ran)
         failures += run_named("fadds_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &profile7_case, 0);
-        ++cases;
-    }
+    if (profile7_lfs_ran)
+        failures += run_named("lfs_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &profile7_lfs_case, 0);
+
+    gc_machine *m = make_profile(GC_PROFILE_HOMEBREW_FPU);
+    unsigned admit = 0, refuse = 0;
+    failures += run_file(m, argv[2], 0, &admit, &refuse);
+    failures += run_file(m, argv[3], 1, &admit, &refuse);
+    gc_destroy(m);
+    free(ram_actual);
+    free(ram_expected);
 
     if (failures) {
-        fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures, cases);
+        fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures,
+                (unsigned)((fixed ? 4u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
+                           (profile7_lfs_ran ? 1u : 0u) + admit + refuse));
         return 1;
     }
-    printf("FPU_API_PASS cases=%u vectors=%u known=%u\n", cases, vectors, known);
+    CHECK(!wrong_result); /* the control found no case to corrupt */
+    if (only_list || class_list) CHECK(admit + refuse);
+
+    const unsigned executed = (fixed ? 4u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
+                              (profile7_lfs_ran ? 1u : 0u) + admit + refuse;
+    printf("FPU_API_PASS cases=%u admit=%u refuse=%u vectors=%u known=%u\n", executed, admit, refuse, vectors, known);
 #ifdef NDEBUG
     const char *ndebug = "true";
 #else
     const char *ndebug = "false";
 #endif
     printf("{\"ndebug\":%s,\"cases\":[", ndebug);
-    printf("{\"name\":\"fpu_profile8_tracer\",\"checks\":1,\"status\":\"passed\"}");
-    printf(",{\"name\":\"fpu_profile7_refusal\",\"checks\":1,\"status\":\"passed\"}");
-    if (!only_list) printf(",{\"name\":\"fpu_inspector_seam\",\"checks\":1,\"status\":\"passed\"}");
-    if (!only_list) printf(",{\"name\":\"fpu_handler_fadds\",\"checks\":1,\"status\":\"passed\"}");
-    if (!only_list) printf(",{\"name\":\"fpu_profile4_entry\",\"checks\":1,\"status\":\"passed\"}");
-    if (!only_list) printf(",{\"name\":\"fpu_guest_clear_refusals\",\"checks\":1,\"status\":\"passed\"}");
+    if (fixed) {
+        report_entry("fpu_inspector_seam", 1);
+        report_entry("fpu_handler_fadds", 1);
+        report_entry("fpu_profile4_entry", 1);
+        report_entry("fpu_guest_clear_refusals", 1);
+    }
+    if (tracer_ran) report_entry("fpu_profile8_tracer", 1);
+    if (profile7_ran) report_entry("fpu_profile7_refusal", 1);
+    if (profile7_lfs_ran) report_entry("fpu_profile7_load_refusal", 1);
+    for (unsigned i = 0; i < form_count; ++i) {
+        if (!forms[i].executed || !is_load_store(forms[i].name)) continue;
+        char name[48];
+        snprintf(name, sizeof(name), "fpu_%s", forms[i].name);
+        report_entry(name, forms[i].executed);
+    }
     printf("]}\n");
     return 0;
 }
