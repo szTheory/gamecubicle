@@ -1563,8 +1563,22 @@ QNAN = 0x7ff8000000000001
 SNAN = 0x7ff0000000000001
 BIG = 0x7fe0000000000000
 NEG_BIG = 0xffe0000000000000
+# Operands chosen so that a directed rounding differs from nearest: a tie and a
+# value just above a midpoint, for both binary64 and binary32 results.
+P2_24 = 0x3e70000000000000
+P3_24 = 0x3e88000000000000
+NEG_P2_24 = 0xbe70000000000000
+NEG_P3_24 = 0xbe88000000000000
+P2_53 = 0x3ca0000000000000
+P3_53 = 0x3cb8000000000000
+NEG_P2_53 = 0xbca0000000000000
+NEG_P3_53 = 0xbcb8000000000000
+ONE_MINUS_2_24 = 0x3fefffffe0000000
+ONE_MINUS_2_53 = 0x3fefffffffffffff
+ONE_PLUS_2_52 = 0x3ff0000000000001
+ONE_PLUS_2_24 = 0x3ff0000010000000
 
-# Twenty structured operand pairs per binary form. Each pair is chosen for one
+# A structured operand pool per binary form. Each pair is chosen for one
 # property: exact, inexact, overflow, underflow, subnormal, signed zero, NaN,
 # SNaN or an invalid operation. The generator emits all four rounding modes for
 # every pair, which is the mode-discrimination property.
@@ -1574,6 +1588,8 @@ ADD_PAIRS = (
     (MIN_SUB, NEG_MIN_SUB), (INF, NEG_INF), (INF, ONE), (NEG_INF, NEG_INF),
     (QNAN, ONE), (SNAN, ONE), (HALF, HALF), (TENTH, ONE), (BIG, BIG),
     (NEG_MIN_SUB, MIN_SUB), (MAX, NEG_MAX), (MIN_NORMAL, MIN_NORMAL),
+    (ONE, P2_53), (ONE, NEG_P2_53), (ONE, P3_53), (ONE, NEG_P3_53),
+    (ONE, P2_24), (ONE, NEG_P2_24), (ONE, P3_24), (ONE, NEG_P3_24),
 )
 MUL_PAIRS = (
     (PZERO, ONE), (NZERO, ONE), (ONE, TWO), (NEG_ONE, TWO), (ONE, THIRD),
@@ -1581,6 +1597,7 @@ MUL_PAIRS = (
     (INF, PZERO), (NZERO, INF), (INF, TWO), (INF, NEG_TWO), (QNAN, ONE),
     (SNAN, ONE), (HALF, HALF), (BIG, BIG), (MIN_NORMAL, MIN_NORMAL),
     (NEG_MIN_SUB, MIN_SUB), (THREE, THIRD),
+    (ONE_PLUS_2_52, ONE_PLUS_2_52), (ONE_PLUS_2_24, ONE_PLUS_2_24),
 )
 DIV_PAIRS = (
     (ONE, TWO), (NEG_ONE, TWO), (ONE, THREE), (TWO, THREE), (MAX, HALF),
@@ -1588,6 +1605,7 @@ DIV_PAIRS = (
     (INF, INF), (ONE, PZERO), (NEG_ONE, PZERO), (INF, TWO), (ONE, INF),
     (QNAN, ONE), (SNAN, ONE), (MIN_NORMAL, MIN_NORMAL), (THREE, TWO),
     (MIN_SUB, MIN_NORMAL), (HALF, THIRD),
+    (ONE, ONE_MINUS_2_53), (ONE, ONE_MINUS_2_24),
 )
 # Triples are (frA, frB, frC): the exact value is frA * frC + frB before the
 # form's sign rules. They cover FMA cancellation, one-rounding vs two, overflow
@@ -1599,7 +1617,8 @@ FMA_TRIPLES = (
     (INF, ONE, ONE), (QNAN, ONE, ONE), (SNAN, ONE, ONE), (BIG, NEG_BIG, BIG),
     (NEG_MIN_SUB, MIN_SUB, ONE), (THREE, NEG_ONE, THIRD), (MIN_NORMAL,
     NEG_MIN_NORMAL, ONE), (HALF, NEG_ONE, TWO), (ONE, THREE, TWO),
-    (THIRD, NEG_ONE, THREE),
+    (THIRD, NEG_ONE, THREE), (THIRD, ONE, ONE), (THIRD, NEG_ONE, ONE),
+    (THREE, HALF, THIRD),
 )
 
 SINGLE_BYTES = ("40400000", "c0400000", "00000000", "80000000", "7f800000",
