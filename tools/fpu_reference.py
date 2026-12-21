@@ -130,6 +130,13 @@ GENERATED_QNAN = {32: 0x7FC00000, 64: 0x7FF8000000000000}
 SINGLE_FORMS = frozenset(("fadds", "fsubs", "fmuls", "fdivs", "fmadds", "fmsubs",
                           "fnmadds", "fnmsubs"))
 
+ALLOWED_IMPORTS = frozenset(("argparse", "ast", "hashlib", "json", "pathlib",
+                             "re", "sys", "fractions", "tempfile"))
+FORBIDDEN_CALLS = frozenset(("float", "complex", "round", "math.fma", "math.sqrt",
+                             "math.ldexp", "struct.unpack", "struct.pack",
+                             "numpy.float32", "numpy.float64"))
+SELF_TEST_FUNCS = frozenset(("command_self_test", "fraction_cross_check"))
+
 
 def require(ok, reason):
     if not ok:
@@ -1159,6 +1166,86 @@ def expect(word, inputs):
 
 
 # ---------------------------------------------------------------------------
+# AST gate
+# ---------------------------------------------------------------------------
+
+def dotted_name(func):
+    """The dotted name of a call target, or an empty string."""
+    parts = []
+    while isinstance(func, ast.Attribute):
+        parts.append(func.attr)
+        func = func.value
+    if isinstance(func, ast.Name):
+        parts.append(func.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def inside_self_test(node, parents):
+    """True when node is nested in a declared self-test function."""
+    current = node
+    while current in parents:
+        current = parents[current]
+        if isinstance(current, ast.FunctionDef) and current.name in SELF_TEST_FUNCS:
+            return True
+    return False
+
+
+def scan_ast(source_text):
+    """Reject host floating point in a source string; return the parsed tree."""
+    tree = ast.parse(source_text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, float):
+            raise ValueError("float literal at line %d" % node.lineno)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            raise ValueError("true division at line %d" % node.lineno)
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] not in ALLOWED_IMPORTS:
+                    raise ValueError("import not allowed: " + alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or not node.module:
+                raise ValueError("relative import not allowed")
+            if node.module.split(".")[0] not in ALLOWED_IMPORTS:
+                raise ValueError("import not allowed: " + node.module)
+        if isinstance(node, ast.Call):
+            name = dotted_name(node.func)
+            if name in FORBIDDEN_CALLS:
+                raise ValueError("host-FP call: " + name)
+            if name == "Fraction" and not inside_self_test(node, parents):
+                raise ValueError("Fraction outside the self-test")
+    return tree
+
+
+AST_CONTROLS = (
+    ("float literal", "value = 1.5\n", "float literal"),
+    ("true division", "value = 4 / 2\n", "true division"),
+    ("forbidden import", "import struct\n", "import not allowed: struct"),
+    ("host-FP call", "value = math.sqrt(4)\n", "host-FP call: math.sqrt"),
+    ("round call", "value = round(4)\n", "host-FP call: round"),
+    ("Fraction outside the self-test", "value = Fraction(1, 2)\n",
+     "Fraction outside the self-test"),
+)
+
+
+def ast_negative_controls():
+    for label, source, reason in AST_CONTROLS:
+        message = rejected(scan_ast, source)
+        if message is None or reason not in message:
+            raise ValueError("AST control not rejected: %s (%s)" % (label, message))
+
+
+def command_check_ast():
+    source = read_text("tools/fpu_reference.py")
+    scan_ast(source)
+    print("FPU_REF_AST_PASS files=1")
+
+
+# ---------------------------------------------------------------------------
 # Inventory and encodings
 # ---------------------------------------------------------------------------
 
@@ -1175,7 +1262,7 @@ REFUSES = 16
 
 
 def read_text(name, limit=MAX_BYTES):
-    path = ROOT / name
+    path = ROOT.joinpath(name)
     if not path.is_file():
         raise ValueError("missing file: " + name)
     data = path.read_bytes()
@@ -1507,7 +1594,7 @@ def command_generate():
     rows, order, refuse_words, not_assembled = load_forms()
     text = generate_vectors(rows, order, refuse_words)
     validate_vectors(text, rows, refuse_words, not_assembled)
-    (ROOT / VECTORS).write_bytes(text.encode("ascii"))
+    ROOT.joinpath(VECTORS).write_bytes(text.encode("ascii"))
 
 
 def command_check():
@@ -1552,12 +1639,169 @@ def negative_controls(text, rows, refuse_words):
             raise ValueError("negative control not rejected: %s (%s)" % (name, message))
 
 
+# ---------------------------------------------------------------------------
+# Model mutants and the Fraction cross-check
+# ---------------------------------------------------------------------------
+
+def _rn_only(fpscr):
+    """Mutant: every operation rounds to nearest."""
+    return RN_MODE
+
+
+def _swap(name, replacement):
+    old = globals()[name]
+    globals()[name] = replacement
+    return [(name, old)]
+
+
+MUTANTS = (
+    ("double_rounded_fma", lambda: _swap("_fma_exact", _fma_double_rounded)),
+    ("canonical_nan", lambda: _swap("_select_nan", _select_nan_canonical)),
+    ("after_rounding_tininess", lambda: _swap("_tiny", _tiny_after_rounding)),
+    ("rn_only", lambda: _swap("_mode", _rn_only)),
+)
+
+
+def mutant(apply):
+    """Context manager that applies a mutant and restores the seams on exit."""
+    class _Mutant:
+        def __enter__(self):
+            self.saved = apply()
+            return self
+
+        def __exit__(self, *_exc):
+            for name, value in self.saved:
+                globals()[name] = value
+            return False
+
+    return _Mutant()
+
+
+def _exact_operands(case):
+    """(form, operand bits) for an arithmetic known answer, or None."""
+    decoded = decode(int(case["word"], 16))
+    if decoded is None:
+        return None
+    form, ops = decoded
+    inputs, _memory = (parse_assignments(case["in"].split(","), False)
+                       if case["in"] != "-" else ({}, {}))
+    def reg(index):
+        return inputs.get("f%d" % index, 0)
+    if form in ("fadd", "fadds", "fsub", "fsubs", "fdiv", "fdivs", "fmul", "fmuls"):
+        return form, (reg(ops[1]), reg(ops[2]))
+    if form in ("fmadd", "fmadds", "fmsub", "fmsubs", "fnmadd", "fnmadds",
+                "fnmsub", "fnmsubs"):
+        return form, (reg(ops[1]), reg(ops[2]), reg(ops[3]))
+    return None
+
+
+def fraction_cross_check(cases):
+    """Compare the integer kernel's exact value with Fraction arithmetic.
+
+    Fraction is a second opinion built from the integer tuple, never the oracle.
+    """
+    def finite_value(bits):
+        kind, sign, mag, exp = unpack(bits, 64)
+        if kind == "zero":
+            return Fraction(0)
+        if kind not in ("normal", "subnormal"):
+            return None
+        value = Fraction(mag) * Fraction(2) ** exp
+        return -value if sign else value
+
+    checked = 0
+    for case in cases:
+        info = _exact_operands(case)
+        if info is None:
+            continue
+        form, operand_bits = info
+        values = [finite_value(bits) for bits in operand_bits]
+        if any(value is None for value in values):
+            continue
+        if form in ("fadd", "fadds"):
+            expected = values[0] + values[1]
+        elif form in ("fsub", "fsubs"):
+            expected = values[0] - values[1]
+        elif form in ("fmul", "fmuls"):
+            expected = values[0] * values[1]
+        elif form in ("fdiv", "fdivs"):
+            if values[1] == 0:
+                continue
+            expected = Fraction(values[0].numerator * values[1].denominator,
+                                values[0].denominator * values[1].numerator)
+        else:
+            product = values[0] * values[2]
+            if form in ("fmadd", "fmadds"):
+                expected = product + values[1]
+            elif form in ("fmsub", "fmsubs"):
+                expected = product - values[1]
+            elif form in ("fnmadd", "fnmadds"):
+                expected = -product - values[1]
+            else:
+                expected = -product + values[1]
+        if form in ("fdiv", "fdivs"):
+            a = unpack(operand_bits[0], 64)
+            b = unpack(operand_bits[1], 64)
+            kernel = Fraction(a[2], b[2]) * Fraction(2) ** (a[3] - b[3])
+            if a[1] ^ b[1]:
+                kernel = -kernel
+        else:
+            if form in ("fadd", "fadds", "fsub", "fsubs"):
+                a = unpack(operand_bits[0], 64)
+                b = unpack(operand_bits[1], 64)
+                sb = b[1] ^ (1 if form in ("fsub", "fsubs") else 0)
+                exact = exact_add(a[1], a[2], a[3], sb, b[2], b[3], RN_MODE)
+            elif form in ("fmul", "fmuls"):
+                a = unpack(operand_bits[0], 64)
+                c = unpack(operand_bits[1], 64)
+                exact = exact_mul(a[1], a[2], a[3], c[1], c[2], c[3])
+            else:
+                a = unpack(operand_bits[0], 64)
+                b = unpack(operand_bits[1], 64)
+                c = unpack(operand_bits[2], 64)
+                product_sign = a[1] ^ c[1]
+                addend_sign = b[1]
+                base = form[:-1] if form in ("fmadds", "fmsubs", "fnmadds",
+                                             "fnmsubs") else form
+                if base == "fmsub":
+                    addend_sign ^= 1
+                elif base == "fnmadd":
+                    product_sign ^= 1
+                    addend_sign ^= 1
+                elif base == "fnmsub":
+                    product_sign ^= 1
+                product = exact_mul(a[1], a[2], a[3], c[1], c[2], c[3])
+                exact = _fma_exact((product_sign, product[1], product[2]),
+                                   (addend_sign, b[2], b[3]), 64, RN_MODE)
+            kernel = Fraction(exact[1]) * Fraction(2) ** exact[2]
+            if exact[0]:
+                kernel = -kernel
+        if kernel != expected:
+            raise ValueError("Fraction cross-check disagrees: " + case["case"])
+        checked += 1
+        if checked >= 16:
+            break
+    require(checked >= 8, "Fraction cross-check covered too few cases")
+    return checked
+
+
 def command_self_test():
     text = command_check()
     rows, _order, refuse_words, _not_assembled = load_forms()
     negative_controls(text, rows, refuse_words)
-    known = validate_known(read_text(ANSWERS), rows)
-    print("FPU_REF_SELFTEST_PASS cases=%d" % len(known))
+    ast_negative_controls()
+    known_text = read_text(ANSWERS)
+    known = validate_known(known_text, rows)
+    fraction_cross_check(known)
+    for name, apply in MUTANTS:
+        with mutant(apply):
+            message = rejected(validate_known, known_text, rows)
+        if message is None:
+            raise ValueError("mutant not caught: " + name)
+        require("known answer disagrees" in message,
+                "mutant %s failed for another reason: %s" % (name, message))
+    print("FPU_REF_SELFTEST_PASS cases=%d mutants=%d"
+          % (len(known), len(MUTANTS)))
 
 
 def main(argv=None):
@@ -1566,12 +1810,15 @@ def main(argv=None):
     group.add_argument("--generate", action="store_true")
     group.add_argument("--check", action="store_true")
     group.add_argument("--self-test", action="store_true")
+    group.add_argument("--check-ast", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.generate:
             command_generate()
         elif args.check:
             command_check()
+        elif args.check_ast:
+            command_check_ast()
         else:
             command_self_test()
     except (OSError, ValueError) as error:
