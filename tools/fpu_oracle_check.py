@@ -7,7 +7,7 @@
   python3 -I tools/fpu_oracle_check.py --check-upstream     the two pinned upstreams, their licenses and file digests
   python3 -I tools/fpu_oracle_check.py --check-recipe       the v1.5 recipe plus exactly the two float flags
   python3 -I tools/fpu_oracle_check.py --check-public       no private locators in the new public files
-  python3 -I tools/fpu_oracle_check.py --check-runtime      re-time the eight modes and the verdict self-test
+  python3 -I tools/fpu_oracle_check.py --check-runtime      re-time the eleven runtime entries
   python3 -I tools/fpu_oracle_check.py --check-vectors      ORAC-06 vector counts, bulk block digests, coverage and mode discrimination
   python3 -I tools/fpu_oracle_check.py --check-known        ORAC-06 known-answer count, derivations and coverage
   python3 -I tools/fpu_oracle_check.py --check-sweep        the per-form sweep and the profile-7 legacy refusal set
@@ -55,19 +55,22 @@ RECIPE = FIXTURES + '/recipe-fpu.json'
 SPIKE = FIXTURES + '/producer-spike.json'
 BOUNDS = FIXTURES + '/bounds.json'
 BOUNDS_SCHEMA = 'gamecubicle.fpu-bounds.v1'
-# The nine measured runtime entries: the eight checker modes and the verdict self-test.
+# The eleven measured runtime entries: eight checker modes, two full-model modes and the
+# verdict self-test. Each entry names the script it runs and the flag it passes.
 RUNTIME_MODES = (
-    ('fpu_oracle_check_inventory', '--check-inventory'),
-    ('fpu_oracle_check_encodings', '--check-encodings'),
-    ('fpu_oracle_check_ledger', '--check-ledger'),
-    ('fpu_oracle_check_recipe', '--check-recipe'),
-    ('fpu_oracle_check_upstream', '--check-upstream'),
-    ('fpu_oracle_check_spike', '--check-spike'),
-    ('fpu_oracle_check_public', '--check-public'),
-    ('fpu_oracle_check_self_test', '--self-test'),
+    ('fpu_oracle_check_inventory', 'tools/fpu_oracle_check.py', '--check-inventory'),
+    ('fpu_oracle_check_encodings', 'tools/fpu_oracle_check.py', '--check-encodings'),
+    ('fpu_oracle_check_ledger', 'tools/fpu_oracle_check.py', '--check-ledger'),
+    ('fpu_oracle_check_recipe', 'tools/fpu_oracle_check.py', '--check-recipe'),
+    ('fpu_oracle_check_upstream', 'tools/fpu_oracle_check.py', '--check-upstream'),
+    ('fpu_oracle_check_spike', 'tools/fpu_oracle_check.py', '--check-spike'),
+    ('fpu_oracle_check_public', 'tools/fpu_oracle_check.py', '--check-public'),
+    ('fpu_oracle_check_self_test', 'tools/fpu_oracle_check.py', '--self-test'),
+    ('fpu_reference_check', 'tools/fpu_reference.py', '--check'),
+    ('fpu_reference_self_test', 'tools/fpu_reference.py', '--self-test'),
 )
 VERDICT_SELF_TEST = 'fpu_bench_verdict_self_test'
-RUNTIME_KEYS = tuple(key for key, _ in RUNTIME_MODES) + (VERDICT_SELF_TEST,)
+RUNTIME_KEYS = tuple(key for key, _, _ in RUNTIME_MODES) + (VERDICT_SELF_TEST,)
 
 INVENTORY_LIMIT = 1024 * 1024
 WORDS_LIMIT = 4 * 1024 * 1024
@@ -927,8 +930,8 @@ def check_runtime(root):
     """Re-run each measured mode and compare its wall time with the pre-registered bound."""
     limits = read_bounds(root)['runtime_seconds']
     within, over = 0, []
-    for key, flag in RUNTIME_MODES:
-        argv = [sys.executable, '-I', str(root / 'tools/fpu_oracle_check.py'), flag]
+    for key, script, flag in RUNTIME_MODES:
+        argv = [sys.executable, '-I', str(root / script), flag]
         elapsed = timed_mode(argv, key)
         if elapsed <= limits[key]:
             within += 1

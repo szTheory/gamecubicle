@@ -63,7 +63,8 @@ CASE_COUNTS = {
 }
 # Measured from the throwaway Phase 48 prototype before the judged run: the ceiling of three
 # timed runs plus the observed spread, at least one whole second. The last entry is the
-# verdict tool's own self-test.
+# verdict tool's own self-test. The two model entries were measured on this host after the
+# vector set and mutants existed; model-baseline.md records their min/max/bound.
 RUNTIME_SECONDS = {
     'fpu_oracle_check_inventory': 1,
     'fpu_oracle_check_encodings': 1,
@@ -74,6 +75,8 @@ RUNTIME_SECONDS = {
     'fpu_oracle_check_public': 1,
     'fpu_oracle_check_self_test': 5,
     'fpu_bench_verdict_self_test': 1,
+    'fpu_reference_check': 1,
+    'fpu_reference_self_test': 1,
 }
 # Projections from the same per-case prototype: 1700 fpu_api cases at 4.900 ms each, a
 # fourfold sanitizer factor, and a CTest timeout above 4800 cases at the same cost and factor.
