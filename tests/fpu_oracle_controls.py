@@ -2,10 +2,11 @@
 
 usage: fpu_oracle_controls.py
 
-Drives tools/fpu_reference.py and tools/fpu_oracle_check.py through their public CLIs only and asserts each exact
-pass line. Cases: the model --check line; the model --self-test prints the regeneration line and the self-test line
-with mutants=4; the model --check-ast line; and the checker --check-vectors, --check-known, --check-sweep,
---check-history and --check-receipts lines. No model internal is imported. Exit 0 when all pass."""
+Drives tools/fpu_reference.py, tools/fpu_oracle_check.py and tools/fpu_sweep_gen.py through their public CLIs only
+and asserts each exact pass line. Cases: the model --check line; the model --self-test prints the regeneration line
+and the self-test line with mutants=4; the model --check-ast line; the checker --check-vectors, --check-known,
+--check-sweep, --check-history and --check-receipts lines; and the sweep generator --check and --self-test lines. No
+model internal is imported. Exit 0 when all pass."""
 import os
 import re
 import subprocess
@@ -88,10 +89,21 @@ def c_checker_receipts(tmp):
           'checker --check-receipts line')
 
 
+def c_sweep_gen_check(tmp):
+    exact(('tools/fpu_sweep_gen.py', '--check'), 'FPU_SWEEP_GEN_PASS words=231',
+          'sweep generator --check line')
+
+
+def c_sweep_gen_self_test(tmp):
+    exact(('tools/fpu_sweep_gen.py', '--self-test'), 'FPU_SWEEP_GEN_SELFTEST_PASS',
+          'sweep generator --self-test line')
+
+
 CASES = [('model_check', c_model_check), ('model_self_test', c_model_self_test), ('model_ast', c_model_ast),
          ('oracle_vectors', c_checker_vectors), ('oracle_known', c_checker_known),
          ('oracle_sweep', c_checker_sweep), ('oracle_history', c_checker_history),
-         ('oracle_receipts', c_checker_receipts)]
+         ('oracle_receipts', c_checker_receipts), ('sweep_gen_check', c_sweep_gen_check),
+         ('sweep_gen_self_test', c_sweep_gen_self_test)]
 
 
 def main(argv):

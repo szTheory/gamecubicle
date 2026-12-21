@@ -295,9 +295,10 @@ if(BUILD_TESTING)
   set_tests_properties(workload_controls PROPERTIES TIMEOUT 30)
   add_test(NAME fpu_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_controls.py")
   set_tests_properties(fpu_controls PROPERTIES TIMEOUT 30)
-  # fpu_oracle_controls (stage 49r): the compiler-free model and checker controls drive the public CLIs only. Measured
-  # 1.46 to 1.69 s over three runs on one macOS arm64 host (2026-12-21); the timeout is max(10 s, four times the
-  # measured runtime), which is the 10 s floor. Python is not instrumented, so the sanitizer lane keeps the same bound.
+  # fpu_oracle_controls (stage 49r): the compiler-free model, checker and sweep-generator controls drive the public
+  # CLIs only. Measured 1.48 to 1.53 s over three runs on one macOS arm64 host (2026-12-21); the timeout is
+  # max(10 s, four times the measured runtime), which is the 10 s floor. Python is not instrumented, so the sanitizer
+  # lane keeps the same bound.
   add_test(NAME fpu_oracle_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_oracle_controls.py")
   set_tests_properties(fpu_oracle_controls PROPERTIES TIMEOUT 10)
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
