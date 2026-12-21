@@ -10,6 +10,7 @@
  * the private test seam. */
 #include <gamecubicle/gamecubicle.h>
 #include "test_fpu.h"
+#include "test_int.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -222,6 +223,26 @@ static void build_image(struct image *im, const uint32_t *words, size_t count, c
         memcpy(im->bytes + im->size, in->mem[i].bytes, in->mem[i].size);
         im->size += in->mem[i].size;
     }
+}
+
+/* A DOL with the main words at the entry and a handler text section at `vector`. */
+static void build_handler_image(struct image *im, const uint32_t *words, size_t count,
+                                const uint32_t *handler, size_t handler_count, uint32_t vector,
+                                const struct state *in) {
+    memset(im->bytes, 0, sizeof(im->bytes));
+    im->entry = TEST_PC - 4u * (uint32_t)(count - 1u);
+    im->words = count;
+    for (size_t i = 0; i < count; ++i) put(im->bytes + 256 + 4 * i, words[i]);
+    for (size_t i = 0; i < handler_count; ++i) put(im->bytes + 256 + 4 * count + 4 * i, handler[i]);
+    put(im->bytes, 256);
+    put(im->bytes + 0x48, im->entry);
+    put(im->bytes + 0x90, (uint32_t)count * 4);
+    put(im->bytes + 0x04, 256 + (uint32_t)count * 4);
+    put(im->bytes + 0x4c, vector);
+    put(im->bytes + 0x94, (uint32_t)handler_count * 4);
+    put(im->bytes + 0xe0, im->entry);
+    im->size = 256 + 4 * (count + handler_count);
+    CHECK(in->mems == 0);
 }
 
 /* ---- inspection --------------------------------------------------------------------------------------- */
@@ -440,6 +461,108 @@ static void inspector_cases(void) {
     gc_destroy(m);
 }
 
+/* ---- MSR[FP] policy and handler cases ---------------------------------------------------------------- */
+
+/* A profile-8 main program sets MSR[EE|FP], raises the external line, and the handler at the external vector
+ * executes fadds and rfi. f4 and f5 are set through the seam. The handler proves FP forms run after entry, the
+ * entry preserves FP while clearing EE, and the rfi restores EE. */
+static void handler_fadds(void) {
+    static struct image im;
+    static const uint32_t main_words[] = {UINT32_C(0x3c600000), UINT32_C(0x6063a000),
+                                          UINT32_C(0x7c600124), UINT32_C(0x60000000)};
+    static const uint32_t handler_words[] = {UINT32_C(0xec64282a), UINT32_C(0x4c000064)};
+    const struct state none = {0};
+    build_handler_image(&im, main_words, 4, handler_words, 2, VEC_EXT, &none);
+    gc_machine *m = NULL;
+    const gc_create_options o = {sizeof(o), 0, GC_PROFILE_HOMEBREW_FPU, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
+    gc_float_registers regs;
+    memset(&regs, 0, sizeof(regs));
+    regs.struct_size = (uint32_t)sizeof(regs);
+    regs.fpr[4] = UINT64_C(0x3ff0000000000000);
+    regs.fpr[5] = UINT64_C(0x4000000000000000);
+    CHECK(gc_test_fpu_set(m, &regs, UINT32_C(0x00002000)) == 1);
+    gc_progress p;
+    CHECK(gc_advance(m, 3, &p) == GC_OK && p.retired == 3 && p.stop == GC_BUDGET_EXHAUSTED && p.pc == TEST_PC);
+    gc_interrupt_state is;
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x0000a000));
+    CHECK(gc_test_int_set_line(m, 1) == 1);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1 && p.stop == GC_BUDGET_EXHAUSTED &&
+          p.pc == VEC_EXT + 4u);
+    gc_float_registers got;
+    got.struct_size = (uint32_t)sizeof(got);
+    CHECK(gc_read_float_registers(m, &got) == GC_OK && got.fpr[3] == UINT64_C(0x4008000000000000) &&
+          got.fpscr == UINT32_C(0x00004000));
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x00002000)); /* FP kept, EE cleared */
+    CHECK(gc_test_int_set_line(m, 0) == 1);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1 && p.stop == GC_BUDGET_EXHAUSTED && p.pc == TEST_PC);
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x0000a000)); /* rfi restored EE|FP */
+    gc_destroy(m);
+}
+
+/* Profiles 4-7 still clear MSR[FP] on entry: a homebrew-int-1 guest sets EE|FP, enters, and FP is cleared. */
+static void profile4_entry_clears_fp(void) {
+    static struct image im;
+    static const uint32_t main_words[] = {UINT32_C(0x3c600000), UINT32_C(0x6063a000),
+                                          UINT32_C(0x7c600124), UINT32_C(0x60000000)};
+    static const uint32_t handler_words[] = {UINT32_C(0x60000000), UINT32_C(0x4c000064)};
+    const struct state none = {0};
+    build_handler_image(&im, main_words, 4, handler_words, 2, VEC_EXT, &none);
+    gc_machine *m = NULL;
+    const gc_create_options o = {sizeof(o), 0, GC_PROFILE_HOMEBREW_INT, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
+    gc_progress p;
+    CHECK(gc_advance(m, 3, &p) == GC_OK && p.retired == 3 && p.stop == GC_BUDGET_EXHAUSTED && p.pc == TEST_PC);
+    gc_interrupt_state is;
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x0000a000));
+    CHECK(gc_test_int_set_line(m, 1) == 1);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 1 && p.pc == VEC_EXT + 4u);
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == 0); /* FP and EE both cleared on entry */
+    gc_destroy(m);
+}
+
+/* A guest mtmsr that clears FP, and a guest rfi whose SRR1 clears FP, are refused with no mutation. */
+static void guest_clear_refusals(void) {
+    static struct image im;
+    const struct state none = {0};
+    gc_progress p;
+    gc_interrupt_state is;
+    /* mtmsr r3 with r3 = EE only (FP clear). */
+    static const uint32_t mtmsr_words[] = {UINT32_C(0x3c600000), UINT32_C(0x60638000),
+                                           UINT32_C(0x7c600124)};
+    build_image(&im, mtmsr_words, 3, &none);
+    gc_machine *m = NULL;
+    gc_create_options o = {sizeof(o), 0, GC_PROFILE_HOMEBREW_FPU, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
+    CHECK(gc_advance(m, 2, &p) == GC_OK && p.retired == 2 && p.pc == TEST_PC);
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x00002000));
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
+          p.instruction == mtmsr_words[2] && p.pc == TEST_PC);
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x00002000));
+    gc_destroy(m);
+    /* mtspr 27,r3 with r3 = 0 writes SRR1 without FP, then rfi refuses. */
+    static const uint32_t rfi_words[] = {UINT32_C(0x3c600000), UINT32_C(0x60630000),
+                                         UINT32_C(0x7c7b03a6), UINT32_C(0x4c000064)};
+    build_image(&im, rfi_words, 4, &none);
+    m = NULL;
+    CHECK(gc_create_homebrew_ex(&o, im.bytes, im.size, &m) == GC_OK);
+    CHECK(gc_advance(m, 3, &p) == GC_OK && p.retired == 3 && p.pc == TEST_PC);
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x00002000) && is.srr1 == 0);
+    CHECK(gc_advance(m, 1, &p) == GC_OK && p.retired == 0 && p.stop == GC_UNSUPPORTED &&
+          p.instruction == rfi_words[3] && p.pc == TEST_PC);
+    is.struct_size = (uint32_t)sizeof(is);
+    CHECK(gc_read_interrupt_state(m, &is) == GC_OK && is.msr == UINT32_C(0x00002000) && is.srr1 == 0);
+    gc_destroy(m);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc >= 4);
     for (int i = 4; i < argc; ++i) {
@@ -451,7 +574,13 @@ int main(int argc, char **argv) {
     const unsigned known = parse_file(argv[3], 1);
 
     unsigned failures = 0, cases = 0;
-    if (!only_list) { inspector_cases(); ++cases; }
+    if (!only_list) {
+        inspector_cases();
+        handler_fadds();
+        profile4_entry_clears_fp();
+        guest_clear_refusals();
+        cases += 4;
+    }
     if (wanted("fadds_zero")) {
         failures += run_named("fadds_zero", GC_PROFILE_HOMEBREW_FPU, &tracer_case, 1);
         ++cases;
@@ -475,6 +604,9 @@ int main(int argc, char **argv) {
     printf("{\"name\":\"fpu_profile8_tracer\",\"checks\":1,\"status\":\"passed\"}");
     printf(",{\"name\":\"fpu_profile7_refusal\",\"checks\":1,\"status\":\"passed\"}");
     if (!only_list) printf(",{\"name\":\"fpu_inspector_seam\",\"checks\":1,\"status\":\"passed\"}");
+    if (!only_list) printf(",{\"name\":\"fpu_handler_fadds\",\"checks\":1,\"status\":\"passed\"}");
+    if (!only_list) printf(",{\"name\":\"fpu_profile4_entry\",\"checks\":1,\"status\":\"passed\"}");
+    if (!only_list) printf(",{\"name\":\"fpu_guest_clear_refusals\",\"checks\":1,\"status\":\"passed\"}");
     printf("]}\n");
     return 0;
 }

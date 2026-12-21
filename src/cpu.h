@@ -452,9 +452,11 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             goto retire;
         case 146:
             /* mtmsr rS: rS is the only free field. A source naming any refused bit is refused before any
-             * mutation; otherwise reserved bits read as zero and only the storable bits are kept. */
+             * mutation; otherwise reserved bits read as zero and only the storable bits are kept. On the
+             * floating-point profile a source that clears MSR[FP] is refused with no mutation. */
             if (!intr || (word & UINT32_C(0xfc1fffff))!=UINT32_C(0x7c000124)) break;
             if (r->gpr[rt] & GC_MSR_REFUSED) return GC_UNSUPPORTED;
+            if (fp && !(r->gpr[rt] & GC_MSR_FP)) return GC_UNSUPPORTED;
             m->intr.msr=r->gpr[rt] & GC_MSR_STORABLE;
             goto retire;
         case 467:
@@ -522,8 +524,10 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
     case 19:
         switch ((word >> 1) & 0x3ffu) {
         case 50:
-            /* rfi, the exact word only: refused before any mutation when SRR1 names a refused bit. */
+            /* rfi, the exact word only: refused before any mutation when SRR1 names a refused bit. On the
+             * floating-point profile a saved SRR1 that clears MSR[FP] is refused with no mutation. */
             if (!intr || word!=UINT32_C(0x4c000064)) return GC_UNSUPPORTED;
+            if (fp && !(m->intr.srr1 & GC_MSR_FP)) return GC_UNSUPPORTED;
             if (!intr_rfi(&m->intr,&next)) return GC_UNSUPPORTED;
             break;
         case 0: { /* mcrf: only the two field numbers are free. */

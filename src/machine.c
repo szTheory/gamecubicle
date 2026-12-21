@@ -944,8 +944,8 @@ static GC_NOINLINE void video_latch(gc_machine *m, unsigned parity, uint64_t at)
 }
 /* Exception entry (external or decrementer) retires nothing and leaves the clock alone.
  * interrupt.h pins the zero-tick cost used by the scheduler's bounds. */
-static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector) {
-    m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);
+static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector, const int fp) {
+    m->registers.pc = intr_enter_preserve(&m->intr, m->registers.pc, vector, fp);
 }
 /* The delivery check of the interrupt instantiation, in the locked order after the capability: EE; then the external
  * level, which is the private test line first and only when the stored PI mask is nonzero the device lines
@@ -976,7 +976,7 @@ static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uin
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
         if (intr) {
             const uint32_t vector = pending_vector(m);
-            if (vector) deliver_exception(m, vector);
+            if (vector) deliver_exception(m, vector, fp);
         }
         uint32_t pc = m->registers.pc;
         uint32_t word;
