@@ -8,8 +8,9 @@
   python3 -I tools/fpu_oracle_check.py --check-recipe       the v1.5 recipe plus exactly the two float flags
   python3 -I tools/fpu_oracle_check.py --check-public       no private locators in the new public files
   python3 -I tools/fpu_oracle_check.py --check-runtime      re-time the eight modes and the verdict self-test
-  python3 -I tools/fpu_oracle_check.py --check-vectors      ORAC-06 vector counts, coverage and mode discrimination
+  python3 -I tools/fpu_oracle_check.py --check-vectors      ORAC-06 vector counts, bulk block digests, coverage and mode discrimination
   python3 -I tools/fpu_oracle_check.py --check-known        ORAC-06 known-answer count, derivations and coverage
+  python3 -I tools/fpu_oracle_check.py --check-sweep        the per-form sweep and the profile-7 legacy refusal set
   python3 -I tools/fpu_oracle_check.py --self-test          planted faults must be caught
   python3 -I tools/fpu_oracle_check.py --assemble [--check] --archive PATH
 
@@ -1117,6 +1118,15 @@ KNOWN_MAX = 80
 ARITH_FORMS = ('fadd', 'fadds', 'fsub', 'fsubs', 'fmul', 'fmuls', 'fdiv', 'fdivs',
                'fmadd', 'fmadds', 'fmsub', 'fmsubs', 'fnmadd', 'fnmadds',
                'fnmsub', 'fnmsubs')
+# The structured bulk families and the per-form sweep (plan 49-04).
+BULK = FIXTURES + '/bulk-digests.txt'
+SWEEP = FIXTURES + '/sweep-verdicts.txt'
+BULK_FAMILIES = 16
+BULK_CASES = 256
+SWEEP_FORM_WORDS = 64
+SWEEP_PROFILE7_KEYS = 117
+SWEEP_PROFILE8_KEYS = 166
+SWEEP_ACCEPT = 49
 
 
 def load_model(root, names):
@@ -1186,7 +1196,8 @@ def check_mode_discrimination(cases, model):
 
 def check_vectors(root):
     rows, refuse_words, not_assembled = read_forms(root)
-    model = load_model(root, ('parse_cases', 'expect', 'decode', 'parse_assignments'))
+    model = load_model(root, ('parse_cases', 'expect', 'decode', 'parse_assignments',
+                              'bulk_blocks'))
     cases = model.parse_cases(read_text(root / VECTORS, WORDS_LIMIT), False, rows,
                               refuse_words)
     require(len(cases) <= model.MAX_CASES, 'too many cases')
@@ -1232,7 +1243,149 @@ def check_vectors(root):
         else:
             require(decoded is None, 'refused word decodes: ' + case['case'])
     check_mode_discrimination(cases, model)
-    return {'admit': admits, 'refuse': refuses, 'forms': 49, 'refuse_forms': 16}
+    families = check_bulk(root, model)
+    return {'admit': admits, 'refuse': refuses, 'forms': 49, 'refuse_forms': 16,
+            'bulk_families': families}
+
+
+def check_bulk(root, model):
+    """Re-derive every 256-case bulk block and compare its canonical ASCII digest."""
+    text = read_text(root / BULK, WORDS_LIMIT)
+    lines = text.split('\n')
+    header = [line for line in lines if line.startswith('#')]
+    require(len(header) >= 2, 'bulk header is missing')
+    match = re.search(r'families=([0-9]+) block=([0-9]+)', header[0])
+    require(match is not None, 'bulk header lacks the family and block counts')
+    require(int(match.group(1)) == BULK_FAMILIES,
+            'bulk header families are %s, expected %d'
+            % (match.group(1), BULK_FAMILIES))
+    require(int(match.group(2)) == BULK_CASES,
+            'bulk header block is %s, expected %d' % (match.group(2), BULK_CASES))
+    require('sha256 of the ASCII vector lines joined by \\n' in header[1],
+            'bulk header lacks the canonical serialization rule')
+    entries = []
+    for line in lines:
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split(' ')
+        require(len(fields) == 4, 'bulk line field count: ' + line)
+        names = ('family=', 'block=', 'cases=', 'sha256=')
+        require(all(field.startswith(prefix) for field, prefix in zip(fields, names)),
+                'bulk line shape: ' + line)
+        entries.append({'family': fields[0][7:], 'block': fields[1][6:],
+                        'cases': fields[2][6:], 'sha256': fields[3][7:]})
+    require(len(entries) == BULK_FAMILIES,
+            'bulk families are %d, expected %d' % (len(entries), BULK_FAMILIES))
+    blocks = dict(model.bulk_blocks())
+    require(set(blocks) == {entry['family'] for entry in entries},
+            'bulk families differ from the model')
+    for entry in entries:
+        family, block = entry['family'], entry['block']
+        require(block == '0',
+                'bulk block index is %s, expected 0: family=%s' % (block, family))
+        require(entry['cases'] == str(BULK_CASES),
+                'bulk block cases are %s, expected %d: family=%s block=%s'
+                % (entry['cases'], BULK_CASES, family, block))
+        block_lines = blocks[family]
+        require(len(block_lines) == BULK_CASES,
+                'bulk block has %d cases, expected %d: family=%s block=%s'
+                % (len(block_lines), BULK_CASES, family, block))
+        for item in block_lines:
+            require(item.isascii() and '\r' not in item,
+                    'bulk block is not canonical ASCII with LF endings: family=%s block=%s'
+                    % (family, block))
+        digest = hashlib.sha256('\n'.join(block_lines).encode('ascii')).hexdigest()
+        require(digest == entry['sha256'],
+                'bulk digest differs for family=%s block=%s' % (family, block))
+    return len(entries)
+
+
+def sweep_header(text):
+    """The word count and the profile-7/profile-8 key counts from the sweep header."""
+    lines = [line for line in text.split('\n') if line.startswith('#')]
+    require(lines, 'sweep header is missing')
+    match = re.search(r'words=([0-9]+) profile7_keys=([0-9]+) profile8_keys=([0-9]+)',
+                      lines[0])
+    require(match is not None, 'sweep header lacks the word and key counts')
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def check_sweep(root):
+    """Re-derive every word verdict and enforce the profile-7 legacy refusal set."""
+    rows, _refuse_words, not_assembled = read_forms(root)
+    words = {}
+    for path in (WORDS, CPU_WORDS):
+        for entry in strict_json(read_text(root / path, WORDS_LIMIT))['words']:
+            words[entry['form_id']] = int(entry['word'], 16)
+    form_words = {}
+    for form, row in rows.items():
+        if row['disposition'] == 'admit':
+            form_words[form] = words[form]
+        elif row['disposition'] == 'refuse' and form in words and form not in not_assembled:
+            form_words[form] = words[form]
+    require(len(form_words) == SWEEP_FORM_WORDS,
+            'sweep form words are %d, expected %d'
+            % (len(form_words), SWEEP_FORM_WORDS))
+    keys7 = devkit_scan.admitted_keys(7, root)
+    keys8 = devkit_scan.admitted_keys(8, root)
+    text = read_text(root / SWEEP, WORDS_LIMIT)
+    count, header7, header8 = sweep_header(text)
+    require(header8 == SWEEP_PROFILE8_KEYS,
+            'sweep header profile-8 keys are %d, expected %d'
+            % (header8, SWEEP_PROFILE8_KEYS))
+    require(header7 == SWEEP_PROFILE7_KEYS,
+            'sweep header profile-7 keys are %d, expected %d'
+            % (header7, SWEEP_PROFILE7_KEYS))
+    require('model_sha256=' + hashlib.sha256((root / MODEL).read_bytes()).hexdigest()
+            in text.split('\n')[0],
+            'sweep header model digest differs from the model')
+    entries, seen = [], set()
+    for line in text.split('\n'):
+        if not line or line.startswith('#'):
+            continue
+        fields = line.split(' ')
+        require(len(fields) == 3, 'sweep line field count: ' + line)
+        names = ('word=', 'profile8=', 'profile7=')
+        require(all(field.startswith(prefix) for field, prefix in zip(fields, names)),
+                'sweep line shape: ' + line)
+        value = fields[0][5:]
+        require(re.fullmatch(r'[0-9A-F]{8}', value) is not None, 'sweep word: ' + value)
+        word = int(value, 16)
+        require(word not in seen, 'duplicate sweep word: %08X' % word)
+        seen.add(word)
+        profile8, profile7 = fields[1][9:], fields[2][9:]
+        require(profile8 in ('accept', 'refuse') and profile7 in ('accept', 'refuse'),
+                'sweep verdict: ' + line)
+        entries.append({'word': word, 'profile8': profile8, 'profile7': profile7})
+    present = {entry['word'] for entry in entries}
+    for form in sorted(form_words):
+        require(form_words[form] in present, 'sweep file lacks form word: ' + form)
+    require(len(entries) == count,
+            'sweep file has %d word lines, header says %d' % (len(entries), count))
+    accept = 0
+    for entry in entries:
+        word = entry['word']
+        key = devkit_scan.key_of(word)
+        want8 = 'accept' if key in keys8 else 'refuse'
+        want7 = 'accept' if key in keys7 else 'refuse'
+        if entry['profile8'] == 'accept' and entry['profile7'] != 'refuse':
+            raise ValueError('profile-7 admits a profile-8 form: word=%08X' % word)
+        require(entry['profile8'] == want8,
+                'sweep profile-8 verdict differs at word=%08X: %s expected %s'
+                % (word, entry['profile8'], want8))
+        require(entry['profile7'] == want7,
+                'sweep profile-7 verdict differs at word=%08X: %s expected %s'
+                % (word, entry['profile7'], want7))
+        if want8 == 'accept':
+            accept += 1
+    require(accept == SWEEP_ACCEPT,
+            'sweep profile8=accept words are %d, expected %d'
+            % (accept, SWEEP_ACCEPT))
+    require(not_assembled == {'ps_sqrt'},
+            'not-assembled forms are ' + ','.join(sorted(not_assembled)))
+    refuses = sum(1 for entry in entries if entry['profile7'] == 'refuse')
+    return {'words': len(entries), 'profile8_accept': accept,
+            'profile7_refuse': refuses}
 
 
 def known_matches(model, case):
@@ -1359,6 +1512,72 @@ def vector_known_faults():
          lambda root: drop_cases(root, ANSWERS, 'case=fadd/'), check_known),
         ('known_model_disagrees', 'known answer disagrees',
          change(ANSWERS, 'f3=4008000000000000', 'f3=4008000000000001'), check_known),
+    ]
+
+
+def bulk_sweep_faults():
+    """Planted bulk-digest and sweep faults, each with its named diagnostic."""
+    def change(name, old, new):
+        return lambda root: edit(root, name, old, new)
+
+    def flip_bulk_digest(root):
+        path = root / BULK
+        lines = path.read_text(encoding='ascii').split('\n')
+        for index, line in enumerate(lines):
+            if line.startswith('family='):
+                lines[index] = line[:-1] + ('0' if line[-1] != '0' else '1')
+                break
+        else:
+            raise ValueError('self-test mutation anchor missing: bulk digest')
+        path.write_text('\n'.join(lines), encoding='ascii')
+
+    def flip_sweep_verdict(root):
+        path = root / SWEEP
+        lines = path.read_text(encoding='ascii').split('\n')
+        for index, line in enumerate(lines):
+            if 'profile8=accept' in line:
+                lines[index] = line.replace('profile8=accept', 'profile8=refuse', 1)
+                break
+        else:
+            raise ValueError('self-test mutation anchor missing: profile8 accept')
+        path.write_text('\n'.join(lines), encoding='ascii')
+
+    def sweep_profile7_accept(root):
+        path = root / SWEEP
+        lines = path.read_text(encoding='ascii').split('\n')
+        for index, line in enumerate(lines):
+            if 'profile8=accept' in line and line.endswith('profile7=refuse'):
+                lines[index] = line[:-len('refuse')] + 'accept'
+                break
+        else:
+            raise ValueError('self-test mutation anchor missing: profile7 refuse')
+        path.write_text('\n'.join(lines), encoding='ascii')
+
+    def drop_sweep_form_word(root):
+        words = {}
+        for path in (WORDS, CPU_WORDS):
+            for entry in strict_json((root / path).read_text(encoding='ascii'))['words']:
+                words.setdefault(entry['form_id'], int(entry['word'], 16))
+        target = 'word=%08X' % words['fadd']
+        path = root / SWEEP
+        lines = path.read_text(encoding='ascii').split('\n')
+        kept = [line for line in lines if not line.startswith(target)]
+        require(len(kept) < len(lines), 'self-test mutation anchor missing: fadd word')
+        path.write_text('\n'.join(kept), encoding='ascii')
+
+    return [
+        ('bulk_flipped_digest', 'bulk digest differs for family=',
+         flip_bulk_digest, check_vectors),
+        ('bulk_cases_255', 'bulk block cases are 255, expected 256',
+         change(BULK, 'cases=256', 'cases=255'), check_vectors),
+        ('bulk_crlf_block', 'bulk block is not canonical ASCII with LF endings',
+         change(MODEL, 'BULK_LINE_END = ""', 'BULK_LINE_END = "\\r"'), check_vectors),
+        ('sweep_flipped_word', 'sweep profile-8 verdict differs at word=',
+         flip_sweep_verdict, check_sweep),
+        ('sweep_profile7_accept', 'profile-7 admits a profile-8 form',
+         sweep_profile7_accept, check_sweep),
+        ('sweep_missing_form_word', 'sweep file lacks form word: fadd',
+         drop_sweep_form_word, check_sweep),
     ]
 
 
@@ -1690,7 +1909,13 @@ def self_test(root):
         shutil.copyfile(root / MODEL, copy / MODEL)
 
     def vector_sample(copy):
-        for name in (INVENTORY, WORDS, CPU_WORDS, VECTORS, ANSWERS, MODEL):
+        for name in (INVENTORY, WORDS, CPU_WORDS, VECTORS, ANSWERS, BULK, MODEL):
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, copy / name)
+
+    def sweep_sample(copy):
+        for name in (INVENTORY, WORDS, CPU_INVENTORY, CPU_WORDS, VECTORS, ANSWERS,
+                     BULK, SWEEP, MODEL, CPU_FIXTURES + '/vectors.txt'):
             (copy / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, copy / name)
 
@@ -1913,6 +2138,19 @@ def self_test(root):
             mutate(copy)
             expect_failure(label, diagnostic, lambda: check(copy))
         caught.append(label)
+    # The unchanged bulk and sweep baseline passes before any planted fault.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        sweep_sample(copy)
+        check_vectors(copy)
+        check_sweep(copy)
+    for label, diagnostic, mutate, check in bulk_sweep_faults():
+        with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+            copy = Path(name)
+            sweep_sample(copy)
+            mutate(copy)
+            expect_failure(label, diagnostic, lambda: check(copy))
+        caught.append(label)
     caught.extend(history_self_test(root))
     return {'cases': len(caught), 'caught': ','.join(caught)}
 
@@ -1923,8 +2161,8 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('check-ledger', 'check-inventory', 'check-encodings', 'check-upstream',
                  'check-recipe', 'check-spike', 'check-public', 'check-runtime',
-                 'check-vectors', 'check-known', 'check-history', 'check-receipts',
-                 'assemble', 'self-test'):
+                 'check-vectors', 'check-known', 'check-sweep', 'check-history',
+                 'check-receipts', 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -1946,6 +2184,7 @@ def main():
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
                       'check-public': check_public, 'check-runtime': check_runtime,
                       'check-vectors': check_vectors, 'check-known': check_known,
+                      'check-sweep': check_sweep,
                       'check-history': check_history, 'check-receipts': check_receipts,
                       'self-test': self_test}[args.mode](ROOT)
     except SpikeStop as error:
