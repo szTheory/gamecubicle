@@ -167,3 +167,58 @@ case=stfs/3 word=d0640000 label=- in:f3=4c70000000000000,r4=80100000 out:stop=GC
 # representable integer 0x7fffffff; VXCVI, VX, FX, FR and FI are set and FPRF is
 # derive= left unchanged by project policy.
 case=fctiw/2 word=fc60201c label=- in:f4=7ff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=000000007fffffff,fpscr=a0060200,pc=80010004 cite=750CL:12+PEM:D.4.2 edge=conversion
+
+# ---------------------------------------------------------------------------
+# Expanded risk corners: frsp payload clearing, fsel NaN and -0, the negative
+# fctiw clamp, one directed-mode answer per arithmetic family, and the
+# alignment and window memory rules.
+# ---------------------------------------------------------------------------
+
+# frsp clears the low 29 bits of the binary64 significand and sets the quiet
+# bit. The payload 0x7ff8000000000001 loses bit 0 and becomes 0x7ff8000000000000;
+# derive= FPRF is the QNaN class 10001 and no exception bit is set.
+case=frsp/2 word=fc602018 label=- in:f4=7ff8000000000001,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=7ff8000000000000,fpscr=00011000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=nan_payload
+# frsp quiets the signaling NaN 0x7ff0000000000001 and clears the low 29 bits,
+# giving 0x7ff8000000000000. VXSNAN, VX and FX are set and FPRF is the QNaN
+# derive= class 10001.
+case=frsp/3 word=fc602018 label=- in:f4=7ff0000000000001,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=7ff8000000000000,fpscr=a1011000,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=nan_payload
+# fsel selects frC only when frA is a non-negative non-NaN value. A QNaN frA
+# is neither, so it selects frB = 2.0; fsel is a raw move and changes no FPSCR
+# derive= bit.
+case=fsel/2 word=fc64316e label=- in:f4=7ff8000000000001,f5=4008000000000000,f6=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4000000000000000,pc=80010004 cite=750CL:12 edge=nan_payload
+# fsel selects frC only for a non-negative frA. Negative zero has the sign bit
+# set, so it selects frB = 2.0; no FPSCR bit changes.
+# derive= (signed zero)
+case=fsel/3 word=fc64316e label=- in:f4=8000000000000000,f5=4008000000000000,f6=4000000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=4000000000000000,pc=80010004 cite=750CL:12 edge=signed_zero
+# fctiw clamps -inf to the most negative integer 0x80000000 in the low word;
+# the high word is project-policy zero. VXCVI, VX and FX are set, FR and FI are
+# derive= set, and FPRF is left unchanged by project policy.
+case=fctiw/3 word=fc60201c label=- in:f4=fff0000000000000,fpscr=00000000 out:stop=GC_BUDGET_EXHAUSTED,f3=0000000080000000,fpscr=a0060200,pc=80010004 cite=750CL:12+PEM:D.4.2 edge=conversion
+# directed rounding, add family. The exact sum 1 - 2**-54 lies halfway between
+# 1 - 2**-53 and 1; nearest-even returns 1.0 and RZ truncates toward zero to
+# 1 - 2**-53 = 0x3fefffffffffffff. The result is inexact, so XX, FR, FI and FX
+# derive= are set, FPRF is +normal, and the mode bits stay 01.
+case=fadd/4 word=fc64282a label=- in:f4=3ff0000000000000,f5=bc90000000000000,fpscr=00000001 out:stop=GC_BUDGET_EXHAUSTED,f3=3fefffffffffffff,fpscr=82064001,pc=80010004 cite=PEM:2.1.4 edge=directed_round
+# directed rounding, subtract family. 1 - (-2**-53) = 1 + 2**-53 lies halfway
+# between 1 and 1 + 2**-52; RP rounds toward +infinity to 1 + 2**-52 =
+# 0x3ff0000000000001. The result is inexact, so XX, FR, FI and FX are set,
+# derive= FPRF is +normal, and the mode bits are 10.
+case=fsub/3 word=fc642828 label=- in:f4=3ff0000000000000,f5=bca0000000000000,fpscr=00000002 out:stop=GC_BUDGET_EXHAUSTED,f3=3ff0000000000001,fpscr=82064002,pc=80010004 cite=PEM:2.1.4 edge=directed_round
+# directed rounding, multiply family. The binary64 1/3 is 6004799503160661 *
+# 2**-54, so 3 * (1/3) is exactly (2**54 - 1) * 2**-54 = 1 - 2**-54. RZ
+# truncates toward zero to 1 - 2**-53 = 0x3fefffffffffffff; XX, FR, FI and FX
+# derive= are set and the mode bits stay 01.
+case=fmul/3 word=fc640172 label=- in:f4=3fd5555555555555,f5=4008000000000000,fpscr=00000001 out:stop=GC_BUDGET_EXHAUSTED,f3=3fefffffffffffff,fpscr=82064001,pc=80010004 cite=PEM:2.1.4 edge=directed_round
+# directed rounding, FMA family. (1/3) * 3 + 0.5 is exactly 1.5 - 2**-54; the
+# doubles in [1, 2) are spaced 2**-52, so RZ truncates toward zero to
+# 1.5 - 2**-52 = 0x3ff7ffffffffffff. XX, FR, FI and FX are set and the mode
+# derive= bits stay 01.
+case=fmadd/3 word=fc64317a label=- in:f4=3fd5555555555555,f5=4008000000000000,f6=3fe0000000000000,fpscr=00000001 out:stop=GC_BUDGET_EXHAUSTED,f3=3ff7ffffffffffff,fpscr=82064001,pc=80010004 cite=750CL:12+PEM:3.3.1.7 edge=directed_round
+# lfs requires a four-byte-aligned effective address. The odd address
+# 0x80100001 is inside the memory window but misaligned, so the load faults
+# derive= with no state change and no pc.
+case=lfs/2 word=c0640000 label=- in:r4=80100001,m@80100000=40400000 out:stop=GC_MEMORY_FAULT cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
+# lfd requires an eight-byte-aligned address inside the RAM window. Address 0
+# is outside the window, so the load faults with no state change and no pc.
+# derive= (memory window)
+case=lfd/2 word=c8640000 label=- in:r4=00000000 out:stop=GC_MEMORY_FAULT cite=750CL:2.3.4.3+750CL:5.1.7 edge=memory_rule
