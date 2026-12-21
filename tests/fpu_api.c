@@ -1,0 +1,381 @@
+/* homebrew-fpu-1 (profile 8) scalar floating-point tracer and state tests.
+ *
+ * usage: fpu_api <inventory.tsv> <vectors.txt> <known-answers.txt> [--only forms]
+ *
+ * The Phase-50 tracer runs one default-state fadds through gc_advance on profile 8, proves the same word is
+ * refused on profile 7, and (as the plan grows) the inspector, the private seam and the handler round trip.
+ * The public API has no register or memory writes, so the starting state is built by guest instructions before
+ * the instruction under test and by DOL data sections; it is read back and checked before the instruction runs.
+ * The frozen oracle files are parsed here so the grammar is exercised; the seam-backed vector run arrives with
+ * the private test seam. */
+#include <gamecubicle/gamecubicle.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TEST_PC UINT32_C(0x80010000)
+#define VEC_EXT UINT32_C(0x80000500)
+#define MAX_LINE 1024u
+#define MAX_MEM 8u
+#define MAX_MEM_BYTES 128u
+#define MAX_DATA 11u
+#define MAX_PROLOGUE 96u
+#define IMAGE_BYTES (256u + 4u * (MAX_PROLOGUE + 4u) + MAX_DATA * MAX_MEM_BYTES)
+
+enum { DIFF_PRE = 1, DIFF_PROGRESS = 2, DIFF_GPR = 4, DIFF_CR = 8, DIFF_LR = 16, DIFF_CTR = 32,
+       DIFF_XER = 64, DIFF_FPR = 128, DIFF_FPSCR = 256, DIFF_MSR = 512, DIFF_MEMORY = 1024 };
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FPU_API_FAIL line=%d: %s\n", __LINE__, #x); exit(1); } } while (0)
+
+struct mem { uint32_t address; unsigned size; uint8_t bytes[MAX_MEM_BYTES]; };
+struct state {
+    uint32_t gpr[32], cr, xer, lr, ctr, pc, msr;
+    uint64_t fpr[32];
+    uint32_t fpscr;
+    unsigned mems;
+    struct mem mem[MAX_MEM];
+};
+struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; };
+struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
+
+static const char *only_list;
+
+/* ---- parsing ------------------------------------------------------------------------------------------ */
+
+static int read_line(FILE *f, char *line) {
+    if (!fgets(line, MAX_LINE, f)) { CHECK(!ferror(f)); return 0; }
+    const size_t n = strlen(line);
+    CHECK(n && line[n - 1] == '\n');
+    line[n - 1] = 0;
+    return 1;
+}
+
+static uint32_t hex32(const char *text) {
+    char *end;
+    CHECK(strlen(text) == 8 && strspn(text, "0123456789abcdefABCDEF") == 8);
+    const unsigned long v = strtoul(text, &end, 16);
+    CHECK(!*end);
+    return (uint32_t)v;
+}
+
+static uint64_t hex64(const char *text) {
+    char *end;
+    CHECK(strlen(text) == 16 && strspn(text, "0123456789abcdefABCDEF") == 16);
+    const unsigned long long v = strtoull(text, &end, 16);
+    CHECK(!*end);
+    return (uint64_t)v;
+}
+
+static unsigned nibble(char c) {
+    if (c >= '0' && c <= '9') return (unsigned)(c - '0');
+    CHECK(c >= 'a' && c <= 'f');
+    return (unsigned)(c - 'a') + 10u;
+}
+
+/* One key=value of an in: or out: list. */
+static void apply(struct state *s, const char *key, const char *value, int out) {
+    if (key[0] == 'm' && key[1] == '@') {
+        CHECK(s->mems < MAX_MEM);
+        struct mem *m = &s->mem[s->mems++];
+        m->address = hex32(key + 2);
+        const size_t n = strlen(value);
+        CHECK(n && !(n & 1u) && n / 2 <= MAX_MEM_BYTES);
+        m->size = (unsigned)(n / 2);
+        for (unsigned i = 0; i < m->size; ++i)
+            m->bytes[i] = (uint8_t)(nibble(value[2 * i]) << 4 | nibble(value[2 * i + 1]));
+        return;
+    }
+    if (key[0] == 'f' && key[1] >= '0' && key[1] <= '9') {
+        char *end;
+        const unsigned long reg = strtoul(key + 1, &end, 10);
+        CHECK(!*end && reg < 32);
+        s->fpr[reg] = hex64(value);
+        return;
+    }
+    if (!strcmp(key, "fpscr")) { s->fpscr = hex32(value); return; }
+    if (!strcmp(key, "msr")) { s->msr = hex32(value); return; }
+    const uint32_t v = hex32(value);
+    if (!strcmp(key, "cr")) s->cr = v;
+    else if (!strcmp(key, "xer")) s->xer = v;
+    else if (!strcmp(key, "lr")) s->lr = v;
+    else if (!strcmp(key, "ctr")) s->ctr = v;
+    else if (out && !strcmp(key, "pc")) s->pc = v;
+    else {
+        char *end;
+        CHECK(key[0] == 'r' && key[1] >= '0' && key[1] <= '9');
+        const unsigned long reg = strtoul(key + 1, &end, 10);
+        CHECK(!*end && reg < 32);
+        s->gpr[reg] = v;
+    }
+}
+
+static void parse_list(struct vcase *c, char *list, int out) {
+    struct state *s = out ? &c->out : &c->in;
+    int first = 1;
+    if (!out && !strcmp(list, "-")) return;
+    for (char *item = list, *next; item; item = next, first = 0) {
+        next = strchr(item, ',');
+        if (next) *next++ = 0;
+        char *equals = strchr(item, '=');
+        CHECK(equals);
+        *equals++ = 0;
+        if (out && first) {
+            CHECK(!strcmp(item, "stop"));
+            if (!strcmp(equals, "GC_BUDGET_EXHAUSTED")) c->stop = GC_BUDGET_EXHAUSTED;
+            else if (!strcmp(equals, "GC_UNSUPPORTED")) c->stop = GC_UNSUPPORTED;
+            else { CHECK(!strcmp(equals, "GC_MEMORY_FAULT")); c->stop = GC_MEMORY_FAULT; }
+        } else apply(s, item, equals, out);
+    }
+}
+
+static void parse_case(char *line, int known, struct vcase *c) {
+    char *field[10];
+    unsigned fields = 0;
+    for (char *f = strtok(line, " "); f; f = strtok(NULL, " ")) { CHECK(fields < 10); field[fields++] = f; }
+    memset(c, 0, sizeof(*c));
+    c->in.msr = c->out.msr = UINT32_C(0x00002000); /* the FPU vector default */
+    char *out = NULL;
+    for (unsigned i = 0; i < fields; ++i) {
+        char *f = field[i];
+        if (!strncmp(f, "case=", 5)) { CHECK(strlen(f + 5) < sizeof(c->id)); strcpy(c->id, f + 5); }
+        else if (!strncmp(f, "word=", 5)) c->word = hex32(f + 5);
+        else if (!strncmp(f, "label=", 6)) continue;
+        else if (!strncmp(f, "in:", 3)) parse_list(c, f + 3, 0);
+        else if (!strncmp(f, "out:", 4)) out = f + 4;
+        else if (!strncmp(f, "origin=", 7)) continue;
+        else if (known && (!strncmp(f, "cite=", 5) || !strncmp(f, "edge=", 5))) continue;
+        else { fprintf(stderr, "FPU_API_FAIL unknown field %s\n", f); exit(1); }
+    }
+    c->out = c->in;
+    c->out.pc = TEST_PC;
+    c->out.mems = 0;
+    CHECK(out);
+    parse_list(c, out, 1);
+}
+
+/* Parses every case of one oracle file and counts it. The seam-backed execution of these cases arrives with
+ * the private test seam; here the parse proves the grammar. */
+static unsigned parse_file(const char *path, int known) {
+    char line[MAX_LINE];
+    unsigned count = 0;
+    static struct vcase c;
+    FILE *f = fopen(path, "r");
+    CHECK(f);
+    while (read_line(f, line)) {
+        if (line[0] == '#' || !line[0]) continue;
+        parse_case(line, known, &c);
+        ++count;
+    }
+    CHECK(!fclose(f) && count);
+    return count;
+}
+
+/* ---- image -------------------------------------------------------------------------------------------- */
+
+static void put(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+static size_t load32(uint32_t *w, size_t n, unsigned reg, uint32_t value) {
+    w[n++] = UINT32_C(0x3c000000) | reg << 21 | value >> 16;                 /* lis */
+    w[n++] = UINT32_C(0x60000000) | reg << 21 | reg << 16 | (value & 0xffffu); /* ori */
+    return n;
+}
+
+/* XER, CR, LR and CTR go through r31, then the GPRs with r31 last; only nonzero values are written. */
+static size_t prologue(uint32_t *w, const struct state *in) {
+    static const uint32_t move[4] = {
+        UINT32_C(0x7fe103a6), /* mtxer 31 */
+        UINT32_C(0x7feff120), /* mtcrf 0xff,31 */
+        UINT32_C(0x7fe803a6), /* mtlr 31 */
+        UINT32_C(0x7fe903a6), /* mtctr 31 */
+    };
+    const uint32_t value[4] = {in->xer, in->cr, in->lr, in->ctr};
+    size_t n = 0;
+    int scratch = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (value[i]) { n = load32(w, n, 31, value[i]); w[n++] = move[i]; scratch = 1; }
+    for (unsigned reg = 0; reg < 31; ++reg)
+        if (in->gpr[reg]) n = load32(w, n, reg, in->gpr[reg]);
+    if (in->gpr[31] || scratch) n = load32(w, n, 31, in->gpr[31]);
+    return n;
+}
+
+/* A DOL with one text section ending just past TEST_PC and one data section per input memory entry. */
+static void build_image(struct image *im, const uint32_t *words, size_t count, const struct state *in) {
+    memset(im->bytes, 0, sizeof(im->bytes));
+    im->words = count;
+    im->entry = TEST_PC - 4u * (uint32_t)(count - 1);
+    for (size_t i = 0; i < count; ++i) put(im->bytes + 256 + 4 * i, words[i]);
+    put(im->bytes, 256);
+    put(im->bytes + 0x48, im->entry);
+    put(im->bytes + 0x90, (uint32_t)count * 4);
+    put(im->bytes + 0xe0, im->entry);
+    im->size = 256 + 4 * count;
+    CHECK(in->mems <= MAX_DATA);
+    for (unsigned i = 0; i < in->mems; ++i) {
+        const unsigned slot = 7 + i;
+        put(im->bytes + 4 * slot, (uint32_t)im->size);
+        put(im->bytes + 0x48 + 4 * slot, in->mem[i].address);
+        put(im->bytes + 0x90 + 4 * slot, in->mem[i].size);
+        memcpy(im->bytes + im->size, in->mem[i].bytes, in->mem[i].size);
+        im->size += in->mem[i].size;
+    }
+}
+
+/* ---- inspection --------------------------------------------------------------------------------------- */
+
+struct observed {
+    gc_registers r;
+    gc_control_registers lr;
+    gc_count_registers ctr;
+    gc_fixed_point_registers x;
+    gc_float_registers f;
+    gc_interrupt_state i;
+};
+
+static struct observed observe(const gc_machine *m, int fpu) {
+    struct observed o;
+    memset(&o, 0, sizeof(o));
+    CHECK(gc_read_registers(m, &o.r) == GC_OK && gc_read_control_registers(m, &o.lr) == GC_OK &&
+          gc_read_count_registers(m, &o.ctr) == GC_OK && gc_read_fixed_point_registers(m, &o.x) == GC_OK);
+    if (fpu) {
+        o.f.struct_size = (uint32_t)sizeof(o.f);
+        CHECK(gc_read_float_registers(m, &o.f) == GC_OK);
+    }
+    o.i.struct_size = (uint32_t)sizeof(o.i);
+    CHECK(gc_read_interrupt_state(m, &o.i) == GC_OK);
+    return o;
+}
+
+static unsigned compare_registers(const struct observed *o, const struct state *s, int fpu) {
+    unsigned diff = 0;
+    for (unsigned i = 0; i < 32; ++i) if (o->r.gpr[i] != s->gpr[i]) diff |= DIFF_GPR;
+    if (o->r.cr != s->cr) diff |= DIFF_CR;
+    if (o->lr.lr != s->lr) diff |= DIFF_LR;
+    if (o->ctr.ctr != s->ctr) diff |= DIFF_CTR;
+    if (o->x.xer != s->xer) diff |= DIFF_XER;
+    if (o->r.pc != s->pc) diff |= DIFF_PROGRESS;
+    if (fpu) {
+        for (unsigned i = 0; i < 32; ++i) if (o->f.fpr[i] != s->fpr[i]) diff |= DIFF_FPR;
+        if (o->f.fpscr != s->fpscr) diff |= DIFF_FPSCR;
+    }
+    if (o->i.msr != s->msr) diff |= DIFF_MSR;
+    return diff;
+}
+
+static unsigned compare_memory(const gc_machine *m, const struct state *s) {
+    unsigned diff = 0;
+    for (unsigned i = 0; i < s->mems; ++i) {
+        uint8_t actual[MAX_MEM_BYTES];
+        CHECK(gc_read_memory(m, s->mem[i].address, actual, s->mem[i].size) == GC_OK);
+        if (memcmp(actual, s->mem[i].bytes, s->mem[i].size)) diff |= DIFF_MEMORY;
+    }
+    return diff;
+}
+
+/* ---- one case ----------------------------------------------------------------------------------------- */
+
+static unsigned run_case(gc_profile_id profile, const struct vcase *c, int fpu) {
+    static struct image im;
+    uint32_t words[MAX_PROLOGUE + 1u];
+    const size_t n = prologue(words, &c->in);
+    CHECK(n <= MAX_PROLOGUE);
+    words[n] = c->word;
+    build_image(&im, words, n + 1, &c->in);
+    gc_machine *m = NULL;
+    const gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
+    CHECK(gc_create_homebrew_ex(&options, im.bytes, im.size, &m) == GC_OK);
+
+    gc_progress p;
+    CHECK(gc_advance(m, (uint32_t)n, &p) == GC_OK);
+    struct state before = c->in;
+    before.pc = TEST_PC;
+    struct observed o = observe(m, fpu);
+    if (p.stop != GC_BUDGET_EXHAUSTED || p.retired != n || compare_registers(&o, &before, fpu)) {
+        gc_destroy(m);
+        return DIFF_PRE;
+    }
+
+    CHECK(gc_advance(m, 1, &p) == GC_OK);
+    const int retired = c->stop == GC_BUDGET_EXHAUSTED;
+    o = observe(m, fpu);
+    unsigned diff = compare_registers(&o, &c->out, fpu);
+    if (p.stop != c->stop || p.retired != (retired ? 1u : 0u) || p.pc != c->out.pc ||
+        p.instruction != (retired ? 0u : c->word))
+        diff |= DIFF_PROGRESS;
+    diff |= compare_memory(m, &c->out);
+    gc_destroy(m);
+    return diff;
+}
+
+static int listed(const char *list, const char *name) {
+    const size_t n = strlen(name);
+    for (const char *at = list; at;) {
+        const char *comma = strchr(at, ',');
+        const size_t length = comma ? (size_t)(comma - at) : strlen(at);
+        if (length == n && !memcmp(at, name, n)) return 1;
+        at = comma ? comma + 1 : NULL;
+    }
+    return 0;
+}
+
+/* ---- cases -------------------------------------------------------------------------------------------- */
+
+/* The tracer: one default-state fadds (frD=3, frA=4, frB=5). With every FPR at reset zero the exact sum is
+ * +0, so the result register is unchanged and FPSCR receives only the zero class in FPRF. The model line is
+ * stop=GC_BUDGET_EXHAUSTED,fpscr=00002000,pc=80010004. */
+static const struct vcase tracer_case = {
+    "fadds_zero", UINT32_C(0xec64282a), GC_BUDGET_EXHAUSTED,
+    {{0}, 0, 0, 0, 0, TEST_PC, UINT32_C(0x00002000), {0}, 0, 0, {0}},
+    {{0}, 0, 0, 0, 0, TEST_PC + 4u, UINT32_C(0x00002000), {0}, UINT32_C(0x00002000), 0, {0}},
+};
+
+/* The same word on homebrew-cpu-1: refused with no state change and the word reported. */
+static const struct vcase profile7_case = {
+    "fadds_profile7_refused", UINT32_C(0xec64282a), GC_UNSUPPORTED,
+    {{0}, 0, 0, 0, 0, TEST_PC, 0, {0}, 0, 0, {0}},
+    {{0}, 0, 0, 0, 0, TEST_PC, 0, {0}, 0, 0, {0}},
+};
+
+static unsigned run_named(const char *name, gc_profile_id profile, const struct vcase *c, int fpu) {
+    if (only_list && !listed(only_list, name)) return 0;
+    const unsigned diff = run_case(profile, c, fpu);
+    if (diff) {
+        fprintf(stderr, "FPU_API_DIFF case=%s word=%08x diff=0x%x\n", name, (unsigned)c->word, diff);
+        return 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    CHECK(argc >= 4);
+    for (int i = 4; i < argc; ++i) {
+        if (!strcmp(argv[i], "--only") && i + 1 < argc) only_list = argv[++i];
+        else { fprintf(stderr, "FPU_API_FAIL unknown argument %s\n", argv[i]); return 1; }
+    }
+    /* Parse the frozen oracle files so the grammar is exercised end to end. */
+    const unsigned vectors = parse_file(argv[2], 0);
+    const unsigned known = parse_file(argv[3], 1);
+
+    unsigned failures = 0, cases = 0;
+    failures += run_named("fadds_zero", GC_PROFILE_HOMEBREW_FPU, &tracer_case, 1);
+    failures += run_named("fadds_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &profile7_case, 0);
+    cases = 2;
+
+    if (failures) {
+        fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures, cases);
+        return 1;
+    }
+    printf("FPU_API_PASS cases=%u vectors=%u known=%u\n", cases, vectors, known);
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("{\"ndebug\":%s,\"cases\":[", ndebug);
+    printf("{\"name\":\"fpu_profile8_tracer\",\"checks\":1,\"status\":\"passed\"}");
+    printf(",{\"name\":\"fpu_profile7_refusal\",\"checks\":1,\"status\":\"passed\"}");
+    printf("]}\n");
+    return 0;
+}

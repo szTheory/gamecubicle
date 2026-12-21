@@ -281,6 +281,18 @@ if(BUILD_TESTING)
   target_compile_options(cpu_fuzz_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME cpu_fuzz_api COMMAND cpu_fuzz_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt")
   set_tests_properties(cpu_fuzz_api PROPERTIES TIMEOUT 30)
+  # fpu_api: homebrew-fpu-1 (profile 8) against the frozen FPU oracle. It links the allocation-test library for
+  # the private state seam, includes src/ for the private headers, and takes the three frozen oracle files.
+  add_executable(fpu_api tests/fpu_api.c)
+  target_include_directories(fpu_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(fpu_api PRIVATE gamecubicle_alloc_test)
+  set_target_properties(fpu_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(fpu_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME fpu_api COMMAND fpu_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/fpu-oracle/inventory.tsv"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/fpu-oracle/vectors.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/fpu-oracle/known-answers.txt")
+  set_tests_properties(fpu_api PROPERTIES TIMEOUT 120)
   # gcrun: the one-command developer runner (public API only; local use). Always built; its compiler-free controls are
   # always registered, like cpu_api.
   add_executable(gcrun tools/gcrun.c)
@@ -557,7 +569,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api gcrun)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api fpu_api gcrun)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -588,6 +600,7 @@ if(BUILD_TESTING)
     target_link_options(cpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(cpu_sweep_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(cpu_fuzz_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(fpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(gcrun PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_delivery_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_split_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)

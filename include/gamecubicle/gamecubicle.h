@@ -29,6 +29,7 @@ typedef enum gc_status {
 #define GC_HOMEBREW_AUDIO_PROFILE "homebrew-audio-1"
 #define GC_HOMEBREW_GX_AUDIO_PROFILE "homebrew-gx-audio-1"
 #define GC_HOMEBREW_CPU_PROFILE "homebrew-cpu-1"
+#define GC_HOMEBREW_FPU_PROFILE "homebrew-fpu-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -40,7 +41,8 @@ typedef enum gc_profile_id {
     GC_PROFILE_HOMEBREW_INT, /* 4: homebrew-int-1 */
     GC_PROFILE_HOMEBREW_AUDIO, /* 5: homebrew-audio-1 */
     GC_PROFILE_HOMEBREW_GX_AUDIO, /* 6: homebrew-gx-audio-1 */
-    GC_PROFILE_HOMEBREW_CPU /* 7: homebrew-cpu-1 */
+    GC_PROFILE_HOMEBREW_CPU, /* 7: homebrew-cpu-1 */
+    GC_PROFILE_HOMEBREW_FPU /* 8: homebrew-fpu-1 */
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */
@@ -69,6 +71,7 @@ typedef struct gc_profile_info {
 #define GC_CAP_INTERRUPT UINT32_C(8192)
 #define GC_CAP_GX UINT32_C(16384)
 #define GC_CAP_CPU UINT32_C(32768)
+#define GC_CAP_FPU UINT32_C(65536)
 typedef enum gc_stop {
     GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT,
     GC_CLOCK_EXHAUSTED
@@ -127,7 +130,7 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
  * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
  * GC_PROFILE_HOMEBREW_SI, GC_PROFILE_HOMEBREW_INT, GC_PROFILE_HOMEBREW_AUDIO,
- * GC_PROFILE_HOMEBREW_GX_AUDIO or GC_PROFILE_HOMEBREW_CPU returns
+ * GC_PROFILE_HOMEBREW_GX_AUDIO, GC_PROFILE_HOMEBREW_CPU or GC_PROFILE_HOMEBREW_FPU returns
  * GC_INVALID_ARGUMENT before any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
@@ -178,7 +181,20 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * lock model is claimed. Each retired instruction, lmw, stmw and dcbz included, costs the same ticks_per_retired. A
  * refused or faulting word changes no register, LR, CTR, XER, CR, PC, RAM or guest time and is reported in
  * gc_progress.instruction.
- * gc_load_homebrew accepts all seven homebrew profiles and keeps the machine's profile. A successful
+ * GC_PROFILE_HOMEBREW_FPU ("homebrew-fpu-1", GC_HOMEBREW_FPU_PROFILE) keeps these devices and capabilities and adds
+ * GC_CAP_FPU: 32 64-bit floating-point registers and the floating-point status and control register, and the scalar
+ * single-precision forms fadds, fsubs, fmuls, fdivs, the single FMA forms, fneg, fabs, fnabs, fmr, fsel, frsp, fctiw,
+ * fctiwz, fcmpo, fcmpu, mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1, mcrfs and the single loads and stores lfs, lfsu, lfsx,
+ * lfsux, stfs, stfsu, stfsx and stfsux. It is spec-derived and hardware-unverified. Every earlier profile refuses the
+ * words it adds. Arithmetic is bit-exact against the frozen Phase-49 integer model: the core performs no host
+ * floating-point arithmetic. A refused or faulting floating-point word changes no floating-point register, FPSCR, CR,
+ * MSR, RAM or guest time. MSR[FP] is set at reset and preserved across external exception entry (a documented
+ * deviation from the 750CL Table 4-7 entry-clear rule, so a handler can execute floating-point forms); a guest mtmsr
+ * or rfi that would clear MSR[FP] is refused with no mutation. An enabled floating-point exception condition (FEX
+ * set) refuses the instruction with no mutation, while the sticky status bits are recorded for non-enabled conditions;
+ * NI is stored but inert. The paired-single and binary64 forms and the estimate forms fres and frsqrte are not
+ * admitted.
+ * gc_load_homebrew accepts all eight homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
@@ -190,7 +206,8 @@ gc_status gc_query_profile(const gc_machine *machine, gc_profile_info *out);
 /* Availability negotiation only: no boot/device/media operation is performed.
  * Synthetic returns DIRECT_ENTRY|BOUNDED_ADVANCE|INSPECTION; homebrew adds DOL/ELF_LOAD;
  * homebrew-vi-1 adds GUEST_TIME|MMIO|VIDEO; homebrew-si-1 adds INPUT; homebrew-int-1 adds INTERRUPT;
- * homebrew-audio-1 adds AUDIO; homebrew-gx-audio-1 adds GX; homebrew-cpu-1 adds CPU. Capabilities
+ * homebrew-audio-1 adds AUDIO; homebrew-gx-audio-1 adds GX; homebrew-cpu-1 adds CPU; homebrew-fpu-1 adds FPU.
+ * Capabilities
  * are static per profile.
  * Empty requirements succeed;
  * any unavailable or unknown bit returns GC_UNSUPPORTED_CAPABILITY unchanged.
@@ -439,6 +456,23 @@ typedef struct gc_interrupt_state {
     uint64_t taken_decrementer;
 } gc_interrupt_state;
 gc_status gc_read_interrupt_state(const gc_machine *machine, gc_interrupt_state *out);
+
+/* gc_read_float_registers reports the scalar floating-point state of a machine with GC_CAP_FPU (homebrew-fpu-1) in one
+ * 264-byte struct. It is const and read-only: it never changes the machine, executes no guest access, is idempotent,
+ * and is legal before any run and after a sticky stop. The 32 registers hold the full 64-bit register contents;
+ * ps0 is the high 32 bits and ps1 is the low 32 bits, so a value produced by a single-precision form appears in
+ * the high half. gc_registers retains its original size and layout.
+ * Layout, fixed and frozen: struct_size u32 at 0, fpscr u32 at 4, fpr u64[32] at 8; the size is 264.
+ * Refusal order: NULL machine or out returns GC_INVALID_ARGUMENT; an absent GC_CAP_FPU returns GC_UNSUPPORTED_CAPABILITY
+ * before out->struct_size is read; then GC_INVALID_ARGUMENT for a struct_size other than sizeof(gc_float_registers).
+ * The size is exact (growth is a new struct or function). Every refusal leaves *out untouched. On success the whole
+ * struct is written. */
+typedef struct gc_float_registers {
+    uint32_t struct_size;      /* set by the caller to sizeof(gc_float_registers), 264 */
+    uint32_t fpscr;
+    uint64_t fpr[32];          /* ps0 = high 32 bits, ps1 = low 32 bits */
+} gc_float_registers;
+gc_status gc_read_float_registers(const gc_machine *machine, gc_float_registers *out);
 
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 

@@ -885,8 +885,7 @@ SI_STAGES = (
                       "fixtures/fpu-oracle/model-baseline.md", "fixtures/fpu-oracle/testfloat-receipt.md",
                       "fixtures/fpu-oracle/host-differential-receipt.md", "fixtures/fpu-oracle/qemu-receipt.md"),
              hooks=(cpu_hook(FPU_ORACLE_SCRIPT, ("--check-history",), "FPU_ORACLE_PASS mode=check-history",
-                             "FPU_ORACLE_PASS mode=check-history status=oracle_frozen_awaiting_core "
-                             "pinned=17 amendments=3"),
+                             "FPU_ORACLE_PASS mode=check-history status=oracle_before_core_verified pinned=17 amendments=3"),
                     cpu_hook(FPU_ORACLE_SCRIPT, ("--check-receipts",), "FPU_ORACLE_PASS mode=check-receipts",
                              "FPU_ORACLE_PASS mode=check-receipts receipts=3 divergences=none"))),
     si_stage("49o", "tools/fpu_reference.py", requires="49f",
