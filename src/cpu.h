@@ -230,6 +230,21 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (status!=GC_BUDGET_EXHAUSTED) return status;
             goto retire;
         }
+        case 535: case 567: case 663: case 695: {
+            /* The indexed single-precision loads and stores: lfsx, lfsux, stfsx, stfsux. Reserved bit 31 must be
+             * zero; the update forms refuse rA=0 before any address is formed. The address is (rA|0)+rB. A
+             * misaligned or out-of-range access faults with no FPR, GPR, memory or clock change; the update form
+             * writes rA only after the access succeeds. */
+            if (!fp || !(m->intr.msr & GC_MSR_FP) || (word & 1u)) break;
+            const unsigned xo=(word >> 1) & 0x3ffu;
+            const int is_store=(xo==663u || xo==695u);
+            const int update=(xo==567u || xo==695u);
+            if (update && !ra) return GC_UNSUPPORTED;
+            const int status=is_store ? fpu_store4(m,rt,base+r->gpr[rb],update,ra)
+                                      : fpu_load4(m,rt,base+r->gpr[rb],update,ra);
+            if (status!=GC_BUDGET_EXHAUSTED) return status;
+            goto retire;
+        }
         /* Add and subtract families. OE is part of the case value. add and subf are also accepted by earlier
          * profiles, which refuse their OE and Rc; every other form needs ext. The one-operand forms reserve rB. */
         case 266: /* add */
@@ -634,6 +649,22 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         int recheck=0;
         if (store_word(m,address,r->gpr[31],&recheck,ext)) return GC_MEMORY_FAULT;
         if (recheck) { r->pc=next; return GC_STEP_SCHEDULER_RECHECK; }
+        break;
+    }
+    case 48: case 49: case 52: case 53: {
+        /* D-form single-precision loads and stores: lfs, lfsu, stfs, stfsu. The FP capability and MSR[FP] are
+         * checked before any field extraction or address computation. The update forms (the odd opcodes) refuse
+         * rA=0 and write rA only after the access succeeds; lfsu with rA equal to the destination FPR follows the
+         * frozen model, because the GPR and FPR files are distinct. A misaligned, out-of-range or
+         * window-crossing access faults with no FPR, GPR, memory or clock change. */
+        if (!fp || !(m->intr.msr & GC_MSR_FP)) return GC_UNSUPPORTED;
+        const int is_store=(op>=52u);
+        const int update=(int)(op & 1u);
+        if (update && !ra) return GC_UNSUPPORTED;
+        const uint32_t address=base + signed_immediate(word);
+        const int status=is_store ? fpu_store4(m,rt,address,update,ra)
+                                  : fpu_load4(m,rt,address,update,ra);
+        if (status!=GC_BUDGET_EXHAUSTED) return status;
         break;
     }
     case 28: {

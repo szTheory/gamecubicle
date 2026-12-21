@@ -309,6 +309,23 @@ static inline uint64_t fpu_single_to_double(uint32_t word) {
     return fpu_round_pack(v.sign, &mag, v.exp, 64, FPU_RN, &raised);
 }
 
+/* Truncate a binary64 pattern toward zero to binary32 with no flags (stfs). The NaN path keeps the
+ * top 23 fraction bits and sets the quiet bit, matching the frozen model's _double_to_single_truncate. */
+static inline uint32_t fpu_double_to_single_truncate(uint64_t bits) {
+    fpu_val v;
+    fpu_unpack(bits, 64, &v);
+    if (v.kind == FPU_ZERO) return (uint32_t)(v.sign & 1) << 31;
+    if (v.kind == FPU_INF) return ((uint32_t)(v.sign & 1) << 31) | (UINT32_C(0xFF) << 23);
+    if (v.kind == FPU_QNAN || v.kind == FPU_SNAN) {
+        const uint32_t frac = (uint32_t)(v.mag >> 29) | (UINT32_C(1) << 22);
+        return ((uint32_t)(v.sign & 1) << 31) | (UINT32_C(0xFF) << 23) | frac;
+    }
+    fpu_big mag;
+    fpu_big_set_shifted(&mag, v.mag, 0);
+    uint32_t raised;
+    return (uint32_t)fpu_round_pack(v.sign, &mag, v.exp, 32, FPU_RZ, &raised);
+}
+
 /* The NaN selection seam: the first NaN operand, quieted; else the generated QNaN. */
 static inline uint64_t fpu_select_nan(const uint64_t *ops, unsigned n, int *snan) {
     for (unsigned i = 0; i < n; ++i) {
