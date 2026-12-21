@@ -457,7 +457,8 @@ CPU_CONTROL_ARGS = {
     "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
     "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",)}
 CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
-                              "deck_core_observe_controls", "deck_core_oracle", "fpu_controls"})
+                              "deck_core_observe_controls", "deck_core_oracle", "fpu_controls",
+                              "fpu_oracle_controls"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 # Phase 48 rows: the FPU oracle ledgers and records, the producer-spike verdict, the pre-FPU bounds and the profile-8
 # scan controls. The nine oracle files are the evidence set the checker reads and that 48i lands; the pre-FPU bounds
@@ -864,15 +865,32 @@ SI_STAGES = (
     # cases or inventories, so a row cannot activate evidence before its marker exists. Each owning phase extends its
     # own row and appends its marker to fixtures/si-stages.txt in that phase.
     si_stage("49c", "fixtures/fpu-oracle/vectors.txt", requires="48r",
-             sources=("fixtures/fpu-oracle/vectors.txt",)),
+             sources=("fixtures/fpu-oracle/vectors.txt",),
+             hooks=(cpu_hook("tools/fpu_reference.py", ("--check",), "FPU_REF_PASS",
+                             "FPU_REF_PASS forms=64 cases=2169 known=74 bulk=16"),)),
     si_stage("49s", "fixtures/fpu-oracle/known-answers.txt", requires="49c",
-             sources=("fixtures/fpu-oracle/known-answers.txt",)),
+             sources=("fixtures/fpu-oracle/known-answers.txt",),
+             hooks=(cpu_hook(FPU_ORACLE_SCRIPT, ("--check-known",), "FPU_ORACLE_PASS mode=check-known",
+                             "FPU_ORACLE_PASS mode=check-known known=74 forms=49"),)),
     si_stage("49f", "fixtures/fpu-oracle/freeze.json", requires="49s",
-             sources=("fixtures/fpu-oracle/freeze.json",)),
+             sources=("fixtures/fpu-oracle/freeze.json", "fixtures/fpu-oracle/amendments.json",
+                      "fixtures/fpu-oracle/model-baseline.md", "fixtures/fpu-oracle/testfloat-receipt.md",
+                      "fixtures/fpu-oracle/host-differential-receipt.md", "fixtures/fpu-oracle/qemu-receipt.md"),
+             hooks=(cpu_hook(FPU_ORACLE_SCRIPT, ("--check-history",), "FPU_ORACLE_PASS mode=check-history",
+                             "FPU_ORACLE_PASS mode=check-history status=oracle_frozen_awaiting_core "
+                             "pinned=17 amendments=empty"),
+                    cpu_hook(FPU_ORACLE_SCRIPT, ("--check-receipts",), "FPU_ORACLE_PASS mode=check-receipts",
+                             "FPU_ORACLE_PASS mode=check-receipts receipts=3 divergences=none"))),
     si_stage("49o", "tools/fpu_reference.py", requires="49f",
-             sources=("tools/fpu_reference.py",)),
-    si_stage("49r", "tests/fpu_oracle_controls.py", requires="49o",
-             sources=("tests/fpu_oracle_controls.py",)),
+             sources=("tools/fpu_reference.py",),
+             hooks=(cpu_hook("tools/fpu_reference.py", ("--check-ast",), "FPU_REF_AST_PASS",
+                             "FPU_REF_AST_PASS files=1"),
+                    dict(cpu_hook("tools/fpu_reference.py", ("--self-test",), "FPU_REF_SELFTEST_PASS",
+                                  "FPU_REF_SELFTEST_PASS cases=74 mutants=4"), exact_line=False))),
+    si_stage("49r", "tests/fpu_oracle_controls.py", requires="49o", ctest=("fpu_oracle_controls",),
+             sources=("tests/fpu_oracle_controls.py", "CMakeLists.txt"),
+             hooks=(cpu_hook("tests/fpu_oracle_controls.py", (), "FPU_ORACLE_CONTROLS_PASS",
+                             "FPU_ORACLE_CONTROLS_PASS cases=8"),)),
     si_stage("50p", "src/fpu.h", requires="49r", sources=("src/fpu.h",)),
     si_stage("51p", "docs/homebrew-fpu-profile.md", requires="50p",
              sources=("docs/homebrew-fpu-profile.md",)),
