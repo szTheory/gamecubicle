@@ -851,7 +851,7 @@ SI_STAGES = (
              sources=("fixtures/fpu-oracle/bounds.json", "fixtures/fpu-oracle/baseline.md",
                       "tools/fpu_bench_verdict.py", "tools/bench.py", "tools/bench_verdict.py", FPU_ORACLE_SCRIPT),
              hooks=(cpu_hook("tools/fpu_bench_verdict.py", ("--self-test",), "FPU_BENCH_VERDICT_SELFTEST_PASS",
-                             "FPU_BENCH_VERDICT_SELFTEST_PASS cases=129"),
+                             "FPU_BENCH_VERDICT_SELFTEST_PASS cases=134"),
                     cpu_hook("tools/fpu_bench_verdict.py", ("--check-bounds",), "FPU_BOUNDS_PASS",
                              "FPU_BOUNDS_PASS fields=9"))),
     si_stage("48r", "tests/fpu_controls.py", requires="48b", ctest=("fpu_controls",),

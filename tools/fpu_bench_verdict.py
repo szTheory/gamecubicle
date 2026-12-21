@@ -295,6 +295,8 @@ def bounds_differences(bounds):
     The schema and a non-empty note are shape requirements and are named too, but they are not
     counted among the nine judged fields.
     """
+    if type(bounds) is not dict:
+        refuse('bounds.json: top level is not an object')
     expected = {
         'baseline_revision': BASELINE_REVISION,
         'ratios': RATIOS,
@@ -438,6 +440,10 @@ def self_test():
                     'not a number'), 'non-numeric ratio accepted')
     require(refused(lambda: bounds_differences(dict(bounds, noise='xyz')), 'not a number'),
             'non-numeric noise accepted')
+    # A non-object top level is the documented named refusal, never an uncaught TypeError/ValueError.
+    for shape in (None, [1, 2], 'x', 5, True):
+        require(refused(lambda shape=shape: bounds_differences(shape), 'top level is not an object'),
+                'non-object bounds accepted: %r' % (shape,))
 
     # The committed file equals the constants, and a changed copy is noticed.
     require(BOUNDS_FILE.is_file(), 'committed bounds.json is missing')
@@ -458,7 +464,10 @@ def check_bounds():
         bounds = strict_json(text)
     except Exception as error:
         refuse('%s: malformed (%s)' % (BOUNDS_FILE, error))
-    differences = bounds_differences(bounds)
+    try:
+        differences = bounds_differences(bounds)
+    except (TypeError, ValueError) as error:
+        refuse('%s: malformed (%s)' % (BOUNDS_FILE, error))
     if differences:
         refuse('bounds.json differs from the constants: ' + ' '.join(differences))
     print('FPU_BOUNDS_PASS fields=%d' % len(JUDGED_FIELDS))
