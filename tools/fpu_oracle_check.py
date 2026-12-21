@@ -974,9 +974,19 @@ def receipt_text(root, path):
     return text
 
 
+def case_counts(cells, label):
+    """Three integer case-count cells, tolerating emphasis and thousands separators."""
+    values = []
+    for cell in cells:
+        value = cell.replace('*', '').replace(',', '').strip()
+        require(re.fullmatch(r'[0-9]+', value) is not None, label + ' is not a number')
+        values.append(int(value))
+    return values
+
+
 def table_operations(text):
-    """The operation rows and the total of a case-count table."""
-    names, total = set(), None
+    """The operation rows, the per-column sums and the Total row of a case-count table."""
+    names, sums, total = set(), [0, 0, 0], None
     for line in text.split('\n'):
         if not line.startswith('|'):
             continue
@@ -987,23 +997,31 @@ def table_operations(text):
         if re.fullmatch(r'f(32|64)_[A-Za-z0-9_]+', label):
             require(label not in names, 'duplicate operation row: ' + label)
             names.add(label)
-            require(re.fullmatch(r'[0-9]+', cells[1]) is not None,
-                    'case count per operation is not a number: ' + label)
+            for index, value in enumerate(case_counts(cells[1:4], 'case count per operation: ' + label)):
+                sums[index] += value
         elif 'Total' in label:
-            value = cells[1].replace('*', '').replace(',', '').strip()
-            require(re.fullmatch(r'[0-9]+', value) is not None, 'total case count is not a number')
-            total = int(value)
-    return names, total
+            total = tuple(case_counts(cells[1:4], 'total case count'))
+    return names, tuple(sums), total
 
 
 def require_operations(text, expected, label):
-    names, total = table_operations(text)
+    names, sums, total = table_operations(text)
     missing = sorted(expected - names)
     extra = sorted(names - expected)
     require(not missing, label + ' lacks operations: ' + ' '.join(missing))
     require(not extra, label + ' has unexpected operations: ' + ' '.join(extra))
-    require(total is not None and total > 0, label + ' total case count is missing or zero')
-    return total
+    require(total is not None and all(value > 0 for value in total),
+            label + ' total case count is missing or zero')
+    require(sums == total,
+            '%s per-operation sums %s differ from the total %s' % (label, sums, total))
+    match = re.search(r'(?im)^\s*-\s*Case count:\s*([0-9,]+)\s+generated,\s*'
+                      r'([0-9,]+)\s+compared,\s*([0-9,]+)\s+excluded', text)
+    require(match is not None, label + ' case count line is not three numbers')
+    generated, compared, excluded = (int(value.replace(',', '')) for value in match.groups())
+    require((compared, excluded, generated) == total,
+            '%s case count line %s differs from the table total %s'
+            % (label, (generated, compared, excluded), total))
+    return total[0]
 
 
 def divergence_count(text, label):
@@ -2104,6 +2122,19 @@ def self_test(root):
             '- Divergences: none\n\n'
             'No QEMU output became a committed expected value.\n', encoding='ascii')
 
+    def receipt_table_sum(copy):
+        edit(copy, TESTFLOAT_RECEIPT, '| f32_add | 784 | 16 | 800 |',
+             '| f32_add | 999 | 16 | 800 |')
+
+    def receipt_case_count_line(copy):
+        edit(copy, TESTFLOAT_RECEIPT,
+             '- Case count: 16,000 generated, 15,632 compared, 368 excluded',
+             '- Case count: 16,000 generated, 15,632 compared, 369 excluded')
+
+    def receipt_total_row(copy):
+        edit(copy, TESTFLOAT_RECEIPT, '| **Total** | **15,632** | **368** | **16,000** |',
+             '| **Total** | **15,631** | **368** | **16,000** |')
+
     faults = [('duplicate_form_id', 'duplicate form_id', duplicate_form_id, check_inventory),
               ('wrong_admit_count', 'admit count', wrong_admit_count, check_inventory),
               ('key_collision', 'admitted and refused keys collide', key_collision, check_inventory),
@@ -2140,7 +2171,13 @@ def self_test(root):
               ('receipt_divergence_no_resolution', 'manual resolution',
                receipt_divergence_no_resolution, check_receipts),
               ('receipt_qemu_pass_without_model', 'without an actual CPU model',
-               receipt_qemu_pass_without_model, check_receipts)]
+               receipt_qemu_pass_without_model, check_receipts),
+              ('receipt_table_sum', 'per-operation sums',
+               receipt_table_sum, check_receipts),
+              ('receipt_case_count_line', 'case count line',
+               receipt_case_count_line, check_receipts),
+              ('receipt_total_row', 'per-operation sums',
+               receipt_total_row, check_receipts)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
