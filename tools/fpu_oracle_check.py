@@ -8,6 +8,8 @@
   python3 -I tools/fpu_oracle_check.py --check-recipe       the v1.5 recipe plus exactly the two float flags
   python3 -I tools/fpu_oracle_check.py --check-public       no private locators in the new public files
   python3 -I tools/fpu_oracle_check.py --check-runtime      re-time the eight modes and the verdict self-test
+  python3 -I tools/fpu_oracle_check.py --check-vectors      ORAC-06 vector counts, coverage and mode discrimination
+  python3 -I tools/fpu_oracle_check.py --check-known        ORAC-06 known-answer count, derivations and coverage
   python3 -I tools/fpu_oracle_check.py --self-test          planted faults must be caught
   python3 -I tools/fpu_oracle_check.py --assemble [--check] --archive PATH
 
@@ -21,6 +23,7 @@ exits 1.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -1103,6 +1106,173 @@ def check_receipts(root):
             'divergences': 'none' if divergences == 0 else divergences}
 
 
+# ---------------------------------------------------------------------------
+# Vector and known-answer checks (ORAC-06)
+# ---------------------------------------------------------------------------
+
+ADMIT_CASES_MIN = 1400
+REFUSE_CASES_MIN = 300
+KNOWN_MIN = 60
+KNOWN_MAX = 80
+ARITH_FORMS = ('fadd', 'fadds', 'fsub', 'fsubs', 'fmul', 'fmuls', 'fdiv', 'fdivs',
+               'fmadd', 'fmadds', 'fmsub', 'fmsubs', 'fnmadd', 'fnmadds',
+               'fnmsub', 'fnmsubs')
+
+
+def load_model(root, names):
+    """Import the model under check and require the named public seams."""
+    path = root / MODEL
+    require(path.is_file(), 'missing model: ' + MODEL)
+    require(path.stat().st_size <= WORDS_LIMIT, 'oversized model')
+    spec = importlib.util.spec_from_file_location('fpu_reference_under_check', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    require(all(callable(getattr(module, name, None)) for name in names),
+            'model lacks ' + ' or '.join(names))
+    return module
+
+
+def read_forms(root):
+    """The overlay rows, the frozen refuse words and the not-assembled set."""
+    _, inventory = read_inventory(root)
+    rows = {row['form_id']: row for row in inventory}
+    words = {}
+    for path in (WORDS, CPU_WORDS):
+        for entry in strict_json(read_text(root / path, WORDS_LIMIT))['words']:
+            words[entry['form_id']] = int(entry['word'], 16)
+    not_assembled = {item['form_id'] for item in read_words(root)['not_assembled']}
+    refuse_words = {}
+    for form, row in rows.items():
+        if row['disposition'] == 'refuse' and form in words and form not in not_assembled:
+            refuse_words[form] = words[form]
+    return rows, refuse_words, not_assembled
+
+
+def case_changes(out):
+    items = out.split(',')
+    return dict(item.split('=', 1) for item in items[1:] if '=' in item)
+
+
+def case_mode(case, model):
+    if case['in'] == '-':
+        return model.RN_MODE
+    values, _memory = model.parse_assignments(case['in'].split(','), False)
+    return values.get('fpscr', 0) & 3
+
+
+def check_mode_discrimination(cases, model):
+    """For every arithmetic form, RZ, RP and RM must each differ from RN once."""
+    groups = {}
+    for case in cases:
+        if case['form'] not in ARITH_FORMS or case['stop'] != model.RETIRED:
+            continue
+        parts = [item for item in case['in'].split(',') if not item.startswith('fpscr=')]
+        key = (case['form'], case['word'], ','.join(parts))
+        frt = (int(case['word'], 16) >> 21) & 31
+        groups.setdefault(key, {})[case_mode(case, model)] = case_changes(
+            case['out']).get('f%d' % frt)
+    for form in ARITH_FORMS:
+        differ = {model.RZ_MODE: False, model.RP_MODE: False, model.RM_MODE: False}
+        for key, modes in groups.items():
+            if key[0] != form or modes.get(model.RN_MODE) is None:
+                continue
+            for mode in differ:
+                if modes.get(mode) is not None and modes[mode] != modes[model.RN_MODE]:
+                    differ[mode] = True
+        for mode, label in ((model.RZ_MODE, 'RZ'), (model.RP_MODE, 'RP'),
+                            (model.RM_MODE, 'RM')):
+            require(differ[mode], 'mode discrimination missing: %s %s' % (form, label))
+
+
+def check_vectors(root):
+    rows, refuse_words, not_assembled = read_forms(root)
+    model = load_model(root, ('parse_cases', 'expect', 'decode', 'parse_assignments'))
+    cases = model.parse_cases(read_text(root / VECTORS, WORDS_LIMIT), False, rows,
+                              refuse_words)
+    require(len(cases) <= model.MAX_CASES, 'too many cases')
+    for case in cases:
+        expected = model.expect(int(case['word'], 16), case['in'])
+        require(expected == case['out'], 'vector differs from model: ' + case['case'])
+        if case['stop'] != model.RETIRED:
+            require(len(case['out'].split(',')) == 1,
+                    'refused or faulting case lists a change: ' + case['case'])
+    admits = sum(1 for case in cases if case['stop'] == model.RETIRED)
+    refuses = sum(1 for case in cases if case['stop'] != model.RETIRED)
+    require(admits >= ADMIT_CASES_MIN, 'admit cases are %d, expected at least %d'
+            % (admits, ADMIT_CASES_MIN))
+    require(refuses >= REFUSE_CASES_MIN, 'refuse cases are %d, expected at least %d'
+            % (refuses, REFUSE_CASES_MIN))
+    covered = {case['form'] for case in cases}
+    retired = {case['form'] for case in cases if case['stop'] == model.RETIRED}
+    for form, row in rows.items():
+        if row['disposition'] == 'admit':
+            require(form in retired, 'admit form with no retired vector: ' + form)
+        elif form in refuse_words:
+            require(form in covered, 'refuse form with no vector: ' + form)
+        else:
+            require(form not in covered, 'not-assembled form has a vector: ' + form)
+    word_bearing = [form for form, row in rows.items()
+                    if row['disposition'] == 'refuse' and form in refuse_words]
+    require(len(word_bearing) == 15,
+            'word-bearing refuse forms are %d, expected 15' % len(word_bearing))
+    require(not_assembled == {'ps_sqrt'},
+            'not-assembled forms are ' + ','.join(sorted(not_assembled)))
+    labels = {case['label'] for case in cases}
+    for label in model.POLICY_LABELS:
+        require(label in labels, 'policy label with no case: ' + label)
+    for case in cases:
+        decoded = model.decode(int(case['word'], 16))
+        if rows[case['form']]['disposition'] == 'admit':
+            if decoded is None:
+                require(case['label'] in model.DECODE_REFUSED_LABELS,
+                        'word does not decode to form: ' + case['case'])
+            else:
+                require(decoded[0] == case['form'],
+                        'word does not decode to form: ' + case['case'])
+        else:
+            require(decoded is None, 'refused word decodes: ' + case['case'])
+    check_mode_discrimination(cases, model)
+    return {'admit': admits, 'refuse': refuses, 'forms': 49, 'refuse_forms': 16}
+
+
+def known_matches(model, case):
+    """Re-derive one answer: its listed stop and changes must be the model's state."""
+    stop, before, after = model.run(int(case['word'], 16), case['in'])
+    items = case['out'].split(',')
+    if items[0] != 'stop=' + stop:
+        return False
+    values, memory = model.parse_assignments(items[1:], True)
+    wanted = before.copy()
+    model.overlay(wanted, values, memory)
+    return wanted.same(after)
+
+
+def check_known(root):
+    rows, refuse_words, _not_assembled = read_forms(root)
+    model = load_model(root, ('parse_cases', 'run', 'parse_assignments', 'overlay'))
+    text = read_text(root / ANSWERS, WORDS_LIMIT)
+    cases = model.parse_cases(text, True, rows, refuse_words)
+    require(KNOWN_MIN <= len(cases) <= KNOWN_MAX,
+            'known answer count outside 60-80: %d' % len(cases))
+    lines = text.split('\n')
+    for index, line in enumerate(lines):
+        if not line.startswith('case='):
+            continue
+        ident = line.split(' ', 1)[0][5:]
+        require(index > 0 and lines[index - 1].startswith('# derive=')
+                and lines[index - 1][len('# derive='):].strip(),
+                'known answer without a derivation: ' + ident)
+    admitted = {form for form, row in rows.items() if row['disposition'] == 'admit'}
+    missing = admitted - {case['form'] for case in cases}
+    require(not missing, 'admit form with no known answer: ' + min(missing, default=''))
+    tags = {tag for case in cases for tag in case['tags']}
+    for tag in model.EDGE_TAGS:
+        require(tag in tags, 'edge tag with no answer: ' + tag)
+    for case in cases:
+        require(known_matches(model, case), 'known answer disagrees: ' + case['case'])
+    return {'known': len(cases), 'forms': len(admitted)}
+
+
 def expect_failure(label, diagnostic, action):
     try:
         action()
@@ -1118,6 +1288,78 @@ def edit(root, name, old, new):
     text = path.read_text(encoding='ascii')
     require(old in text, 'self-test mutation anchor missing: ' + old)
     path.write_text(text.replace(old, new, 1), encoding='ascii')
+
+
+def edit_all(root, name, old, new):
+    path = root / name
+    text = path.read_text(encoding='ascii')
+    require(old in text, 'self-test mutation anchor missing: ' + old)
+    path.write_text(text.replace(old, new), encoding='ascii')
+
+
+def drop_cases(root, name, prefix):
+    path = root / name
+    lines = path.read_text(encoding='ascii').split('\n')
+    kept = [line for line in lines if not line.startswith(prefix)]
+    require(len(kept) < len(lines), 'self-test mutation anchor missing: ' + prefix)
+    path.write_text('\n'.join(kept), encoding='ascii')
+
+
+def keep_cases(root, name, limit):
+    path = root / name
+    lines = path.read_text(encoding='ascii').split('\n')
+    kept, count = [], 0
+    for line in lines:
+        if line.startswith('case='):
+            count += 1
+            if count > limit:
+                continue
+        kept.append(line)
+    require(count > limit, 'self-test mutation anchor missing: cases')
+    path.write_text('\n'.join(kept), encoding='ascii')
+
+
+def drop_lines(root, name, predicate):
+    path = root / name
+    lines = path.read_text(encoding='ascii').split('\n')
+    kept = [line for line in lines if not predicate(line)]
+    require(len(kept) < len(lines), 'self-test mutation anchor missing: lines')
+    path.write_text('\n'.join(kept), encoding='ascii')
+
+
+def vector_known_faults():
+    """Planted vector and known-answer faults, each with its named diagnostic."""
+    def change(name, old, new):
+        return lambda root: edit(root, name, old, new)
+
+    def change_all(name, old, new):
+        return lambda root: edit_all(root, name, old, new)
+
+    return [
+        ('vector_changed_line', 'vector differs from model',
+         change(VECTORS, 'pc=80010004', 'pc=80010008'), check_vectors),
+        ('vector_form_without_case', 'admit form with no retired vector: fadd',
+         lambda root: drop_cases(root, VECTORS, 'case=fadd/'), check_vectors),
+        ('vector_policy_label_without_case',
+         'policy label with no case: project_fp_unavailable',
+         change_all(VECTORS, 'label=project_fp_unavailable', 'label=-'), check_vectors),
+        ('vector_missing_mode', 'mode discrimination missing: fadd RZ',
+         lambda root: drop_lines(root, VECTORS,
+                                 lambda line: line.startswith('case=fadd/')
+                                 and 'fpscr=00000001' in line), check_vectors),
+        ('known_without_derivation', 'known answer without a derivation',
+         change(ANSWERS, '# derive=', '# note='), check_known),
+        ('known_count_below_60', 'known answer count outside 60-80',
+         lambda root: keep_cases(root, ANSWERS, 50), check_known),
+        ('known_unknown_cite', 'bad cite',
+         change(ANSWERS, 'cite=750CL:12', 'cite=XYZ:1'), check_known),
+        ('known_edge_without_answer', 'edge tag with no answer: tininess',
+         change_all(ANSWERS, 'edge=tininess', 'edge=-'), check_known),
+        ('known_missing_form', 'admit form with no known answer: fadd',
+         lambda root: drop_cases(root, ANSWERS, 'case=fadd/'), check_known),
+        ('known_model_disagrees', 'known answer disagrees',
+         change(ANSWERS, 'f3=4008000000000000', 'f3=4008000000000001'), check_known),
+    ]
 
 
 def edit_words(root, change):
@@ -1444,6 +1686,13 @@ def self_test(root):
     def sample(copy):
         for folder in (FIXTURES, CPU_FIXTURES, 'fixtures/compiled'):
             shutil.copytree(root / folder, copy / folder)
+        (copy / 'tools').mkdir()
+        shutil.copyfile(root / MODEL, copy / MODEL)
+
+    def vector_sample(copy):
+        for name in (INVENTORY, WORDS, CPU_WORDS, VECTORS, ANSWERS, MODEL):
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, copy / name)
 
     def duplicate_form_id(copy):
         line = next(text for text in (copy / INVENTORY).read_text(encoding='ascii').split('\n')
@@ -1651,8 +1900,21 @@ def self_test(root):
         expect_failure('spike_stop_malformed', 'next_choices',
                        lambda: check_spike(copy, expect_stop=True))
         caught.append('spike_stop_malformed')
+    # The unchanged vector and known-answer baseline passes before any planted fault.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        vector_sample(copy)
+        check_vectors(copy)
+        check_known(copy)
+    for label, diagnostic, mutate, check in vector_known_faults():
+        with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+            copy = Path(name)
+            vector_sample(copy)
+            mutate(copy)
+            expect_failure(label, diagnostic, lambda: check(copy))
+        caught.append(label)
     caught.extend(history_self_test(root))
-    return {'cases': len(caught)}
+    return {'cases': len(caught), 'caught': ','.join(caught)}
 
 
 def main():
@@ -1661,7 +1923,8 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     for name in ('check-ledger', 'check-inventory', 'check-encodings', 'check-upstream',
                  'check-recipe', 'check-spike', 'check-public', 'check-runtime',
-                 'check-history', 'check-receipts', 'assemble', 'self-test'):
+                 'check-vectors', 'check-known', 'check-history', 'check-receipts',
+                 'assemble', 'self-test'):
         group.add_argument('--' + name, dest='mode', action='store_const', const=name)
     parser.add_argument('--archive', help='pinned compiler archive (with --assemble)')
     parser.add_argument('--check', action='store_true', help='with --assemble: compare, write nothing')
@@ -1682,6 +1945,7 @@ def main():
                       'check-encodings': check_encodings,
                       'check-upstream': check_upstream, 'check-recipe': check_recipe,
                       'check-public': check_public, 'check-runtime': check_runtime,
+                      'check-vectors': check_vectors, 'check-known': check_known,
                       'check-history': check_history, 'check-receipts': check_receipts,
                       'self-test': self_test}[args.mode](ROOT)
     except SpikeStop as error:
