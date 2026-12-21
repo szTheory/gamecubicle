@@ -1,0 +1,19 @@
+# generator=fpu_reference.py --generate-bulk set=full families=16 block=256
+# digest = sha256 of the ASCII vector lines joined by \n, one block per line
+# no random source: every operand is enumerated from a structured pool
+family=add_normals block=0 cases=256 sha256=3ad14607dab44f60a430a6dd64088cf6f0053c21c947be4f75feecf975be51b8
+family=add_cancellation block=0 cases=256 sha256=9b04733bab5c4409c53b6f2f7df69d67e09e81ec685d62cc41a80b951ca2782e
+family=sub_normals block=0 cases=256 sha256=d6d0f067878de797de98288625bf612d9e5474f926defa961e29db626fc2acc6
+family=mul_normals block=0 cases=256 sha256=5294b3832dafd84318d447c22edac4c7caee4e3ff50b1c54e9243da1b88e4b43
+family=mul_underflow block=0 cases=256 sha256=1dde059d7cc51892cab498a4911e76f1c8b0a565876d738e666c3ca710983a6b
+family=div_normals block=0 cases=256 sha256=c2ebd4da8f94515c610506bf6c5170c4d31fc05d1b553dc41e25955c5d3062ee
+family=div_subnormal block=0 cases=256 sha256=b70744c7cd831f37f955caa32e600e02d97da7e971f01fe18300621463cfaa73
+family=fma_cancellation block=0 cases=256 sha256=b562ba29ede0f900a3f5d712d8600e548cbce0199c9ccf6eff25665cfe70b23d
+family=fma_underflow block=0 cases=256 sha256=84e008063c395c5bc8fee458027eeac3b23f0feda8cc54918349fe0a67055f9b
+family=fma_overflow block=0 cases=256 sha256=daadb474d9ed6bc3859f1b98a456176c4726c54c92d7626a70b6fcaafda68dab
+family=nan_payloads block=0 cases=256 sha256=f3cd7baf84cd3fc592abd05b85f170a6d688960e8f3b51c78444d99564bb2f61
+family=signed_zeros block=0 cases=256 sha256=14cf3959ca1421a49ce310f990b1c7ab71b6f2e59c2f34210a7dd99b2d047710
+family=denormals block=0 cases=256 sha256=8ad4ae713824ed408a379a0096d4934fa3c9c90744613273678729d1319ba583
+family=tininess_boundary block=0 cases=256 sha256=4e4bc530d1e1fc13be5b8fbc654eb429eea6c1ecadc5a327d4b3828700085902
+family=rounding_modes block=0 cases=256 sha256=9ca4562662b3ec795e5388f60327291837c15db45222049c7e2ba43c4e4d1836
+family=conversions block=0 cases=256 sha256=1512aae52e6ada8f2a12fbfa418ed56a45e2e5f5c9109f57f1144859d43878fd

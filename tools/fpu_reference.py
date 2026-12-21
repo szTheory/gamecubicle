@@ -29,7 +29,12 @@ PROJECT_POLICIES (project policy, not manual facts):
   mffs: the high 32 bits of the FPR result are zero.
   fsel: a raw conditional move with no FPSCR change and no NaN quieting.
   MSR[FP] clear: a floating-point instruction is refused with no mutation.
-  The bulk digest canonical serialization is defined by plan 49-04.
+
+The bulk digest canonical serialization (plan 49-04): a block is the 256 ASCII
+vector lines for one structured family in generator order, joined by a single
+newline, and hashed with SHA-256 over those ASCII bytes. There is no host-endian
+byte order and no float formatting; the family operands are enumerated from
+structured integer pools, never from a random or host-floating-point source.
 
 One instruction is executed at 0x80010000. Importing this module reads and writes
 nothing.
@@ -37,6 +42,7 @@ nothing.
 
 import argparse
 import ast
+import hashlib
 import json
 import re
 import sys
@@ -1268,6 +1274,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = "fixtures/fpu-oracle"
 VECTORS = FIXTURES + "/vectors.txt"
 ANSWERS = FIXTURES + "/known-answers.txt"
+BULK = FIXTURES + "/bulk-digests.txt"
 INVENTORY = FIXTURES + "/inventory.tsv"
 FPU_WORDS = FIXTURES + "/encodings.json"
 CPU_WORDS = "fixtures/cpu-oracle/encodings.json"
@@ -1977,6 +1984,358 @@ def generate_vectors(rows, order, refuse_words):
 
 
 # ---------------------------------------------------------------------------
+# Structured bulk families and their canonical block digests (plan 49-04)
+# ---------------------------------------------------------------------------
+
+# Sixteen families, each exactly 256 cases, one SHA-256 per 256-case block. The
+# families are a regression net with a 256-case window, not a discovery net.
+BULK_FAMILIES = ("add_normals", "add_cancellation", "sub_normals", "mul_normals",
+                 "mul_underflow", "div_normals", "div_subnormal", "fma_cancellation",
+                 "fma_underflow", "fma_overflow", "nan_payloads", "signed_zeros",
+                 "denormals", "tininess_boundary", "rounding_modes", "conversions")
+BULK_BLOCK = 256
+# The canonical block serialization: ASCII vector lines joined by one newline.
+BULK_SEPARATOR = "\n"
+# A planted-fault seam: the line terminator is empty in the committed form.
+BULK_LINE_END = ""
+
+
+def _dbl(sign, efield, frac):
+    """A binary64 bit pattern from its fields; integer arithmetic only."""
+    return ((sign & 1) << 63) | ((efield & 0x7FF) << 52) | (frac & ((1 << 52) - 1))
+
+
+def _neg(bits):
+    return bits ^ (1 << 63)
+
+
+def _normal_pairs():
+    """32 pairs of normal binary64 values with moderate exponents."""
+    pairs = []
+    for sa in (0, 1):
+        for sb in (0, 1):
+            for ea in (0x3FE, 0x3FF, 0x401, 0x403):
+                for fa in (0, 1 << 51):
+                    a = _dbl(sa, ea, fa)
+                    eb = 0x400 if ea != 0x400 else 0x3FF
+                    b = _dbl(sb, eb, (1 << 51) if fa == 0 else 0)
+                    pairs.append((a, b))
+    return pairs
+
+
+def _cancel_values():
+    """32 structured normal values; each addend pair is (x, -x)."""
+    values = []
+    for sa in (0, 1):
+        for ea in (0x3FE, 0x3FF, 0x401, 0x403):
+            for fa in (0, 1, 1 << 51, (1 << 52) - 1):
+                values.append(_dbl(sa, ea, fa))
+    return values
+
+
+def _mul_normal_pairs():
+    """32 pairs whose exact products stay in the normal range."""
+    pairs = []
+    for sa in (0, 1):
+        for sb in (0, 1):
+            for ea in (0x3FE, 0x3FF, 0x400, 0x401):
+                for fa in (0, 1 << 51):
+                    a = _dbl(sa, ea, fa)
+                    b = _dbl(sb, 0x3FF, (1 << 51) if fa == 0 else 0)
+                    pairs.append((a, b))
+    return pairs
+
+
+def _mul_underflow_pairs():
+    """32 pairs whose exact products are tiny, subnormal or zero."""
+    tiny = (MIN_NORMAL, 0x0008000000000000, 0x0000000000000002, MIN_SUB)
+    scales = (HALF, 0x3fd0000000000000, TENTH, 0x3fb0000000000000)
+    pairs = []
+    for a in tiny:
+        for b in scales:
+            pairs.append((a, b))
+            pairs.append((a, _neg(b)))
+    return pairs
+
+
+def _div_normal_pairs():
+    """32 pairs whose exact quotients stay in the normal range."""
+    pairs = []
+    for n in (ONE, THREE):
+        for d in (ONE, TWO, HALF, THREE):
+            for sn in (0, 1):
+                for sd in (0, 1):
+                    pairs.append((_neg(n) if sn else n, _neg(d) if sd else d))
+    return pairs
+
+
+def _div_subnormal_pairs():
+    """32 pairs whose exact quotients are subnormal or zero."""
+    pairs = []
+    for n in (MIN_NORMAL, MIN_SUB, 0x0008000000000000, 0x0000000000000002):
+        for d in (TWO, THREE, 0x4010000000000000, 0x4018000000000000):
+            for sign in (0, 1):
+                pairs.append((_neg(n) if sign else n, d))
+    return pairs
+
+
+def _fma_cancel_triples():
+    """32 triples (frA, frB, frC) with frB the exact negation of frA * frC."""
+    triples = []
+    for sa in (0, 1):
+        for c in (ONE, NEG_ONE):
+            for ea in (0x3FE, 0x3FF, 0x401, 0x403):
+                for fa in (0, 1 << 51):
+                    a = _dbl(sa, ea, fa)
+                    product = a if c == ONE else _neg(a)
+                    triples.append((a, _neg(product), c))
+    return triples
+
+
+def _fma_underflow_triples():
+    """32 triples whose exact product plus addend is tiny."""
+    triples = []
+    for a in (MIN_NORMAL, MIN_SUB, 0x0008000000000000, 0x0000000000000002):
+        for c in (HALF, TENTH):
+            for b in (MIN_SUB, PZERO):
+                for sign in (0, 1):
+                    triples.append((a, _neg(b) if sign else b, c))
+    return triples
+
+
+def _fma_overflow_triples():
+    """32 triples whose exact product or sum overflows binary64."""
+    triples = []
+    for a in (MAX, NEG_MAX, BIG, NEG_BIG):
+        for c in (TWO, NEG_TWO):
+            for b in (PZERO, MAX, NEG_MAX, MIN_NORMAL):
+                triples.append((a, b, c))
+    return triples
+
+
+def _nan_pairs():
+    """64 operand pairs with NaN payloads in both operand positions."""
+    nans = (0x7ff8000000000001, 0x7ff8000000000002, 0x7fffffffffffffff,
+            0x7ff0000000000001, 0x7ff0000000000002, 0x7ff7ffffffffffff,
+            0xfff8000000000001, 0xfff0000000000001)
+    partners = (ONE, NEG_ONE, MIN_SUB, INF)
+    pairs = []
+    for nan in nans:
+        for partner in partners:
+            pairs.append((nan, partner))
+            pairs.append((partner, nan))
+    return pairs
+
+
+def _zero_pairs():
+    """16 pairs over the signed zeros and the smallest subnormals."""
+    zeros = (PZERO, NZERO, MIN_SUB, NEG_MIN_SUB)
+    return [(a, b) for a in zeros for b in zeros]
+
+
+def _denormal_pairs():
+    """16 pairs whose operands are all subnormal."""
+    subs = (MIN_SUB, NEG_MIN_SUB, 0x0008000000000000, 0x8008000000000000)
+    return [(a, b) for a in subs for b in subs]
+
+
+# Exact values that are tiny but round to the minimum normal under RN.
+TININESS_PAIRS = (
+    (MIN_NORMAL, ONE_MINUS_2_53), (NEG_MIN_NORMAL, ONE_MINUS_2_53),
+    (MIN_NORMAL, 0x3fefffffffffffff), (MIN_NORMAL, HALF),
+    (0x000fffffffffffff, ONE), (0x000fffffffffffff, ONE_PLUS_2_52),
+    (MIN_NORMAL, ONE_PLUS_2_52), (NEG_MIN_NORMAL, ONE_PLUS_2_52),
+    (MIN_SUB, ONE), (MIN_SUB, ONE_PLUS_2_52),
+    (0x0008000000000000, ONE), (0x0008000000000000, ONE_MINUS_2_53),
+    (MIN_NORMAL, 0x3fe0000000000000), (NEG_MIN_NORMAL, HALF),
+    (MIN_SUB, HALF), (0x000fffffffffffff, HALF),
+)
+
+# Tie and above-midpoint operands: RZ, RP and RM each differ from RN.
+ROUND_PAIRS = (
+    (ONE, P2_53), (ONE, NEG_P2_53), (ONE, P3_53), (ONE, NEG_P3_53),
+    (ONE, P2_24), (ONE, NEG_P2_24), (ONE, P3_24), (ONE, NEG_P3_24),
+    (ONE, ONE_PLUS_2_52), (ONE, ONE_PLUS_2_24), (THREE, THIRD), (TWO, THIRD),
+    (MAX, NEG_MAX), (MIN_NORMAL, NEG_MIN_SUB), (BIG, BIG), (HALF, THIRD),
+)
+
+# Values that exercise the conversion corners: exact, inexact, clamp, NaN.
+CONVERSION_VALUES = (
+    ONE, NEG_ONE, THREE, THIRD, HALF, 0x3ff0000000000001, ONE_PLUS_2_52,
+    0x400d99999999999a, 0xc00d99999999999a, 0x41e0000000000000,
+    0xc1e0000000000000, MAX, NEG_MAX, MIN_SUB, QNAN, SNAN,
+)
+
+
+class BulkBuilder:
+    """Collect one family's 256 canonical vector lines."""
+
+    def __init__(self):
+        self.lines = []
+        self.counts = {}
+
+    def add(self, form, word, inputs):
+        self.counts[form] = self.counts.get(form, 0) + 1
+        self.lines.append("case=%s/%d word=%08x label=- in:%s out:%s%s"
+                          % (form, self.counts[form], word, inputs,
+                             expect(word, inputs), BULK_LINE_END))
+
+
+def _bulk_arith_pairs(builder, forms, pairs, triple=False):
+    """Emit every form x operand x rounding-mode combination for one family."""
+    for form in forms:
+        word = admit_word(form)
+        for operands in pairs:
+            if triple:
+                fra, frb, frc = operands
+                registers = [("f4", fra), ("f5", frc), ("f6", frb)]
+            else:
+                fra, frb = operands
+                registers = [("f4", fra), ("f5", frb)]
+            for mode in (RN_MODE, RZ_MODE, RP_MODE, RM_MODE):
+                builder.add(form, word, _mode_inputs(registers, mode))
+
+
+def _bulk_add_normals(builder):
+    _bulk_arith_pairs(builder, ("fadd", "fadds"), _normal_pairs())
+
+
+def _bulk_add_cancellation(builder):
+    _bulk_arith_pairs(builder, ("fadd", "fadds"),
+                      [(value, _neg(value)) for value in _cancel_values()])
+
+
+def _bulk_sub_normals(builder):
+    _bulk_arith_pairs(builder, ("fsub", "fsubs"), _normal_pairs())
+
+
+def _bulk_mul_normals(builder):
+    _bulk_arith_pairs(builder, ("fmul", "fmuls"), _mul_normal_pairs())
+
+
+def _bulk_mul_underflow(builder):
+    _bulk_arith_pairs(builder, ("fmul", "fmuls"), _mul_underflow_pairs())
+
+
+def _bulk_div_normals(builder):
+    _bulk_arith_pairs(builder, ("fdiv", "fdivs"), _div_normal_pairs())
+
+
+def _bulk_div_subnormal(builder):
+    _bulk_arith_pairs(builder, ("fdiv", "fdivs"), _div_subnormal_pairs())
+
+
+def _bulk_fma_cancellation(builder):
+    _bulk_arith_pairs(builder, ("fmadd", "fmadds"), _fma_cancel_triples(),
+                      triple=True)
+
+
+def _bulk_fma_underflow(builder):
+    _bulk_arith_pairs(builder, ("fmadd", "fmadds"), _fma_underflow_triples(),
+                      triple=True)
+
+
+def _bulk_fma_overflow(builder):
+    _bulk_arith_pairs(builder, ("fmadd", "fmadds"), _fma_overflow_triples(),
+                      triple=True)
+
+
+def _bulk_nan_payloads(builder):
+    _bulk_arith_pairs(builder, ("fadd",), _nan_pairs())
+
+
+def _bulk_signed_zeros(builder):
+    _bulk_arith_pairs(builder, ("fadd", "fsub", "fmul", "fdiv"), _zero_pairs())
+
+
+def _bulk_denormals(builder):
+    _bulk_arith_pairs(builder, ("fadd", "fsub", "fmul", "fdiv"), _denormal_pairs())
+
+
+def _bulk_tininess_boundary(builder):
+    _bulk_arith_pairs(builder, ("fmul", "fmuls", "fdiv", "fdivs"), TININESS_PAIRS)
+
+
+def _bulk_rounding_modes(builder):
+    _bulk_arith_pairs(builder, ("fadd", "fsub", "fmul", "fdiv"), ROUND_PAIRS)
+
+
+def _bulk_conversions(builder):
+    for form in ("frsp", "fctiw", "fctiwz", "stfs"):
+        word = admit_word(form)
+        for value in CONVERSION_VALUES:
+            for mode in (RN_MODE, RZ_MODE, RP_MODE, RM_MODE):
+                if form == "stfs":
+                    inputs = "f3=%016x,r4=80100000,fpscr=%08x" % (value, mode)
+                else:
+                    inputs = "f4=%016x,fpscr=%08x" % (value, mode)
+                builder.add(form, word, inputs)
+
+
+BULK_BUILDERS = {
+    "add_normals": _bulk_add_normals,
+    "add_cancellation": _bulk_add_cancellation,
+    "sub_normals": _bulk_sub_normals,
+    "mul_normals": _bulk_mul_normals,
+    "mul_underflow": _bulk_mul_underflow,
+    "div_normals": _bulk_div_normals,
+    "div_subnormal": _bulk_div_subnormal,
+    "fma_cancellation": _bulk_fma_cancellation,
+    "fma_underflow": _bulk_fma_underflow,
+    "fma_overflow": _bulk_fma_overflow,
+    "nan_payloads": _bulk_nan_payloads,
+    "signed_zeros": _bulk_signed_zeros,
+    "denormals": _bulk_denormals,
+    "tininess_boundary": _bulk_tininess_boundary,
+    "rounding_modes": _bulk_rounding_modes,
+    "conversions": _bulk_conversions,
+}
+
+
+def bulk_block(family):
+    """The 256 canonical vector lines of one structured family."""
+    require(family in BULK_BUILDERS, "unknown bulk family: " + family)
+    builder = BulkBuilder()
+    BULK_BUILDERS[family](builder)
+    require(len(builder.lines) == BULK_BLOCK,
+            "bulk family %s has %d cases, expected %d"
+            % (family, len(builder.lines), BULK_BLOCK))
+    return builder.lines
+
+
+def bulk_blocks():
+    """Every family and its 256-line block, in the fixed family order."""
+    return [(family, bulk_block(family)) for family in BULK_FAMILIES]
+
+
+def bulk_digest(lines):
+    """SHA-256 over the ASCII vector lines joined by one newline."""
+    return hashlib.sha256(BULK_SEPARATOR.join(lines).encode("ascii")).hexdigest()
+
+
+def generate_bulk():
+    """The canonical bulk-digests.txt text."""
+    lines = [
+        "# generator=fpu_reference.py --generate-bulk set=full families=%d block=%d"
+        % (len(BULK_FAMILIES), BULK_BLOCK),
+        "# digest = sha256 of the ASCII vector lines joined by \\n, one block per line",
+        "# no random source: every operand is enumerated from a structured pool",
+    ]
+    for family, block in bulk_blocks():
+        lines.append("family=%s block=0 cases=%d sha256=%s"
+                     % (family, len(block), bulk_digest(block)))
+    return "\n".join(lines) + "\n"
+
+
+def validate_bulk(text):
+    """Re-derive every block and compare the whole committed digest file."""
+    expected = generate_bulk()
+    if text != expected:
+        raise ValueError("bulk-digests.txt differs from regeneration")
+    return expected
+
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
@@ -1987,6 +2346,18 @@ def command_generate():
     ROOT.joinpath(VECTORS).write_bytes(text.encode("ascii"))
 
 
+def command_generate_bulk():
+    text = generate_bulk()
+    validate_bulk(text)
+    ROOT.joinpath(BULK).write_bytes(text.encode("ascii"))
+
+
+def command_expand(spec):
+    family, sep, block = spec.partition(":")
+    require(sep and block == "0", "expand needs family:block with block 0")
+    print("\n".join(bulk_block(family)))
+
+
 def command_check():
     rows, order, refuse_words, not_assembled = load_forms()
     text = read_text(VECTORS)
@@ -1994,8 +2365,10 @@ def command_check():
         raise ValueError("vectors.txt differs from regeneration")
     cases = validate_vectors(text, rows, refuse_words, not_assembled)
     known = validate_known(read_text(ANSWERS), rows)
-    print("FPU_REF_PASS forms=%d cases=%d known=%d"
-          % (len({case["form"] for case in cases}), len(cases), len(known)))
+    validate_bulk(read_text(BULK))
+    print("FPU_REF_PASS forms=%d cases=%d known=%d bulk=%d"
+          % (len({case["form"] for case in cases}), len(cases), len(known),
+             len(BULK_FAMILIES)))
     return text
 
 
@@ -2198,17 +2571,24 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--generate", action="store_true")
+    group.add_argument("--generate-bulk", action="store_true")
     group.add_argument("--check", action="store_true")
     group.add_argument("--self-test", action="store_true")
     group.add_argument("--check-ast", action="store_true")
+    group.add_argument("--expand", metavar="FAMILY:BLOCK",
+                       help="print one bulk block's 256 vector lines")
     args = parser.parse_args(argv)
     try:
         if args.generate:
             command_generate()
+        elif args.generate_bulk:
+            command_generate_bulk()
         elif args.check:
             command_check()
         elif args.check_ast:
             command_check_ast()
+        elif args.expand:
+            command_expand(args.expand)
         else:
             command_self_test()
     except (OSError, ValueError) as error:
