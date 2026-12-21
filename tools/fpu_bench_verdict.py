@@ -281,6 +281,14 @@ def synthetic_bounds():
     }
 
 
+def bounds_number(field, value):
+    """A judged numeric value as a Fraction; a malformed value is a named refusal, never a traceback."""
+    try:
+        return Fraction(value)
+    except (ValueError, ZeroDivisionError):
+        refuse('bounds.json: %s is not a number (%r)' % (field, value))
+
+
 def bounds_differences(bounds):
     """Names of the judged fields of bounds.json that do not equal the frozen constants.
 
@@ -302,9 +310,10 @@ def bounds_differences(bounds):
     note = found.pop('note', None)
     schema = found.pop('schema', None)
     if type(found.get('ratios')) is dict:
-        found['ratios'] = {w: Fraction(v) for w, v in found['ratios'].items() if type(v) is str}
+        found['ratios'] = {w: bounds_number('ratios.' + w, v)
+                           for w, v in found['ratios'].items() if type(v) is str}
     if type(found.get('noise')) is str:
-        found['noise'] = Fraction(found['noise'])
+        found['noise'] = bounds_number('noise', found['noise'])
     differences = sorted(set(found) ^ set(expected))
     differences += sorted(key for key in set(found) & set(expected) if found[key] != expected[key])
     if schema != SCHEMA:
@@ -424,6 +433,11 @@ def self_test():
     require(bounds_differences(dict(bounds, schema='other')) == ['schema'], 'changed schema accepted')
     note_missing = {key: value for key, value in bounds.items() if key != 'note'}
     require(bounds_differences(note_missing) == ['note'], 'missing note accepted')
+    # A malformed numeric value is the documented named refusal, not an uncaught ValueError.
+    require(refused(lambda: bounds_differences(dict(bounds, ratios=dict(bounds['ratios'], surface='abc'))),
+                    'not a number'), 'non-numeric ratio accepted')
+    require(refused(lambda: bounds_differences(dict(bounds, noise='xyz')), 'not a number'),
+            'non-numeric noise accepted')
 
     # The committed file equals the constants, and a changed copy is noticed.
     require(BOUNDS_FILE.is_file(), 'committed bounds.json is missing')
