@@ -1,8 +1,11 @@
 /* Workload platform layer libc. Original project text; integer only except the project sqrtf.
  *
  * Provides the new symbols the frozen devkit/libc.c does not: the constructor runner, a printf
- * that logs into the guest result block, atoi, exit and a Newton sqrtf. memcpy/memset/malloc and
- * the string functions stay in the frozen devkit/libc.c, which is compiled as an additional source.
+ * that logs into the guest result block, atoi, exit and a Newton sqrtf. The sqrtf is within one
+ * unit in the last place (<= 1 ulp) of the correctly rounded square root over the finite positive
+ * binary32 range (measured over sampled inputs across every exponent, including subnormals);
+ * exact squares are exact and a non-positive input returns zero. memcpy/memset/malloc and the
+ * string functions stay in the frozen devkit/libc.c, which is compiled as an additional source.
  *
  * printf never reads a floating vararg. On the hard-float ABI a variadic float is passed in an FPR,
  * not in the GPR list the shim walks, so a %f/%g/%e conversion prints <float> and consumes nothing.
@@ -190,17 +193,42 @@ void exit(int status) {
     }
 }
 
-/* Newton iteration over fdiv and fmul. There is no fsqrt/fsqrts on the 750CL/Gekko and no host
- * libm. The result is single precision; a negative input returns zero rather than claiming a NaN. */
+/* Newton iteration over fdiv and fmul with exact power-of-four scaling. There is no fsqrt/fsqrts on
+ * the 750CL/Gekko and no host libm. The input is scaled by exact powers of four into [1,4), the
+ * iteration runs on that mantissa, and the result is scaled back by exact powers of two. Scaling by
+ * a power of two does not change the relative error, so the single-precision result is within one
+ * unit in the last place (<= 1 ulp) of the exact square root over the whole finite positive binary32
+ * range, including subnormals; an exactly representable square is exact. A non-positive input
+ * returns zero rather than claiming a NaN. */
 float sqrtf(float value) {
+    float scaled;
     float guess;
     int step;
+    int scale;
     if (!(value > 0.0f)) {
         return 0.0f;
     }
-    guess = value > 1.0f ? value : 1.0f;
-    for (step = 0; step < 32; step++) {
-        guess = 0.5f * (guess + value / guess);
+    scaled = value;
+    scale = 0;
+    while (scaled >= 4.0f) {
+        scaled *= 0.25f;
+        scale++;
+    }
+    while (scaled < 1.0f) {
+        scaled *= 4.0f;
+        scale--;
+    }
+    guess = 0.5f * (1.0f + scaled);
+    for (step = 0; step < 8; step++) {
+        guess = 0.5f * (guess + scaled / guess);
+    }
+    while (scale > 0) {
+        guess *= 2.0f;
+        scale--;
+    }
+    while (scale < 0) {
+        guess *= 0.5f;
+        scale++;
     }
     return guess;
 }
