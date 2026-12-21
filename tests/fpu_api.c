@@ -11,8 +11,12 @@
  *
  * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux), the
  * single add/sub/mul/div arithmetic classes (fadds, fsubs, fmuls, fdivs), the single fused multiply-add
- * classes (fmadds, fmsubs, fnmadds, fnmsubs) and the move/select classes (fsel, fneg, fabs, fnabs, fmr,
- * frsp) run every frozen vector and known answer through the seam.
+ * classes (fmadds, fmsubs, fnmadds, fnmsubs), the move/select classes (fsel, fneg, fabs, fnabs, fmr,
+ * frsp), the conversion/compare classes (fctiw, fctiwz, fcmpo, fcmpu, mcrfs) and the FPSCR-move classes
+ * (mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1) run every frozen vector and known answer through the seam. The
+ * fixed policy cases prove that each enable bit with a condition refuses with no mutation, that a
+ * pre-existing FEX refuses even an exact operation, and that an FPSCR move writing an enabled exception
+ * still retires with FEX set.
  * --only and --class (comma lists) narrow the run; the class is
  * the form id before the slash of a case id. --wrong-result corrupts one field of the expected result of the
  * first selected retiring case and exits 42 when exactly that field's difference is reported. The field is one of
@@ -61,7 +65,8 @@ static const char *supported_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", 
                                         "fadds", "fsubs", "fmuls", "fdivs",
                                         "fmadds", "fmsubs", "fnmadds", "fnmsubs",
                                         "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp",
-                                        "fctiw", "fctiwz", "fcmpo", "fcmpu", "mcrfs"};
+                                        "fctiw", "fctiwz", "fcmpo", "fcmpu", "mcrfs",
+                                        "mffs", "mtfsf", "mtfsfi", "mtfsb0", "mtfsb1"};
 
 static struct form forms[MAX_FORMS];
 static unsigned form_count;
@@ -678,6 +683,105 @@ static void guest_clear_refusals(void) {
     gc_destroy(m);
 }
 
+/* ---- enabled-exception policy and FPSCR-move cases --------------------------------------------------- */
+
+static int policy_refusal(const char *name, uint32_t word, const struct state *in) {
+    struct vcase c;
+    memset(&c, 0, sizeof(c));
+    snprintf(c.id, sizeof(c.id), "%s", name);
+    c.word = word;
+    c.stop = GC_UNSUPPORTED;
+    c.in = *in;
+    c.out = *in;
+    c.out.pc = TEST_PC;
+    return run_named(name, GC_PROFILE_HOMEBREW_FPU, &c, 1);
+}
+
+static int policy_retire(const char *name, uint32_t word, const struct state *in, const struct state *out) {
+    struct vcase c;
+    memset(&c, 0, sizeof(c));
+    snprintf(c.id, sizeof(c.id), "%s", name);
+    c.word = word;
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in = *in;
+    c.out = *out;
+    return run_named(name, GC_PROFILE_HOMEBREW_FPU, &c, 1);
+}
+
+/* Every enable bit with a condition refuses with byte-identical state, a pre-existing FEX refuses even an exact
+ * operation that raises nothing, and an FPSCR move that writes an enabled exception still retires with FEX set.
+ * The exact operations are chosen so the only reason to refuse is the pre-existing FEX. */
+static void enabled_exception_policy(void) {
+    struct state in;
+    const uint32_t fadds = UINT32_C(0xec64282a), fdivs = UINT32_C(0xec642824);
+    const uint32_t fcmpo = UINT32_C(0xfc842840), fctiw = UINT32_C(0xfc60201c);
+    int failures = 0;
+    /* VE: an ordered compare of a quiet NaN raises VXVC. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x00000080);
+    in.fpr[4] = UINT64_C(0x7ff8000000000000);
+    in.fpr[5] = UINT64_C(0x3ff0000000000000);
+    failures += policy_refusal("enabled_ve_compare", fcmpo, &in);
+    /* OE: the sum of two largest finite doubles overflows binary32. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x00000040);
+    in.fpr[4] = in.fpr[5] = UINT64_C(0x7fefffffffffffff);
+    failures += policy_refusal("enabled_oe_overflow", fadds, &in);
+    /* UE: 2**-150 rounds to zero in binary32 with an underflow. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x00000020);
+    in.fpr[4] = UINT64_C(0x3690000000000000);
+    failures += policy_refusal("enabled_ue_underflow", fadds, &in);
+    /* ZE: division by zero. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x00000010);
+    in.fpr[4] = UINT64_C(0x3ff0000000000000);
+    failures += policy_refusal("enabled_ze_divzero", fdivs, &in);
+    /* XE: an inexact conversion (0.5 is not an integer). */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x00000008);
+    in.fpr[4] = UINT64_C(0x3fe0000000000000);
+    failures += policy_refusal("enabled_xe_conversion", fctiw, &in);
+    /* A pre-existing FEX refuses an exact arithmetic operation that raises no new condition. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x01000080); /* VXSNAN and VE: the derived FEX is already set */
+    in.fpr[4] = in.fpr[5] = UINT64_C(0x3ff0000000000000);
+    failures += policy_refusal("preexisting_fex_exact_add", fadds, &in);
+    /* A pre-existing FEX refuses an exact conversion that raises no new condition. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x01000080);
+    in.fpr[4] = UINT64_C(0x4014000000000000); /* 5.0 */
+    failures += policy_refusal("preexisting_fex_exact_convert", fctiw, &in);
+    /* mtfsb1 sets VXSNAN while VE is set: the move retires with FEX set. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpscr = UINT32_C(0x00000080);
+    {
+        struct state out = in;
+        out.fpscr = UINT32_C(0xe1000080);
+        out.pc = TEST_PC + 4u;
+        failures += policy_retire("mtfsb1_sets_enabled_exception", UINT32_C(0xfce0004c), &in, &out);
+    }
+    /* mtfsf writes VXSNAN and VE from frB: the move retires with FEX set. */
+    memset(&in, 0, sizeof(in));
+    in.msr = UINT32_C(0x00002000);
+    in.fpr[4] = UINT64_C(0x0000000001000080);
+    {
+        struct state out = in;
+        out.fpscr = UINT32_C(0xe1000080);
+        out.pc = TEST_PC + 4u;
+        failures += policy_retire("mtfsf_sets_enabled_exception", UINT32_C(0xfdfe258e), &in, &out);
+    }
+    CHECK(failures == 0);
+}
+
 /* ---- the model vector runner ------------------------------------------------------------------------- */
 
 /* The --wrong-result controls: one corruption of the expected result per compared field class. */
@@ -739,6 +843,11 @@ static const char *decoded_form(uint32_t word) {
         if (xo == 0u) return "fcmpu";
         if (xo == 32u) return "fcmpo";
         if (xo == 64u) return "mcrfs";
+        if (xo == 583u) return "mffs";
+        if (xo == 711u) return "mtfsf";
+        if (xo == 134u) return "mtfsfi";
+        if (xo == 70u) return "mtfsb0";
+        if (xo == 38u) return "mtfsb1";
     }
     return NULL;
 }
@@ -828,6 +937,7 @@ int main(int argc, char **argv) {
         handler_fadds();
         profile4_entry_clears_fp();
         guest_clear_refusals();
+        enabled_exception_policy();
     }
     const int tracer_ran = !class_list && wanted("fadds_zero");
     const int profile7_ran = !class_list && wanted("fadds_profile7_refused");
@@ -848,14 +958,14 @@ int main(int argc, char **argv) {
 
     if (failures) {
         fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures,
-                (unsigned)((fixed ? 4u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
+                (unsigned)((fixed ? 5u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
                            (profile7_lfs_ran ? 1u : 0u) + admit + refuse));
         return 1;
     }
     CHECK(!wrong_result); /* the control found no case to corrupt */
     if (only_list || class_list) CHECK(admit + refuse);
 
-    const unsigned executed = (fixed ? 4u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
+    const unsigned executed = (fixed ? 5u : 0u) + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
                               (profile7_lfs_ran ? 1u : 0u) + admit + refuse;
     printf("FPU_API_PASS cases=%u admit=%u refuse=%u vectors=%u known=%u\n", executed, admit, refuse, vectors, known);
 #ifdef NDEBUG
@@ -869,6 +979,7 @@ int main(int argc, char **argv) {
         report_entry("fpu_handler_fadds", 1);
         report_entry("fpu_profile4_entry", 1);
         report_entry("fpu_guest_clear_refusals", 1);
+        report_entry("fpu_enabled_exception_policy", 9);
     }
     if (tracer_ran) report_entry("fpu_profile8_tracer", 1);
     if (profile7_ran) report_entry("fpu_profile7_refusal", 1);

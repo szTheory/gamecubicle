@@ -811,6 +811,33 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_mcrfs(m, bf, bfa) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
+        if (xo == 583u) {
+            /* mffs frD (XO 583): FR-A and FR-B are reserved. */
+            if (ra || rb) return GC_UNSUPPORTED;
+            if (fpu_exec_mffs(m, rt) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 711u) {
+            /* mtfsf FLM,frB (XO 711): bits 16 and 25 are reserved; FLM is bits 17-24. */
+            if (((word >> 25) & 1u) || ((word >> 16) & 1u)) return GC_UNSUPPORTED;
+            const unsigned fm = (word >> 17) & 0xffu;
+            if (fpu_exec_mtfsf(m, fm, rb) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 134u) {
+            /* mtfsfi BF,U (XO 134): bits 21-22, FR-A (16-20) and bit 11 are reserved. */
+            if ((rt & 3u) || ra || ((word >> 11) & 1u)) return GC_UNSUPPORTED;
+            const unsigned bf = (word >> 23) & 7u;
+            const unsigned u = (word >> 12) & 0xFu;
+            if (fpu_exec_mtfsfi(m, bf, u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo == 70u || xo == 38u) {
+            /* mtfsb0 (XO 70) and mtfsb1 (XO 38): FR-A and FR-B are reserved; BT is bits 21-25. */
+            if (ra || rb) return GC_UNSUPPORTED;
+            if (fpu_exec_mtfsb(m, rt, xo == 38u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
         return GC_UNSUPPORTED;
     }
     default: return GC_UNSUPPORTED;

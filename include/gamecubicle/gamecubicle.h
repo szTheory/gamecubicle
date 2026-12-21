@@ -192,7 +192,9 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * deviation from the 750CL Table 4-7 entry-clear rule, so a handler can execute floating-point forms); a guest mtmsr
  * or rfi that would clear MSR[FP] is refused with no mutation. An enabled floating-point exception condition (FEX
  * set) refuses the instruction with no mutation, while the sticky status bits are recorded for non-enabled conditions;
- * NI is stored but inert. The paired-single and binary64 forms and the estimate forms fres and frsqrte are not
+ * once FEX is set, every later arithmetic, conversion and compare form refuses even when it raises no new condition,
+ * and the FPSCR moves mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1 and mcrfs still retire and may leave FEX set; NI is stored
+ * but inert. The paired-single and binary64 forms and the estimate forms fres and frsqrte are not
  * admitted.
  * gc_load_homebrew accepts all eight homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,

@@ -345,6 +345,57 @@ static inline int fpu_exec_mcrfs(gc_machine *m, unsigned bf, unsigned bfa) {
     return GC_BUDGET_EXHAUSTED;
 }
 
+/* mffs: copy the whole FPSCR into frD, zero-extended. No status bit changes. */
+static inline int fpu_exec_mffs(gc_machine *m, unsigned frt) {
+    m->fpu.fpr[frt] = m->fpu.fpscr;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* mtfsf: write the fields selected by FLM from the low 32 bits of frB. FEX and VX are derived and cannot be
+ * written; FX is set when a sticky bit goes from 0 to 1. The move always retires, even when the result leaves FEX
+ * set. */
+static inline int fpu_exec_mtfsf(gc_machine *m, unsigned fm, unsigned frb) {
+    const uint32_t source = (uint32_t)(m->fpu.fpr[frb] & UINT64_C(0xFFFFFFFF));
+    uint32_t mask = 0;
+    for (unsigned i = 0; i < 8u; ++i)
+        if ((fm >> (7u - i)) & 1u) mask |= UINT32_C(0xF) << (28u - 4u * i);
+    const uint32_t writable = mask & ~(FPU_FEX | FPU_VX);
+    const uint32_t old = m->fpu.fpscr;
+    uint32_t newv = (old & ~writable) | (source & writable);
+    if ((newv & FPU_STICKY) & ~(old & FPU_STICKY)) newv |= FPU_FX;
+    m->fpu.fpscr = fpu_derived_fpscr(newv);
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* mtfsfi: write one 4-bit field BF with the immediate U. FEX and VX are derived and cannot be written; FX is set
+ * on a sticky 0-to-1 transition. The move always retires. */
+static inline int fpu_exec_mtfsfi(gc_machine *m, unsigned bf, unsigned u) {
+    const unsigned shift = 28u - 4u * bf;
+    const uint32_t writable = (UINT32_C(0xF) << shift) & ~(FPU_FEX | FPU_VX);
+    const uint32_t old = m->fpu.fpscr;
+    uint32_t newv = (old & ~writable) | ((u << shift) & writable);
+    if ((newv & FPU_STICKY) & ~(old & FPU_STICKY)) newv |= FPU_FX;
+    m->fpu.fpscr = fpu_derived_fpscr(newv);
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* mtfsb0/mtfsb1: clear or set one FPSCR bit. Setting a sticky exception bit sets FX; FEX and VX cannot be written
+ * explicitly, so a move naming either is a no-op and the derived ORs are recomputed. The move always retires. */
+static inline int fpu_exec_mtfsb(gc_machine *m, unsigned bt, int set_bit) {
+    if (bt == 1u || bt == 2u) return GC_BUDGET_EXHAUSTED;
+    const uint32_t target = UINT32_C(1) << (31u - bt);
+    const uint32_t old = m->fpu.fpscr;
+    uint32_t newv;
+    if (set_bit) {
+        newv = old | target;
+        if ((target & FPU_STICKY) && !(old & target)) newv |= FPU_FX;
+    } else {
+        newv = old & ~target;
+    }
+    m->fpu.fpscr = fpu_derived_fpscr(newv);
+    return GC_BUDGET_EXHAUSTED;
+}
+
 /* The D-form and indexed single-precision loads. The effective address is computed in 32 bits by the caller;
  * natural 4-byte alignment and the mapped RAM/alias range are checked before any byte or register changes, so a
  * fault leaves the FPR file, the GPR file and memory untouched. The 32-bit pattern is widened exactly; FPSCR is
