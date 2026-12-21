@@ -1010,7 +1010,9 @@ def require_operations(text, expected, label):
     extra = sorted(names - expected)
     require(not missing, label + ' lacks operations: ' + ' '.join(missing))
     require(not extra, label + ' has unexpected operations: ' + ' '.join(extra))
-    require(total is not None and all(value > 0 for value in total),
+    # total is (compared, excluded, generated). A differential that excluded no
+    # NaN cases is legitimate, so only compared and generated must be positive.
+    require(total is not None and total[0] > 0 and total[2] > 0,
             label + ' total case count is missing or zero')
     require(sums == total,
             '%s per-operation sums %s differ from the total %s' % (label, sums, total))
@@ -2159,6 +2161,28 @@ def self_test(root):
         edit(copy, TESTFLOAT_RECEIPT, '| **Total** | **15,632** | **368** | **16,000** |',
              '| **Total** | **15,631** | **368** | **16,000** |')
 
+    def zero_exclusion_receipt(copy):
+        """Rewrite the TestFloat table to a fully consistent zero-exclusion receipt."""
+        path = copy / TESTFLOAT_RECEIPT
+        text = path.read_text(encoding='ascii')
+
+        def zero(match):
+            label, _compared, _excluded, generated = match.groups()
+            return '| %s | %s | 0 | %s |' % (label, generated, generated)
+
+        text = re.sub(r'\| (f[0-9]+_[A-Za-z0-9_]+) \| ([0-9]+) \| ([0-9]+) \| ([0-9]+) \|',
+                      zero, text)
+        text = text.replace('- Case count: 16,000 generated, 15,632 compared, 368 excluded',
+                            '- Case count: 16,000 generated, 16,000 compared, 0 excluded')
+        text = text.replace('| **Total** | **15,632** | **368** | **16,000** |',
+                            '| **Total** | **16,000** | **0** | **16,000** |')
+        path.write_text(text, encoding='ascii')
+
+    def receipt_zero_exclusion(copy):
+        zero_exclusion_receipt(copy)
+        edit(copy, TESTFLOAT_RECEIPT, '| **Total** | **16,000** | **0** | **16,000** |',
+             '| **Total** | **15,999** | **0** | **16,000** |')
+
     faults = [('duplicate_form_id', 'duplicate form_id', duplicate_form_id, check_inventory),
               ('wrong_admit_count', 'admit count', wrong_admit_count, check_inventory),
               ('key_collision', 'admitted and refused keys collide', key_collision, check_inventory),
@@ -2201,7 +2225,9 @@ def self_test(root):
               ('receipt_case_count_line', 'case count line',
                receipt_case_count_line, check_receipts),
               ('receipt_total_row', 'per-operation sums',
-               receipt_total_row, check_receipts)]
+               receipt_total_row, check_receipts),
+              ('receipt_zero_exclusion', 'per-operation sums',
+               receipt_zero_exclusion, check_receipts)]
     caught = []
     for label, diagnostic, mutate, check in faults:
         with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
@@ -2211,6 +2237,14 @@ def self_test(root):
             mutate(copy)
             expect_failure(label, diagnostic, lambda: check(copy))
         caught.append(label)
+    # A differential that excluded no NaN cases is legitimate (ORAC-05 does not
+    # require excluded > 0), so a fully consistent zero-exclusion receipt must
+    # pass rather than be refused as a zero total.
+    with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
+        copy = Path(name)
+        sample(copy)
+        zero_exclusion_receipt(copy)
+        check_receipts(copy)
     # A well-formed stop is accepted by --expect-stop and refused without it; a pass record is
     # refused by --expect-stop; a malformed stop is refused.
     with tempfile.TemporaryDirectory(prefix='fpu-oracle-selftest-') as name:
