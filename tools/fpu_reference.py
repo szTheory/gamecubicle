@@ -65,6 +65,21 @@ REQUIRED_EDGES = ("fma_cancellation", "nan_payload", "tininess", "signed_zero",
                   "subnormal", "directed_round", "stfs_truncate", "stfs_overflow",
                   "conversion")
 
+# Every vector case carries one of these labels. "-" is an ordinary case; each
+# project_ label names a refusal or fault policy that a case must exercise.
+POLICY_LABELS = ("-", "project_fp_unavailable", "project_alignment_fault",
+                 "project_memory_window", "project_update_ra_zero",
+                 "project_indexed_rc", "project_reserved_field",
+                 "project_unlisted_refused")
+# A label under which an admitted form's word may legitimately fail to decode.
+DECODE_REFUSED_LABELS = frozenset(("project_update_ra_zero", "project_indexed_rc",
+                                   "project_reserved_field", "project_unlisted_refused"))
+ARITH_FORMS = ("fadd", "fadds", "fsub", "fsubs", "fmul", "fmuls", "fdiv", "fdivs",
+               "fmadd", "fmadds", "fmsub", "fmsubs", "fnmadd", "fnmadds",
+               "fnmsub", "fnmsubs")
+ADMIT_CASES_MIN = 1400
+REFUSE_CASES_MIN = 300
+
 FORMATS = {
     32: {"p": 24, "emin": -126, "emax": 127, "bias": 127, "efield_max": 255,
          "ebits": 8, "total": 32},
@@ -1356,7 +1371,9 @@ def parse_cases(text, known, rows, refuse_words):
         word = int(case["word"], 16)
         decoded = decode(word)
         if rows[form]["disposition"] == "admit":
-            if decoded is None or decoded[0] != form:
+            if decoded is not None and decoded[0] != form:
+                raise ValueError("word does not decode to form: " + ident)
+            if decoded is None and case["label"] not in DECODE_REFUSED_LABELS:
                 raise ValueError("word does not decode to form: " + ident)
         else:
             if decoded is not None:
@@ -1364,8 +1381,12 @@ def parse_cases(text, known, rows, refuse_words):
             if form in refuse_words:
                 require(word == refuse_words[form],
                         "refused word differs from its encoding: " + ident)
-        if case["label"] != "-" and not re.fullmatch(r"[a-z0-9_]+", case["label"]):
+        if case["label"] not in POLICY_LABELS:
             raise ValueError("unknown label: " + ident)
+        head = case["out"].split(",")[0]
+        require(head.startswith("stop="), "missing stop: " + ident)
+        case["stop"] = head[5:]
+        require(case["stop"] in STOPS, "unknown stop: " + ident)
         if known:
             if not CITE.match(case["cite"]):
                 raise ValueError("bad cite: " + ident)
@@ -1386,13 +1407,26 @@ def validate_vectors(text, rows, refuse_words, not_assembled):
         if format_out(stop, before, after) != case["out"]:
             raise ValueError("vector differs from model: " + case["case"])
     covered = {case["form"] for case in cases}
+    retired = {case["form"] for case in cases if case["stop"] == RETIRED}
     for form, row in rows.items():
         if row["disposition"] == "admit" and form not in covered:
             raise ValueError("admit form with no vector: " + form)
+        if row["disposition"] == "admit" and form not in retired:
+            raise ValueError("admit form with no retired vector: " + form)
         if row["disposition"] == "refuse" and form in refuse_words and form not in covered:
             raise ValueError("refuse form with no vector: " + form)
         if row["disposition"] == "refuse" and form in not_assembled and form in covered:
             raise ValueError("not-assembled form has a vector: " + form)
+    labelled = {case["label"] for case in cases}
+    missing = [label for label in POLICY_LABELS if label not in labelled]
+    if missing:
+        raise ValueError("policy label with no case: " + min(missing))
+    admits = sum(1 for case in cases if case["stop"] == RETIRED)
+    refuses = sum(1 for case in cases if case["stop"] != RETIRED)
+    if admits < ADMIT_CASES_MIN:
+        raise ValueError("fewer than %d admit cases: %d" % (ADMIT_CASES_MIN, admits))
+    if refuses < REFUSE_CASES_MIN:
+        raise ValueError("fewer than %d refuse cases: %d" % (REFUSE_CASES_MIN, refuses))
     return cases
 
 
@@ -1501,64 +1535,368 @@ def admit_word(form):
     raise ValueError("no admit encoder for " + form)
 
 
-def admit_inputs(form):
-    """The minimal input state for each admitted form's generated vector."""
-    if form in ("fadd", "fadds"):
-        return "f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000"
-    if form in ("fsub", "fsubs"):
-        return "f4=4008000000000000,f5=3ff0000000000000,fpscr=00000000"
-    if form in ("fmul", "fmuls"):
-        return "f4=4000000000000000,f5=4008000000000000,fpscr=00000000"
-    if form in ("fdiv", "fdivs"):
-        return "f4=4018000000000000,f5=4000000000000000,fpscr=00000000"
-    if form in ("fmadd", "fmadds", "fmsub", "fmsubs", "fnmadd", "fnmadds",
-                "fnmsub", "fnmsubs"):
-        return "f4=4000000000000000,f5=4008000000000000,f6=3ff0000000000000,fpscr=00000000"
-    if form == "fsel":
-        return "f4=4000000000000000,f5=4008000000000000,f6=4000000000000000,fpscr=00000000"
-    if form in ("fabs", "fneg", "fnabs", "fmr"):
-        return "f4=4008000000000000,fpscr=00000000"
-    if form == "frsp":
-        return "f4=3ff0000000000001,fpscr=00000000"
-    if form in ("fctiw", "fctiwz"):
-        return "f4=400d99999999999a,fpscr=00000000"
-    if form in ("fcmpo", "fcmpu"):
-        return "f4=3ff0000000000000,f5=4000000000000000,fpscr=00000000"
-    if form == "mffs":
-        return "fpscr=00004000"
-    if form == "mtfsf":
-        return "f4=0000000000000000,fpscr=00004000"
-    if form == "mtfsfi":
-        return "fpscr=00000000"
-    if form == "mtfsb0":
-        return "fpscr=90000000"
-    if form == "mtfsb1":
-        return "fpscr=00000000"
-    if form == "mcrfs":
-        return "fpscr=0a000000"
-    if form in ("lfs", "lfd"):
-        return "r4=80100000,m@80100000=" + (
-            "40400000" if form == "lfs" else "4008000000000000")
-    if form in ("lfsu", "lfdu"):
-        return "r4=800ffffc,m@80100000=" + (
-            "40400000" if form == "lfsu" else "4008000000000000")
-    if form in ("stfs", "stfd"):
-        return "f3=4008000000000000,r4=80100000"
-    if form in ("stfsu", "stfdu"):
-        return "f3=4008000000000000,r4=800ffffc"
-    if form in ("lfsx", "lfdx"):
-        return "r4=80100000,r5=00000000,m@80100000=" + (
-            "40400000" if form == "lfsx" else "4008000000000000")
-    if form in ("lfsux", "lfdux"):
-        return "r4=800ffffc,r5=00000004,m@80100000=" + (
-            "40400000" if form == "lfsux" else "4008000000000000")
-    if form in ("stfsx", "stfdx"):
-        return "f3=4008000000000000,r4=80100000,r5=00000000"
-    if form in ("stfsux", "stfdux"):
-        return "f3=4008000000000000,r4=800ffffc,r5=00000004"
-    if form == "stfiwx":
-        return "f3=0000000040400000,r4=80100000,r5=00000000"
-    raise ValueError("no admit inputs for " + form)
+# ---------------------------------------------------------------------------
+# Structured vector generation
+# ---------------------------------------------------------------------------
+
+# Binary64 bit patterns used as operands. They are literals, never host floats.
+PZERO = 0x0000000000000000
+NZERO = 0x8000000000000000
+ONE = 0x3ff0000000000000
+NEG_ONE = 0xbff0000000000000
+TWO = 0x4000000000000000
+NEG_TWO = 0xc000000000000000
+THREE = 0x4008000000000000
+NEG_THREE = 0xc008000000000000
+HALF = 0x3fe0000000000000
+THIRD = 0x3fd5555555555555
+TENTH = 0x3fb999999999999a
+MAX = 0x7fefffffffffffff
+NEG_MAX = 0xffefffffffffffff
+MIN_NORMAL = 0x0010000000000000
+NEG_MIN_NORMAL = 0x8010000000000000
+MIN_SUB = 0x0000000000000001
+NEG_MIN_SUB = 0x8000000000000001
+INF = 0x7ff0000000000000
+NEG_INF = 0xfff0000000000000
+QNAN = 0x7ff8000000000001
+SNAN = 0x7ff0000000000001
+BIG = 0x7fe0000000000000
+NEG_BIG = 0xffe0000000000000
+
+# Twenty structured operand pairs per binary form. Each pair is chosen for one
+# property: exact, inexact, overflow, underflow, subnormal, signed zero, NaN,
+# SNaN or an invalid operation. The generator emits all four rounding modes for
+# every pair, which is the mode-discrimination property.
+ADD_PAIRS = (
+    (PZERO, NZERO), (ONE, TWO), (NEG_ONE, TWO), (ONE, THIRD), (MAX, MAX),
+    (NEG_MAX, NEG_MAX), (MIN_NORMAL, NEG_MIN_SUB), (MIN_SUB, MIN_SUB),
+    (MIN_SUB, NEG_MIN_SUB), (INF, NEG_INF), (INF, ONE), (NEG_INF, NEG_INF),
+    (QNAN, ONE), (SNAN, ONE), (HALF, HALF), (TENTH, ONE), (BIG, BIG),
+    (NEG_MIN_SUB, MIN_SUB), (MAX, NEG_MAX), (MIN_NORMAL, MIN_NORMAL),
+)
+MUL_PAIRS = (
+    (PZERO, ONE), (NZERO, ONE), (ONE, TWO), (NEG_ONE, TWO), (ONE, THIRD),
+    (MAX, TWO), (NEG_MAX, TWO), (MIN_NORMAL, HALF), (MIN_SUB, HALF),
+    (INF, PZERO), (NZERO, INF), (INF, TWO), (INF, NEG_TWO), (QNAN, ONE),
+    (SNAN, ONE), (HALF, HALF), (BIG, BIG), (MIN_NORMAL, MIN_NORMAL),
+    (NEG_MIN_SUB, MIN_SUB), (THREE, THIRD),
+)
+DIV_PAIRS = (
+    (ONE, TWO), (NEG_ONE, TWO), (ONE, THREE), (TWO, THREE), (MAX, HALF),
+    (NEG_MAX, HALF), (MIN_NORMAL, TWO), (MIN_SUB, TWO), (PZERO, PZERO),
+    (INF, INF), (ONE, PZERO), (NEG_ONE, PZERO), (INF, TWO), (ONE, INF),
+    (QNAN, ONE), (SNAN, ONE), (MIN_NORMAL, MIN_NORMAL), (THREE, TWO),
+    (MIN_SUB, MIN_NORMAL), (HALF, THIRD),
+)
+# Triples are (frA, frB, frC): the exact value is frA * frC + frB before the
+# form's sign rules. They cover FMA cancellation, one-rounding vs two, overflow
+# that only the exact product avoids, subnormal and underflow, and invalid forms.
+FMA_TRIPLES = (
+    (ONE, ONE, ONE), (TWO, ONE, THREE), (NEG_ONE, ONE, ONE), (HALF, PZERO, HALF),
+    (ONE, NEG_ONE, THIRD), (MAX, NEG_MAX, TWO), (MIN_NORMAL, PZERO, HALF),
+    (MIN_SUB, PZERO, HALF), (INF, ONE, PZERO), (INF, NEG_INF, ONE),
+    (INF, ONE, ONE), (QNAN, ONE, ONE), (SNAN, ONE, ONE), (BIG, NEG_BIG, BIG),
+    (NEG_MIN_SUB, MIN_SUB, ONE), (THREE, NEG_ONE, THIRD), (MIN_NORMAL,
+    NEG_MIN_NORMAL, ONE), (HALF, NEG_ONE, TWO), (ONE, THREE, TWO),
+    (THIRD, NEG_ONE, THREE),
+)
+
+SINGLE_BYTES = ("40400000", "c0400000", "00000000", "80000000", "7f800000",
+                "7fc00001", "00000001", "7f7fffff", "3f800000", "bf800000")
+DOUBLE_BYTES = ("4008000000000000", "c008000000000000", "0000000000000000",
+                "8000000000000000", "7ff0000000000000", "7ff8000000000001",
+                "0000000000000001", "7fefffffffffffff", "3ff0000000000000",
+                "bff0000000000000")
+LOAD_ADDRESSES = (0x80100000, 0x80100008, 0x80100010, 0x80100020, 0x80100040,
+                  0x80100080, 0x80100100, 0x80100200, 0x80100400, 0x80100800)
+STORE_ADDRESSES = (0x80100000, 0x80100008, 0x80100010, 0x80100020, 0x80100040,
+                   0x80100080, 0x80100100, 0x80100200, 0x80100400, 0x80100800)
+
+
+class Builder:
+    """Collect generated cases in order and number each form independently."""
+
+    def __init__(self):
+        self.lines = []
+        self.counts = {}
+
+    def add(self, form, word, inputs, label="-"):
+        self.counts[form] = self.counts.get(form, 0) + 1
+        self.lines.append("case=%s/%d word=%08x label=%s in:%s out:%s"
+                          % (form, self.counts[form], word, label, inputs,
+                             expect(word, inputs)))
+
+
+def _mode_inputs(registers, mode):
+    parts = ["%s=%016x" % (name, value) for name, value in registers]
+    parts.append("fpscr=%08x" % mode)
+    return ",".join(parts)
+
+
+def _add_arithmetic(builder, form):
+    triple = form.startswith(("fmadd", "fmsub", "fnmadd", "fnmsub"))
+    pairs = FMA_TRIPLES if triple else (
+        ADD_PAIRS if form in ("fadd", "fadds", "fsub", "fsubs")
+        else MUL_PAIRS if form in ("fmul", "fmuls") else DIV_PAIRS)
+    word = admit_word(form)
+    for operands in pairs:
+        if triple:
+            fra, frb, frc = operands
+            registers = [("f4", fra), ("f5", frc), ("f6", frb)]
+        else:
+            fra, frb = operands
+            registers = [("f4", fra), ("f5", frb)]
+        for mode in (RN_MODE, RZ_MODE, RP_MODE, RM_MODE):
+            builder.add(form, word, _mode_inputs(registers, mode))
+
+
+def _add_fsel(builder):
+    word = admit_word("fsel")
+    # frA = f4 selects: a non-NaN non-negative value chooses frC = f5, else frB = f6.
+    scenarios = ((ONE, THREE, TWO), (NEG_ONE, THREE, TWO), (PZERO, THREE, TWO),
+                 (NZERO, THREE, TWO), (QNAN, THREE, TWO), (SNAN, THREE, TWO),
+                 (INF, THREE, TWO), (NEG_INF, THREE, TWO))
+    for selector, frc, frb in scenarios:
+        builder.add("fsel", word, "f4=%016x,f5=%016x,f6=%016x,fpscr=00000000"
+                    % (selector, frc, frb))
+
+
+def _add_move(builder, form):
+    word = admit_word(form)
+    for source in (THREE, NEG_THREE, PZERO, NZERO, INF, NEG_INF, QNAN, SNAN,
+                   MIN_SUB, MAX):
+        builder.add(form, word, "f4=%016x,fpscr=00000000" % source)
+
+
+def _add_frsp(builder):
+    word = admit_word("frsp")
+    sources = (0x3ff0000000000001, THREE, NEG_THREE, QNAN, SNAN, MAX, NEG_MAX,
+               MIN_NORMAL, MIN_SUB, PZERO, NZERO, INF)
+    for source in sources:
+        builder.add("frsp", word, "f4=%016x,fpscr=00000000" % source)
+    for mode in (RZ_MODE, RP_MODE, RM_MODE):
+        builder.add("frsp", word, "f4=%016x,fpscr=%08x" % (THIRD, mode))
+
+
+def _add_fctiw(builder, form):
+    word = admit_word(form)
+    sources = (0x400d99999999999a, 0xc00d99999999999a, 0x41e0000000000000,
+               0xc1e0000000000000, QNAN, SNAN, INF, NEG_INF, 0x4014000000000000,
+               PZERO, NZERO, 0x3fe0000000000000)
+    for source in sources:
+        builder.add(form, word, "f4=%016x,fpscr=00000000" % source)
+    for mode in (RZ_MODE, RP_MODE, RM_MODE):
+        builder.add(form, word, "f4=%016x,fpscr=%08x" % (0x4004000000000000, mode))
+
+
+def _add_compare(builder, form):
+    word = admit_word(form)
+    pairs = ((ONE, TWO), (TWO, ONE), (ONE, ONE), (QNAN, ONE), (SNAN, ONE),
+             (PZERO, NZERO), (INF, INF), (INF, ONE), (NEG_INF, ONE),
+             (MIN_SUB, PZERO))
+    for fra, frb in pairs:
+        builder.add(form, word, "f4=%016x,f5=%016x,fpscr=00000000" % (fra, frb))
+
+
+def _add_mffs(builder):
+    word = admit_word("mffs")
+    for fpscr in (0x00000000, 0x00004000, 0x90000000, 0x82064000):
+        builder.add("mffs", word, "fpscr=%08x" % fpscr)
+
+
+def _add_mtfsf(builder):
+    word = admit_word("mtfsf")
+    for source, fpscr in ((0x0000000000000000, 0x00004000),
+                          (0x9000000000000000, 0x00000000),
+                          (0x0000000000000003, 0x00000000),
+                          (0x0000000080000000, 0x00000000),
+                          (0x0000000000000000, 0x90000000),
+                          (0x0000000000000000, 0x0000c000)):
+        builder.add("mtfsf", word, "f4=%016x,fpscr=%08x" % (source, fpscr))
+
+
+def _add_mtfsfi(builder):
+    word = admit_word("mtfsfi")
+    for fpscr in (0x00000000, 0x90000000, 0x82064000, 0x0000c000):
+        builder.add("mtfsfi", word, "fpscr=%08x" % fpscr)
+
+
+def _add_mtfsb(builder, form):
+    word = admit_word(form)
+    for fpscr in (0x00000000, 0x90000000, 0x82064000, 0x00004000):
+        builder.add(form, word, "fpscr=%08x" % fpscr)
+
+
+def _add_mcrfs(builder):
+    word = admit_word("mcrfs")
+    for fpscr in (0x0a000000, 0x90000000, 0x82064000, 0x00000000):
+        builder.add("mcrfs", word, "fpscr=%08x" % fpscr)
+
+
+def _add_load(builder, form, width, update, indexed):
+    word = admit_word(form)
+    bytes_table = SINGLE_BYTES if width == 4 else DOUBLE_BYTES
+    for index, address in enumerate(LOAD_ADDRESSES):
+        data = bytes_table[index]
+        if indexed:
+            builder.add(form, word, "r4=%08x,r5=00000000,m@%08x=%s"
+                        % (address, address, data))
+        elif update:
+            builder.add(form, word, "r4=%08x,m@%08x=%s"
+                        % ((address - 4) & MASK32, address, data))
+        else:
+            builder.add(form, word, "r4=%08x,m@%08x=%s" % (address, address, data))
+
+
+def _add_store(builder, form, width, update, indexed):
+    word = admit_word(form)
+    for index, address in enumerate(STORE_ADDRESSES):
+        data = DOUBLE_BYTES[index]
+        if indexed:
+            builder.add(form, word, "f3=%s,r4=%08x,r5=00000000" % (data, address))
+        elif update:
+            builder.add(form, word, "f3=%s,r4=%08x"
+                        % (data, (address - 4) & MASK32))
+        else:
+            builder.add(form, word, "f3=%s,r4=%08x" % (data, address))
+
+
+def _add_stfiwx(builder):
+    word = admit_word("stfiwx")
+    for index, address in enumerate(STORE_ADDRESSES):
+        builder.add("stfiwx", word, "f3=%s,r4=%08x,r5=00000000"
+                    % (DOUBLE_BYTES[index], address))
+
+
+def _refuse_words(builder, order, refuse_words):
+    for form in order:
+        if form in refuse_words:
+            builder.add(form, refuse_words[form], "-", "project_unlisted_refused")
+
+
+# Reserved-field variants of admitted words. Each field is one the decoder must
+# reject: an unused FRC, an unused FRB, an unused FRA, the Rc bit, or a fixed bit.
+RESERVED_FIELDS = (
+    ("fadd", "frc"), ("fadd", "rc"), ("fadds", "frc"), ("fadds", "rc"),
+    ("fsub", "frc"), ("fsubs", "frc"), ("fmul", "frb"), ("fmuls", "frb"),
+    ("fmadd", "rc"), ("fmadds", "rc"), ("fmsub", "rc"), ("fmsubs", "rc"),
+    ("fnmadd", "rc"), ("fnmadds", "rc"), ("fnmsub", "rc"), ("fnmsubs", "rc"),
+    ("fsel", "rc"), ("fabs", "fra"), ("fneg", "fra"), ("fnabs", "fra"),
+    ("fmr", "fra"), ("frsp", "fra"), ("fctiw", "fra"), ("fctiwz", "fra"),
+    ("fcmpu", "bit21"), ("fcmpo", "bit21"), ("mffs", "fra"), ("mffs", "frb"),
+    ("mtfsf", "bit25"), ("mtfsf", "bit16"), ("mtfsfi", "bit11"),
+    ("mtfsfi", "bit16"), ("mtfsb0", "fra"), ("mtfsb1", "fra"),
+    ("mcrfs", "bit21"), ("mcrfs", "bit16"),
+    ("fsub", "rc"), ("fsubs", "rc"), ("fmul", "rc"), ("fmuls", "rc"),
+    ("fabs", "rc"), ("fneg", "rc"), ("fnabs", "rc"), ("fmr", "rc"),
+    ("frsp", "rc"), ("fctiw", "rc"), ("fctiwz", "rc"), ("mffs", "rc"),
+    ("mtfsb0", "rc"), ("mtfsb1", "rc"), ("mcrfs", "rc"),
+)
+RESERVED_BITS = {"frc": 1 << 6, "frb": 1 << 11, "fra": 1 << 16, "rc": 1,
+                 "bit21": 1 << 21, "bit11": 1 << 11, "bit16": 1 << 16,
+                 "bit25": 1 << 25}
+
+
+def _reserved_words(builder):
+    for form, field in RESERVED_FIELDS:
+        word = admit_word(form) | RESERVED_BITS[field]
+        builder.add(form, word, "-", "project_reserved_field")
+
+
+def _fp_unavailable(builder, order, rows):
+    for form in order:
+        if rows[form]["disposition"] == "admit":
+            builder.add(form, admit_word(form), "msr=00000000",
+                        "project_fp_unavailable")
+
+
+def _alignment_faults(builder):
+    for form, width in (("lfs", 4), ("lfd", 8), ("stfs", 4), ("stfd", 8)):
+        word = admit_word(form)
+        for offset in (1, 2, 3, 5, 6, 7):
+            address = (0x80100000 + offset) & MASK32
+            if width == 4:
+                operands = ("f3=%016x,r4=%08x" % (THREE, address) if form.startswith("st")
+                            else "r4=%08x,m@%08x=%s" % (address, 0x80100000, "40400000"))
+            else:
+                operands = ("f3=%016x,r4=%08x" % (THREE, address) if form.startswith("st")
+                            else "r4=%08x,m@%08x=%s"
+                            % (address, 0x80100000, "4008000000000000"))
+            builder.add(form, word, operands, "project_alignment_fault")
+    for form, width in (("lfsx", 4), ("lfdx", 8), ("stfsx", 4), ("stfdx", 8)):
+        word = admit_word(form)
+        for offset in (1, 2, 3, 5, 6, 7):
+            if width == 4:
+                operands = ("f3=%016x,r4=80100000,r5=%08x" % (THREE, offset)
+                            if form.startswith("st") else
+                            "r4=80100000,r5=%08x,m@80100000=40400000" % offset)
+            else:
+                operands = ("f3=%016x,r4=80100000,r5=%08x" % (THREE, offset)
+                            if form.startswith("st") else
+                            "r4=80100000,r5=%08x,m@80100000=4008000000000000" % offset)
+            builder.add(form, word, operands, "project_alignment_fault")
+    for form, width in (("lfsux", 4), ("lfdux", 8), ("stfsux", 4), ("stfdux", 8)):
+        word = admit_word(form)
+        for offset in (1, 2, 3, 5, 6, 7):
+            if width == 4:
+                operands = ("f3=%016x,r4=80100000,r5=%08x" % (THREE, offset)
+                            if form.startswith("st") else
+                            "r4=80100000,r5=%08x,m@80100000=40400000" % offset)
+            else:
+                operands = ("f3=%016x,r4=80100000,r5=%08x" % (THREE, offset)
+                            if form.startswith("st") else
+                            "r4=80100000,r5=%08x,m@80100000=4008000000000000" % offset)
+            builder.add(form, word, operands, "project_alignment_fault")
+
+
+def _window_faults(builder):
+    for form, width in (("lfs", 4), ("lfd", 8), ("stfs", 4), ("stfd", 8),
+                        ("lfsx", 4), ("lfdx", 8), ("stfsx", 4), ("stfdx", 8),
+                        ("lfsux", 4), ("lfdux", 8), ("stfsux", 4), ("stfdux", 8)):
+        word = admit_word(form)
+        for address in (0x00000000, 0x81800000, 0xfffffff0, 0x90000000):
+            if form.endswith("x"):
+                operands = "r4=%08x,r5=00000000" % address
+            else:
+                operands = "r4=%08x" % address
+            if form.startswith("st"):
+                operands = "f3=%016x," % THREE + operands
+            builder.add(form, word, operands, "project_memory_window")
+
+
+def _update_ra_zero(builder):
+    for form in ("lfsu", "lfdu", "stfsu", "stfdu"):
+        word = _d({"lfsu": 49, "lfdu": 51, "stfsu": 53, "stfdu": 55}[form], 3, 0, 4)
+        builder.add(form, word, "-", "project_update_ra_zero")
+    for form in ("lfsux", "lfdux", "stfsux", "stfdux"):
+        word = _x({"lfsux": 567, "lfdux": 631, "stfsux": 695, "stfdux": 759}[form],
+                  3, 0, 5)
+        builder.add(form, word, "-", "project_update_ra_zero")
+
+
+def _indexed_rc(builder):
+    for form in ("lfsx", "lfsux", "lfdx", "lfdux", "stfsx", "stfsux", "stfdx",
+                 "stfdux", "stfiwx"):
+        word = admit_word(form) | 1
+        builder.add(form, word, "-", "project_indexed_rc")
+
+
+def _unlisted_words(builder):
+    forms = ("fadd", "fadds", "fmul", "fdiv", "fmadd", "fsel", "lfs", "stfd",
+             "fcmpo", "mffs")
+    collected = 0
+    for opcode in list(range(0, 16)) + list(range(32, 48)) + [56, 57, 58, 60, 61, 62]:
+        for low in (0x000000, 0x000004, 0x000800, 0x123456, 0x3FFFFC):
+            word = ((opcode << 26) | low) & MASK32
+            if decode(word) is not None:
+                continue
+            form = forms[collected % len(forms)]
+            builder.add(form, word, "-", "project_unlisted_refused")
+            collected += 1
+            if collected >= 72:
+                return
+    require(collected >= 72, "not enough unlisted words")
 
 
 def generate_vectors(rows, order, refuse_words):
@@ -1566,24 +1904,57 @@ def generate_vectors(rows, order, refuse_words):
               "--generate.\n"
               "# State keys: r0-r31, f0-f31 (16 hex digits), fpscr (8 hex digits), "
               "cr, xer, lr, ctr, pc, optional msr (default 00002000).\n"
-              "# A refused or faulting word changes nothing and has no pc=.\n")
-    lines, counts = [], {}
+              "# A refused or faulting word changes nothing and has no pc=.\n"
+              "# Policy labels: " + ", ".join(POLICY_LABELS) + ".\n")
+    builder = Builder()
     for form in order:
         if rows[form]["disposition"] != "admit":
             continue
-        counts[form] = counts.get(form, 0) + 1
-        word = admit_word(form)
-        inputs = admit_inputs(form)
-        lines.append("case=%s/%d word=%08x label=- in:%s out:%s"
-                     % (form, counts[form], word, inputs, expect(word, inputs)))
-    for form in order:
-        if form not in refuse_words:
-            continue
-        counts[form] = counts.get(form, 0) + 1
-        word = refuse_words[form]
-        lines.append("case=%s/%d word=%08x label=- in:- out:%s"
-                     % (form, counts[form], word, expect(word, "-")))
-    return header + "\n".join(lines) + "\n"
+        if form in ARITH_FORMS:
+            _add_arithmetic(builder, form)
+        elif form == "fsel":
+            _add_fsel(builder)
+        elif form in ("fabs", "fneg", "fnabs", "fmr"):
+            _add_move(builder, form)
+        elif form == "frsp":
+            _add_frsp(builder)
+        elif form in ("fctiw", "fctiwz"):
+            _add_fctiw(builder, form)
+        elif form in ("fcmpo", "fcmpu"):
+            _add_compare(builder, form)
+        elif form == "mffs":
+            _add_mffs(builder)
+        elif form == "mtfsf":
+            _add_mtfsf(builder)
+        elif form == "mtfsfi":
+            _add_mtfsfi(builder)
+        elif form in ("mtfsb0", "mtfsb1"):
+            _add_mtfsb(builder, form)
+        elif form == "mcrfs":
+            _add_mcrfs(builder)
+        elif form in ("lfs", "lfsu", "lfd", "lfdu"):
+            _add_load(builder, form, 4 if "fs" in form else 8,
+                      form in D_UPDATE, False)
+        elif form in ("stfs", "stfsu", "stfd", "stfdu"):
+            _add_store(builder, form, 4 if "fs" in form else 8,
+                       form in D_UPDATE, False)
+        elif form in ("lfsx", "lfsux", "lfdx", "lfdux"):
+            _add_load(builder, form, 4 if "fs" in form else 8,
+                      form in INDEXED_UPDATE, True)
+        elif form in ("stfsx", "stfsux", "stfdx", "stfdux"):
+            _add_store(builder, form, 4 if "fs" in form else 8,
+                       form in INDEXED_UPDATE, True)
+        elif form == "stfiwx":
+            _add_stfiwx(builder)
+    _refuse_words(builder, order, refuse_words)
+    _reserved_words(builder)
+    _fp_unavailable(builder, order, rows)
+    _alignment_faults(builder)
+    _window_faults(builder)
+    _update_ra_zero(builder)
+    _indexed_rc(builder)
+    _unlisted_words(builder)
+    return header + "\n".join(builder.lines) + "\n"
 
 
 # ---------------------------------------------------------------------------
