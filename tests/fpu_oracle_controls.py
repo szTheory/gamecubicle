@@ -7,6 +7,7 @@ pass line. Cases: the model --check line; the model --self-test prints the regen
 with mutants=4; the model --check-ast line; and the checker --check-vectors, --check-known, --check-sweep,
 --check-history and --check-receipts lines. No model internal is imported. Exit 0 when all pass."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -70,9 +71,15 @@ def c_checker_sweep(tmp):
 
 
 def c_checker_history(tmp):
-    exact(('tools/fpu_oracle_check.py', '--check-history'),
-          'FPU_ORACLE_PASS mode=check-history status=oracle_frozen_awaiting_core pinned=17 amendments=empty',
-          'checker --check-history line')
+    # The status flips to oracle_before_core_verified on the first production commit after
+    # the freeze (Phase 50's src/fpu.h), and the amendment count changes when a model
+    # amendment lands. Only the stable invariants are pinned here.
+    code, out, err = tool('tools/fpu_oracle_check.py', '--check-history')
+    expect(code == 0 and not err.strip() and re.fullmatch(
+        r'FPU_ORACLE_PASS mode=check-history '
+        r'status=(?:oracle_frozen_awaiting_core|oracle_before_core_verified) '
+        r'pinned=17 amendments=(?:empty|[1-9][0-9]*)', out.strip()) is not None,
+        'checker --check-history line changed: %d %r %r' % (code, out, err))
 
 
 def c_checker_receipts(tmp):
