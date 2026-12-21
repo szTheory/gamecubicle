@@ -723,12 +723,17 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         break;
     }
     case 59: {
-        /* fadds frD,frA,frB (A-form, XO 21). The floating-point capability and MSR[FP] are checked before any
-         * register read; the reserved FRC field and the Rc bit must be zero. */
-        if (!fp || !(m->intr.msr & GC_MSR_FP)) return GC_UNSUPPORTED;
-        if ((word & 1u) || ((word >> 1) & 0x1fu) != 21u || ((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
-        if (fpu_exec_addsub(m, rt, ra, rb, 32, 0) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
-        break;
+        /* Single-precision arithmetic A-form. The floating-point capability and MSR[FP] are checked before any
+         * register read; Rc and the reserved fields must be zero (FRC for fadds/fsubs, FRB for fmuls). */
+        if (!fp || !(m->intr.msr & GC_MSR_FP) || (word & 1u)) return GC_UNSUPPORTED;
+        const unsigned xo = (word >> 1) & 0x1fu;
+        if (xo == 21u || xo == 20u) {
+            /* fadds frD,frA,frB (XO 21); fsubs frD,frA,frB (XO 20). */
+            if (((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
+            if (fpu_exec_addsub(m, rt, ra, rb, 32, xo == 20u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        return GC_UNSUPPORTED;
     }
     default: return GC_UNSUPPORTED;
     }

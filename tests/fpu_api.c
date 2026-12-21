@@ -9,8 +9,9 @@
  * instruction under test and by DOL data sections; the FPR/FPSCR/MSR state the public API cannot write is set by
  * the private allocation-test seam. It is read back and checked in full before the instruction runs.
  *
- * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux) run every
- * frozen vector and known answer through the seam. --only and --class (comma lists) narrow the run; the class is
+ * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux) and the
+ * single add/sub arithmetic classes (fadds, fsubs) run every frozen vector and known answer through the seam.
+ * --only and --class (comma lists) narrow the run; the class is
  * the form id before the slash of a case id. --wrong-result corrupts one field of the expected result of the
  * first selected retiring case and exits 42 when exactly that field's difference is reported. The field is one of
  * fpr (the default), fpscr, msr and stop (the expected stop reason of the first selected case, a refusal
@@ -52,7 +53,9 @@ struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; }
 struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
 struct form { char name[32]; int admit, refuse, executed, scanned; };
 
-static const char *load_store_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux"};
+/* The forms this plan executes: the eight single loads/stores and the single add/sub arithmetic. */
+static const char *supported_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
+                                        "fadds", "fsubs"};
 
 static struct form forms[MAX_FORMS];
 static unsigned form_count;
@@ -436,14 +439,14 @@ static int listed(const char *list, const char *name) {
     return 0;
 }
 
-static int is_load_store(const char *name) {
-    for (unsigned i = 0; i < sizeof(load_store_names) / sizeof(load_store_names[0]); ++i)
-        if (!strcmp(load_store_names[i], name)) return 1;
+static int is_supported_form(const char *name) {
+    for (unsigned i = 0; i < sizeof(supported_names) / sizeof(supported_names[0]); ++i)
+        if (!strcmp(supported_names[i], name)) return 1;
     return 0;
 }
 
 static int selected(const char *id, const char *form_name) {
-    if (!only_list && !class_list) return is_load_store(form_name);
+    if (!only_list && !class_list) return is_supported_form(form_name);
     if (only_list && (listed(only_list, form_name) || listed(only_list, id))) return 1;
     return class_list && listed(class_list, form_name);
 }
@@ -682,11 +685,11 @@ static void corrupt(struct state *out) {
     else { CHECK(wrong_diff == DIFF_MSR); out->msr ^= 1u; }
 }
 
-/* The eight single-precision load/store encodings, decided from the word itself. The frozen vectors group a
- * handful of unlisted words under the lfs label; those words are not load/store encodings and the full emulator
- * may execute them as integer instructions, so the run filters on the decoded form rather than the case label
- * (the Phase-50 50-02 decision). */
-static const char *decoded_load_store_form(uint32_t word) {
+/* The implemented form encodings, decided from the word itself. The frozen vectors group a handful of unlisted
+ * words under a form label; those words are not that form's encoding and the full emulator may execute them as
+ * integer instructions, so the run filters on the decoded form rather than the case label (the Phase-50 50-02
+ * decision). Reserved-field words (Rc, FRC, FRB) still decode to their form so the refusal case runs. */
+static const char *decoded_form(uint32_t word) {
     const unsigned op = word >> 26;
     if (op == 48u) return "lfs";
     if (op == 49u) return "lfsu";
@@ -698,6 +701,11 @@ static const char *decoded_load_store_form(uint32_t word) {
         if (xo == 567u) return "lfsux";
         if (xo == 663u) return "stfsx";
         if (xo == 695u) return "stfsux";
+    }
+    if (op == 59u) {
+        const unsigned xo = (word >> 1) & 0x1fu;
+        if (xo == 21u) return "fadds";
+        if (xo == 20u) return "fsubs";
     }
     return NULL;
 }
@@ -714,7 +722,7 @@ static unsigned run_file(gc_machine *m, const char *path, int known, unsigned *a
         parse_case(line, known, &c);
         struct form *form = find_form(c.id);
         if (!selected(c.id, form->name)) continue;
-        const char *decoded = decoded_load_store_form(c.word);
+        const char *decoded = decoded_form(c.word);
         if (!decoded || strcmp(decoded, form->name)) continue;
         if (wrong_result) {
             if (!wrong_stop && c.stop != GC_BUDGET_EXHAUSTED) continue;
@@ -768,8 +776,8 @@ int main(int argc, char **argv) {
     wrong_stop = wrong_diff == DIFF_PROGRESS;
 
     load_inventory(argv[1]);
-    for (unsigned i = 0; i < sizeof(load_store_names) / sizeof(load_store_names[0]); ++i) {
-        const struct form *row = find_form_name(load_store_names[i]);
+    for (unsigned i = 0; i < sizeof(supported_names) / sizeof(supported_names[0]); ++i) {
+        const struct form *row = find_form_name(supported_names[i]);
         CHECK(row && row->admit);
     }
 
@@ -833,7 +841,7 @@ int main(int argc, char **argv) {
     if (profile7_ran) report_entry("fpu_profile7_refusal", 1);
     if (profile7_lfs_ran) report_entry("fpu_profile7_load_refusal", 1);
     for (unsigned i = 0; i < form_count; ++i) {
-        if (!forms[i].executed || !is_load_store(forms[i].name)) continue;
+        if (!forms[i].executed || !is_supported_form(forms[i].name)) continue;
         char name[48];
         snprintf(name, sizeof(name), "fpu_%s", forms[i].name);
         report_entry(name, forms[i].executed);
