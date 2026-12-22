@@ -1,0 +1,113 @@
+{
+  "committed_upstream_files": [],
+  "local_use": true,
+  "notices": {
+    "HandmadeMath/HandmadeMath": "CC0-1.0",
+    "skeeto/mandel-simd": "Unlicense"
+  },
+  "publication_authorized": false,
+  "redistribution_authorized": false,
+  "schema": "gamecubicle.fpu-workload-results.v1",
+  "upstream_record_sha256": "fd42c5216eae501feb71503f83313bf48d972b28c57229c9bf3db1e6dac9b4d9",
+  "workloads": [
+    {
+      "code": {
+        "commit": "661fef0893bccfe30342049e848b8d54e7430234",
+        "files": {
+          "HandmadeMath.h": "21a425ad8d55a25b17c949243226219c0eccf6ed8edf67915ea0804c75b1eb79",
+          "LICENSE": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673",
+          "test/HandmadeMath.c": "5c15f1b5a2216c1bd4a0b348ef2de1c168c5f4012e49e0aa1a79552a808e94be",
+          "test/HandmadeTest.h": "919f6ac1a4c98bbd71bfe5c6c52bab85917c4f07accd98ff715f46d0cb812919",
+          "test/categories/Addition.h": "035cab82daeec25b5a62e0eb2a9b738d45747ba7ca8489e868a7f3e14459db10",
+          "test/categories/Division.h": "f99f7d95cbe69cb40065d96f0fe1916935d886cf69e3a5d066f5b4f8ba950e9b",
+          "test/categories/Equality.h": "b15e832591849accac12edaf3979292ee42df1184df5f83500462226b5e8a9c5",
+          "test/categories/Initialization.h": "32f9a1440f27c8f76b79897b6194453b9ac1bf3af30812f89bc2472c13d13fcd",
+          "test/categories/Multiplication.h": "db9be3c63fe610c192085eae105a172d6dc25cd81fefd37d061e782a224d4c61",
+          "test/categories/Subtraction.h": "e78c34dae9857a4f8a4d79b8e8f9b34f044e917db6a54e0d66a2a69a67d4a153",
+          "test/categories/VectorOps.h": "7ba69fa9110889a15d44ec6812ab826bccde085b39ced349bbded01970052aa5",
+          "test/initializer.h": "511644b687b3d003677954008ec7bd4f17b7a16e7157f32a5d2829fd716fece4"
+        },
+        "license": "CC0-1.0",
+        "project": "HandmadeMath/HandmadeMath"
+      },
+      "execution": {
+        "check_words": [
+          8,
+          60,
+          127,
+          0
+        ],
+        "failures": 0,
+        "log_length": 3073,
+        "retired": 1429504,
+        "summary": "60/60 tests passed overall, 0 failures",
+        "tests": 60
+      },
+      "expected_values": {
+        "commit": "661fef0893bccfe30342049e848b8d54e7430234",
+        "license": "CC0-1.0",
+        "source": "upstream test literals at the pinned commit"
+      },
+      "host_probe": {
+        "command": "host build of the pinned upstream test set with HANDMADE_MATH_NO_SIMD and -ffp-contract=off",
+        "summary": "60/60 tests passed overall, 0 failures"
+      },
+      "image": {
+        "commit": "661fef0893bccfe30342049e848b8d54e7430234",
+        "license": "CC0-1.0",
+        "produced": false
+      },
+      "name": "handmade-math-subset"
+    },
+    {
+      "code": {
+        "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
+        "files": {
+          "UNLICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+          "mandel.c": "9022e0f0aba26925a7cf4393e5b051e7d36a314f8beb149e33959c64fcb1648e",
+          "mandel.h": "3265eb9ba84ee0c1ff6aa8d2fd67b1f19d26a92772f553a16f9275611e1b7eb2"
+        },
+        "license": "Unlicense",
+        "project": "skeeto/mandel-simd"
+      },
+      "execution": {
+        "distinct_values": [
+          3,
+          5,
+          6,
+          7,
+          8,
+          9,
+          14
+        ],
+        "image_sha256": "0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2",
+        "log_length": 192,
+        "nonzero_bytes": 192,
+        "retired": 16384
+      },
+      "expected_values": {
+        "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
+        "derivation": "independent host build of the pinned upstream scalar mandel_basic at 8x8x16 with libm sqrtf; never an emulator observation",
+        "license": "Unlicense",
+        "sha256": "0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2"
+      },
+      "image": {
+        "bytes": 192,
+        "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
+        "distinct_values": [
+          3,
+          5,
+          6,
+          7,
+          8,
+          9,
+          14
+        ],
+        "license": "Unlicense",
+        "nonzero_bytes": 192,
+        "sha256": "0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2"
+      },
+      "name": "skeeto-mandel-scalar"
+    }
+  ]
+}
