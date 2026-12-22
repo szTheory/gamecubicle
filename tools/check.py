@@ -458,11 +458,15 @@ FPU_API_CASES = Floor((
     "fpu_enabled_exception_policy", "fpu_lfsu_update_alias", "fpu_address_policy",
     "fpu_extreme_fma_alignment", "fpu_refusal_class", "fpu_profile8_tracer",
     "fpu_profile7_refusal", "fpu_profile7_load_refusal",
+    "fpu_double_address_policy", "fpu_double_update_alias", "fpu_profile7_double_refusal",
     "fpu_fadds", "fpu_fsubs", "fpu_fmuls", "fpu_fdivs", "fpu_fmadds", "fpu_fmsubs", "fpu_fnmadds",
     "fpu_fnmsubs", "fpu_fsel", "fpu_fabs", "fpu_fneg", "fpu_fnabs", "fpu_fmr", "fpu_frsp", "fpu_fctiw",
     "fpu_fctiwz", "fpu_fcmpo", "fpu_fcmpu", "fpu_mffs", "fpu_mtfsf", "fpu_mtfsfi", "fpu_mtfsb0",
     "fpu_mtfsb1", "fpu_mcrfs", "fpu_lfs", "fpu_lfsu", "fpu_stfs", "fpu_stfsu", "fpu_lfsx", "fpu_lfsux",
-    "fpu_stfsx", "fpu_stfsux"))
+    "fpu_stfsx", "fpu_stfsux",
+    "fpu_lfd", "fpu_lfdu", "fpu_lfdx", "fpu_lfdux", "fpu_stfd", "fpu_stfdu", "fpu_stfdx", "fpu_stfdux",
+    "fpu_stfiwx", "fpu_fadd", "fpu_fsub", "fpu_fmul", "fpu_fdiv", "fpu_fmadd", "fpu_fmsub", "fpu_fnmadd",
+    "fpu_fnmsub"))
 FPU_API_FIELDS = ("fpr", "fpscr", "msr", "stop")
 # Native tests whose pass line precedes one JSON report line, and the fixture arguments their exit-42 controls need.
 CPU_REPORT_PASS = {"cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
@@ -937,7 +941,23 @@ SI_STAGES = (
                      "pattern": re.compile(r"FPU_PHASE50_CONTROLS_PASS cases=[1-9][0-9]*"),
                      "sample": "FPU_PHASE50_CONTROLS_PASS cases=8"})),
     si_stage("51p", "docs/homebrew-fpu-profile.md", requires="50p",
-             sources=("docs/homebrew-fpu-profile.md",)),
+             ctest=("fpu_api", "fpu_workload_controls"),
+             inventories={"fpu_api": FPU_API_CASES},
+             exit42=cpu_exact_controls("fpu_api", tuple(
+                 ("--wrong-result=" + field, "EXPECTED_FPU_API_WRONG_RESULT") for field in FPU_API_FIELDS)),
+             sources=("docs/homebrew-fpu-profile.md", "src/fpu.h", "src/fpu_exec.h", "src/cpu.h",
+                      "src/machine.c", "tests/fpu_api.c", "tests/cpu_sweep_api.c", "tests/cpu_fuzz_api.c",
+                      "tests/fpu_phase50_controls.py", "tests/fpu_workload_controls.py",
+                      "tools/fpu_producer_spike.py", "tools/fpu_oracle_check.py", "tools/fpu_sweep_gen.py",
+                      "tools/gcrun.c", "tools/run_workloads.py", "CMakeLists.txt",
+                      "fixtures/fpu-oracle/producer-spike.json", "fixtures/fpu-oracle/workload-results.json",
+                      "fixtures/fpu-oracle/upstream.json", "fixtures/fpu-oracle/recipe-fpu.json",
+                      "fixtures/fpu-oracle/inventory.tsv", "fixtures/fpu-oracle/vectors.txt",
+                      "fixtures/fpu-oracle/known-answers.txt", "fixtures/fpu-oracle/sweep-verdicts.txt",
+                      "fixtures/fpu-oracle/sweep-verdicts-50.txt") + FPU_WORKLOAD_SOURCES + (
+                      "fixtures/si-stages.txt", "fixtures/original-sum.json"),
+             hooks=(cpu_hook("tests/fpu_workload_controls.py", (), "FPU_WORKLOAD_CONTROLS_PASS",
+                             "FPU_WORKLOAD_CONTROLS_PASS cases=7"),)),
     si_stage("52g", "fixtures/fpu-oracle/render/expectation.json", requires="51p",
              sources=("fixtures/fpu-oracle/render/expectation.json",)),
 )
@@ -2163,9 +2183,16 @@ def si_stage_row_controls():
             c.expect("complete prefix " + str(count), tuple(landed) == SI_CLOSED_PREFIX + extended)
             merged = si_requirements(root, landed)
             absent = SI_STAGES[len(landed):]
+            def inactive_absent(row):
+                # A shared CTest name is harmless only when an earlier landed stage already requires the same
+                # inventory under it, so nothing new is activated early; a shared name with a new or absent case
+                # set is still refused.
+                return (all(h not in merged["hooks"] for h in row["hooks"])
+                        and all(merged["inventories"].get(name) is not None
+                                and row["inventories"].get(name) == merged["inventories"].get(name)
+                                for name in set(row["ctest"]) & merged["ctest"]))
             c.expect("inactive hooks and cases absent " + str(count),
-                     all(h not in merged["hooks"] for row in absent for h in row["hooks"])
-                     and not any(set(row["ctest"]) & merged["ctest"] for row in absent))
+                     all(inactive_absent(row) for row in absent))
         write_pin(HISTORICAL_PIN + EXTENDED_STAGE_ORDER[:-2] + EXTENDED_STAGE_ORDER[-2:][::-1])
         c.expect_error("audio reorder", lambda: si_landed_checked(root), "historical or audio stage pin missing or reordered")
         write_pin(SI_CLOSED_PREFIX + EXTENDED_STAGE_ORDER)
