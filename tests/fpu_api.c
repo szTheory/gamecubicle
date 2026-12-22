@@ -17,7 +17,9 @@
  * fixed policy cases prove that each enable bit with a condition refuses with no mutation, that a
  * pre-existing FEX refuses even an exact operation, and that an FPSCR move writing an enabled exception
  * still retires with FEX set. The fixed address-policy cases prove the FPU loads and stores refuse the
- * uncached alias and EA 0 with no state change, while an integer lwz at EA 0 still retires. The fixed refusal class runs every inventory refusal row, every double
+ * uncached alias and EA 0 with no state change, while an integer lwz at EA 0 still retires. The fixed
+ * extreme-FMA case pins the 128-word exact intermediate with the smallest-subnormal product against the
+ * largest finite addend. The fixed refusal class runs every inventory refusal row, every double
  * form, a reserved-field variant, an unlisted XO and an unlisted primary against a nonzero machine and
  * compares FPRs, FPSCR, CR, MSR, RAM and ticks; --class refuse runs only that class. The lfsu case whose
  * rA number equals the destination FPR number proves the frozen model's rA=0-only update rule.
@@ -985,6 +987,29 @@ static void fpu_address_policy(void) {
     CHECK(run_named_full("lwz_low_alias_retires", GC_PROFILE_HOMEBREW_FPU, &c, 0, 1) == 0);
 }
 
+/* ---- extreme FMA alignment ---------------------------------------------------------------------------- */
+
+/* The exact product of two smallest subnormals is 2^-2148; against the largest finite addend the exact sum
+ * needs about 3172 significant bits, which is why the exact intermediate is FPU_BIG_WORDS (128 words, 4096
+ * bits). The model answer is +inf with overflow and inexact (FPSCR 0x92065000). This pins the widening: a
+ * regression to the old 68-word (2176-bit) intermediate must fail here. */
+static void extreme_fma_alignment(void) {
+    struct vcase c;
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "extreme_fma_alignment");
+    c.word = UINT32_C(0xec64317a); /* fmadds 3,4,5,6: fr3 = fr4*fr5 + fr6 */
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.fpr[4] = UINT64_C(0x0000000000000001); /* MIN_SUB */
+    c.in.fpr[5] = UINT64_C(0x0000000000000001); /* MIN_SUB */
+    c.in.fpr[6] = UINT64_C(0x7fefffffffffffff); /* MAX */
+    c.out = c.in;
+    c.out.fpr[3] = UINT64_C(0x7ff0000000000000); /* +inf */
+    c.out.fpscr = UINT32_C(0x92065000);
+    c.out.pc = TEST_PC + 4u;
+    CHECK(run_named_full("extreme_fma_alignment", GC_PROFILE_HOMEBREW_FPU, &c, 1, 0) == 0);
+}
+
 /* ---- the model vector runner ------------------------------------------------------------------------- */
 
 /* The --wrong-result controls: one corruption of the expected result per compared field class. */
@@ -1146,6 +1171,7 @@ int main(int argc, char **argv) {
         enabled_exception_policy();
         lfsu_rA_equals_destination();
         fpu_address_policy();
+        extreme_fma_alignment();
         failures += refusal_cases(&refusal_checks);
     }
     const int tracer_ran = !class_list && wanted("fadds_zero");
@@ -1165,10 +1191,10 @@ int main(int argc, char **argv) {
     free(ram_actual);
     free(ram_expected);
 
-    /* The seven fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias,
-     * address policy) each count once in the pass line; every refusal case counts individually so
-     * --class refuse reports the exact number exercised. */
-    const unsigned fixed_groups = fixed ? 7u : 0u;
+    /* The eight fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias,
+     * address policy, extreme FMA) each count once in the pass line; every refusal case counts
+     * individually so --class refuse reports the exact number exercised. */
+    const unsigned fixed_groups = fixed ? 8u : 0u;
     if (failures) {
         fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures,
                 (unsigned)(fixed_groups + refusal_checks + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
@@ -1195,6 +1221,7 @@ int main(int argc, char **argv) {
         report_entry("fpu_enabled_exception_policy", 9);
         report_entry("fpu_lfsu_update_alias", 1);
         report_entry("fpu_address_policy", 3);
+        report_entry("fpu_extreme_fma_alignment", 1);
     }
     if (refusal_only || fixed) report_entry("fpu_refusal_class", refusal_checks);
     if (tracer_ran) report_entry("fpu_profile8_tracer", 1);
