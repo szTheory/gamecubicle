@@ -452,7 +452,7 @@ CPU_SWEEP_CASES = Floor(("cpu_sweep_verdicts", "cpu_sweep_primaries", "cpu_sweep
 CPU_FUZZ_CASES = Floor(("cpu_fuzz_words", "cpu_fuzz_partitions", "cpu_fuzz_rechecks", "cpu_fuzz_full_ram"))
 # Phase 50 (50p): the fpu_api report's exact case inventory and the four wrong-result fields. The names are the
 # measured output of tests/fpu_api.c: the fixed policy/state groups, the refusal class, the tracer/refusal pairs
-# and one case per supported form. FPU_API_CASES_50 is the frozen 50p snapshot (the 47 names that landed with
+# and one case per supported form. FPU_API_CASES_50 is the frozen 50p snapshot (the 44 names that landed with
 # 50p); Phase 51 adds the double groups and forms to FPU_API_CASES, and 51p declares that extended set. Keeping
 # the two separate stops the 50p row's historical inventory from growing when a later phase extends the constant.
 FPU_API_CASES_50 = Floor((
