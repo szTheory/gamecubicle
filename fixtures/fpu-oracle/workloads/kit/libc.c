@@ -1,8 +1,9 @@
 /* Workload platform layer libc. Original project text; integer only except the project sqrtf.
  *
  * Provides the new symbols the frozen devkit/libc.c does not: the constructor runner, a printf
- * that logs into the guest result block, atoi, exit and a Newton sqrtf. The sqrtf is within one
- * unit in the last place (<= 1 ulp) of the correctly rounded square root over the finite positive
+ * that logs into the guest result block, atoi, exit and a Newton sqrtf. The sqrtf runs its Newton
+ * iteration in double precision and casts once to float; it is within one unit in the last place
+ * (<= 1 ulp) of the correctly rounded square root over the finite positive
  * binary32 range (measured over sampled inputs across every exponent, including subnormals);
  * exact squares are exact, a non-positive or NaN input returns zero and +inf returns +inf. memcpy/memset/malloc and the
  * string functions stay in the frozen devkit/libc.c, which is compiled as an additional source.
@@ -194,16 +195,17 @@ void exit(int status) {
 }
 
 /* Newton iteration over fdiv and fmul with exact power-of-four scaling. There is no fsqrt/fsqrts on
- * the 750CL/Gekko and no host libm. The input is scaled by exact powers of four into [1,4), the
- * iteration runs on that mantissa, and the result is scaled back by exact powers of two. Scaling by
- * a power of two does not change the relative error, so the single-precision result is within one
- * unit in the last place (<= 1 ulp) of the exact square root over the whole finite positive binary32
- * range, including subnormals; an exactly representable square is exact. A non-positive input or a
- * NaN returns zero rather than claiming a NaN, and +inf returns +inf because the finite scaling loop
- * below would never terminate on it. */
+ * the 750CL/Gekko and no host libm. The iteration runs in double precision so a correctly rounded
+ * square root survives the one cast to float: the input is scaled by exact powers of four into
+ * [1,4), eight Newton steps run on that mantissa, and the result is scaled back by exact powers of
+ * two before the single cast. Scaling by a power of two does not change the relative error, so the
+ * binary32 result is within one unit in the last place (<= 1 ulp) of the exact square root over the
+ * whole finite positive binary32 range, including subnormals; an exactly representable square is
+ * exact. A non-positive input or a NaN returns zero rather than claiming a NaN, and +inf returns
+ * +inf because the finite scaling loop below would never terminate on it. */
 float sqrtf(float value) {
-    float scaled;
-    float guess;
+    double scaled;
+    double guess;
     int step;
     int scale;
     if (!(value > 0.0f)) {
@@ -212,29 +214,29 @@ float sqrtf(float value) {
     if (value > 0x1.fffffep+127f) {
         return value;  /* +inf: the scaling loop below never terminates on it */
     }
-    scaled = value;
+    scaled = (double)value;
     scale = 0;
-    while (scaled >= 4.0f) {
-        scaled *= 0.25f;
+    while (scaled >= 4.0) {
+        scaled *= 0.25;
         scale++;
     }
-    while (scaled < 1.0f) {
-        scaled *= 4.0f;
+    while (scaled < 1.0) {
+        scaled *= 4.0;
         scale--;
     }
-    guess = 0.5f * (1.0f + scaled);
+    guess = 0.5 * (1.0 + scaled);
     for (step = 0; step < 8; step++) {
-        guess = 0.5f * (guess + scaled / guess);
+        guess = 0.5 * (guess + scaled / guess);
     }
     while (scale > 0) {
-        guess *= 2.0f;
+        guess *= 2.0;
         scale--;
     }
     while (scale < 0) {
-        guess *= 0.5f;
+        guess *= 0.5;
         scale++;
     }
-    return guess;
+    return (float)guess;
 }
 
 /* Scalar skeeto platform stubs. The upstream main is compiled with its name renamed so its
