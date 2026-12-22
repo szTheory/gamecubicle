@@ -671,6 +671,19 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         if (status!=GC_BUDGET_EXHAUSTED) return status;
         break;
     }
+    case 50: case 54: {
+        /* D-form 8-byte loads and stores: lfd and stfd (the update forms lfdu/stfdu are admitted by a later
+         * plan). The FP capability and MSR[FP] are checked before any field extraction or address computation.
+         * Natural 8-byte alignment and the cached-RAM window are checked before any byte or register change; a
+         * misaligned or out-of-range access faults with no FPR, GPR, memory or clock change. */
+        if (!fp || !(m->intr.msr & GC_MSR_FP)) return GC_UNSUPPORTED;
+        const int is_store=(op>=54u);
+        const uint32_t address=base + signed_immediate(word);
+        const int status=is_store ? fpu_store8(m,rt,address,0,0)
+                                  : fpu_load8(m,rt,address,0,0);
+        if (status!=GC_BUDGET_EXHAUSTED) return status;
+        break;
+    }
     case 28: {
         /* andi. always records CR0; SO is the copy of XER[SO], which is zero without ext. The unsigned 16-bit
          * immediate clears the high half of the result, so LT cannot occur. */
@@ -765,8 +778,8 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
     case 63: {
         /* Floating-point A-form and X-form moves. The floating-point capability and MSR[FP] are checked before
          * any register read, and Rc must be zero. fsel takes all four FR fields; the X-form moves reserve the
-         * FR-A field (bits 16-20) and read frB. The double A-forms are not implemented by this plan and are
-         * refused. */
+         * FR-A field (bits 16-20) and read frB. This plan admits the double fadd (XO 21); the other seven double
+         * A-forms are still refused. */
         if (!fp || !(m->intr.msr & GC_MSR_FP) || (word & 1u)) return GC_UNSUPPORTED;
         const unsigned xo5 = (word >> 1) & 0x1fu;
         if (xo5 == 23u) {
@@ -774,7 +787,14 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_fsel(m, rt, ra, rb, (word >> 6) & 31u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        if (xo5 == 18u || xo5 == 20u || xo5 == 21u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
+        if (xo5 == 21u) {
+            /* fadd frD,frA,frB (A-form XO 21): frC is reserved zero. The same exact kernel as fadds runs with
+             * fmt=64, so the result rounds once to binary64. */
+            if (((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
+            if (fpu_exec_addsub(m, rt, ra, rb, 64, 0) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo5 == 18u || xo5 == 20u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
             xo5 == 31u)
             return GC_UNSUPPORTED;
         const unsigned xo = (word >> 1) & 0x3ffu;
@@ -842,14 +862,14 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_mtfsb(m, rt, xo == 38u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        /* Every unmatched opcode-63 word, including the eight double A-forms (fadd, fsub, fmul, fdiv,
-         * fmadd, fmsub, fnmadd, fnmsub), the Phase-48 refusal XOs and every unlisted XO, reaches this one
+        /* Every unmatched opcode-63 word, including the seven double A-forms not yet admitted (fsub, fmul,
+         * fdiv, fmadd, fmsub, fnmadd, fnmsub), the Phase-48 refusal XOs and every unlisted XO, reaches this one
          * refusal before any register, memory or clock change. */
         return GC_UNSUPPORTED;
     }
     default:
-        /* The double D-form primaries (lfd 50, lfdu 51, stfd 54, stfdu 55), the paired-single and psq
-         * primaries and every other unlisted primary reach this one refusal before any state change. */
+        /* The remaining double D-form primaries (lfdu 51, stfdu 55), the paired-single and psq primaries and
+         * every other unlisted primary reach this one refusal before any state change. */
         return GC_UNSUPPORTED;
     }
 retire:

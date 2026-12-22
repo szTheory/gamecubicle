@@ -9,8 +9,9 @@
  * instruction under test and by DOL data sections; the FPR/FPSCR/MSR state the public API cannot write is set by
  * the private allocation-test seam. It is read back and checked in full before the instruction runs.
  *
- * The eight single-precision load/store classes (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux), the
- * single add/sub/mul/div arithmetic classes (fadds, fsubs, fmuls, fdivs), the single fused multiply-add
+ * The double load/store and add classes (lfd, stfd, fadd), the eight single-precision load/store classes
+ * (lfs, lfsu, stfs, stfsu, lfsx, lfsux, stfsx, stfsux), the single add/sub/mul/div arithmetic classes
+ * (fadds, fsubs, fmuls, fdivs), the single fused multiply-add
  * classes (fmadds, fmsubs, fnmadds, fnmsubs), the move/select classes (fsel, fneg, fabs, fnabs, fmr,
  * frsp), the conversion/compare classes (fctiw, fctiwz, fcmpo, fcmpu, mcrfs) and the FPSCR-move classes
  * (mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1) run every frozen vector and known answer through the seam. The
@@ -19,8 +20,8 @@
  * still retires with FEX set. The fixed address-policy cases prove the FPU loads and stores refuse the
  * uncached alias and EA 0 with no state change, while an integer lwz at EA 0 still retires. The fixed
  * extreme-FMA case pins the 128-word exact intermediate with the smallest-subnormal product against the
- * largest finite addend. The fixed refusal class runs every inventory refusal row, every double
- * form, a reserved-field variant, an unlisted XO and an unlisted primary against a nonzero machine and
+ * largest finite addend. The fixed refusal class runs every inventory refusal row, every double form not yet
+ * admitted, a reserved-field variant, an unlisted XO and an unlisted primary against a nonzero machine and
  * compares FPRs, FPSCR, CR, MSR, RAM and ticks; --class refuse runs only that class. The lfsu case whose
  * rA number equals the destination FPR number proves the frozen model's rA=0-only update rule.
  * --only and --class (comma lists) narrow the run; the class is
@@ -65,9 +66,11 @@ struct vcase { char id[48]; uint32_t word; gc_stop stop; struct state in, out; }
 struct image { uint8_t bytes[IMAGE_BYTES]; size_t size, words; uint32_t entry; };
 struct form { char name[32]; int admit, refuse, executed, scanned; };
 
-/* The forms this plan executes: the eight single loads/stores, the single add/sub/mul/div arithmetic, the
- * four single fused multiply-add forms and the move/select forms. */
-static const char *supported_names[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
+/* The forms this plan executes: the double load/store and add classes (lfd, stfd, fadd), the eight single
+ * loads/stores, the single add/sub/mul/div arithmetic, the four single fused multiply-add forms and the
+ * move/select forms. */
+static const char *supported_names[] = {"lfd", "stfd", "fadd",
+                                        "lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
                                         "fadds", "fsubs", "fmuls", "fdivs",
                                         "fmadds", "fmsubs", "fnmadds", "fnmsubs",
                                         "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp",
@@ -803,7 +806,8 @@ static void enabled_exception_policy(void) {
  * the GPR file, all of RAM and the model clock byte-identical. The inventory's 16 refusal rows are the
  * 13 assembler-accepted nonexistent forms plus fres and frsqrte plus ps_sqrt; ps_sqrt has encoding none
  * (the pinned assembler rejects it), so it has no word to run and is counted by inventory_refusal_rows.
- * The double forms are Phase 51 scope and must refuse here. The reserved-field variants prove a form
+ * The double forms not yet admitted are Phase 51 scope and must refuse here; lfd, stfd and fadd are admitted
+ * by plan 51-01 and run as positive vectors instead. The reserved-field variants prove a form
  * that decodes to its admitted case still refuses on a bad field. The unlisted XO and primary words
  * prove the default branches. */
 
@@ -824,18 +828,16 @@ static const struct refusal_word { const char *name; uint32_t word; } refusal_wo
     {"inventory_frim", UINT32_C(0xfc6023d0)},
     {"inventory_lfiwax", UINT32_C(0x7c642eae)},
     {"inventory_lfiwzx", UINT32_C(0x7c642eee)},
-    /* The double forms: D-form primaries 50, 51, 54 and 55; indexed XO 599, 631, 727, 759 and 983;
-     * the eight double A-forms on opcode 63. */
-    {"double_lfd", UINT32_C(0xc864fff8)},
+    /* The double forms not yet admitted: D-form primaries 51 and 55; indexed XO 599, 631, 727, 759 and 983;
+     * the seven remaining double A-forms on opcode 63. lfd, stfd and fadd are admitted this plan and run as
+     * positive vectors instead. */
     {"double_lfdu", UINT32_C(0xcc64fff8)},
     {"double_lfdx", UINT32_C(0x7c642cae)},
     {"double_lfdux", UINT32_C(0x7c642cee)},
-    {"double_stfd", UINT32_C(0xd864fff8)},
     {"double_stfdu", UINT32_C(0xdc64fff8)},
     {"double_stfdx", UINT32_C(0x7c642dae)},
     {"double_stfdux", UINT32_C(0x7c642dee)},
     {"double_stfiwx", UINT32_C(0x7c642fae)},
-    {"double_fadd", UINT32_C(0xfc64282a)},
     {"double_fsub", UINT32_C(0xfc642828)},
     {"double_fmul", UINT32_C(0xfc640172)},
     {"double_fdiv", UINT32_C(0xfc642824)},
@@ -1031,8 +1033,10 @@ static const char *decoded_form(uint32_t word) {
     const unsigned op = word >> 26;
     if (op == 48u) return "lfs";
     if (op == 49u) return "lfsu";
+    if (op == 50u) return "lfd";
     if (op == 52u) return "stfs";
     if (op == 53u) return "stfsu";
+    if (op == 54u) return "stfd";
     if (op == 31u) {
         const unsigned xo = (word >> 1) & 0x3ffu;
         if (xo == 535u) return "lfsx";
@@ -1052,12 +1056,13 @@ static const char *decoded_form(uint32_t word) {
         if (xo == 30u) return "fnmsubs";
     }
     if (op == 63u) {
-        /* fsel is the A-form (XO 23); the X-form moves, conversions, compares and FPSCR moves are the 10-bit
-         * XO. A double A-form word is not a Phase-50 form. Reserved-field and Rc words keep their form so their
-         * refusal case runs. */
+        /* fsel is the A-form (XO 23); fadd is the double A-form (XO 21) this plan admits. The X-form moves,
+         * conversions, compares and FPSCR moves are the 10-bit XO. The other seven double A-form words are not
+         * forms this plan runs. Reserved-field and Rc words keep their form so their refusal case runs. */
         const unsigned xo5 = (word >> 1) & 0x1fu;
         if (xo5 == 23u) return "fsel";
-        if (xo5 == 18u || xo5 == 20u || xo5 == 21u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
+        if (xo5 == 21u) return "fadd";
+        if (xo5 == 18u || xo5 == 20u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
             xo5 == 31u)
             return NULL;
         const unsigned xo = (word >> 1) & 0x3ffu;

@@ -424,4 +424,29 @@ static inline int fpu_store4(gc_machine *m, unsigned frt, uint32_t address, int 
     return GC_BUDGET_EXHAUSTED;
 }
 
+/* The D-form and indexed 8-byte loads. Natural 8-byte alignment and the cached-RAM window are checked before any
+ * byte or register change, so a fault leaves the FPR file, the GPR file and memory untouched. The two big-endian
+ * words are assembled into the binary64 operand; FPSCR is never touched. The update form writes rA only after both
+ * reads succeed. */
+static inline int fpu_load8(gc_machine *m, unsigned frt, uint32_t address, int update, unsigned ra) {
+    if ((address & 7u) || !mapped(m, address, 8u)) return GC_MEMORY_FAULT;
+    uint32_t hi, lo;
+    if (mem_read32(m, address, &hi) || mem_read32(m, address + 4u, &lo)) return GC_MEMORY_FAULT;
+    m->fpu.fpr[frt] = ((uint64_t)hi << 32) | lo;
+    if (update) m->registers.gpr[ra] = address;
+    return GC_BUDGET_EXHAUSTED;
+}
+
+/* The D-form and indexed 8-byte stores. The same alignment/cached-window order applies before any byte changes;
+ * the binary64 operand is split across the two big-endian words. No FPSCR bit is altered, and the update form
+ * writes rA only after both writes succeed. */
+static inline int fpu_store8(gc_machine *m, unsigned frt, uint32_t address, int update, unsigned ra) {
+    if ((address & 7u) || !mapped(m, address, 8u)) return GC_MEMORY_FAULT;
+    const uint64_t bits = m->fpu.fpr[frt];
+    if (mem_write32(m, address, (uint32_t)(bits >> 32)) ||
+        mem_write32(m, address + 4u, (uint32_t)bits)) return GC_MEMORY_FAULT;
+    if (update) m->registers.gpr[ra] = address;
+    return GC_BUDGET_EXHAUSTED;
+}
+
 #endif
