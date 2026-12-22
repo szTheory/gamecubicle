@@ -1788,8 +1788,10 @@ def _add_load(builder, form, width, update, indexed):
     for index, address in enumerate(LOAD_ADDRESSES):
         data = bytes_table[index]
         if indexed:
-            builder.add(form, word, "r4=%08x,r5=00000000,m@%08x=%s"
-                        % (address, address, data))
+            # A nonzero rB proves the effective address is (rA|0)+rB, not rA alone: r4 is
+            # address-0x100 and r5 is 0x100, so the EA is the same address as the D-form case.
+            builder.add(form, word, "r4=%08x,r5=00000100,m@%08x=%s"
+                        % ((address - 0x100) & MASK32, address, data))
         elif update:
             builder.add(form, word, "r4=%08x,m@%08x=%s"
                         % ((address - 4) & MASK32, address, data))
@@ -1802,7 +1804,8 @@ def _add_store(builder, form, width, update, indexed):
     for index, address in enumerate(STORE_ADDRESSES):
         data = DOUBLE_BYTES[index]
         if indexed:
-            builder.add(form, word, "f3=%s,r4=%08x,r5=00000000" % (data, address))
+            builder.add(form, word, "f3=%s,r4=%08x,r5=00000100"
+                        % (data, (address - 0x100) & MASK32))
         elif update:
             builder.add(form, word, "f3=%s,r4=%08x"
                         % (data, (address - 4) & MASK32))
@@ -1813,8 +1816,8 @@ def _add_store(builder, form, width, update, indexed):
 def _add_stfiwx(builder):
     word = admit_word("stfiwx")
     for index, address in enumerate(STORE_ADDRESSES):
-        builder.add("stfiwx", word, "f3=%s,r4=%08x,r5=00000000"
-                    % (DOUBLE_BYTES[index], address))
+        builder.add("stfiwx", word, "f3=%s,r4=%08x,r5=00000100"
+                    % (DOUBLE_BYTES[index], (address - 0x100) & MASK32))
 
 
 def _refuse_words(builder, order, refuse_words):

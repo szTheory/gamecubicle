@@ -1,4 +1,4 @@
-# generator=fpu_sweep_gen.py set=fpu-form-words-phase50 words=231 profile7_keys=117 profile8_keys=149 model_sha256=d30a3b9ea5fa04ae6521c3f3a144452e8ab0958e380eb184d52b59ef87168fb0
+# generator=fpu_sweep_gen.py set=fpu-form-words-phase50 words=231 profile7_keys=117 profile8_keys=149 model_sha256=b9af88b6192ea800b0575925480fe0bac21216454a84e6ae1e2f3e5b2e76845a
 # one line per word: profile8 is the Phase-50 single-form admit set and profile7 the legacy refusal set
 word=7C64281A profile8=refuse profile7=refuse
 word=7C64284E profile8=refuse profile7=refuse
