@@ -360,9 +360,13 @@ static unsigned compare_registers(const struct observed *o, const struct state *
 }
 
 static void overlay(uint8_t *window, uint32_t base, const struct state *s) {
-    for (unsigned i = 0; i < s->mems; ++i)
-        if (s->mem[i].address - base < FPU_WINDOW_BYTES)
-            memcpy(window + (s->mem[i].address - base), s->mem[i].bytes, s->mem[i].size);
+    for (unsigned i = 0; i < s->mems; ++i) {
+        const uint32_t offset = s->mem[i].address - base;
+        if (offset < FPU_WINDOW_BYTES) {
+            CHECK(offset + s->mem[i].size <= FPU_WINDOW_BYTES);
+            memcpy(window + offset, s->mem[i].bytes, s->mem[i].size);
+        }
+    }
 }
 
 /* One window covering every load/store vector address: zeros, overlaid with the input entries and then, after
