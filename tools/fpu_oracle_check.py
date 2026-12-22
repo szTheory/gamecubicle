@@ -584,11 +584,13 @@ def check_forbidden_spike_forms(counts, label):
             require(count == 0, 'forbidden form present in %s: %s' % (label, name))
 
 
-def check_spike_execution(name, execution, build):
+def check_spike_execution(name, execution, build, scan):
     """The execution evidence: a guarded HMM count set or the skeeto image digest and counts.
 
     Every execution also carries the executed artifact's identity, and it must equal the recorded
-    build object: an execution that names a different ELF than the one the record builds is refused."""
+    build object: an execution that names a different ELF than the one the record builds is refused.
+    The build's scan word count must equal its text word count, and the execution's profile-8 scan
+    word count must equal that scan, so a scan that does not belong to the recorded build is refused."""
     require(type(execution) is dict, 'spike execution for ' + name)
     require(execution.get('elf_sha256') == build['elf_sha256'],
             'spike execution ELF digest differs from the recorded build for ' + name)
@@ -596,8 +598,10 @@ def check_spike_execution(name, execution, build):
             'spike execution word count differs from the recorded build for ' + name)
     require(execution.get('fpu_form_counts') == build['fpu_form_counts'],
             'spike execution form counts differ from the recorded build for ' + name)
-    require(type(execution.get('profile8_words')) is int and execution['profile8_words'] > 0,
-            'spike execution profile-8 scan words for ' + name)
+    require(scan.get('words') == build['text_words'],
+            'spike scan words differ from the recorded build for ' + name)
+    require(execution.get('profile8_words') == scan.get('words'),
+            'spike execution profile-8 scan words differ from the recorded scan for ' + name)
     require(execution.get('profile8_keys') == KEYS, 'spike execution profile-8 key count for ' + name)
     if name == SPIKE_WORKLOADS[0]:
         words = execution.get('check_words')
@@ -702,7 +706,7 @@ def check_spike(root, expect_stop=False):
                 'spike scan profile or keys for ' + name)
         require(type(scan.get('words')) is int and scan['words'] > 0, 'spike scan words for ' + name)
         require(scan.get('refused') == [], 'spike scan refused words for ' + name)
-        check_spike_execution(name, entry.get('execution'), build)
+        check_spike_execution(name, entry.get('execution'), build, scan)
     hmm = by_name[SPIKE_WORKLOADS[0]]
     for form in ('fadds', 'fmuls', 'stfs', 'stfd'):
         require(hmm['build']['fpu_form_counts'].get(form, 0) > 0, 'spike floor missing: ' + form)
@@ -2291,6 +2295,16 @@ def self_test(root):
         data['workloads'][1]['execution']['distinct_values'] = [3, 5, 6, 7, 8, 9]
         write_spike(copy, data)
 
+    def spike_execution_profile_words(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['execution']['profile8_words'] = 1
+        write_spike(copy, data)
+
+    def spike_scan_words(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['scan']['words'] = 1
+        write_spike(copy, data)
+
     def ledger_unresolved(copy):
         mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'lfs_stfs_no_fpscr', {'status': 'unresolved'})
 
@@ -2419,6 +2433,10 @@ def self_test(root):
               ('spike_execution_words', 'execution word count differs', spike_execution_words, check_spike),
               ('spike_skeeto_distinct', 'execution distinct values differ',
                spike_skeeto_distinct, check_spike),
+              ('spike_execution_profile_words', 'execution profile-8 scan words differ',
+               spike_execution_profile_words, check_spike),
+              ('spike_scan_words', 'scan words differ from the recorded build',
+               spike_scan_words, check_spike),
               ('ledger_unresolved', 'unresolved rule', ledger_unresolved, check_ledger),
               ('ledger_missing_rule', 'missing required rule', ledger_missing_rule, check_ledger),
               ('ledger_resolved_project_cite', 'without a manual citation',
