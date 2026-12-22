@@ -452,22 +452,31 @@ CPU_SWEEP_CASES = Floor(("cpu_sweep_verdicts", "cpu_sweep_primaries", "cpu_sweep
 CPU_FUZZ_CASES = Floor(("cpu_fuzz_words", "cpu_fuzz_partitions", "cpu_fuzz_rechecks", "cpu_fuzz_full_ram"))
 # Phase 50 (50p): the fpu_api report's exact case inventory and the four wrong-result fields. The names are the
 # measured output of tests/fpu_api.c: the fixed policy/state groups, the refusal class, the tracer/refusal pairs
-# and one case per supported form.
-FPU_API_CASES = Floor((
+# and one case per supported form. FPU_API_CASES_50 is the frozen 50p snapshot (the 47 names that landed with
+# 50p); Phase 51 adds the double groups and forms to FPU_API_CASES, and 51p declares that extended set. Keeping
+# the two separate stops the 50p row's historical inventory from growing when a later phase extends the constant.
+FPU_API_CASES_50 = Floor((
     "fpu_inspector_seam", "fpu_handler_fadds", "fpu_profile4_entry", "fpu_guest_clear_refusals",
     "fpu_enabled_exception_policy", "fpu_lfsu_update_alias", "fpu_address_policy",
     "fpu_extreme_fma_alignment", "fpu_refusal_class", "fpu_profile8_tracer",
     "fpu_profile7_refusal", "fpu_profile7_load_refusal",
-    "fpu_double_address_policy", "fpu_double_update_alias", "fpu_profile7_double_refusal",
     "fpu_fadds", "fpu_fsubs", "fpu_fmuls", "fpu_fdivs", "fpu_fmadds", "fpu_fmsubs", "fpu_fnmadds",
     "fpu_fnmsubs", "fpu_fsel", "fpu_fabs", "fpu_fneg", "fpu_fnabs", "fpu_fmr", "fpu_frsp", "fpu_fctiw",
     "fpu_fctiwz", "fpu_fcmpo", "fpu_fcmpu", "fpu_mffs", "fpu_mtfsf", "fpu_mtfsfi", "fpu_mtfsb0",
     "fpu_mtfsb1", "fpu_mcrfs", "fpu_lfs", "fpu_lfsu", "fpu_stfs", "fpu_stfsu", "fpu_lfsx", "fpu_lfsux",
-    "fpu_stfsx", "fpu_stfsux",
+    "fpu_stfsx", "fpu_stfsux"))
+FPU_API_DOUBLE_CASES = Floor((
+    "fpu_double_address_policy", "fpu_double_update_alias", "fpu_profile7_double_refusal",
     "fpu_lfd", "fpu_lfdu", "fpu_lfdx", "fpu_lfdux", "fpu_stfd", "fpu_stfdu", "fpu_stfdx", "fpu_stfdux",
     "fpu_stfiwx", "fpu_fadd", "fpu_fsub", "fpu_fmul", "fpu_fdiv", "fpu_fmadd", "fpu_fmsub", "fpu_fnmadd",
     "fpu_fnmsub"))
+FPU_API_CASES = Floor(FPU_API_CASES_50 | FPU_API_DOUBLE_CASES)
 FPU_API_FIELDS = ("fpr", "fpscr", "msr", "stop")
+# The FPU profile page's load-bearing boundaries and phrases (51p), mirroring the 47p/IRQ profile rows.
+FPU_PROFILE_DOC = "docs/homebrew-fpu-profile.md"
+FPU_PROFILE_HEADINGS = ("Scope and non-claims", "Registers and state", "Forms", "Behavior",
+                        "The hard-float devkit", "The two workloads", "Verification inventory", "Sources")
+FPU_PROFILE_PHRASES = ("hardware-unverified", "no float printf", "130679")
 # Native tests whose pass line precedes one JSON report line, and the fixture arguments their exit-42 controls need.
 CPU_REPORT_PASS = {"cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
                    "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS "}
@@ -924,7 +933,7 @@ SI_STAGES = (
              hooks=(cpu_hook("tests/fpu_oracle_controls.py", (), "FPU_ORACLE_CONTROLS_PASS",
                              "FPU_ORACLE_CONTROLS_PASS cases=10"),)),
     si_stage("50p", "tests/fpu_phase50_controls.py", requires="49r", ctest=("fpu_api",),
-             inventories={"fpu_api": FPU_API_CASES},
+             inventories={"fpu_api": FPU_API_CASES_50},
              exit42=cpu_exact_controls("fpu_api", tuple(
                  ("--wrong-result=" + field, "EXPECTED_FPU_API_WRONG_RESULT") for field in FPU_API_FIELDS)),
              sources=("src/fpu.h", "src/fpu_exec.h", "src/test_fpu.h", "src/cpu.h", "src/machine.c",
@@ -933,7 +942,8 @@ SI_STAGES = (
                       "tests/int_api.c", "tests/allocation_api.c", "tests/cpu_api.c",
                       "tools/fpu_sweep_gen.py", "tools/fpu_oracle_check.py", "CMakeLists.txt",
                       "fixtures/fpu-oracle/inventory.tsv", "fixtures/fpu-oracle/vectors.txt",
-                      "fixtures/fpu-oracle/known-answers.txt", "fixtures/fpu-oracle/sweep-verdicts-50.txt"),
+                      "fixtures/fpu-oracle/known-answers.txt", "fixtures/fpu-oracle/sweep-verdicts-50.txt",
+                      "fixtures/fpu-oracle/sweep-verdicts.txt"),
              hooks=(cpu_hook("tools/fpu_sweep_gen.py", ("--check-phase50",), "FPU_SWEEP_GEN_PHASE50_PASS",
                              "FPU_SWEEP_GEN_PHASE50_PASS words=231 accept=32"),
                     {"script": "tests/fpu_phase50_controls.py", "when": "check", "isolated": True,
@@ -956,8 +966,10 @@ SI_STAGES = (
                       "fixtures/fpu-oracle/known-answers.txt", "fixtures/fpu-oracle/sweep-verdicts.txt",
                       "fixtures/fpu-oracle/sweep-verdicts-50.txt") + FPU_WORKLOAD_SOURCES + (
                       "fixtures/si-stages.txt", "fixtures/original-sum.json"),
+             docs={"docs/homebrew-fpu-profile.md": FPU_PROFILE_HEADINGS},
+             phrases={"docs/homebrew-fpu-profile.md": FPU_PROFILE_PHRASES},
              hooks=(cpu_hook("tests/fpu_workload_controls.py", (), "FPU_WORKLOAD_CONTROLS_PASS",
-                             "FPU_WORKLOAD_CONTROLS_PASS cases=7"),)),
+                             "FPU_WORKLOAD_CONTROLS_PASS cases=8"),)),
     si_stage("52g", "fixtures/fpu-oracle/render/expectation.json", requires="51p",
              sources=("fixtures/fpu-oracle/render/expectation.json",)),
 )
@@ -2154,12 +2166,31 @@ def si_campaign_line(campaign, inventories):
     return ("AI_MUTANTS_PASS " if key == "ai_mutants" else "SI_MUTANTS_PASS ") + json.dumps(report) + "\n"
 
 
+def shared_inventory_ok(landed, declared):
+    # A shared CTest name is harmless only when the earlier landed stage's inventory is a frozen snapshot
+    # (a Floor) and the absent row only adds cases: it may never drop or rename a required case, so nothing
+    # the landed stage gates disappears and no new case is activated before the absent row lands. A plain
+    # (non-floor) inventory stays exact.
+    if isinstance(landed, Floor):
+        return set(landed) <= set(declared)
+    return declared == landed
+
+
 def si_stage_row_controls():
     # Rehearse exact historical and future prefixes with artificial markers, without building any future target.
     c = ControlCounter("SI stage row")
     by_id = {stage["id"]: stage for stage in SI_STAGES}
     ids = [stage["id"] for stage in SI_STAGES]
     rows = SI_STAGES[len(SI_V06_TABLE):]
+    # WR-02: 50p declares the frozen historical inventory, so the double case names are demonstrably absent
+    # before 51p, while 51p declares the extended set. A shared name may only add cases, never drop or rename.
+    c.expect("50p inventory is the frozen pre-51p snapshot", FPU_API_CASES_50 < FPU_API_CASES)
+    c.expect("50p inventory excludes the 51p double cases", not (FPU_API_CASES_50 & FPU_API_DOUBLE_CASES))
+    c.expect("51p inventory includes the double cases", FPU_API_DOUBLE_CASES <= FPU_API_CASES)
+    c.expect("shared inventory accepts an added case", shared_inventory_ok(Floor({"a"}), Floor({"a", "b"})))
+    c.expect("shared inventory refuses a dropped case",
+             not shared_inventory_ok(Floor({"a", "b"}), Floor({"a"})))
+    c.expect("shared inventory refuses a renamed case", not shared_inventory_ok(Floor({"a"}), Floor({"b"})))
     def land(root, stage_id):
         for name in by_id[stage_id]["sources"]:
             path = root / name
@@ -2185,11 +2216,13 @@ def si_stage_row_controls():
             absent = SI_STAGES[len(landed):]
             def inactive_absent(row):
                 # A shared CTest name is harmless only when an earlier landed stage already requires the same
-                # inventory under it, so nothing new is activated early; a shared name with a new or absent case
-                # set is still refused.
+                # inventory under it, so nothing new is activated early; a shared name that drops or renames a
+                # required case is still refused. Additive cases (51p extending 50p's fpu_api) are allowed
+                # because the landed inventory is the frozen snapshot and the extra names stay inactive.
                 return (all(h not in merged["hooks"] for h in row["hooks"])
                         and all(merged["inventories"].get(name) is not None
-                                and row["inventories"].get(name) == merged["inventories"].get(name)
+                                and shared_inventory_ok(merged["inventories"].get(name),
+                                                        row["inventories"].get(name))
                                 for name in set(row["ctest"]) & merged["ctest"]))
             c.expect("inactive hooks and cases absent " + str(count),
                      all(inactive_absent(row) for row in absent))
