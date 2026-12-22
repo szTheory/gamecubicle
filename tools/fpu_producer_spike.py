@@ -131,11 +131,9 @@ def refuse_flags(argv):
         require(item not in FORBIDDEN_FLAGS, 'forbidden flag: ' + item)
 
 
-def sanitize_full(text, work=None):
+def sanitize_full(text):
     """A sanitized string with no private locator, without the reason-length cap."""
     text = str(text)
-    if work is not None:
-        text = text.replace(str(work), '<work>')
     text = text.replace(str(ROOT), '.')
     # Built from parts so this file does not match the publication scan itself.
     text = re.sub('/' + 'private' + r'/[^\s:]+', '<path>', text)
@@ -147,9 +145,9 @@ def sanitize_full(text, work=None):
     return ' '.join(text.split())
 
 
-def sanitize(text, work=None):
+def sanitize(text):
     """A bounded reason with no private locator."""
-    return sanitize_full(text, work)[:400]
+    return sanitize_full(text)[:400]
 
 
 def command_text(argv, sources=None, archive=None):
@@ -162,16 +160,6 @@ def command_text(argv, sources=None, archive=None):
     return sanitize_full(text)
 
 
-def describe(argv):
-    parts = []
-    for item in argv:
-        text = sanitize(item)
-        if text.startswith('/') or text.startswith('~'):
-            text = '<work>'
-        parts.append(text)
-    return ' '.join(parts)[:400]
-
-
 def run(argv, cwd, env):
     """One producer step through devkit_build.run; a failure becomes a named SpikeError."""
     try:
@@ -180,7 +168,7 @@ def run(argv, cwd, env):
         raise SpikeError(sanitize(str(error))) from None
 
 
-def record_stop(command, reason, work=None, path=None):
+def record_stop(command, reason, path=None):
     """Write a complete stop record. Only the fields a stop can honestly carry are written."""
     recipe = load_recipe()
     target = Path(path) if path is not None else SPIKE
@@ -191,7 +179,7 @@ def record_stop(command, reason, work=None, path=None):
         'recipe': {'compile': recipe['compile'], 'added': list(FLOAT_FLAGS),
                    'forbidden': list(FORBIDDEN_FLAGS)},
         'upstream_record_sha256': sha_file(UPSTREAM),
-        'stop': {'failing_command': sanitize(command, work), 'reason': sanitize(reason, work),
+        'stop': {'failing_command': sanitize(command), 'reason': sanitize(reason),
                  'next_choices': list(NEXT_CHOICES)},
     }
     text = json.dumps(record, indent=2, sort_keys=True) + '\n'
@@ -796,7 +784,7 @@ def self_test():
     with tempfile.TemporaryDirectory(prefix='fpu-spike-selftest-') as name:
         stop_path = Path(name) / 'stop.json'
         record = record_stop('zig cc -c fixtures/fpu-oracle/workloads/hmm/hmm_subset.c',
-                             'the pinned producer failed: synthetic', None, stop_path)
+                             'the pinned producer failed: synthetic', stop_path)
         require(record['verdict'] == 'stop', 'self-test: stop verdict')
         require(record['stop']['next_choices'] == NEXT_CHOICES, 'self-test: next choices')
         require(record['stop']['failing_command'] and record['stop']['reason'], 'self-test: stop fields')
