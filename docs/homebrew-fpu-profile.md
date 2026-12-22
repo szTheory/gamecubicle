@@ -77,10 +77,11 @@ GQR, HID2 and HID4 registers, every privileged form and every word the inventory
   status bits are still recorded for non-enabled conditions. Once FEX is set, every later arithmetic,
   conversion and compare form refuses even when it raises no new condition, while the FPSCR moves still
   retire and may leave FEX set. NI is stored but inert.
-- `stfiwx` stores the low 32 bits of the register word. `stfs` and `lfs` accept cached RAM only; the uncached
-  alias and the interrupt profile's low physical alias fault with no mutation, the same FPU-only narrowing of
-  the integer word policy that the single forms use. A refused or faulting word changes no FPR, FPSCR, CR, MSR,
-  RAM or guest time.
+- `stfiwx` stores the low 32 bits of the register word. Every FPU load and store (`lfs`/`lfsu`/`lfsx`/`lfsux`,
+  `stfs`/`stfsu`/`stfsx`/`stfsux`, `lfd`/`lfdu`/`lfdx`/`lfdux`, `stfd`/`stfdu`/`stfdx`/`stfdux` and `stfiwx`)
+  accepts cached RAM only; the uncached alias and the interrupt profile's low physical alias fault with no
+  mutation, the same FPU-only narrowing of the integer word policy that every form here uses. A refused or
+  faulting word changes no FPR, FPSCR, CR, MSR, RAM or guest time.
 
 ## The hard-float devkit
 
@@ -91,9 +92,9 @@ list is the frozen v1.5 list plus those two flags and whose `forbidden` list nam
 
 The devkit layer under `fixtures/fpu-oracle/workloads/kit/` supplies:
 
-- a binary64 Newton `sqrtf`: it scales the mantissa into `[1,4)`, runs the Newton iteration on `double`, and
-  scales back by exact powers of four, so the binary32 result is within one unit in the last place of the
-  exact square root over the finite positive range. It uses no `fsqrts` and no `fsqrt`;
+- a binary64 Newton `sqrtf`: it scales the input by exact powers of four into `[1,4)`, runs the Newton iteration
+  on `double`, and scales the result back by exact powers of two, so the binary32 result is within one unit in the
+  last place of the exact square root over the finite positive range. It uses no `fsqrts` and no `fsqrt`;
 - `printf` and `atoi` shims. The `printf` shim walks the integer argument list and prints `<float>` for a `%f`,
   `%g` or `%e` conversion, so there is no float printf and no `va_arg(double)`; the workload code never needs
   one;
@@ -111,7 +112,7 @@ scan. A workload that needs a 64-bit conversion must not rely on this profile.
 
 Two rights-cleared workloads run through the machine on profile 8. Code, expected values and any generated image
 carry separate rights and provenance records in `fixtures/fpu-oracle/workload-results.json`; both stay local by
-default, no upstream bytes are committed, and the record keeps hashes and counts only.
+default, no upstream bytes are committed, and the record keeps hashes, counts and the derivation method only.
 
 - Handmade Math subset (CC0-1.0): the vector and arithmetic category set, measured at 8 registered categories,
   60 tests and 127 registered covercases. The guest guards those counts before running, then reports
@@ -135,7 +136,7 @@ Run in both canonical lanes (`python3 tools/check.py --build-dir build` and the 
 | `cpu_sweep_api` | the live 231-word sweep over `fixtures/fpu-oracle/sweep-verdicts.txt`: 49 accepts and 182 refusals over profile 8, all refused over profile 7, with independent per-form keys and a wrong-key-table control |
 | `cpu_fuzz_api` | the seeded fuzz over the single- and double-form corpus, with the FPR, FPSCR and MSR digest and the measured non-vacuity floors |
 | `fpu_phase50_controls` | the live profile-8 sweep line, the frozen profile-7 line and the wrong-verdict, wrong-key-table and wrong-leak controls |
-| `fpu_workload_controls` | the offline workload record: the separate rights sections, the pinned counts and digests, and seven planted faults |
+| `fpu_workload_controls` | the offline workload record: the separate rights sections, the pinned counts and digests, the upstream notices, and eight planted faults |
 
 The float workload is non-gating: bounds are measured, and a miss is recorded rather than fixed by editing a
 frozen bounds file. No Deck sitting and no cost verdict is claimed.

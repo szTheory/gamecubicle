@@ -5,13 +5,14 @@ Run as: python3 -I tests/fpu_workload_controls.py
 Reads only committed files; builds nothing, fetches nothing and opens no socket. The live record
 must separate code, expected-value and image rights, match the pinned upstream identities, equal
 the producer record's execution objects, carry the independently derived skeeto image digest and
-leave no upstream or built guest binary tracked. Cases: the live record validation plus seven
+leave no upstream or built guest binary tracked. Cases: the live record validation plus eight
 in-memory negative controls, each of which must be refused:
 
   tampered_check_word         a changed Handmade Math check word
   zero_test_execution         a zero-test Handmade Math execution
   wrong_image_digest          a wrong skeeto image digest
   missing_image_rights        a removed image rights section
+  wrong_notice                a changed upstream license notice
   private_path                a private locator planted in the record
   committed_upstream_filename a tracked file named after an upstream source
   tracked_guest_binary        an injected tracked fixtures/fpu-oracle/**/*.elf path
@@ -32,6 +33,8 @@ UPSTREAM_PATH = os.path.join(ROOT, 'fixtures', 'fpu-oracle', 'upstream.json')
 HMM = 'handmade-math-subset'
 SKEETO = 'skeeto-mandel-scalar'
 UPSTREAM_NAMES = {'HandmadeMath/HandmadeMath': HMM, 'skeeto/mandel-simd': SKEETO}
+# The two upstream licenses the record must notice; the record's notices are validated, not assumed.
+NOTICES = {'HandmadeMath/HandmadeMath': 'CC0-1.0', 'skeeto/mandel-simd': 'Unlicense'}
 HMM_SUMMARY = '60/60 tests passed overall, 0 failures'
 SKEETO_DIGEST = '0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2'
 SKEETO_DISTINCT_VALUES = [3, 5, 6, 7, 8, 9, 14]
@@ -94,6 +97,7 @@ def validate(record, spike, upstream, tracked=None):
     need(record.get('redistribution_authorized') is False, 'redistribution_authorized is not false')
     need(record.get('publication_authorized') is False, 'publication_authorized is not false')
     need(record.get('committed_upstream_files') == [], 'committed_upstream_files is not empty')
+    need(record.get('notices') == NOTICES, 'notices differ from the pinned licenses')
     need(record.get('upstream_record_sha256') == sha256_file(UPSTREAM_PATH),
          'upstream record digest differs')
 
@@ -143,11 +147,11 @@ def validate(record, spike, upstream, tracked=None):
             probe = entry.get('host_probe')
             need(isinstance(probe, dict) and probe.get('summary') == HMM_SUMMARY,
                  'HMM host probe summary differs')
-            command = probe.get('command') if isinstance(probe, dict) else None
-            need(isinstance(command, str) and command.strip(), 'HMM host probe command is absent')
+            command = probe.get('method') if isinstance(probe, dict) else None
+            need(isinstance(command, str) and command.strip(), 'HMM host probe method is absent')
             if isinstance(command, str):
                 need(not any(pattern in command for pattern in PRIVATE_PATTERNS + list(TIMING_WORDS)),
-                     'HMM host probe command carries private or timing text')
+                     'HMM host probe method carries private or timing text')
         else:
             image = entry.get('image')
             need(isinstance(image, dict) and image.get('sha256') == SKEETO_DIGEST,
@@ -221,6 +225,12 @@ def missing_image_rights():
     return bool(validate(record, load(SPIKE_PATH), load(UPSTREAM_PATH)))
 
 
+def wrong_notice():
+    record = copy.deepcopy(load(RECORD_PATH))
+    record['notices']['skeeto/mandel-simd'] = 'MIT'
+    return bool(validate(record, load(SPIKE_PATH), load(UPSTREAM_PATH)))
+
+
 def private_path():
     record = copy.deepcopy(load(RECORD_PATH))
     workload(record, HMM)['code']['note'] = '/Us' + 'ers/' + 'example'
@@ -241,23 +251,30 @@ CASES = [('tampered_check_word', tampered_check_word),
          ('zero_test_execution', zero_test_execution),
          ('wrong_image_digest', wrong_image_digest),
          ('missing_image_rights', missing_image_rights),
+         ('wrong_notice', wrong_notice),
          ('private_path', private_path),
          ('committed_upstream_filename', committed_upstream_filename),
          ('tracked_guest_binary', tracked_guest_binary)]
 
 
 def main():
-    for error in validate(load(RECORD_PATH), load(SPIKE_PATH), load(UPSTREAM_PATH)):
+    live_errors = validate(load(RECORD_PATH), load(SPIKE_PATH), load(UPSTREAM_PATH))
+    for error in live_errors:
         expect(False, 'live record: ' + error)
+    failed_cases = 1 if live_errors else 0
     for name, fn in CASES:
+        before = len(failures)
         try:
             refused = fn()
         except Exception as error:  # noqa: BLE001
             expect(False, '%s raised %r' % (name, error))
-            continue
+            refused = None
         expect(refused is True, '%s was not refused' % name)
+        if len(failures) > before:
+            failed_cases += 1
     if failures:
-        print('FPU_WORKLOAD_CONTROLS_FAIL cases=%d failures=%d' % (len(CASES), len(failures)))
+        print('FPU_WORKLOAD_CONTROLS_FAIL cases=%d failed_cases=%d errors=%d'
+              % (len(CASES), failed_cases, len(failures)))
         return 1
     print('FPU_WORKLOAD_CONTROLS_PASS cases=%d' % len(CASES))
     return 0

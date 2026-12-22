@@ -115,7 +115,7 @@
         "source": "upstream test literals at the pinned commit"
       },
       "host_probe": {
-        "command": "host build of the pinned upstream test set with HANDMADE_MATH_NO_SIMD and -ffp-contract=off",
+        "method": "host build of the pinned upstream test set with HANDMADE_MATH_NO_SIMD and -ffp-contract=off",
         "summary": "60/60 tests passed overall, 0 failures"
       },
       "image": {

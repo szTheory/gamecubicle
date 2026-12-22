@@ -127,6 +127,7 @@ SPIKE_NEXT = ['new producer admission', 'new ABI admission']
 # The independent host-build expectation for the pinned scalar skeeto mandel at 8x8x16, not an
 # emulator observation; the guest image must match it byte for byte.
 SPIKE_SKEETO_IMAGE_SHA256 = '0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2'
+SPIKE_SKEETO_DISTINCT = [3, 5, 6, 7, 8, 9, 14]
 SPIKE_FORBIDDEN = ('fres', 'frsqrte', 'fsqrt', 'fsqrts', 'fmadd', 'fmadds', 'fmsub', 'fmsubs',
                    'fnmadd', 'fnmadds', 'fnmsub', 'fnmsubs')
 SPIKE_TIMING = ('seconds', 'timing', 'load_average', 'load ' + 'average')
@@ -622,6 +623,10 @@ def check_spike_execution(name, execution, build):
     values = execution.get('distinct_values')
     require(type(values) is list and values and all(type(value) is int for value in values),
             'spike execution distinct values for ' + name)
+    require(values == SPIKE_SKEETO_DISTINCT,
+            'spike execution distinct values differ for ' + name)
+    require(type(execution.get('retired')) is int and execution['retired'] > 0,
+            'spike execution retired for ' + name)
 
 
 def check_spike(root, expect_stop=False):
