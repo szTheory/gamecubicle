@@ -124,6 +124,9 @@ SPIKE_CATEGORIES = 8
 SPIKE_WORKLOADS = ('handmade-math-subset', 'skeeto-mandel-scalar')
 SPIKE_UPSTREAMS = ('HandmadeMath/HandmadeMath', 'skeeto/mandel-simd')
 SPIKE_NEXT = ['new producer admission', 'new ABI admission']
+# The independent host-build expectation for the pinned scalar skeeto mandel at 8x8x16, not an
+# emulator observation; the guest image must match it byte for byte.
+SPIKE_SKEETO_IMAGE_SHA256 = '0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2'
 SPIKE_FORBIDDEN = ('fres', 'frsqrte', 'fsqrt', 'fsqrts', 'fmadd', 'fmadds', 'fmsub', 'fmsubs',
                    'fnmadd', 'fnmadds', 'fnmsub', 'fnmsubs')
 SPIKE_TIMING = ('seconds', 'timing', 'load_average', 'load ' + 'average')
@@ -580,6 +583,35 @@ def check_forbidden_spike_forms(counts, label):
             require(count == 0, 'forbidden form present in %s: %s' % (label, name))
 
 
+def check_spike_execution(name, execution):
+    """The execution evidence: a guarded HMM count set or the skeeto image digest and counts."""
+    require(type(execution) is dict, 'spike execution for ' + name)
+    if name == SPIKE_WORKLOADS[0]:
+        words = execution.get('check_words')
+        require(type(words) is list and len(words) == 4 and all(type(word) is int for word in words)
+                and words == [8, 60, 127, 0], 'spike execution check words for ' + name)
+        require(execution.get('tests') == 60, 'spike execution tests for ' + name)
+        require(execution.get('failures') == 0, 'spike execution failures for ' + name)
+        require(type(execution.get('retired')) is int and execution['retired'] > 0,
+                'spike execution retired for ' + name)
+        require(type(execution.get('log_length')) is int and execution['log_length'] > 0,
+                'spike execution log length for ' + name)
+        summary = execution.get('summary')
+        require(type(summary) is str and '60/60 tests passed overall, 0 failures' in summary,
+                'spike execution summary for ' + name)
+        return
+    require(execution.get('log_length') == 192, 'spike execution log length for ' + name)
+    digest = execution.get('image_sha256')
+    require(type(digest) is str and HEX64.fullmatch(digest) is not None,
+            'spike execution image digest for ' + name)
+    require(digest == SPIKE_SKEETO_IMAGE_SHA256, 'spike execution image digest for ' + name)
+    require(type(execution.get('nonzero_bytes')) is int and execution['nonzero_bytes'] > 0,
+            'spike execution nonzero bytes for ' + name)
+    values = execution.get('distinct_values')
+    require(type(values) is list and values and all(type(value) is int for value in values),
+            'spike execution distinct values for ' + name)
+
+
 def check_spike(root, expect_stop=False):
     """Validate the verdict record. A pass must satisfy every evidence field; --expect-stop accepts
     only a well-formed stop, so a correct stop is distinguishable from a tool crash."""
@@ -653,6 +685,7 @@ def check_spike(root, expect_stop=False):
                 'spike scan profile or keys for ' + name)
         require(type(scan.get('words')) is int and scan['words'] > 0, 'spike scan words for ' + name)
         require(scan.get('refused') == [], 'spike scan refused words for ' + name)
+        check_spike_execution(name, entry.get('execution'))
     hmm = by_name[SPIKE_WORKLOADS[0]]
     for form in ('fadds', 'fmuls', 'stfs', 'stfd'):
         require(hmm['build']['fpu_form_counts'].get(form, 0) > 0, 'spike floor missing: ' + form)
@@ -2211,6 +2244,21 @@ def self_test(root):
         data['commands'].append(private_patterns()[1][1] + 'example')
         write_spike(copy, data)
 
+    def spike_wrong_check_word(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['execution']['check_words'][0] = 9
+        write_spike(copy, data)
+
+    def spike_zero_tests(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['execution']['tests'] = 0
+        write_spike(copy, data)
+
+    def spike_wrong_image(copy):
+        data = spike_data(copy)
+        data['workloads'][1]['execution']['image_sha256'] = '0' * 64
+        write_spike(copy, data)
+
     def ledger_unresolved(copy):
         mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'lfs_stfs_no_fpscr', {'status': 'unresolved'})
 
@@ -2331,6 +2379,10 @@ def self_test(root):
               ('spike_wrong_producer', 'producer differs', spike_wrong_producer, check_spike),
               ('spike_tests_sum', 'tests differs from the category_tests sum', spike_tests_sum, check_spike),
               ('spike_private_path', 'private text', spike_private_path, check_spike),
+              ('spike_wrong_check_word', 'spike execution check words',
+               spike_wrong_check_word, check_spike),
+              ('spike_zero_tests', 'spike execution tests', spike_zero_tests, check_spike),
+              ('spike_wrong_image', 'spike execution image digest', spike_wrong_image, check_spike),
               ('ledger_unresolved', 'unresolved rule', ledger_unresolved, check_ledger),
               ('ledger_missing_rule', 'missing required rule', ledger_missing_rule, check_ledger),
               ('ledger_resolved_project_cite', 'without a manual citation',
