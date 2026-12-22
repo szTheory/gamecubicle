@@ -136,7 +136,7 @@ Run in both canonical lanes (`python3 tools/check.py --build-dir build` and the 
 | `cpu_sweep_api` | the live 231-word sweep over `fixtures/fpu-oracle/sweep-verdicts.txt`: 49 accepts and 182 refusals over profile 8, all refused over profile 7, with independent per-form keys and a wrong-key-table control |
 | `cpu_fuzz_api` | the seeded fuzz over the single- and double-form corpus, with the FPR, FPSCR and MSR digest and the measured non-vacuity floors |
 | `fpu_phase50_controls` | the live profile-8 sweep line, the frozen profile-7 line and the wrong-verdict, wrong-key-table and wrong-leak controls |
-| `fpu_workload_controls` | the offline workload record: the separate rights sections, the pinned counts and digests, the upstream notices, and eight planted faults |
+| `fpu_workload_controls` | the offline workload record: the separate rights sections, the pinned counts and digests, the upstream notices, and eleven planted faults |
 
 The float workload is non-gating: bounds are measured, and a miss is recorded rather than fixed by editing a
 frozen bounds file. No Deck sitting and no cost verdict is claimed.

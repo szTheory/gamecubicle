@@ -294,6 +294,8 @@ def main():
     live_errors = validate(load(RECORD_PATH), load(SPIKE_PATH), load(UPSTREAM_PATH))
     for error in live_errors:
         expect(False, 'live record: ' + error)
+    # The live record is one case, so a live-record failure is counted in failed_cases consistently.
+    cases = len(CASES) + 1
     failed_cases = 1 if live_errors else 0
     for name, fn in CASES:
         before = len(failures)
@@ -307,9 +309,9 @@ def main():
             failed_cases += 1
     if failures:
         print('FPU_WORKLOAD_CONTROLS_FAIL cases=%d failed_cases=%d errors=%d'
-              % (len(CASES), failed_cases, len(failures)))
+              % (cases, failed_cases, len(failures)))
         return 1
-    print('FPU_WORKLOAD_CONTROLS_PASS cases=%d' % len(CASES))
+    print('FPU_WORKLOAD_CONTROLS_PASS cases=%d' % cases)
     return 0
 
 

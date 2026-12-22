@@ -969,7 +969,7 @@ SI_STAGES = (
              docs={"docs/homebrew-fpu-profile.md": FPU_PROFILE_HEADINGS},
              phrases={"docs/homebrew-fpu-profile.md": FPU_PROFILE_PHRASES},
              hooks=(cpu_hook("tests/fpu_workload_controls.py", (), "FPU_WORKLOAD_CONTROLS_PASS",
-                             "FPU_WORKLOAD_CONTROLS_PASS cases=8"),)),
+                             "FPU_WORKLOAD_CONTROLS_PASS cases=12"),)),
     si_stage("52g", "fixtures/fpu-oracle/render/expectation.json", requires="51p",
              sources=("fixtures/fpu-oracle/render/expectation.json",)),
 )
