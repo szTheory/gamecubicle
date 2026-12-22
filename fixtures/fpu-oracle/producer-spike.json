@@ -369,6 +369,21 @@
         "iterations": 16,
         "width": 8
       },
+      "execution": {
+        "distinct_values": [
+          3,
+          5,
+          6,
+          7,
+          8,
+          9,
+          14
+        ],
+        "image_sha256": "0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2",
+        "log_length": 192,
+        "nonzero_bytes": 192,
+        "retired": 16384
+      },
       "name": "skeeto-mandel-scalar",
       "scan": {
         "keys": 166,
