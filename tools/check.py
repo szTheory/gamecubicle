@@ -2170,7 +2170,9 @@ def shared_inventory_ok(landed, declared):
     # A shared CTest name is harmless only when the earlier landed stage's inventory is a frozen snapshot
     # (a Floor) and the absent row only adds cases: it may never drop or rename a required case, so nothing
     # the landed stage gates disappears and no new case is activated before the absent row lands. A plain
-    # (non-floor) inventory stays exact.
+    # (non-floor) inventory stays exact. A missing declared inventory is refused, never iterated.
+    if declared is None:
+        return False
     if isinstance(landed, Floor):
         return set(landed) <= set(declared)
     return declared == landed
@@ -2191,6 +2193,8 @@ def si_stage_row_controls():
     c.expect("shared inventory refuses a dropped case",
              not shared_inventory_ok(Floor({"a", "b"}), Floor({"a"})))
     c.expect("shared inventory refuses a renamed case", not shared_inventory_ok(Floor({"a"}), Floor({"b"})))
+    c.expect("shared inventory refuses a missing declared inventory",
+             not shared_inventory_ok(Floor({"a"}), None))
     def land(root, stage_id):
         for name in by_id[stage_id]["sources"]:
             path = root / name
