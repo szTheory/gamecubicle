@@ -245,6 +245,27 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (status!=GC_BUDGET_EXHAUSTED) return status;
             goto retire;
         }
+        case 599: case 631: case 727: case 759: case 983: {
+            /* The indexed double-precision loads and stores: lfdx, lfdux, stfdx, stfdux and stfiwx. Reserved bit
+             * 31 must be zero; the update forms (lfdux, stfdux) refuse rA=0 before any address is formed. The
+             * address is (rA|0)+rB. A misaligned or out-of-range access faults with no FPR, GPR, memory or clock
+             * change; the update form writes rA only after the access succeeds. stfiwx has no update, allows rA=0
+             * and stores the low 32 bits of the FPR with no FPSCR change. */
+            if (!fp || !(m->intr.msr & GC_MSR_FP) || (word & 1u)) break;
+            const unsigned xo=(word >> 1) & 0x3ffu;
+            const int update=(xo==631u || xo==759u);
+            if (update && !ra) return GC_UNSUPPORTED;
+            const uint32_t address=base+r->gpr[rb];
+            if (xo==983u) {
+                const int status=fpu_store_low32(m,rt,address);
+                if (status!=GC_BUDGET_EXHAUSTED) return status;
+                goto retire;
+            }
+            const int status=(xo==727u || xo==759u) ? fpu_store8(m,rt,address,update,ra)
+                                                    : fpu_load8(m,rt,address,update,ra);
+            if (status!=GC_BUDGET_EXHAUSTED) return status;
+            goto retire;
+        }
         /* Add and subtract families. OE is part of the case value. add and subf are also accepted by earlier
          * profiles, which refuse their OE and Rc; every other form needs ext. The one-operand forms reserve rB. */
         case 266: /* add */
@@ -534,9 +555,8 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             }
             break;
         default:
-            /* Every opcode-31 word not matched above, including the indexed double forms (lfdx 599, lfdux 631,
-             * stfdx 727, stfdux 759, stfiwx 983), lfiwax/lfiwzx, the paired-single words and every unlisted
-             * XO, reaches this one refusal before any register, memory or clock change. */
+            /* Every opcode-31 word not matched above, including lfiwax/lfiwzx, the paired-single words and every
+             * unlisted XO, reaches this one refusal before any register, memory or clock change. */
             break;
         }
         return GC_UNSUPPORTED;
@@ -671,16 +691,19 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         if (status!=GC_BUDGET_EXHAUSTED) return status;
         break;
     }
-    case 50: case 54: {
-        /* D-form 8-byte loads and stores: lfd and stfd (the update forms lfdu/stfdu are admitted by a later
-         * plan). The FP capability and MSR[FP] are checked before any field extraction or address computation.
-         * Natural 8-byte alignment and the cached-RAM window are checked before any byte or register change; a
-         * misaligned or out-of-range access faults with no FPR, GPR, memory or clock change. */
+    case 50: case 51: case 54: case 55: {
+        /* D-form 8-byte loads and stores: lfd, lfdu, stfd and stfdu. The FP capability and MSR[FP] are checked
+         * before any field extraction or address computation. The update forms (the odd opcodes) refuse rA=0 and
+         * write rA only after the access succeeds. Natural 8-byte alignment and the cached-RAM window are checked
+         * before any byte or register change; a misaligned or out-of-range access faults with no FPR, GPR, memory
+         * or clock change. */
         if (!fp || !(m->intr.msr & GC_MSR_FP)) return GC_UNSUPPORTED;
         const int is_store=(op>=54u);
+        const int update=(int)(op & 1u);
+        if (update && !ra) return GC_UNSUPPORTED;
         const uint32_t address=base + signed_immediate(word);
-        const int status=is_store ? fpu_store8(m,rt,address,0,0)
-                                  : fpu_load8(m,rt,address,0,0);
+        const int status=is_store ? fpu_store8(m,rt,address,update,ra)
+                                  : fpu_load8(m,rt,address,update,ra);
         if (status!=GC_BUDGET_EXHAUSTED) return status;
         break;
     }
@@ -778,8 +801,8 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
     case 63: {
         /* Floating-point A-form and X-form moves. The floating-point capability and MSR[FP] are checked before
          * any register read, and Rc must be zero. fsel takes all four FR fields; the X-form moves reserve the
-         * FR-A field (bits 16-20) and read frB. This plan admits the double fadd (XO 21); the other seven double
-         * A-forms are still refused. */
+         * FR-A field (bits 16-20) and read frB. The double A-forms fadd, fsub, fmul, fdiv and the four FMA
+         * forms run the same exact kernels as the single forms with fmt=64. */
         if (!fp || !(m->intr.msr & GC_MSR_FP) || (word & 1u)) return GC_UNSUPPORTED;
         const unsigned xo5 = (word >> 1) & 0x1fu;
         if (xo5 == 23u) {
@@ -787,16 +810,33 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_fsel(m, rt, ra, rb, (word >> 6) & 31u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        if (xo5 == 21u) {
-            /* fadd frD,frA,frB (A-form XO 21): frC is reserved zero. The same exact kernel as fadds runs with
-             * fmt=64, so the result rounds once to binary64. */
+        if (xo5 == 18u || xo5 == 20u || xo5 == 21u) {
+            /* fdiv (18), fsub (20) and fadd (21): frC is reserved zero. The same exact kernel as the single
+             * forms runs with fmt=64, so the result rounds once to binary64. */
             if (((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
-            if (fpu_exec_addsub(m, rt, ra, rb, 64, 0) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            const int status = xo5 == 21u ? fpu_exec_addsub(m, rt, ra, rb, 64, 0)
+                              : xo5 == 20u ? fpu_exec_addsub(m, rt, ra, rb, 64, 1)
+                                           : fpu_exec_div(m, rt, ra, rb, 64);
+            if (status != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        if (xo5 == 18u || xo5 == 20u || xo5 == 25u || xo5 == 28u || xo5 == 29u || xo5 == 30u ||
-            xo5 == 31u)
-            return GC_UNSUPPORTED;
+        if (xo5 == 25u) {
+            /* fmul frD,frA,frC (XO 25): the frB field is reserved zero and frC is the second operand. */
+            if (((word >> 11) & 31u) != 0u) return GC_UNSUPPORTED;
+            if (fpu_exec_mul(m, rt, ra, (word >> 6) & 31u, 64) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
+        if (xo5 == 28u || xo5 == 29u || xo5 == 30u || xo5 == 31u) {
+            /* fmsub (28), fmadd (29), fnmsub (30) and fnmadd (31): frD = frA*frC (+/-) frB. All four FR fields
+             * are operands, so only Rc (checked above) is reserved. The exact 106-bit product and the addend are
+             * summed before the one rounding to binary64. */
+            const int negate_product = xo5 == 31u || xo5 == 30u;
+            const int negate_addend = xo5 == 28u || xo5 == 31u;
+            if (fpu_exec_fma(m, rt, ra, rb, (word >> 6) & 31u, 64, negate_product, negate_addend) !=
+                GC_BUDGET_EXHAUSTED)
+                return GC_UNSUPPORTED;
+            break;
+        }
         const unsigned xo = (word >> 1) & 0x3ffu;
         if (xo == 14u || xo == 15u) {
             /* fctiw frD,frB (XO 14) and fctiwz frD,frB (XO 15); FR-A is reserved. */
@@ -862,14 +902,13 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_mtfsb(m, rt, xo == 38u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             break;
         }
-        /* Every unmatched opcode-63 word, including the seven double A-forms not yet admitted (fsub, fmul,
-         * fdiv, fmadd, fmsub, fnmadd, fnmsub), the Phase-48 refusal XOs and every unlisted XO, reaches this one
+        /* Every unmatched opcode-63 word, the Phase-48 refusal XOs and every unlisted XO, reaches this one
          * refusal before any register, memory or clock change. */
         return GC_UNSUPPORTED;
     }
     default:
-        /* The remaining double D-form primaries (lfdu 51, stfdu 55), the paired-single and psq primaries and
-         * every other unlisted primary reach this one refusal before any state change. */
+        /* The paired-single and psq primaries and every other unlisted primary reach this one refusal before any
+         * state change. */
         return GC_UNSUPPORTED;
     }
 retire:

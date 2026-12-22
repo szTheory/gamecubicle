@@ -449,4 +449,12 @@ static inline int fpu_store8(gc_machine *m, unsigned frt, uint32_t address, int 
     return GC_BUDGET_EXHAUSTED;
 }
 
+/* stfiwx: store the low 32 bits of the binary64 operand. Natural 4-byte alignment (not 8) and the cached-RAM
+ * window are checked before any byte changes, so a fault leaves the FPR file, memory and FPSCR untouched; the
+ * form has no update and no FPSCR bit is altered on success. */
+static inline int fpu_store_low32(gc_machine *m, unsigned frt, uint32_t address) {
+    if ((address & 3u) || !mapped(m, address, 4u)) return GC_MEMORY_FAULT;
+    return mem_write32(m, address, (uint32_t)m->fpu.fpr[frt]) ? GC_MEMORY_FAULT : GC_BUDGET_EXHAUSTED;
+}
+
 #endif
