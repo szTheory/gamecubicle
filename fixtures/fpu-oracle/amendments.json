@@ -32,6 +32,13 @@
       },
       "manual_section": "tools/fpu_reference.py _add_load/_add_store/_add_stfiwx (indexed rB operand)",
       "reason": "Phase 50 review IN-01: every indexed load/store vector used r5=0, so the (rA|0)+rB address addition was untested. The generator now uses r4=address-0x100 and r5=0x100, which keeps each effective address and expected result identical while exercising a nonzero rB. Vectors regenerated (cases=2169); the decode-only Phase-49 sweep file is unchanged and the Phase-50 sweep header records the new model digest."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/semantics-ledger.tsv": "d91735330bc470883df4b9425ecec353d4eb273387de9ed7e68bdd510ee48d4e"
+      },
+      "manual_section": "fixtures/fpu-oracle/semantics-ledger.tsv memory_window (FP cached-RAM-only rule)",
+      "reason": "Phase 50 review WR-01: the memory_window row said FP accesses use cached RAM or the uncached alias, but the frozen State.mapped accepts cached RAM only. The implementation now matches the model, and the row is corrected to cached RAM only with the uncached and low physical aliases faulting, noting the deliberate divergence from the integer word policy."
     }
   ]
 }

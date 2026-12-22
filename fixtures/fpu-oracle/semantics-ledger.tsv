@@ -30,7 +30,7 @@ fmr_fneg_fabs_fnabs_raw	fmr,fneg,fabs,fnabs	Bit-level moves with no quieting and
 lfd_stfd_raw	lfd,stfd	Raw 8-byte transfers with no conversion and no FPSCR effect	750CL:2.3.4.3	resolved	manual	CL 2.3.4.3.
 stfiwx_low32	stfiwx	stfiwx stores the low 32 bits of frS	750CL:2	resolved	manual	CL Table 2-43 p.104.
 update_alignment	update forms,alignment	Update forms with rA=0 are invalid; FP operands require natural alignment (4 bytes single, 8 bytes double)	750CL:5.1.7	resolved	manual	CL p.104; PEM 4.2.3.1; CL 5.1.7.
-memory_window	FP memory	FP accesses use cached RAM or the uncached alias only; an out-of-window access faults with no state change	project:fpu-memory-window	project-defined	project-policy	Not claimed as a manual rule; the window and the fault postcondition are project policy.
+memory_window	FP memory	FP accesses use cached RAM only; an address in the uncached alias or the low physical alias faults with no state change	project:fpu-memory-window	project-defined	project-policy	Not claimed as a manual rule; the window and the fault postcondition are project policy. The FPU forms deliberately follow the narrower cached-RAM window, not the integer word policy.
 double_forms_admitted	double arithmetic	All eight double arithmetic forms are admitted	750CL:12	resolved	manual	CL Chapter 12 instruction forms.
 ps_lane_order	paired single	ps0 is the high 32 bits and ps1 the low 32 bits	750CL:2.2.4	resolved	manual	CL 2.2.4 p.83.
 decode_reserved_fields	decode	The two-operand A-form requires FRC (bits 21-25) = 0; the three-operand forms use FRC as the third source; indexed FP load and store refuse Rc set	750CL:12	resolved	manual	CL p.104; CL Chapter 12 instruction forms.
