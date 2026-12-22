@@ -475,7 +475,7 @@ CPU_CONTROL_ARGS = {
                      ("inventory.tsv", "vectors.txt", "known-answers.txt"))}
 CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
                               "deck_core_observe_controls", "deck_core_oracle", "fpu_controls",
-                              "fpu_oracle_controls"})
+                              "fpu_oracle_controls", "fpu_workload_controls"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 # Phase 48 rows: the FPU oracle ledgers and records, the producer-spike verdict, the pre-FPU bounds and the profile-8
 # scan controls. The nine oracle files are the evidence set the checker reads and that 48i lands; the pre-FPU bounds

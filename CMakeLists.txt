@@ -313,6 +313,12 @@ if(BUILD_TESTING)
   # lane keeps the same bound.
   add_test(NAME fpu_oracle_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_oracle_controls.py")
   set_tests_properties(fpu_oracle_controls PROPERTIES TIMEOUT 10)
+  # fpu_workload_controls (stage 51p): the compiler-free workload rights and execution record control reads
+  # committed files only (no build, no fetch, no network). Measured 0.07 to 0.10 s over three runs on one
+  # macOS arm64 host (2026-12-22); the timeout is max(10 s, four times the measured runtime), which is the
+  # 10 s floor. Python is not instrumented, so the sanitizer lane keeps the same bound.
+  add_test(NAME fpu_workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_workload_controls.py")
+  set_tests_properties(fpu_workload_controls PROPERTIES TIMEOUT 10)
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
   # 19d of the canonical gate.
