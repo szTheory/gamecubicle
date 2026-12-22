@@ -21,6 +21,8 @@
  * pre-existing FEX refuses even an exact operation, and that an FPSCR move writing an enabled exception
  * still retires with FEX set. The fixed address-policy cases prove the FPU loads and stores refuse the
  * uncached alias and EA 0 with no state change, while an integer lwz at EA 0 still retires. The fixed
+ * double-policy cases pin the 8-byte alignment boundary, the update alias and the profile-7 double refusal.
+ * The fixed
  * extreme-FMA case pins the 128-word exact intermediate with the smallest-subnormal product against the
  * largest finite addend. The fixed refusal class runs every inventory refusal row,
  * a reserved-field variant, an unlisted XO and an unlisted primary against a nonzero machine and
@@ -997,6 +999,142 @@ static void extreme_fma_alignment(void) {
     CHECK(run_named_full("extreme_fma_alignment", GC_PROFILE_HOMEBREW_FPU, &c, 1, 0) == 0);
 }
 
+/* ---- double memory policy ----------------------------------------------------------------------------- */
+
+/* The double memory forms require natural 8-byte alignment. The frozen alignment vectors cover offsets 1, 2, 3,
+ * 5, 6 and 7 but never the 4-byte-aligned bit-2 case: lfd and stfd at 0x80100004 fault with no state change,
+ * while stfiwx (4-byte natural alignment) retires at the same address and stores the low 32 bits with FPSCR
+ * unchanged. stfiwx at 0x80100002 still faults. */
+static void double_address_policy(void) {
+    struct vcase c;
+    /* lfd 3,0(4) with r4 = 0x80100004: 4-byte aligned but not 8-byte aligned, so it faults. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfd_bit2_alignment_fault");
+    c.word = UINT32_C(0xc8640000); /* lfd 3,0(4) */
+    c.stop = GC_MEMORY_FAULT;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[4] = FPU_WINDOW + 4u;
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("lfd_bit2_alignment_fault", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+    /* stfd 3,0(4) at the same address faults. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "stfd_bit2_alignment_fault");
+    c.word = UINT32_C(0xd8640000); /* stfd 3,0(4) */
+    c.stop = GC_MEMORY_FAULT;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[4] = FPU_WINDOW + 4u;
+    c.in.fpr[3] = UINT64_C(0x0123456789abcdef);
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("stfd_bit2_alignment_fault", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+    /* stfiwx 3,4,5 with r4 = 0x80100000 and r5 = 2: a 2-byte offset faults. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "stfiwx_bit1_alignment_fault");
+    c.word = UINT32_C(0x7c642fae); /* stfiwx 3,4,5 */
+    c.stop = GC_MEMORY_FAULT;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[4] = FPU_WINDOW;
+    c.in.gpr[5] = 2u;
+    c.in.fpr[3] = UINT64_C(0x0123456789abcdef);
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("stfiwx_bit1_alignment_fault", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+    /* stfiwx at 0x80100004 retires, storing the low 32 bits and leaving FPSCR alone. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "stfiwx_bit2_retires");
+    c.word = UINT32_C(0x7c642fae); /* stfiwx 3,4,5 */
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.fpscr = UINT32_C(0x00004000);
+    c.in.gpr[4] = FPU_WINDOW;
+    c.in.gpr[5] = 4u;
+    c.in.fpr[3] = UINT64_C(0x0123456789abcdef);
+    c.out = c.in;
+    c.out.mems = 1;
+    c.out.mem[0].address = FPU_WINDOW + 4u;
+    c.out.mem[0].size = 4;
+    c.out.mem[0].bytes[0] = 0x89; c.out.mem[0].bytes[1] = 0xab;
+    c.out.mem[0].bytes[2] = 0xcd; c.out.mem[0].bytes[3] = 0xef;
+    c.out.pc = TEST_PC + 4u;
+    CHECK(run_named_full("stfiwx_bit2_retires", GC_PROFILE_HOMEBREW_FPU, &c, 1, 0) == 0);
+}
+
+/* The update form writes rA only after the access succeeds. lfdu and stfdu with rA equal to the destination
+ * FPR number follow the model because the GPR and FPR files are distinct; an lfdu with rA=0 refuses. */
+static void double_update_alias(void) {
+    struct vcase c;
+    /* lfdu 3,4(3) with r3 = 0x800ffffc: EA 0x80100000 is 8-byte aligned, so it loads fr3 and writes
+     * r3 = 0x80100000. (The base must keep the effective address aligned; the alias is rA == frD.) */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfdu_rA_equals_frD");
+    c.word = UINT32_C(0xcc630004); /* lfdu 3,4(3) */
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[3] = FPU_WINDOW - 4u;
+    c.in.mems = 1;
+    c.in.mem[0].address = FPU_WINDOW;
+    c.in.mem[0].size = 8;
+    c.in.mem[0].bytes[0] = 0x40; c.in.mem[0].bytes[1] = 0x08;
+    c.in.mem[0].bytes[2] = 0x00; c.in.mem[0].bytes[3] = 0x00;
+    c.in.mem[0].bytes[4] = 0x00; c.in.mem[0].bytes[5] = 0x00;
+    c.in.mem[0].bytes[6] = 0x00; c.in.mem[0].bytes[7] = 0x00;
+    c.out = c.in;
+    c.out.gpr[3] = FPU_WINDOW;
+    c.out.fpr[3] = UINT64_C(0x4008000000000000);
+    c.out.pc = TEST_PC + 4u;
+    CHECK(run_named_full("lfdu_rA_equals_frD", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+    /* stfdu 3,4(3): stores fr3 to 0x80100000 and writes r3 = 0x80100000. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "stfdu_rA_equals_frD");
+    c.word = UINT32_C(0xdc630004); /* stfdu 3,4(3) */
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[3] = FPU_WINDOW - 4u;
+    c.in.fpr[3] = UINT64_C(0x4008000000000000);
+    c.out = c.in;
+    c.out.gpr[3] = FPU_WINDOW;
+    c.out.mems = 1;
+    c.out.mem[0].address = FPU_WINDOW;
+    c.out.mem[0].size = 8;
+    c.out.mem[0].bytes[0] = 0x40; c.out.mem[0].bytes[1] = 0x08;
+    c.out.mem[0].bytes[2] = 0x00; c.out.mem[0].bytes[3] = 0x00;
+    c.out.mem[0].bytes[4] = 0x00; c.out.mem[0].bytes[5] = 0x00;
+    c.out.mem[0].bytes[6] = 0x00; c.out.mem[0].bytes[7] = 0x00;
+    c.out.pc = TEST_PC + 4u;
+    CHECK(run_named_full("stfdu_rA_equals_frD", GC_PROFILE_HOMEBREW_FPU, &c, 1, 0) == 0);
+    /* lfdu 3,4(0): rA=0 refuses before any access. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfdu_rA_zero_refused");
+    c.word = UINT32_C(0xcc600004); /* lfdu 3,4(0) */
+    c.stop = GC_UNSUPPORTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("lfdu_rA_zero_refused", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+}
+
+/* On homebrew-cpu-1 the fp flag is false, so a double load and a double add refuse before any address or
+ * register read and leave the whole machine and clock unchanged. */
+static void profile7_double_refusal(void) {
+    struct vcase c;
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfd_profile7_refused");
+    c.word = UINT32_C(0xc8640000); /* lfd 3,0(4) */
+    c.stop = GC_UNSUPPORTED;
+    c.in.gpr[4] = FPU_WINDOW;
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("lfd_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &c, 0, 1) == 0);
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "fadd_profile7_refused");
+    c.word = UINT32_C(0xfc64282a); /* fadd 3,4,5 */
+    c.stop = GC_UNSUPPORTED;
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("fadd_profile7_refused", GC_PROFILE_HOMEBREW_CPU, &c, 0, 1) == 0);
+}
+
 /* ---- the model vector runner ------------------------------------------------------------------------- */
 
 /* The --wrong-result controls: one corruption of the expected result per compared field class. */
@@ -1173,6 +1311,9 @@ int main(int argc, char **argv) {
         lfsu_rA_equals_destination();
         fpu_address_policy();
         extreme_fma_alignment();
+        double_address_policy();
+        double_update_alias();
+        profile7_double_refusal();
         failures += refusal_cases(&refusal_checks);
     }
     const int tracer_ran = !class_list && wanted("fadds_zero");
@@ -1192,10 +1333,11 @@ int main(int argc, char **argv) {
     free(ram_actual);
     free(ram_expected);
 
-    /* The eight fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias,
-     * address policy, extreme FMA) each count once in the pass line; every refusal case counts
-     * individually so --class refuse reports the exact number exercised. */
-    const unsigned fixed_groups = fixed ? 8u : 0u;
+    /* The eleven fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias,
+     * address policy, extreme FMA, double address policy, double update alias, profile-7 double refusal) each
+     * count once in the pass line; every refusal case counts individually so --class refuse reports the exact
+     * number exercised. */
+    const unsigned fixed_groups = fixed ? 11u : 0u;
     if (failures) {
         fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures,
                 (unsigned)(fixed_groups + refusal_checks + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
@@ -1223,6 +1365,9 @@ int main(int argc, char **argv) {
         report_entry("fpu_lfsu_update_alias", 1);
         report_entry("fpu_address_policy", 3);
         report_entry("fpu_extreme_fma_alignment", 1);
+        report_entry("fpu_double_address_policy", 4);
+        report_entry("fpu_double_update_alias", 3);
+        report_entry("fpu_profile7_double_refusal", 2);
     }
     if (refusal_only || fixed) report_entry("fpu_refusal_class", refusal_checks);
     if (tracer_ran) report_entry("fpu_profile8_tracer", 1);
