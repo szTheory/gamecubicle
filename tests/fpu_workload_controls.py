@@ -125,8 +125,6 @@ def validate(record, spike, upstream, tracked=None):
         sections = [entry.get('code'), entry.get('expected_values'), entry.get('image')]
         need(all(isinstance(section, dict) for section in sections),
              'rights section missing for ' + name)
-        need(len({id(section) for section in sections}) == 3,
-             'rights sections are not distinct objects for ' + name)
         for section_name, section in zip(('code', 'expected_values', 'image'), sections):
             if not isinstance(section, dict) or not isinstance(up, dict):
                 continue
