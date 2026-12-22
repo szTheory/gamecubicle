@@ -9,6 +9,12 @@
                                    disassembly floor and the forbidden forms
   self-test                        offline; the forbidden-flag guard, the stop record and the symbol guard
 
+The symbol guard refuses all four 64-bit int<->double builtins (__floatdidf, __fixdfdi,
+__floatundidf, __fixunsdfdi) as well as __addsf3 and __mulsf3, on every built ELF and in the
+self-test. 64-bit int<->double conversion is forbidden for this guest ABI because the profile
+has no such form; the prohibition is documented in the FPU profile page
+(docs/homebrew-fpu-profile.md).
+
 The producer is authenticated by size and SHA-256 against fixtures/compiled/admission.json through
 devkit_build.producer; the archive is never redistributed. The recipe is read from
 fixtures/fpu-oracle/recipe-fpu.json and never retyped. Every subprocess has a timeout and a 64 KiB
@@ -50,7 +56,9 @@ NEXT_CHOICES = ['new producer admission', 'new ABI admission']
 FLOAT_FLAGS = ('-mfloat-abi=hard', '-ffp-contract=off')
 FORBIDDEN_FLAGS = ('-ffast-math', '-Ofast', '-msoft-float', '-mfloat-abi=softfp', '-mhard-float',
                    '-maltivec', '-mabi=altivec')
-FORBIDDEN_SYMBOLS = ('__floatdidf', '__fixdfdi', '__addsf3', '__mulsf3')
+# The four 64-bit int<->double builtins are forbidden as a set: the guest ABI has no such conversion
+# and the profile page documents the prohibition. __addsf3/__mulsf3 are the soft-float helper pair.
+FORBIDDEN_SYMBOLS = ('__floatdidf', '__fixdfdi', '__floatundidf', '__fixunsdfdi', '__addsf3', '__mulsf3')
 FMA_FORMS = ('fmadd', 'fmadds', 'fmsub', 'fmsubs', 'fnmadd', 'fnmadds', 'fnmsub', 'fnmsubs')
 OTHER_FORBIDDEN = ('fres', 'frsqrte', 'fsqrt', 'fsqrts')
 FLOOR = ('fadds', 'fmuls', 'stfs', 'stfd')
@@ -622,12 +630,13 @@ def self_test():
         text = json.dumps(record)
         for kind, pattern in private_patterns():
             require(pattern not in text, 'self-test: private text (%s) in the stop record' % kind)
-    try:
-        check_symbols(b'\x00__floatdidf\x00')
-    except SpikeError:
-        cases.append('forbidden_symbol')
-    else:
-        raise SpikeError('self-test: forbidden symbol was accepted')
+    for symbol in FORBIDDEN_SYMBOLS:
+        try:
+            check_symbols(b'\x00' + symbol.encode('ascii') + b'\x00')
+        except SpikeError:
+            cases.append('forbidden_symbol:' + symbol)
+        else:
+            raise SpikeError('self-test: forbidden symbol was accepted: ' + symbol)
     try:
         refuse_flags(['cc', '-mno-altivec', '-ffp-contract=off'])
     except SpikeError:
