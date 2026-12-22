@@ -16,7 +16,8 @@
  * (mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1) run every frozen vector and known answer through the seam. The
  * fixed policy cases prove that each enable bit with a condition refuses with no mutation, that a
  * pre-existing FEX refuses even an exact operation, and that an FPSCR move writing an enabled exception
- * still retires with FEX set. The fixed refusal class runs every inventory refusal row, every double
+ * still retires with FEX set. The fixed address-policy cases prove the FPU loads and stores refuse the
+ * uncached alias and EA 0 with no state change, while an integer lwz at EA 0 still retires. The fixed refusal class runs every inventory refusal row, every double
  * form, a reserved-field variant, an unlisted XO and an unlisted primary against a nonzero machine and
  * compares FPRs, FPSCR, CR, MSR, RAM and ticks; --class refuse runs only that class. The lfsu case whose
  * rA number equals the destination FPR number proves the frozen model's rA=0-only update rule.
@@ -937,6 +938,49 @@ static void lfsu_rA_equals_destination(void) {
     CHECK(run_named_full("lfsu_rA_equals_frD", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
 }
 
+/* ---- FPU memory-address policy ------------------------------------------------------------------------ */
+
+/* The FPU memory policy is cached RAM only (semantics-ledger memory_window), narrower than the integer word
+ * forms: an lfs at the uncached alias or at EA 0 (the interrupt profile's low physical alias) faults with no
+ * state change, while an integer lwz at the same EA 0 still reaches RAM[0]. The last case pins that boundary. */
+static void fpu_address_policy(void) {
+    struct vcase c;
+    /* lfs 3,0(r4) with r4 = 0xC0000000: the uncached alias faults. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfs_uncached_alias_fault");
+    c.word = UINT32_C(0xc0640000); /* lfs 3,0(4) */
+    c.stop = GC_MEMORY_FAULT;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.gpr[4] = UINT32_C(0xC0000000);
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("lfs_uncached_alias_fault", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+    /* lfs 3,0(0): EA 0, the low physical alias the integer words accept, faults for the FPU forms. */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lfs_low_alias_fault");
+    c.word = UINT32_C(0xc0600000); /* lfs 3,0(0) */
+    c.stop = GC_MEMORY_FAULT;
+    c.in.msr = UINT32_C(0x00002000);
+    c.out = c.in;
+    c.out.pc = TEST_PC;
+    CHECK(run_named_full("lfs_low_alias_fault", GC_PROFILE_HOMEBREW_FPU, &c, 1, 1) == 0);
+    /* lwz 4,0(0) at the same EA 0 retires and reads RAM[0] (integer policy). */
+    memset(&c, 0, sizeof(c));
+    strcpy(c.id, "lwz_low_alias_retires");
+    c.word = UINT32_C(0x80800000); /* lwz 4,0(0) */
+    c.stop = GC_BUDGET_EXHAUSTED;
+    c.in.msr = UINT32_C(0x00002000);
+    c.in.mems = 1;
+    c.in.mem[0].address = UINT32_C(0x80000000);
+    c.in.mem[0].size = 4;
+    c.in.mem[0].bytes[0] = 0x12; c.in.mem[0].bytes[1] = 0x34;
+    c.in.mem[0].bytes[2] = 0x56; c.in.mem[0].bytes[3] = 0x78;
+    c.out = c.in;
+    c.out.gpr[4] = UINT32_C(0x12345678);
+    c.out.pc = TEST_PC + 4u;
+    CHECK(run_named_full("lwz_low_alias_retires", GC_PROFILE_HOMEBREW_FPU, &c, 0, 1) == 0);
+}
+
 /* ---- the model vector runner ------------------------------------------------------------------------- */
 
 /* The --wrong-result controls: one corruption of the expected result per compared field class. */
@@ -1097,6 +1141,7 @@ int main(int argc, char **argv) {
         guest_clear_refusals();
         enabled_exception_policy();
         lfsu_rA_equals_destination();
+        fpu_address_policy();
         failures += refusal_cases(&refusal_checks);
     }
     const int tracer_ran = !class_list && wanted("fadds_zero");
@@ -1116,10 +1161,10 @@ int main(int argc, char **argv) {
     free(ram_actual);
     free(ram_expected);
 
-    /* The six fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias) each
-     * count once in the pass line; every refusal case counts individually so --class refuse reports the
-     * exact number exercised. */
-    const unsigned fixed_groups = fixed ? 6u : 0u;
+    /* The seven fixed groups (inspector, handler, profile-4 entry, guest clears, policy, lfsu alias,
+     * address policy) each count once in the pass line; every refusal case counts individually so
+     * --class refuse reports the exact number exercised. */
+    const unsigned fixed_groups = fixed ? 7u : 0u;
     if (failures) {
         fprintf(stderr, "FPU_API_FAIL differing=%u of %u\n", failures,
                 (unsigned)(fixed_groups + refusal_checks + (tracer_ran ? 1u : 0u) + (profile7_ran ? 1u : 0u) +
@@ -1145,6 +1190,7 @@ int main(int argc, char **argv) {
         report_entry("fpu_guest_clear_refusals", 1);
         report_entry("fpu_enabled_exception_policy", 9);
         report_entry("fpu_lfsu_update_alias", 1);
+        report_entry("fpu_address_policy", 3);
     }
     if (refusal_only || fixed) report_entry("fpu_refusal_class", refusal_checks);
     if (tracer_ran) report_entry("fpu_profile8_tracer", 1);

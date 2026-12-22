@@ -186,7 +186,9 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * single-precision forms fadds, fsubs, fmuls, fdivs, the single FMA forms, fneg, fabs, fnabs, fmr, fsel, frsp, fctiw,
  * fctiwz, fcmpo, fcmpu, mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1, mcrfs and the single loads and stores lfs, lfsu, lfsx,
  * lfsux, stfs, stfsu, stfsx and stfsux. It is spec-derived and hardware-unverified. Every earlier profile refuses the
- * words it adds. Arithmetic is bit-exact against the frozen Phase-49 integer model: the core performs no host
+ * words it adds. The single loads and stores accept cached RAM only; the uncached alias and the interrupt profile's
+ * low physical alias fault with no mutation, a deliberate FPU-only narrowing of the integer word policy (the frozen
+ * model's memory_window rule). Arithmetic is bit-exact against the frozen Phase-49 integer model: the core performs no host
  * floating-point arithmetic. A refused or faulting floating-point word changes no floating-point register, FPSCR, CR,
  * MSR, RAM or guest time. MSR[FP] is set at reset and preserved across external exception entry (a documented
  * deviation from the 750CL Table 4-7 entry-clear rule, so a handler can execute floating-point forms); a guest mtmsr
