@@ -583,9 +583,21 @@ def check_forbidden_spike_forms(counts, label):
             require(count == 0, 'forbidden form present in %s: %s' % (label, name))
 
 
-def check_spike_execution(name, execution):
-    """The execution evidence: a guarded HMM count set or the skeeto image digest and counts."""
+def check_spike_execution(name, execution, build):
+    """The execution evidence: a guarded HMM count set or the skeeto image digest and counts.
+
+    Every execution also carries the executed artifact's identity, and it must equal the recorded
+    build object: an execution that names a different ELF than the one the record builds is refused."""
     require(type(execution) is dict, 'spike execution for ' + name)
+    require(execution.get('elf_sha256') == build['elf_sha256'],
+            'spike execution ELF digest differs from the recorded build for ' + name)
+    require(execution.get('text_words') == build['text_words'],
+            'spike execution word count differs from the recorded build for ' + name)
+    require(execution.get('fpu_form_counts') == build['fpu_form_counts'],
+            'spike execution form counts differ from the recorded build for ' + name)
+    require(type(execution.get('profile8_words')) is int and execution['profile8_words'] > 0,
+            'spike execution profile-8 scan words for ' + name)
+    require(execution.get('profile8_keys') == KEYS, 'spike execution profile-8 key count for ' + name)
     if name == SPIKE_WORKLOADS[0]:
         words = execution.get('check_words')
         require(type(words) is list and len(words) == 4 and all(type(word) is int for word in words)
@@ -685,7 +697,7 @@ def check_spike(root, expect_stop=False):
                 'spike scan profile or keys for ' + name)
         require(type(scan.get('words')) is int and scan['words'] > 0, 'spike scan words for ' + name)
         require(scan.get('refused') == [], 'spike scan refused words for ' + name)
-        check_spike_execution(name, entry.get('execution'))
+        check_spike_execution(name, entry.get('execution'), build)
     hmm = by_name[SPIKE_WORKLOADS[0]]
     for form in ('fadds', 'fmuls', 'stfs', 'stfd'):
         require(hmm['build']['fpu_form_counts'].get(form, 0) > 0, 'spike floor missing: ' + form)
@@ -2259,6 +2271,21 @@ def self_test(root):
         data['workloads'][1]['execution']['image_sha256'] = '0' * 64
         write_spike(copy, data)
 
+    def spike_execution_digest(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['execution']['elf_sha256'] = '0' * 64
+        write_spike(copy, data)
+
+    def spike_execution_words(copy):
+        data = spike_data(copy)
+        data['workloads'][1]['execution']['text_words'] += 1
+        write_spike(copy, data)
+
+    def spike_skeeto_distinct(copy):
+        data = spike_data(copy)
+        data['workloads'][1]['execution']['distinct_values'] = [3, 5, 6, 7, 8, 9]
+        write_spike(copy, data)
+
     def ledger_unresolved(copy):
         mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'lfs_stfs_no_fpscr', {'status': 'unresolved'})
 
@@ -2383,6 +2410,10 @@ def self_test(root):
                spike_wrong_check_word, check_spike),
               ('spike_zero_tests', 'spike execution tests', spike_zero_tests, check_spike),
               ('spike_wrong_image', 'spike execution image digest', spike_wrong_image, check_spike),
+              ('spike_execution_digest', 'execution ELF digest differs', spike_execution_digest, check_spike),
+              ('spike_execution_words', 'execution word count differs', spike_execution_words, check_spike),
+              ('spike_skeeto_distinct', 'execution distinct values differ',
+               spike_skeeto_distinct, check_spike),
               ('ledger_unresolved', 'unresolved rule', ledger_unresolved, check_ledger),
               ('ledger_missing_rule', 'missing required rule', ledger_missing_rule, check_ledger),
               ('ledger_resolved_project_cite', 'without a manual citation',

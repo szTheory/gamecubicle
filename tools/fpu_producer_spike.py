@@ -515,6 +515,17 @@ def check_words(report):
     return words
 
 
+def execution_build(full):
+    """The executed artifact's identity, so an execution is bound to the build it came from.
+
+    The digest and word count must equal the recorded build object; the profile-8 scan words and the
+    form counts (which carry the four floor forms) are recorded here as the executed artifact's own
+    scan and floor evidence."""
+    return {'elf_sha256': full['sha256'], 'text_words': full['words'],
+            'profile8_keys': PROFILE8_KEYS, 'profile8_words': full['scanned'],
+            'fpu_form_counts': form_counts(full['counts'])}
+
+
 def execute_hmm(sources, archive, runner, bound=EXECUTION_BOUND):
     """Build the full Handmade Math subset, scan it and run the guarded execution main on profile 8."""
     recipe = load_recipe()
@@ -548,8 +559,10 @@ def execute_hmm(sources, archive, runner, bound=EXECUTION_BOUND):
     require(retired > 0, 'execution retired count is not positive')
     log_length = int(report.get('log_length', '0'))
     require(log_length > 0, 'execution log length is not positive')
-    return {'tests': 60, 'failures': 0, 'check_words': words, 'retired': retired,
-            'log_length': log_length, 'summary': HMM_EXECUTION_SUMMARY}
+    execution = execution_build(full)
+    execution.update({'tests': 60, 'failures': 0, 'check_words': words, 'retired': retired,
+                      'log_length': log_length, 'summary': HMM_EXECUTION_SUMMARY})
+    return execution
 
 
 def execute_skeeto(sources, archive, runner, bound=EXECUTION_BOUND):
@@ -569,7 +582,7 @@ def execute_skeeto(sources, archive, runner, bound=EXECUTION_BOUND):
             out, commands = compile_elf(
                 zig, env, work, recipe, source_list, includes,
                 {skeeto / 'mandel.c': ['-Dmain=mandel_upstream_main']}, 'skeeto-exec')
-            info = inspect_build(out.read_bytes(), ('fadds', 'fmuls'))
+            full = inspect_build(out.read_bytes(), ('fadds', 'fmuls'))
             require(Path(runner).is_file(), 'runner not found: ' + str(runner))
             code, report = run_workloads.run_elf(runner, out, bound, profile=8)
     except SystemExit as error:
@@ -597,8 +610,10 @@ def execute_skeeto(sources, archive, runner, bound=EXECUTION_BOUND):
             'skeeto distinct byte values are %r, expected %r' % (distinct, SKEETO_DISTINCT_VALUES))
     retired = int(report.get('retired', '0'))
     require(retired > 0, 'skeeto retired count is not positive')
-    return {'image_sha256': digest, 'log_length': len(image), 'nonzero_bytes': nonzero,
-            'distinct_values': distinct, 'retired': retired}
+    execution = execution_build(full)
+    execution.update({'image_sha256': digest, 'log_length': len(image), 'nonzero_bytes': nonzero,
+                      'distinct_values': distinct, 'retired': retired})
+    return execution
 
 
 def probe_skeeto(sources, archive):
