@@ -25,6 +25,7 @@ def addis(rd, ra, imm): return (15 << 26) | (rd << 21) | (ra << 16) | (imm & 0xF
 def addic(rd, ra, imm): return (12 << 26) | (rd << 21) | (ra << 16) | (imm & 0xFFFF)
 def ori(ra, rs, imm): return (24 << 26) | (rs << 21) | (ra << 16) | (imm & 0xFFFF)
 def stw(rs, ra, d): return (36 << 26) | (rs << 21) | (ra << 16) | (d & 0xFFFF)
+def fadds(frd, fra, frb): return (59 << 26) | (frd << 21) | (fra << 16) | (frb << 11) | (21 << 1)
 def b(disp): return (18 << 26) | (disp & 0x03FFFFFC)
 def li(rd, imm): return addi(rd, 0, imm)
 def lis(rd, imm): return addis(rd, 0, imm)
@@ -157,6 +158,30 @@ def c_refused(r):
     expect(d["retired"] == "1", "refused: retired %s" % d["retired"])
 
 
+def c_profile8_fp(r):
+    # 0xec64282a is `fadds f3,f4,f5`: the first FP form homebrew-fpu-1 admits and homebrew-cpu-1 refuses.
+    word = fadds(3, 4, 5)
+    expect(word == 0xEC64282A, "profile8 fadds: encoder word %#010x" % word)
+    code, out, _ = r.run(elf([word] + finish()), "--profile", "8")
+    d = report_ok(code, out, 0, "completed", "profile8 fadds")
+    check_fields(d, "profile8 fadds")
+    expect(d["result_status"] == "0x00000000", "profile8 fadds: status %s" % d["result_status"])
+    code, out, _ = r.run(elf([word] + finish()))  # no option: the default profile is 7
+    d = report_ok(code, out, 10, "refused", "default fadds")
+    expect(d["stop"] == "GC_UNSUPPORTED", "default fadds: stop %s" % d["stop"])
+    expect(d["refused_word"] == "0xec64282a", "default fadds: word %s" % d["refused_word"])
+
+
+def c_profile7_fp(r):
+    word = fadds(3, 4, 5)
+    code, out, _ = r.run(elf([word] + finish()), "--profile", "7")
+    d = report_ok(code, out, 10, "refused", "profile7 fadds")
+    expect(d["stop"] == "GC_UNSUPPORTED", "profile7 fadds: stop %s" % d["stop"])
+    expect(d["refused_word"] == "0x%08x" % word, "profile7 fadds: word %s" % d["refused_word"])
+    expect(d["pc"] == "0x%08x" % ENTRY, "profile7 fadds: pc %s" % d["pc"])
+    expect(d["retired"] == "0", "profile7 fadds: retired %s" % d["retired"])
+
+
 def c_fault(r):
     store = stw(3, 3, 0)
     code, out, _ = r.run(elf([lis(3, 0x8180), store, LOOP]))
@@ -235,7 +260,9 @@ def c_usage(r):
            [img, "--max-instructions", "-1"], [img, "--max-instructions", "+5"], [img, "--max-instructions", ""],
            [img, "--max-instructions", "1000000001"], [img, "--max-instructions", "99999999999"],
            [img, "--max-instructions", "5", "--max-instructions", "6"], [img, "--bogus"], [img, img],
-           ["--max-instructions", "5"]]
+           ["--max-instructions", "5"],
+           [img, "--profile"], [img, "--profile", "9"], [img, "--profile", "6"], [img, "--profile", "0"],
+           [img, "--profile", "abc"], [img, "--profile", "8", "--profile", "7"], ["--profile", "8"]]
     for args in bad:
         p = subprocess.run([r.exe, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
         expect(p.returncode == 2, "usage %r: exit %d" % (args[1:], p.returncode))
@@ -257,7 +284,8 @@ def c_determinism(r):
 
 
 CASES = [("completes", c_completes), ("guest_failed", c_guest_failed), ("bound", c_bound), ("boundary", c_boundary),
-         ("refused", c_refused), ("fault", c_fault), ("log_checks", c_log_checks), ("xer", c_xer), ("dol", c_dol),
+         ("refused", c_refused), ("profile8_fp", c_profile8_fp), ("profile7_fp", c_profile7_fp), ("fault", c_fault),
+         ("log_checks", c_log_checks), ("xer", c_xer), ("dol", c_dol),
          ("note_header", c_note_header), ("tls_header", c_tls_header), ("headers33", c_headers33),
          ("not_a_container", c_not_a_container), ("missing_and_oversize", c_missing_and_oversize),
          ("usage", c_usage), ("max_accepted", c_max_accepted), ("determinism", c_determinism)]

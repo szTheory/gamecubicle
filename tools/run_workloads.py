@@ -123,9 +123,13 @@ def build_program(zig, env, work, key, d, recipe, expected, prog, src_dir, soak_
     return out, digest
 
 
-def run_elf(runner, elf, bound):
-    r = subprocess.run([str(runner), str(elf), '--max-instructions', str(bound)], capture_output=True, text=True,
-                       timeout=RUN_TIMEOUT)
+def run_elf(runner, elf, bound, profile=None):
+    """Run one ELF and return (exit code, report). A profile adds --profile only when one is given, so
+    every caller that passes no profile keeps a byte-identical argv."""
+    argv = [str(runner), str(elf), '--max-instructions', str(bound)]
+    if profile is not None:
+        argv += ['--profile', str(profile)]
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=RUN_TIMEOUT)
     return r.returncode, parse_report(r.stdout)
 
 

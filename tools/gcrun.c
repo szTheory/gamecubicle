@@ -1,6 +1,6 @@
-/* gcrun: load an ELF or DOL, run it on homebrew-cpu-1 in bounded slices and print a stable report.
+/* gcrun: load an ELF or DOL, run it on homebrew-cpu-1 or homebrew-fpu-1 in bounded slices and print a stable report.
  *
- *   usage: gcrun <elf-or-dol> [--max-instructions N]
+ *   usage: gcrun <elf-or-dol> [--max-instructions N] [--profile 8|7]
  *
  * Report (stdout, one key=value per line, fields in this order, format gcrun-1):
  *   format outcome stop pc refused_word retired xer result_status result_check0..3 log_length log_hex
@@ -48,8 +48,17 @@ static const char *stop_name(gc_stop s) {
 }
 
 static int usage(void) {
-    fputs("usage: gcrun <elf-or-dol> [--max-instructions N]  (1 <= N <= 1000000000, default 200000000)\n", stderr);
+    fputs("usage: gcrun <elf-or-dol> [--max-instructions N] [--profile 8|7]"
+          "  (1 <= N <= 1000000000, default 200000000; profile 8 = homebrew-fpu-1, 7 = homebrew-cpu-1, default 7)\n",
+          stderr);
     return 2;
+}
+
+/* Exactly "8" (homebrew-fpu-1) or "7" (homebrew-cpu-1); anything else is a usage error. */
+static int parse_profile(const char *s, gc_profile_id *out) {
+    if (strcmp(s, "8") == 0) { *out = GC_PROFILE_HOMEBREW_FPU; return 1; }
+    if (strcmp(s, "7") == 0) { *out = GC_PROFILE_HOMEBREW_CPU; return 1; }
+    return 0;
 }
 
 /* Digits only, no sign, no space, 1 to 10 digits, value 1..HARD_MAX_BOUND. */
@@ -79,10 +88,16 @@ int main(int argc, char **argv) {
     const char *path = NULL;
     uint64_t bound = DEFAULT_BOUND;
     int bound_seen = 0;
+    gc_profile_id profile = GC_PROFILE_HOMEBREW_CPU;
+    int profile_seen = 0;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--max-instructions") == 0) {
             if (bound_seen || i + 1 >= argc || !parse_bound(argv[i + 1], &bound)) return usage();
             bound_seen = 1;
+            ++i;
+        } else if (strcmp(argv[i], "--profile") == 0) {
+            if (profile_seen || i + 1 >= argc || !parse_profile(argv[i + 1], &profile)) return usage();
+            profile_seen = 1;
             ++i;
         } else if (argv[i][0] == '-' || path) {
             return usage();
@@ -103,7 +118,7 @@ int main(int argc, char **argv) {
     fclose(f);
     if (read_error) { free(content); return load_rejected("file_unreadable"); }
 
-    gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_CPU, GC_CONTENT_DOL};
+    gc_create_options options = {sizeof(options), 0, profile, GC_CONTENT_DOL};
     if (size >= 4 && content[0] == 0x7f && content[1] == 'E' && content[2] == 'L' && content[3] == 'F')
         options.format = GC_CONTENT_ELF;
     gc_machine *m = NULL;
