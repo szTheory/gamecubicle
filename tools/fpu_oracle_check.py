@@ -718,7 +718,7 @@ def check_spike(root, expect_stop=False):
     require(type(registration.get('coverage_cases')) is int and registration['coverage_cases'] > 0,
             'spike registration coverage_cases')
     require(registration.get('result_status') == 0, 'spike registration status')
-    require(type(registration.get('retired')) is int and registration['retired'] >= 0,
+    require(type(registration.get('retired')) is int and registration['retired'] > 0,
             'spike registration retired')
     categories = registration.get('category_tests')
     require(type(categories) is list and len(categories) == SPIKE_CATEGORIES,
@@ -751,7 +751,7 @@ def check_spike(root, expect_stop=False):
     require(registration_scan.get('refused') == [], 'spike registration scan refused words')
     configured = by_name[SPIKE_WORKLOADS[1]].get('configured')
     require(type(configured) is dict, 'spike configured object')
-    for field in ('width', 'height', 'iterations'):
+    for field in ('width', 'height', 'depth', 'iterations'):
         require(type(configured.get(field)) is int and configured[field] > 0,
                 'spike configured %s' % field)
     abi = data.get('abi')
@@ -761,6 +761,29 @@ def check_spike(root, expect_stop=False):
     for form in ('stfd', 'lfd'):
         require(type(observed.get(form)) is int and observed[form] > 0,
                 'spike abi %s count is not positive' % form)
+    abi_build = abi.get('build')
+    require(type(abi_build) is dict, 'spike abi build object')
+    require(type(abi_build.get('elf_sha256')) is str
+            and HEX64.fullmatch(abi_build['elf_sha256']) is not None,
+            'spike abi elf digest')
+    require(type(abi_build.get('text_words')) is int and abi_build['text_words'] > 0,
+            'spike abi word count')
+    abi_counts = abi_build.get('fpu_form_counts')
+    require(type(abi_counts) is dict and abi_counts, 'spike abi form counts')
+    require(all(type(value) is int and value >= 0 for value in abi_counts.values()),
+            'spike abi form count value')
+    for form in ('stfd', 'lfd'):
+        require(abi_counts.get(form, 0) > 0, 'spike abi %s floor is not positive' % form)
+    check_forbidden_spike_forms(abi_counts, 'abi')
+    abi_scan = abi.get('scan')
+    require(type(abi_scan) is dict, 'spike abi scan object')
+    require(abi_scan.get('profile') == 8 and abi_scan.get('keys') == KEYS,
+            'spike abi scan profile or keys')
+    require(type(abi_scan.get('words')) is int and abi_scan['words'] > 0,
+            'spike abi scan words')
+    require(abi_scan.get('words') == abi_build['text_words'],
+            'spike abi scan words differ from the build')
+    require(abi_scan.get('refused') == [], 'spike abi scan refused words')
     require(data.get('stop') is None, 'spike pass record carries a stop object')
     return {'verdict': 'pass', 'workloads': len(workloads), 'forms': 4}
 
@@ -2305,6 +2328,26 @@ def self_test(root):
         data['workloads'][0]['scan']['words'] = 1
         write_spike(copy, data)
 
+    def spike_abi_build(copy):
+        data = spike_data(copy)
+        data['abi']['build']['text_words'] = 0
+        write_spike(copy, data)
+
+    def spike_abi_scan(copy):
+        data = spike_data(copy)
+        data['abi']['scan']['words'] = 1
+        write_spike(copy, data)
+
+    def spike_configured_depth(copy):
+        data = spike_data(copy)
+        data['workloads'][1]['configured']['depth'] = 0
+        write_spike(copy, data)
+
+    def spike_registration_retired(copy):
+        data = spike_data(copy)
+        data['workloads'][0]['registration']['retired'] = 0
+        write_spike(copy, data)
+
     def ledger_unresolved(copy):
         mutate_row(copy, SEMANTICS, LEDGER_COLUMNS, 'lfs_stfs_no_fpscr', {'status': 'unresolved'})
 
@@ -2437,6 +2480,13 @@ def self_test(root):
                spike_execution_profile_words, check_spike),
               ('spike_scan_words', 'scan words differ from the recorded build',
                spike_scan_words, check_spike),
+              ('spike_abi_build', 'spike abi word count', spike_abi_build, check_spike),
+              ('spike_abi_scan', 'spike abi scan words differ from the build',
+               spike_abi_scan, check_spike),
+              ('spike_configured_depth', 'spike configured depth',
+               spike_configured_depth, check_spike),
+              ('spike_registration_retired', 'spike registration retired',
+               spike_registration_retired, check_spike),
               ('ledger_unresolved', 'unresolved rule', ledger_unresolved, check_ledger),
               ('ledger_missing_rule', 'missing required rule', ledger_missing_rule, check_ledger),
               ('ledger_resolved_project_cite', 'without a manual citation',
