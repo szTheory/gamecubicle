@@ -214,6 +214,19 @@
         },
         "text_words": 26231
       },
+      "execution": {
+        "check_words": [
+          8,
+          60,
+          127,
+          0
+        ],
+        "failures": 0,
+        "log_length": 3073,
+        "retired": 1429504,
+        "summary": "60/60 tests passed overall, 0 failures",
+        "tests": 60
+      },
       "name": "handmade-math-subset",
       "registration": {
         "categories": 8,

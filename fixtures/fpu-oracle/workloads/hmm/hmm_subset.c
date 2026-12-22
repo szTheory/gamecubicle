@@ -7,11 +7,15 @@
  * Under HMM_REGISTRATION_ONLY the main only sums the registered tests, writes one
  * category=<name> tests=<n> line per category plus total=<n> and coverage=<n> into the guest
  * result-block log and returns 0. The four check words cannot hold the per-category counts.
- * Without the define the main runs the upstream test runner, which is the workload Phase 51
- * executes. The registered category count is measured from the headers, never assumed: VectorOps.h
- * also registers one MatrixOps test, so the array is not one entry per category header. */
+ * Without the define the main guards the measured registration counts and then runs the upstream
+ * test runner only. The registered category count is measured from the headers, never assumed:
+ * VectorOps.h also registers one MatrixOps test, so the array is not one entry per category header.
+ * The coverage count is recorded as evidence, not used as a pass condition: this seven-category
+ * subset cannot exercise the matrix/quaternion covercases. */
 #include <float.h>
 #include <math.h>
+
+#include "gc_result.h"
 
 #define HANDMADE_TEST_IMPLEMENTATION
 #include "HandmadeTest.h"
@@ -40,8 +44,6 @@
  * instruction. It writes the log with a non-variadic integer logger instead of printf: a variadic
  * function's hard-float prologue saves the FPR argument registers with stfd, which profile 7
  * refuses even when no floating vararg is passed. */
-#include "gc_result.h"
-
 static void reg_out_char(char c) {
     volatile unsigned int *length = (volatile unsigned int *)(GC_RESULT_ADDRESS + GC_RESULT_LOG_LENGTH_OFFSET);
     volatile unsigned char *log = (volatile unsigned char *)(GC_RESULT_ADDRESS + GC_RESULT_LOG_OFFSET);
@@ -105,7 +107,33 @@ int main(void) {
     return 0;
 }
 #else
+/* The execution main. A constructor-based test set could register zero cases and still report a
+ * clean run, so the measured counts are guarded before any test runs; the guard's measured values
+ * go into the check words and the main returns 1 without running. On success the counts and the
+ * runner's failure flag fill the four check words, and the runner's own summary line is the second
+ * check. hmt_check_all_coverage() is deliberately not called: 51 of the 127 covercases belong to
+ * uncompiled matrix/quaternion categories, so a correct subset would fail it. */
 int main(void) {
-    return hmt_run_all_tests() || hmt_check_all_coverage();
+    int total = 0;
+    int index;
+    volatile unsigned int *check = (volatile unsigned int *)(GC_RESULT_ADDRESS + GC_RESULT_CHECK_OFFSET);
+    for (index = 0; index < _hmt_num_categories; index++) {
+        total += _hmt_categories[index].num_tests;
+    }
+    if (_hmt_num_categories != 8 || total != 60 || _hmt_num_covercases != 127) {
+        check[0] = (unsigned int)_hmt_num_categories;
+        check[1] = (unsigned int)total;
+        check[2] = (unsigned int)_hmt_num_covercases;
+        check[3] = 0u;
+        return 1;
+    }
+    {
+        int failures = hmt_run_all_tests();
+        check[0] = 8u;
+        check[1] = 60u;
+        check[2] = 127u;
+        check[3] = (unsigned int)failures;
+        return failures;
+    }
 }
 #endif

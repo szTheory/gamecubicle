@@ -70,6 +70,17 @@ STEP_TIMEOUT = 300
 # so the registration array holds eight categories and sixty tests, never the assumed seven/59.
 REGISTRATION_CATEGORIES = 8
 REGISTRATION_BOUND = 10000000
+# The full 60-test run retires more than the registration probe; 100M is the measured headroom and
+# stays well under the runner's 1e9 maximum. The workload is non-gating, so a miss is recorded.
+EXECUTION_BOUND = 100000000
+HMM_EXECUTION_CHECK_WORDS = [8, 60, 127, 0]
+HMM_EXECUTION_SUMMARY = '60/60 tests passed overall, 0 failures'
+# Independent expectation, not an emulator observation: a host build of the pinned upstream scalar
+# mandel_basic at 8x8x16 linked with libm sqrtf produces this 192-byte image. The project binary64
+# Newton sqrtf produced the same bytes. The record carries the digest, never the image.
+SKEETO_IMAGE_SHA256 = '0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2'
+SKEETO_LOG_LENGTH = 192
+SKEETO_DISTINCT_VALUES = [3, 5, 6, 7, 8, 9, 14]
 CATEGORY_LINE = re.compile(r'category=([A-Za-z][A-Za-z0-9_]*) tests=([0-9]+)')
 TOTAL_LINE = re.compile(r'total=([0-9]+)')
 COVERAGE_LINE = re.compile(r'coverage=([0-9]+)')
@@ -493,6 +504,103 @@ def upstream_pin(up):
             'files': {item['path']: item['sha256'] for item in up['files']}}
 
 
+def check_words(report):
+    """The four guest check words as integers, refusing a missing or malformed field."""
+    words = []
+    for index in range(4):
+        value = report.get('result_check%d' % index)
+        require(isinstance(value, str) and re.fullmatch(r'0x[0-9a-fA-F]{8}', value),
+                'result_check%d is missing or malformed: %r' % (index, value))
+        words.append(int(value, 16))
+    return words
+
+
+def execute_hmm(sources, archive, runner, bound=EXECUTION_BOUND):
+    """Build the full Handmade Math subset, scan it and run the guarded execution main on profile 8."""
+    recipe = load_recipe()
+    refuse_flags(recipe['compile'] + recipe['link'])
+    src, up, hmm = hmm_context(sources)
+    includes = [KIT / 'devkit/include', FROZEN / 'include', hmm / 'test', hmm]
+    sources_full = [KIT / 'devkit/start.s', KIT / 'libc.c', FROZEN / 'libc.c',
+                    HMM / 'hmm_subset.c', hmm / 'test/HandmadeMath.c']
+    per_file = {Path(hmm / 'test/HandmadeMath.c'): ['-DWITHOUT_COVERAGE']}
+    try:
+        with devkit_build.producer(archive) as (zig, env, work):
+            full_path, commands = compile_elf(zig, env, work, recipe, sources_full, includes, per_file, 'hmm-exec')
+            full = inspect_build(full_path.read_bytes(), FLOOR)
+            require(Path(runner).is_file(), 'runner not found: ' + str(runner))
+            code, report = run_workloads.run_elf(runner, full_path, bound, profile=8)
+    except SystemExit as error:
+        raise SpikeError(sanitize(str(error))) from None
+    require(report.get('outcome') == 'completed',
+            'execution outcome is %r, expected completed (stop=%s refused_word=%s pc=%s retired=%s)'
+            % (report.get('outcome'), report.get('stop'), report.get('refused_word'),
+               report.get('pc'), report.get('retired')))
+    require(report.get('result_status') == '0x00000000',
+            'execution status is %r, expected 0' % report.get('result_status'))
+    require(code == 0, 'execution run exited %d' % code)
+    words = check_words(report)
+    require(words == HMM_EXECUTION_CHECK_WORDS,
+            'execution check words are %r, expected %r' % (words, HMM_EXECUTION_CHECK_WORDS))
+    text = run_workloads.log_text(report)
+    require(HMM_EXECUTION_SUMMARY in text, 'execution summary line is absent from the guest log')
+    retired = int(report.get('retired', '0'))
+    require(retired > 0, 'execution retired count is not positive')
+    log_length = int(report.get('log_length', '0'))
+    require(log_length > 0, 'execution log length is not positive')
+    return {'tests': 60, 'failures': 0, 'check_words': words, 'retired': retired,
+            'log_length': log_length, 'summary': HMM_EXECUTION_SUMMARY}
+
+
+def execute_skeeto(sources, archive, runner, bound=EXECUTION_BOUND):
+    """Build the scalar skeeto mandel, scan it, run it on profile 8 and compare the 192-byte image."""
+    recipe = load_recipe()
+    refuse_flags(recipe['compile'] + recipe['link'])
+    src = Path(sources).resolve()
+    up = upstream_named('skeeto/mandel-simd')
+    skeeto = src / UPSTREAM_KEYS[up['name']]
+    for rel in ('mandel.c', 'mandel.h'):
+        require((skeeto / rel).is_file(), 'fetched source is missing: ' + rel + ' (run fetch first)')
+    includes = [KIT / 'devkit/include', FROZEN / 'include', skeeto]
+    source_list = [KIT / 'devkit/start.s', KIT / 'libc.c', FROZEN / 'libc.c',
+                   skeeto / 'mandel.c', MANDEL / 'mandel_main.c']
+    try:
+        with devkit_build.producer(archive) as (zig, env, work):
+            out, commands = compile_elf(
+                zig, env, work, recipe, source_list, includes,
+                {skeeto / 'mandel.c': ['-Dmain=mandel_upstream_main']}, 'skeeto-exec')
+            info = inspect_build(out.read_bytes(), ('fadds', 'fmuls'))
+            require(Path(runner).is_file(), 'runner not found: ' + str(runner))
+            code, report = run_workloads.run_elf(runner, out, bound, profile=8)
+    except SystemExit as error:
+        raise SpikeError(sanitize(str(error))) from None
+    require(report.get('outcome') == 'completed',
+            'skeeto outcome is %r, expected completed (stop=%s refused_word=%s pc=%s retired=%s)'
+            % (report.get('outcome'), report.get('stop'), report.get('refused_word'),
+               report.get('pc'), report.get('retired')))
+    require(report.get('result_status') == '0x00000000',
+            'skeeto status is %r, expected 0' % report.get('result_status'))
+    require(code == 0, 'skeeto run exited %d' % code)
+    try:
+        image = bytes.fromhex(report.get('log_hex', ''))
+    except ValueError:
+        raise SpikeError('skeeto log is not valid hex') from None
+    require(len(image) == SKEETO_LOG_LENGTH,
+            'skeeto log length is %d, expected %d' % (len(image), SKEETO_LOG_LENGTH))
+    digest = hashlib.sha256(image).hexdigest()
+    require(digest == SKEETO_IMAGE_SHA256,
+            'skeeto image digest differs from the independent expectation: ' + digest)
+    nonzero = sum(1 for value in image if value)
+    require(nonzero > 0, 'skeeto image is all zero')
+    distinct = sorted(set(image))
+    require(distinct == SKEETO_DISTINCT_VALUES,
+            'skeeto distinct byte values are %r, expected %r' % (distinct, SKEETO_DISTINCT_VALUES))
+    retired = int(report.get('retired', '0'))
+    require(retired > 0, 'skeeto retired count is not positive')
+    return {'image_sha256': digest, 'log_length': len(image), 'nonzero_bytes': nonzero,
+            'distinct_values': distinct, 'retired': retired}
+
+
 def probe_skeeto(sources, archive):
     """Build the scalar skeeto mandel.c with the project platform layer, scan and inspect it."""
     recipe = load_recipe()
@@ -609,6 +717,41 @@ def run_spike(sources, archive, runner):
     return record
 
 
+def execute(sources, archive, runner, workload):
+    """Re-verify both pinned trees, run the selected workloads on the machine and record execution evidence.
+
+    Only the selected workload entries change; the committed pass record's Phase-48 fields stay byte-identical."""
+    require(workload in ('hmm', 'skeeto', 'both'), 'unknown workload: ' + workload)
+    src = Path(sources).resolve()
+    upstream = load_record()
+    for up in upstream['upstreams']:
+        key = UPSTREAM_KEYS[up['name']]
+        try:
+            upstream_fetch.verify_dir(src / key, up)
+        except upstream_fetch.Refused as error:
+            raise SpikeError('sources failed verification: ' + str(error)) from None
+    require(Path(runner).is_file(), 'runner not found: ' + str(runner))
+    require(SPIKE.is_file(), 'committed pass record is missing: ' + str(SPIKE))
+    record = json.loads(SPIKE.read_text())
+    require(record.get('verdict') == 'pass', 'committed record is not a pass record')
+    by_name = {entry.get('name'): entry for entry in record.get('workloads', [])}
+    require(HMM_WORKLOAD in by_name and SKEETO_WORKLOAD in by_name,
+            'committed record lacks the two workload entries')
+    selected = ('hmm', 'skeeto') if workload == 'both' else (workload,)
+    if 'hmm' in selected:
+        execution = execute_hmm(src, archive, runner)
+        by_name[HMM_WORKLOAD]['execution'] = execution
+        print('FPU_SPIKE_EXECUTE_PASS workload=hmm tests=%d failures=%d retired=%d'
+              % (execution['tests'], execution['failures'], execution['retired']))
+    if 'skeeto' in selected:
+        execution = execute_skeeto(src, archive, runner)
+        by_name[SKEETO_WORKLOAD]['execution'] = execution
+        print('FPU_SPIKE_EXECUTE_PASS workload=skeeto log_length=%d image_sha256=%s'
+              % (execution['log_length'], execution['image_sha256']))
+    write_spike(record)
+    return record
+
+
 # ---- self-test -----------------------------------------------------------------------------------------------------
 
 def self_test():
@@ -666,6 +809,11 @@ def main():
     running.add_argument('--sources', required=True)
     running.add_argument('--archive', default=str(devkit_build.DEFAULT_ARCHIVE))
     running.add_argument('--runner', default=str(ROOT / 'build/gcrun'))
+    executing = sub.add_parser('execute')
+    executing.add_argument('--sources', required=True)
+    executing.add_argument('--archive', default=str(devkit_build.DEFAULT_ARCHIVE))
+    executing.add_argument('--runner', default=str(ROOT / 'build/gcrun'))
+    executing.add_argument('--workload', required=True, choices=('hmm', 'skeeto', 'both'))
     args = parser.parse_args()
     try:
         if args.self_test:
@@ -682,10 +830,13 @@ def main():
         if args.command == 'run':
             run_spike(args.sources, args.archive, args.runner)
             return 0
-        parser.error('choose one of --self-test, fetch, build, register or run')
+        if args.command == 'execute':
+            execute(args.sources, args.archive, args.runner, args.workload)
+            return 0
+        parser.error('choose one of --self-test, fetch, build, register, run or execute')
     except Exception as error:  # every failure is a named failure, never a traceback
         reason = sanitize(error)
-        if args.command in ('build', 'register', 'run'):
+        if args.command in ('build', 'register', 'run', 'execute'):
             parts = [args.command]
             for name in ('sources', 'archive', 'runner', 'workload'):
                 value = getattr(args, name, None)
@@ -699,7 +850,7 @@ def main():
                 return 1
             print('FPU_SPIKE_STOP command="%s" reason="%s"'
                   % (sanitize(command), reason), file=sys.stderr)
-            return 3 if args.command in ('register', 'run') else 1
+            return 3 if args.command in ('register', 'run', 'execute') else 1
         print('FPU_SPIKE_ERROR: ' + reason, file=sys.stderr)
         return 1
 
