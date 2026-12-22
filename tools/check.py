@@ -455,7 +455,8 @@ CPU_FUZZ_CASES = Floor(("cpu_fuzz_words", "cpu_fuzz_partitions", "cpu_fuzz_reche
 # and one case per supported form.
 FPU_API_CASES = Floor((
     "fpu_inspector_seam", "fpu_handler_fadds", "fpu_profile4_entry", "fpu_guest_clear_refusals",
-    "fpu_enabled_exception_policy", "fpu_lfsu_update_alias", "fpu_refusal_class", "fpu_profile8_tracer",
+    "fpu_enabled_exception_policy", "fpu_lfsu_update_alias", "fpu_address_policy",
+    "fpu_extreme_fma_alignment", "fpu_refusal_class", "fpu_profile8_tracer",
     "fpu_profile7_refusal", "fpu_profile7_load_refusal",
     "fpu_fadds", "fpu_fsubs", "fpu_fmuls", "fpu_fdivs", "fpu_fmadds", "fpu_fmsubs", "fpu_fnmadds",
     "fpu_fnmsubs", "fpu_fsel", "fpu_fabs", "fpu_fneg", "fpu_fnabs", "fpu_fmr", "fpu_frsp", "fpu_fctiw",
@@ -923,11 +924,12 @@ SI_STAGES = (
              exit42=cpu_exact_controls("fpu_api", tuple(
                  ("--wrong-result=" + field, "EXPECTED_FPU_API_WRONG_RESULT") for field in FPU_API_FIELDS)),
              sources=("src/fpu.h", "src/fpu_exec.h", "src/test_fpu.h", "src/cpu.h", "src/machine.c",
-                      "include/gamecubicle/gamecubicle.h", "tests/fpu_api.c", "tests/fpu_phase50_controls.py",
-                      "tests/cpu_sweep_api.c", "tests/cpu_fuzz_api.c", "tools/fpu_sweep_gen.py",
-                      "tools/fpu_oracle_check.py", "CMakeLists.txt", "fixtures/fpu-oracle/inventory.tsv",
-                      "fixtures/fpu-oracle/vectors.txt", "fixtures/fpu-oracle/known-answers.txt",
-                      "fixtures/fpu-oracle/sweep-verdicts-50.txt"),
+                      "src/interrupt.h", "include/gamecubicle/gamecubicle.h", "tests/fpu_api.c",
+                      "tests/fpu_phase50_controls.py", "tests/cpu_sweep_api.c", "tests/cpu_fuzz_api.c",
+                      "tests/int_api.c", "tests/allocation_api.c", "tests/cpu_api.c",
+                      "tools/fpu_sweep_gen.py", "tools/fpu_oracle_check.py", "CMakeLists.txt",
+                      "fixtures/fpu-oracle/inventory.tsv", "fixtures/fpu-oracle/vectors.txt",
+                      "fixtures/fpu-oracle/known-answers.txt", "fixtures/fpu-oracle/sweep-verdicts-50.txt"),
              hooks=(cpu_hook("tools/fpu_sweep_gen.py", ("--check-phase50",), "FPU_SWEEP_GEN_PHASE50_PASS",
                              "FPU_SWEEP_GEN_PHASE50_PASS words=231 accept=32"),
                     {"script": "tests/fpu_phase50_controls.py", "when": "check", "isolated": True,
