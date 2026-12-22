@@ -9,3 +9,5 @@ __pycache__/
 # Local-use-only 2048 products: built from the admitted upstream source, never tracked.
 /fixtures/game-2048/*.dol
 /fixtures/game-2048/*.elf
+# A failed execute writes its stop record beside the pass record; never tracked evidence.
+/fixtures/fpu-oracle/producer-spike.stop.json

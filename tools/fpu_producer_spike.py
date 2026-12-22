@@ -757,6 +757,9 @@ def execute(sources, archive, runner, workload):
             raise SpikeError('sources failed verification: ' + str(error)) from None
     require(Path(runner).is_file(), 'runner not found: ' + str(runner))
     require(SPIKE.is_file(), 'committed pass record is missing: ' + str(SPIKE))
+    # A stale stop sidecar from an earlier failed attempt is not evidence of this run.
+    if STOP.is_file():
+        STOP.unlink()
     record = json.loads(SPIKE.read_text())
     require(record.get('verdict') == 'pass', 'committed record is not a pass record')
     by_name = {entry.get('name'): entry for entry in record.get('workloads', [])}
@@ -774,6 +777,8 @@ def execute(sources, archive, runner, workload):
         print('FPU_SPIKE_EXECUTE_PASS workload=skeeto log_length=%d image_sha256=%s'
               % (execution['log_length'], execution['image_sha256']))
     write_spike(record)
+    if STOP.is_file():
+        STOP.unlink()  # a successful execute leaves no stop sidecar
     return record
 
 
