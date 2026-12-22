@@ -20,15 +20,14 @@ devkit_build.producer; the archive is never redistributed. The recipe is read fr
 fixtures/fpu-oracle/recipe-fpu.json and never retyped. Every subprocess has a timeout and a 64 KiB
 output cap. A build failure writes a complete stop record with the failing command, a bounded reason
 and exactly the two admissible next choices, prints FPU_SPIKE_STOP and exits 1; the phase then stops
-with the owner as next actor. Stdlib only.
+with the owner as next actor. A failed execute writes that stop record to the producer-spike.stop.json
+sidecar and never overwrites the committed pass record. Stdlib only.
 """
 import argparse
 import hashlib
 import json
-import os
 import re
 import struct
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -43,6 +42,8 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / 'fixtures/fpu-oracle/upstream.json'
 RECIPE = ROOT / 'fixtures/fpu-oracle/recipe-fpu.json'
 SPIKE = ROOT / 'fixtures/fpu-oracle/producer-spike.json'
+# A failed execute must never overwrite the committed pass record: its stop record goes to this sidecar.
+STOP = ROOT / 'fixtures/fpu-oracle/producer-spike.stop.json'
 KIT = ROOT / 'fixtures/fpu-oracle/workloads/kit'
 HMM = ROOT / 'fixtures/fpu-oracle/workloads/hmm'
 MANDEL = ROOT / 'fixtures/fpu-oracle/workloads/mandel'
@@ -210,6 +211,15 @@ def private_patterns():
             ('home variable', '$' + 'HOME'), ('home variable', '$' + '{HOME'),
             ('temporary directory', '/t' + 'mp/'), ('temporary directory', '/private/' + 'var'),
             ('temporary directory', '/var/' + 'folders'), ('load output', 'load ' + 'average')]
+
+
+def failure_path(command):
+    """Where a failed command's stop record goes.
+
+    A failed execute records the stop beside the pass record, never over it: the committed
+    producer-spike.json is the Phase-48 pass evidence and is replaced only by a successful run or
+    execute. A failed build/register/run may write the main record because it owns that evidence."""
+    return STOP if command == 'execute' else SPIKE
 
 
 # ---- fetch ---------------------------------------------------------------------------------------------------------
@@ -800,6 +810,12 @@ def self_test():
     except SpikeError:
         raise SpikeError('self-test: a permitted flag was refused')
     cases.append('permitted_flags')
+    # A failed execute must record its stop beside the pass record, never over it; every other command
+    # still owns the main record. This is the control for the WR-04 stop-sidecar rule.
+    require(failure_path('execute') == STOP and failure_path('execute') != SPIKE
+            and failure_path('build') == SPIKE and failure_path('register') == SPIKE
+            and failure_path('run') == SPIKE, 'self-test: execute stop record path')
+    cases.append('execute_stop_sidecar')
     print('FPU_SPIKE_SELF_TEST_PASS cases=%d' % len(cases))
     return 0
 
@@ -859,7 +875,7 @@ def main():
                     parts += ['--' + name, str(value)]
             command = ' '.join(parts)
             try:
-                record_stop(command, reason)
+                record_stop(command, reason, path=failure_path(args.command))
             except Exception as record_error:
                 print('FPU_SPIKE_ERROR: stop record failed: ' + sanitize(record_error), file=sys.stderr)
                 return 1
