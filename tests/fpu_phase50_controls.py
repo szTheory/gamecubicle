@@ -3,16 +3,17 @@
 usage: fpu_phase50_controls.py <build-dir>
 
 Runs the built cpu_sweep_api and cpu_fuzz_api through their public CLIs only and asserts each
-exact pass line and exit-42 control. Cases: the profile-8 sweep pass line (231 words, 32 accept,
-199 refuse), the profile-7 sweep pass line (231/0/231 with retire=0 fault=0), the --wrong-verdict
-and --wrong-key-table controls, the profile-8 fuzz pass line, and the --wrong-leak=fpr|fpscr|msr
-controls. Exit 0 when all pass."""
+exact pass line and exit-42 control. Cases: the live profile-8 sweep pass line (231 words, 49
+accept, 182 refuse), the frozen Phase-50 snapshot's profile-7 sweep pass line (231/0/231 with
+retire=0 fault=0), the --wrong-verdict and --wrong-key-table controls on the live file, the
+profile-8 fuzz pass line, and the --wrong-leak=fpr|fpscr|msr controls. Exit 0 when all pass."""
 import os
 import re
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SWEEP = os.path.join(ROOT, 'fixtures', 'fpu-oracle', 'sweep-verdicts.txt')
 SWEEP50 = os.path.join(ROOT, 'fixtures', 'fpu-oracle', 'sweep-verdicts-50.txt')
 VECTORS = os.path.join(ROOT, 'fixtures', 'fpu-oracle', 'vectors.txt')
 
@@ -46,9 +47,9 @@ def exit42(build, expected_stderr, *args):
 
 
 def c_sweep8(build):
-    pass_line(build, r'CPU_SWEEP_PASS words=231 accept=32 refuse=199 retire=[0-9]+ fault=[0-9]+ '
+    pass_line(build, r'CPU_SWEEP_PASS words=231 accept=49 refuse=182 retire=[0-9]+ fault=[0-9]+ '
                      r'table_refused=[0-9]+ primaries=[0-9]+ extended=[0-9]+',
-              'cpu_sweep_api', SWEEP50, '--profile', '8')
+              'cpu_sweep_api', SWEEP, '--profile', '8')
 
 
 def c_sweep7(build):
@@ -59,12 +60,12 @@ def c_sweep7(build):
 
 def c_sweep_wrong_verdict(build):
     exit42(build, 'EXPECTED_CPU_SWEEP_WRONG_VERDICT differing=1',
-           'cpu_sweep_api', SWEEP50, '--profile', '8', '--wrong-verdict')
+           'cpu_sweep_api', SWEEP, '--profile', '8', '--wrong-verdict')
 
 
 def c_sweep_wrong_key_table(build):
     exit42(build, 'EXPECTED_CPU_SWEEP_WRONG_KEY_TABLE table_differing=1',
-           'cpu_sweep_api', SWEEP50, '--profile', '8', '--wrong-key-table')
+           'cpu_sweep_api', SWEEP, '--profile', '8', '--wrong-key-table')
 
 
 def c_fuzz8(build):

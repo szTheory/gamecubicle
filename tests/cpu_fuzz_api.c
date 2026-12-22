@@ -13,9 +13,9 @@
  * programs end in the same state under budgets 1, 3 and 4096, and six stores to the AI control register that ask
  * for a scheduler recheck end in the same state under budgets 1 and 4096.
  *
- * --profile 8 creates homebrew-fpu-1, narrows the corpus to the Phase-50 single-form admit vectors that retire, and
- * mixes all 32 FPRs, FPSCR and MSR into the same digest. The default profile-7 run gates those three reads on
- * GC_CAP_FPU, so its digest, floors and partitions stay byte-identical.
+ * --profile 8 creates homebrew-fpu-1, narrows the corpus to the Phase-50 single-form and Phase-51 double admit
+ * vectors that retire, and mixes all 32 FPRs, FPSCR and MSR into the same digest. The default profile-7 run gates
+ * those three reads on GC_CAP_FPU, so its digest, floors and partitions stay byte-identical.
  *
  * --wrong-leak (default window) perturbs the post-state digest of the first refusal inside a window; --wrong-leak=ram
  * perturbs a byte outside the windows on the first sampled word; --wrong-leak=fpr|fpscr|msr perturbs that field of
@@ -204,15 +204,23 @@ static const char *phase50_forms[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "l
                                       "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp",
                                       "fctiw", "fctiwz", "fcmpo", "fcmpu", "mcrfs",
                                       "mffs", "mtfsf", "mtfsfi", "mtfsb0", "mtfsb1"};
+/* The 17 double-specific forms Phase 51 admits, by the same vector case label. */
+static const char *phase51_forms[] = {"lfd", "lfdu", "lfdx", "lfdux", "stfd", "stfdu", "stfdx", "stfdux", "stfiwx",
+                                      "fadd", "fsub", "fmul", "fdiv", "fmadd", "fmsub", "fnmadd", "fnmsub"};
 
-static int phase50_form(const char *line) {
+static int label_in(const char *label, size_t length, const char *const *forms, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+        if (strlen(forms[i]) == length && !strncmp(label, forms[i], length)) return 1;
+    return 0;
+}
+
+static int profile8_form(const char *line) {
     if (strncmp(line, "case=", 5)) return 0;
     const char *slash = strchr(line + 5, '/');
     if (!slash) return 0;
     const size_t length = (size_t)(slash - (line + 5));
-    for (size_t i = 0; i < sizeof(phase50_forms) / sizeof(phase50_forms[0]); ++i)
-        if (strlen(phase50_forms[i]) == length && !strncmp(line + 5, phase50_forms[i], length)) return 1;
-    return 0;
+    return label_in(line + 5, length, phase50_forms, sizeof(phase50_forms) / sizeof(phase50_forms[0])) ||
+           label_in(line + 5, length, phase51_forms, sizeof(phase51_forms) / sizeof(phase51_forms[0]));
 }
 
 static void read_corpus(const char *path) {
@@ -222,10 +230,10 @@ static void read_corpus(const char *path) {
     while (fgets(line, sizeof(line), f)) {
         const char *w = strstr(line, " word=");
         if (line[0] == '#' || !w || !strstr(line, "out:stop=GC_BUDGET_EXHAUSTED")) continue;
-        if (profile8 && !phase50_form(line)) continue;
+        if (profile8 && !profile8_form(line)) continue;
         const uint32_t word = hex_word(w + 6);
         if (profile8) {
-            /* The Phase-50 corpus is every single-form admit vector that retires (one entry per vector). */
+            /* The profile-8 corpus is every single- and double-form admit vector that retires (one per vector). */
             CHECK(corpus_count < MAX_CORPUS);
             corpus[corpus_count++] = word;
         } else {
@@ -241,11 +249,13 @@ static void read_corpus(const char *path) {
 static int is_memory_form(uint32_t word) {
     static const uint16_t ext[] = {23, 55, 87, 119, 279, 311, 343, 375, 534, 790, 151, 183, 215, 247, 407, 439, 662,
                                    918, 54, 86, 246, 278, 982, 1014};
-    static const uint16_t ext_fpu[] = {535, 567, 663, 695};
+    static const uint16_t ext_fpu[] = {535, 567, 663, 695, 599, 631, 727, 759, 983};
     const unsigned op = word >> 26, x = (word >> 1) & 0x3ffu;
     if (op >= 32 && op <= 47) return 1;
-    /* The Phase-50 D-form single loads/stores only count on the FPU-capable run, so the default counter is unchanged. */
-    if (fpu_digest && (op == 48 || op == 49 || op == 52 || op == 53)) return 1;
+    /* The Phase-50 D-form singles and the Phase-51 D-form doubles only count on the FPU-capable run, so the
+     * default counter is unchanged. */
+    if (fpu_digest && (op == 48 || op == 49 || op == 50 || op == 51 || op == 52 || op == 53 || op == 54 ||
+                       op == 55)) return 1;
     if (op != 31) return 0;
     for (size_t i = 0; i < sizeof(ext) / sizeof(ext[0]); ++i) if (ext[i] == x) return 1;
     if (fpu_digest)

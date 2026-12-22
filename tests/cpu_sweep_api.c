@@ -8,11 +8,13 @@
  * the model's output; this program never reads the model or its generator. --wrong-verdict flips the expected
  * verdict of the first word and exits 42 when that difference is reported. --wrong-key-table deletes one legal
  * key from the second table and exits 42 when the table-versus-model cross-check reports it (the add key for the
- * CPU sweep, the lfsx key for the Phase-50 sweep).
+ * CPU sweep, the stfiwx key for the profile-8 sweep).
  *
- * The default input is the one-column homebrew-cpu-1 file (word=... verdict=...). --profile 8 or 7 selects the
- * Phase-50 three-column file (word=... profile8=... profile7=...), creates the matching profile and reads the
- * matching column. The Phase-50 branch requires the exact accept and refuse counts, so the all-refused
+ * The default input is the one-column homebrew-cpu-1 file (word=... verdict=...). --profile 8 or 7 selects a
+ * three-column file (word=... profile8=... profile7=...), creates the matching profile and reads the matching
+ * column. The live profile-8 run reads fixtures/fpu-oracle/sweep-verdicts.txt (the Phase-51 admit set: 49 accepts,
+ * 182 refusals); the frozen Phase-50 snapshot fixtures/fpu-oracle/sweep-verdicts-50.txt is only the profile-7
+ * all-refused run (231/0/231). The profile branch requires the exact accept and refuse counts, so the all-refused
  * profile-7 run does not trip the CPU non-vacuity floors. */
 #include <gamecubicle/gamecubicle.h>
 #include <stdio.h>
@@ -29,12 +31,13 @@
 #define FLOOR_RETIRE 400u
 #define FLOOR_FAULT 20u
 #define FLOOR_REFUSE 6000u
-/* The Phase-50 sweep is the same 231-word set: 32 single-form admits over profile 8, all refused over profile 7. */
-#define FLOOR50_WORDS 231u
-#define FLOOR50_ACCEPT8 32u
-#define FLOOR50_REFUSE8 199u
-#define FLOOR50_ACCEPT7 0u
-#define FLOOR50_REFUSE7 231u
+/* The live 231-word set: 49 admits over profile 8 (32 single-format plus 17 double-specific), all refused over
+ * profile 7. The frozen Phase-50 snapshot is only the profile-7 input. */
+#define FLOOR8_WORDS 231u
+#define FLOOR8_ACCEPT 49u
+#define FLOOR8_REFUSE 182u
+#define FLOOR7_ACCEPT 0u
+#define FLOOR7_REFUSE 231u
 #define MAX_PROLOGUE 40u
 #define IMAGE_BYTES (256u + 4u * (MAX_PROLOGUE + 1u))
 
@@ -48,11 +51,12 @@
  * present here says nothing by itself: reserved fields and SPR numbers still refuse some of its words.
  *
  * Phase 50 adds the scalar single-precision forms per form, never per opcode class: opcode 59 keys on its 5-bit
- * XO, opcode 63 on its 5-bit XO for the nine A-form XOs (only fsel is a Phase-50 single form) and on its 10-bit
- * XO otherwise, and opcode 31 adds the four indexed single load/store XOs. */
+ * XO, opcode 63 on its 5-bit XO for the nine A-form XOs and on its 10-bit XO otherwise, and opcode 31 adds the
+ * indexed single load/store XOs. Phase 51 adds the double forms: the four D-form load/store primaries (50, 51,
+ * 54, 55), the eight double A-form opcode-63 XOs, and the five indexed double XOs (including stfiwx). */
 static const uint8_t primary_keys[] = {3, 7, 8, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29,
                                        31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
-                                       48, 49, 52, 53, 59, 63};
+                                       48, 49, 50, 51, 52, 53, 54, 55, 59, 63};
 static const uint16_t keys19[] = {0, 16, 33, 50, 129, 150, 193, 225, 257, 289, 417, 449, 528};
 static const uint16_t keys31_plain[] = {0, 4, 11, 19, 23, 24, 26, 28, 32, 54, 55, 60, 75, 83, 86, 87, 119, 124, 144,
                                         146, 151, 183, 215, 246, 247, 278, 279, 284, 311, 316, 339, 343, 371, 375,
@@ -60,13 +64,15 @@ static const uint16_t keys31_plain[] = {0, 4, 11, 19, 23, 24, 26, 28, 32, 54, 55
                                         918, 922, 954, 982, 1014};
 /* XO forms with an OE bit: the key and the key plus 512 are both listed by the lookup. */
 static const uint16_t keys31_oe[] = {8, 10, 40, 104, 136, 138, 200, 202, 232, 234, 235, 266, 459, 491};
-/* Phase-50 single forms. fdivs, fsubs, fadds, fmuls and the four single FMA forms are opcode 59; fsel is the
- * only admitted A-form opcode-63 form; the moves, conversions, compares and FPSCR forms are the opcode-63
- * 10-bit X-form set; the indexed single loads/stores are opcode 31. */
+/* Phase-50 single forms plus the Phase-51 double forms. fdivs/fsubs/fadds/fmuls and the four single FMA forms
+ * are opcode 59; fsel and the eight double A-form XOs are the admitted opcode-63 A-forms; the moves, conversions,
+ * compares and FPSCR forms are the opcode-63 10-bit X-form set; the indexed single and double loads/stores are
+ * opcode 31. */
 static const uint8_t keys59[] = {18, 20, 21, 25, 28, 29, 30, 31};
-static const uint8_t keys63_a[] = {23}; /* fsel */
+static const uint8_t keys63_a[] = {18, 20, 21, 23, 25, 28, 29, 30, 31}; /* fsel and the eight double A-forms */
 static const uint16_t keys63_x[] = {0, 12, 14, 15, 32, 38, 40, 64, 70, 72, 134, 136, 264, 583, 711};
-static const uint16_t keys31_fpu[] = {535, 567, 663, 695}; /* lfsx, lfsux, stfsx, stfsux */
+/* lfsx, lfsux, stfsx, stfsux, lfdx, lfdux, stfdx, stfdux, stfiwx */
+static const uint16_t keys31_fpu[] = {535, 567, 663, 695, 599, 631, 727, 759, 983};
 /* The nine opcode-63 A-form XOs; the low bit of a six-bit XO would be the FRC operand. */
 static const uint8_t a_form_63[] = {18, 20, 21, 23, 25, 28, 29, 30, 31};
 static unsigned deleted_primary = 0, deleted_ext = 0; /* --wrong-key-table removes one exercised key */
@@ -192,9 +198,9 @@ int main(int argc, char **argv) {
         } else { fprintf(stderr, "CPU_SWEEP_FAIL unknown argument %s\n", argv[i]); return 1; }
     }
     if (wrong_key_table) {
-        /* Delete a key the selected run exercises: add (31, 266) for the CPU sweep, lfsx (31, 535) for Phase 50. */
+        /* Delete a key the selected run exercises: add (31, 266) for the CPU sweep, stfiwx (31, 983) for profile 8. */
         deleted_primary = 31;
-        deleted_ext = (profile_given && profile == 8) ? 535u : 266u;
+        deleted_ext = (profile_given && profile == 8) ? 983u : 266u;
     }
     read_verdicts(argv[1]);
 
@@ -270,11 +276,11 @@ int main(int argc, char **argv) {
     for (unsigned k = 0; k < 64; ++k) primaries += primary_seen[k];
     for (unsigned k = 0; k < 1024; ++k) extended += ext_seen[0][k] + ext_seen[1][k];
     if (profile_given) {
-        const unsigned want_accept = profile == 8 ? FLOOR50_ACCEPT8 : FLOOR50_ACCEPT7;
-        const unsigned want_refuse = profile == 8 ? FLOOR50_REFUSE8 : FLOOR50_REFUSE7;
-        if (compared != FLOOR50_WORDS || accepted != want_accept || refused != want_refuse) {
-            fprintf(stderr, "CPU_SWEEP_FAIL Phase-50 floor: words=%u/%u accept=%u/%u refuse=%u/%u\n",
-                    compared, FLOOR50_WORDS, accepted, want_accept, refused, want_refuse);
+        const unsigned want_accept = profile == 8 ? FLOOR8_ACCEPT : FLOOR7_ACCEPT;
+        const unsigned want_refuse = profile == 8 ? FLOOR8_REFUSE : FLOOR7_REFUSE;
+        if (compared != FLOOR8_WORDS || accepted != want_accept || refused != want_refuse) {
+            fprintf(stderr, "CPU_SWEEP_FAIL profile floor: words=%u/%u accept=%u/%u refuse=%u/%u\n",
+                    compared, FLOOR8_WORDS, accepted, want_accept, refused, want_refuse);
             return 1;
         }
     } else if (compared < FLOOR_WORDS || primaries < FLOOR_PRIMARY || extended < FLOOR_EXT ||
