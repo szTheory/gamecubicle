@@ -5,7 +5,7 @@ Run as: python3 -I tests/fpu_workload_controls.py
 Reads only committed files; builds nothing, fetches nothing and opens no socket. The live record
 must separate code, expected-value and image rights, match the pinned upstream identities, equal
 the producer record's execution objects, carry the independently derived skeeto image digest and
-leave no upstream or built guest binary tracked. Cases: the live record validation plus eight
+leave no upstream or built guest binary tracked. Cases: the live record validation plus eleven
 in-memory negative controls, each of which must be refused:
 
   tampered_check_word         a changed Handmade Math check word
@@ -16,6 +16,9 @@ in-memory negative controls, each of which must be refused:
   private_path                a private locator planted in the record
   committed_upstream_filename a tracked file named after an upstream source
   tracked_guest_binary        an injected tracked fixtures/fpu-oracle/**/*.elf path
+  tampered_code_files         a changed code.files digest
+  tampered_code_project       a changed code.project name
+  hmm_image_produced          a Handmade Math image section claiming produced=True
 
 Exit 0 only when the live record is clean and every planted fault is refused."""
 import copy
@@ -131,6 +134,12 @@ def validate(record, spike, upstream, tracked=None):
                  section_name + ' license differs from the pin for ' + name)
             need(section.get('commit') == up.get('commit'),
                  section_name + ' commit differs from the pin for ' + name)
+            if section_name == 'code':
+                need(section.get('files') == {item['path']: item['sha256']
+                                              for item in up.get('files', [])},
+                     'code files differ from the pinned upstream for ' + name)
+                need(section.get('project') == up.get('name'),
+                     'code project differs from the pinned upstream for ' + name)
         execution = entry.get('execution')
         expected = spike_by_name.get(name, {}).get('execution')
         need(execution == expected, 'execution differs from the producer record for ' + name)
@@ -152,6 +161,9 @@ def validate(record, spike, upstream, tracked=None):
             if isinstance(command, str):
                 need(not any(pattern in command for pattern in PRIVATE_PATTERNS + list(TIMING_WORDS)),
                      'HMM host probe method carries private or timing text')
+            image_section = entry.get('image')
+            need(isinstance(image_section, dict) and image_section.get('produced') is False,
+                 'HMM image rights must record produced=False')
         else:
             image = entry.get('image')
             need(isinstance(image, dict) and image.get('sha256') == SKEETO_DIGEST,
@@ -247,6 +259,24 @@ def tracked_guest_binary():
                          tracked=['fixtures/fpu-oracle/workloads/mandel.elf']))
 
 
+def tampered_code_files():
+    record = copy.deepcopy(load(RECORD_PATH))
+    workload(record, HMM)['code']['files']['HandmadeMath.h'] = '0' * 64
+    return bool(validate(record, load(SPIKE_PATH), load(UPSTREAM_PATH)))
+
+
+def tampered_code_project():
+    record = copy.deepcopy(load(RECORD_PATH))
+    workload(record, HMM)['code']['project'] = 'evil/project'
+    return bool(validate(record, load(SPIKE_PATH), load(UPSTREAM_PATH)))
+
+
+def hmm_image_produced():
+    record = copy.deepcopy(load(RECORD_PATH))
+    workload(record, HMM)['image']['produced'] = True
+    return bool(validate(record, load(SPIKE_PATH), load(UPSTREAM_PATH)))
+
+
 CASES = [('tampered_check_word', tampered_check_word),
          ('zero_test_execution', zero_test_execution),
          ('wrong_image_digest', wrong_image_digest),
@@ -254,7 +284,10 @@ CASES = [('tampered_check_word', tampered_check_word),
          ('wrong_notice', wrong_notice),
          ('private_path', private_path),
          ('committed_upstream_filename', committed_upstream_filename),
-         ('tracked_guest_binary', tracked_guest_binary)]
+         ('tracked_guest_binary', tracked_guest_binary),
+         ('tampered_code_files', tampered_code_files),
+         ('tampered_code_project', tampered_code_project),
+         ('hmm_image_produced', hmm_image_produced)]
 
 
 def main():
