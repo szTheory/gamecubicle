@@ -1,0 +1,79 @@
+# Overlay over the frozen float rows of fixtures/cpu-oracle/inventory.tsv.
+# The CPU inventory is frozen evidence and this file changes nothing in it. A form with no row
+# here keeps its CPU inventory disposition, so only the admit rows are added to the profile-8
+# key set; no explicit inherit row is written and no CPU row is duplicated.
+# Columns: form_id, disposition, encoding, asm, source, note
+# Everything not listed here inherits its CPU inventory disposition.
+# encoding cpu: the word is in fixtures/cpu-oracle/encodings.json; fpu: the word is in this tree's
+# encodings.json; none: the pinned assembler rejects the instruction.
+# The 49 admits are the 51 frozen float rows less fres and frsqrte, which are estimate forms and
+# are refused in v1.6. The 14 refusal rows are forms the pinned assembler accepts but the
+# 750CL/Gekko does not implement, plus ps_sqrt, which it rejects. dcbz_l is not repeated here:
+# the CPU inventory already refuses it and its reserved-field spelling must not change CPU
+# evidence.
+form_id	disposition	encoding	asm	source	note
+fadd	admit	cpu	-	cpu:270	double arithmetic; profile 8
+fadds	admit	cpu	-	cpu:271	single arithmetic; profile 8
+fsub	admit	cpu	-	cpu:272	double arithmetic; profile 8
+fsubs	admit	cpu	-	cpu:273	single arithmetic; profile 8
+fmul	admit	cpu	-	cpu:274	double arithmetic; profile 8
+fmuls	admit	cpu	-	cpu:275	single arithmetic; profile 8
+fdiv	admit	cpu	-	cpu:276	double arithmetic; profile 8
+fdivs	admit	cpu	-	cpu:277	single arithmetic; profile 8
+fmadd	admit	cpu	-	cpu:278	double fused multiply-add; profile 8
+fmadds	admit	cpu	-	cpu:279	single fused multiply-add; profile 8
+fmsub	admit	cpu	-	cpu:280	double fused multiply-subtract; profile 8
+fmsubs	admit	cpu	-	cpu:281	single fused multiply-subtract; profile 8
+fnmadd	admit	cpu	-	cpu:282	double negated fused multiply-add; profile 8
+fnmadds	admit	cpu	-	cpu:283	single negated fused multiply-add; profile 8
+fnmsub	admit	cpu	-	cpu:284	double negated fused multiply-subtract; profile 8
+fnmsubs	admit	cpu	-	cpu:285	single negated fused multiply-subtract; profile 8
+fsel	admit	cpu	-	cpu:286	select; profile 8
+fres	refuse	cpu	-	cpu:287	estimate form; refused in v1.6
+frsqrte	refuse	cpu	-	cpu:288	estimate form; refused in v1.6
+fabs	admit	cpu	-	cpu:289	absolute value move; profile 8
+fneg	admit	cpu	-	cpu:290	negate move; profile 8
+fnabs	admit	cpu	-	cpu:291	negated absolute value move; profile 8
+fmr	admit	cpu	-	cpu:292	register move; profile 8
+frsp	admit	cpu	-	cpu:293	round to single; profile 8
+fctiw	admit	cpu	-	cpu:294	float to integer word; profile 8
+fctiwz	admit	cpu	-	cpu:295	float to integer word toward zero; profile 8
+fcmpo	admit	cpu	-	cpu:296	ordered compare; profile 8
+fcmpu	admit	cpu	-	cpu:297	unordered compare; profile 8
+mffs	admit	cpu	-	cpu:298	move from FPSCR; profile 8
+mtfsf	admit	cpu	-	cpu:299	move to FPSCR field; profile 8
+mtfsfi	admit	cpu	-	cpu:300	move to FPSCR field immediate; profile 8
+mtfsb0	admit	cpu	-	cpu:301	clear FPSCR bit; profile 8
+mtfsb1	admit	cpu	-	cpu:302	set FPSCR bit; profile 8
+mcrfs	admit	cpu	-	cpu:303	move to CR from FPSCR; profile 8
+lfs	admit	cpu	-	cpu:304	single load; profile 8
+lfsu	admit	cpu	-	cpu:305	single load with update; profile 8
+lfd	admit	cpu	-	cpu:306	double load; profile 8
+lfdu	admit	cpu	-	cpu:307	double load with update; profile 8
+stfs	admit	cpu	-	cpu:308	single store; profile 8
+stfsu	admit	cpu	-	cpu:309	single store with update; profile 8
+stfd	admit	cpu	-	cpu:310	double store; profile 8
+stfdu	admit	cpu	-	cpu:311	double store with update; profile 8
+lfsx	admit	cpu	-	cpu:312	indexed single load; profile 8
+lfsux	admit	cpu	-	cpu:313	indexed single load with update; profile 8
+lfdx	admit	cpu	-	cpu:314	indexed double load; profile 8
+lfdux	admit	cpu	-	cpu:315	indexed double load with update; profile 8
+stfsx	admit	cpu	-	cpu:316	indexed single store; profile 8
+stfsux	admit	cpu	-	cpu:317	indexed single store with update; profile 8
+stfdx	admit	cpu	-	cpu:318	indexed double store; profile 8
+stfdux	admit	cpu	-	cpu:319	indexed double store with update; profile 8
+stfiwx	admit	cpu	-	cpu:320	indexed store of the low word; profile 8
+fsqrt	refuse	fpu	fsqrt 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+fsqrts	refuse	fpu	fsqrts 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+fre	refuse	fpu	fre 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+frsqrtes	refuse	fpu	frsqrtes 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+fcfid	refuse	fpu	fcfid 3,4	fpu	assembler-accepted; 64-bit-era form; refused
+fctid	refuse	fpu	fctid 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+fctidz	refuse	fpu	fctidz 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+frin	refuse	fpu	frin 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+friz	refuse	fpu	friz 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+frip	refuse	fpu	frip 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+frim	refuse	fpu	frim 3,4	fpu	assembler-accepted; does not exist on the 750CL/Gekko
+lfiwax	refuse	fpu	lfiwax 3,4,5	fpu	assembler-accepted; 64-bit-era form; refused
+lfiwzx	refuse	fpu	lfiwzx 3,4,5	fpu	assembler-accepted; 64-bit-era form; refused
+ps_sqrt	refuse	none	-	fpu	the pinned assembler rejects the instruction; encoding none

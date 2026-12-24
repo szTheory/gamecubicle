@@ -46,6 +46,11 @@
  * external and decrementer rows of the manual's exception table; rfi restores bits 16-23, 25-27 and 30-31.
  * (ILE is a refused bit, so the manual's "LE takes ILE" rule never has an input here.) */
 #define GC_SRR1_ENTRY_MASK (GC_MSR_BIT(0) | GC_MSR_RANGE(5, 9) | GC_MSR_RANGE(16, 31))
+/* Deviation from 750CL Table 4-7, project-defined and hardware-unverified: the manual clears MSR[FP] on
+ * exception entry, but homebrew-fpu-1 preserves it so a handler can execute floating-point forms (the phase's
+ * handler fadds test depends on it) and so the frozen model's preserved register matches. The mask below keeps
+ * GC_MSR_FP, and intr_enter_preserve clears it only when the caller's preserve_fp is zero, which is every
+ * earlier interrupt profile: profiles 4-7 still clear MSR[FP] on entry exactly as before. */
 #define GC_MSR_ENTRY_CLEAR (GC_MSR_POW | GC_MSR_EE | GC_MSR_PR | GC_MSR_FP | GC_MSR_FE0 | GC_MSR_SE | GC_MSR_BE | \
                             GC_MSR_FE1 | GC_MSR_IR | GC_MSR_DR | GC_MSR_PM | GC_MSR_RI)
 #define GC_RFI_RESTORE_MASK (GC_MSR_RANGE(16, 23) | GC_MSR_RANGE(25, 27) | GC_MSR_RANGE(30, 31))
@@ -138,15 +143,20 @@ static inline gc_intr intr_dec_settled(const gc_intr *s, uint64_t tb) {
 /* Exception entry (locked order of the caller: capability, EE, sources by priority). `vector` is what
  * intr_pending returned. SRR0 receives pc, the address of the instruction about to be fetched (the next
  * instruction in program order), SRR1 the MSR under the entry mask, the MSR is cleared under the clear mask (the
- * same masks for both vectors). Returns the new pc, the vector. The external line is level triggered and is not
- * cancelled by entry; taking the decrementer exception clears its one latched request. */
-static inline uint32_t intr_enter(gc_intr *s, uint32_t pc, uint32_t vector) {
+ * same masks for both vectors), except that GC_MSR_FP is kept when preserve_fp is nonzero (the homebrew-fpu-1
+ * deviation above; every earlier profile passes zero). Returns the new pc, the vector. The external line is
+ * level triggered and is not cancelled by entry; taking the decrementer exception clears its one latched request. */
+static inline uint32_t intr_enter_preserve(gc_intr *s, uint32_t pc, uint32_t vector, int preserve_fp) {
     s->srr0 = pc;
     s->srr1 = s->msr & GC_SRR1_ENTRY_MASK;
-    s->msr &= ~GC_MSR_ENTRY_CLEAR;
+    s->msr &= ~(GC_MSR_ENTRY_CLEAR & ~(preserve_fp ? GC_MSR_FP : 0u));
     if (vector == GC_INT_VECTOR_BASE + GC_INT_OFFSET_DEC) { s->dec_pending = 0; ++s->taken_dec; }
     else ++s->taken_ext;
     return vector;
+}
+/* The earlier profiles' entry point: MSR[FP] is cleared like every other cell of the entry-clear mask. */
+static inline uint32_t intr_enter(gc_intr *s, uint32_t pc, uint32_t vector) {
+    return intr_enter_preserve(s, pc, vector, 0);
 }
 
 /* Pending-vector selection: the one place the priority order is written. The caller has already tested the

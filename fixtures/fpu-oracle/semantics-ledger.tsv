@@ -1,0 +1,38 @@
+# Closed semantics ledger for the v1.6 floating-point oracle.
+# Every row is either resolved from a manual section or explicitly project-defined; any other
+# status fails tools/fpu_oracle_check.py --check-ledger. Nothing not listed here is an oracle rule.
+# Columns: rule_id, topic, rule, manual_cite, status, source, note
+# manual_cite is one token: 750CL:<section> or PEM:<section> for a resolved row, project:<id> for a
+# project-defined row. A project-defined row states what is not claimed and is never a manual fact.
+rule_id	topic	rule	manual_cite	status	source	note
+lfs_stfs_no_fpscr	lfs,stfs	Neither lfs nor stfs alters any FPSCR bit	750CL:12	resolved	manual	CL lfs p.442 and stfs p.519 say Other registers altered: None; PEM 3.3.4 p.3-24.
+stfs_truncates	stfs	stfs truncates toward zero and does not consult FPSCR[RN]	PEM:D.7	resolved	manual	PEM D.7 pp.D-16..D-17; CL Table 2-44 p.105.
+stfs_overflow	stfs	A value beyond single range is project-defined and no +-inf is guessed	project:stfs-overflow	project-defined	project-policy	Not claimed as a manual fact; PEM D.7 is OCR-garbled and the value waits on a clean transcription or hardware evidence.
+stfs_double_denormal_zero	stfs	A double denormal stores zero	750CL:2	resolved	manual	CL Table 2-44 p.105.
+arith_rn_modes	fadd,fsub,fmul,fdiv,fmadd	Arithmetic rounds under FPSCR[RN] (00 nearest, 01 zero, 10 +inf, 11 -inf)	PEM:2.1.4	resolved	manual	PEM Table 2-4; CL fadds p.403, fdiv p.408, fmadd p.411.
+nan_propagation	arithmetic NaN	Select frA, else frB (frsp clears the low 29 bits), else frC, else a generated QNaN; no canonicalisation	PEM:3.3.1.7	resolved	manual	PEM 3.3.1.7 p.3-22.
+nan_generated_qnan_sign	generated NaN	The generated QNaN sign bit is zero	PEM:3.3.1.7	resolved	manual	PEM 3.3.1.7 p.3-22.
+underflow_before_rounding	tininess	Tininess is detected before rounding; UX is set only if the result is tiny and inexact	PEM:3.3.6.2.2	resolved	manual	PEM 3.3.6.2.2 p.3-42 and Table 3-16.
+double_fma_exact	fmadd,fmsub,fnmadd,fnmsub	One exact product-plus-addend rounding; not two roundings	750CL:12	resolved	manual	CL fmadd pp.411-412; the two-rounding recommendation is rejected.
+single_fma_exact	fmadds,fmsubs,fnmadds,fnmsubs	Single FMA via exact integer arithmetic with one final single rounding	750CL:12	resolved	manual	CL fmadds; one final single rounding.
+ni_stored_inert	NI	NI is stored and has no effect on results	project:ni-inert	project-defined	project-policy	Not claimed as a manual result rule; PEM Table 2-4 bit 29 only describes the field.
+enabled_exception_refuses	exception policy	An enabled exception refuses the instruction with no mutation and no guest trap	project:enabled-exception-refuse	project-defined	project-policy	Not claimed as hardware behaviour; the refusal policy follows CL 4.5.8 and PEM 3.3.6 exception conditions.
+reset_fpscr_gqr_hid2_hid4	reset	FPSCR, GQR and HID2 reset to 0 and HID4 to 0x80000000	750CL:4	resolved	manual	CL Table 4-9 p.170.
+fprs_zeroed	FPR reset	FPRs are zeroed on create, reset and load	project:fprs-zeroed	project-defined	project-policy	Not claimed as a manual fact; CL Table 4-9 gives FPRs as Unknown and zeroing is a project choice.
+msr_fp_reset_interrupt	MSR[FP]	Profile 8 sets FP=1 at reset, preserves it across interrupt entry, and refuses guest clears with no mutation	project:msr-fp-profile8	project-defined	project-policy	Not claimed as manual-derived; this is an explicit deviation from CL Table 4-7 p.168, which clears FP on exception entry.
+fres_frsqrte_refused	fres,frsqrte	fres and frsqrte exist but are refused in v1.6	project:fres-frsqrte-refused	project-defined	project-policy	Not claimed as absent; CL p.424 and p.427 define both estimate forms and the refusal is project policy.
+fctiw_range_nan	fctiw,fctiwz	fctiw clamps NaN and +-inf per PEM D.4.2; fctiwz rounds toward zero	750CL:12	resolved	manual	CL pp.407-408; PEM D.4.2.
+frsp_nan_payload	frsp	frsp clears the low 29 bits of the selected NaN payload	PEM:3.3.1.7	resolved	manual	PEM 3.3.1.7; CL p.426.
+fprf_encoding	FPRF	QNaN is 10001 through +inf 00101	PEM:2.1.4	resolved	manual	PEM Table 2-5 p.2-10.
+mcrfs_mtfs_rules	mcrfs,mtfsf,mtfsfi	MCRFS copies and clears; MTFSF and MTFSFI follow the FX/OX rule; MTFSB0 and MTFSB1 cannot write FEX or VX	750CL:12	resolved	manual	CL pp.465, 478-481.
+fsel_nan_negzero	fsel	frA >= 0 selects frC, else frB; NaN and -0 select frB	750CL:12	resolved	manual	CL p.429.
+fmr_fneg_fabs_fnabs_raw	fmr,fneg,fabs,fnabs	Bit-level moves with no quieting and no FPSCR change	750CL:2.3.4.2	resolved	manual	CL 2.3.4.2 and Table 2-36 p.97.
+lfd_stfd_raw	lfd,stfd	Raw 8-byte transfers with no conversion and no FPSCR effect	750CL:2.3.4.3	resolved	manual	CL 2.3.4.3.
+stfiwx_low32	stfiwx	stfiwx stores the low 32 bits of frS	750CL:2	resolved	manual	CL Table 2-43 p.104.
+update_alignment	update forms,alignment	Update forms with rA=0 are invalid; FP operands require natural alignment (4 bytes single, 8 bytes double)	750CL:5.1.7	resolved	manual	CL p.104; PEM 4.2.3.1; CL 5.1.7.
+memory_window	FP memory	FP accesses use cached RAM only; an address in the uncached alias or the low physical alias faults with no state change	project:fpu-memory-window	project-defined	project-policy	Not claimed as a manual rule; the window and the fault postcondition are project policy. The FPU forms deliberately follow the narrower cached-RAM window, not the integer word policy.
+double_forms_admitted	double arithmetic	All eight double arithmetic forms are admitted	750CL:12	resolved	manual	CL Chapter 12 instruction forms.
+ps_lane_order	paired single	ps0 is the high 32 bits and ps1 the low 32 bits	750CL:2.2.4	resolved	manual	CL 2.2.4 p.83.
+decode_reserved_fields	decode	The two-operand A-form requires FRC (bits 21-25) = 0; the three-operand forms use FRC as the third source; indexed FP load and store refuse Rc set	750CL:12	resolved	manual	CL p.104; CL Chapter 12 instruction forms.
+sqrtf_shim	sqrtf	No fsqrt or fsqrts exists; a project Newton sqrtf over fdiv and fmul is within one unit in the last place (<= 1 ulp) of the correctly rounded square root over the finite positive binary32 range	project:sqrtf-newton	project-defined	project-policy	Not claimed as an instruction and no hardware sqrt is claimed; the <= 1 ulp bound is project policy (measured over sampled inputs across every exponent, including subnormals), exact squares are exact, a non-positive or NaN input returns zero and +inf returns +inf.
+printf_shim	printf	A minimal printf parses and skips floating varargs without reading them from the GPR va_list and prints a placeholder; no float formatting is claimed	project:printf-shim	project-defined	project-policy	Not claimed as float formatting; no floating vararg is read.

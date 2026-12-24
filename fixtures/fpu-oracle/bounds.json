@@ -1,0 +1,40 @@
+{
+  "schema": "gamecubicle.fpu-bounds.v1",
+  "baseline_revision": "de0d10ce0669521cf7f217d60b8857ff1567df2c",
+  "ratios": {
+    "surface": "1.15",
+    "store_loop": "1.20",
+    "si_guest": "1.15",
+    "int_ee0": "1.15",
+    "int_isr": "1.15"
+  },
+  "noise": "1.10",
+  "min_files": 6,
+  "min_samples": 15,
+  "non_gating": ["int_guest", "fpu_guest"],
+  "case_counts": {
+    "fpu_api_admit": 1400,
+    "fpu_api_refuse": 300,
+    "fpu_sweep": 4800,
+    "fpu_fuzz": 4096
+  },
+  "runtime_seconds": {
+    "fpu_oracle_check_inventory": 1,
+    "fpu_oracle_check_encodings": 1,
+    "fpu_oracle_check_ledger": 1,
+    "fpu_oracle_check_recipe": 1,
+    "fpu_oracle_check_upstream": 1,
+    "fpu_oracle_check_spike": 1,
+    "fpu_oracle_check_public": 1,
+    "fpu_oracle_check_self_test": 5,
+    "fpu_bench_verdict_self_test": 1,
+    "fpu_reference_check": 1,
+    "fpu_reference_self_test": 1
+  },
+  "projected_seconds": {
+    "fpu_api_normal": 9,
+    "fpu_api_sanitizer": 36,
+    "fpu_ctest_timeout": 120
+  },
+  "note": "Set from the Phase 48 prototype before the judged run; a miss is recorded and the bound is not edited. The per-case lane cost was measured at 2.918 ms with a 1.982 ms observed spread, so the projection uses 4.900 ms per case over the proposed counts; fpu_api_normal is 1700 cases, the sanitizer projection is four times it, and the CTest timeout covers 4800 cases at the same cost and factor. Runtime bounds are for a development macOS arm64 host. The two model entries (fpu_reference_check and fpu_reference_self_test) were measured on this host after the vector set and mutants existed, from three timed runs each, and are recorded in model-baseline.md; they are not copied from the 5 s oracle figure or the 15-20 s prediction."
+}

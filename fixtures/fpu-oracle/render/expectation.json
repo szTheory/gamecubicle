@@ -1,0 +1,49 @@
+{
+  "buffer": {
+    "bytes": 192,
+    "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
+    "derivation": "Independent host build of scalar mandel_basic at 8x8x16 with libm sqrtf and -ffp-contract=off, never an emulator observation.",
+    "distinct_values": [
+      3,
+      5,
+      6,
+      7,
+      8,
+      9,
+      14
+    ],
+    "license": "Unlicense",
+    "nonzero": 192,
+    "project": "skeeto/mandel-simd",
+    "sha256": "0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2"
+  },
+  "derived_before_test": true,
+  "frame": {
+    "bytes": 768,
+    "field_serial": 1,
+    "flags": 0,
+    "format": 1,
+    "height": 12,
+    "parity": 0,
+    "sha256": "2bdc3a5ccdb1d15bc97a96ca8e174b384f0cdd7637a71d9fc68db66d5fe7e2e0",
+    "stride": 64,
+    "width": 32
+  },
+  "mapping": {
+    "background": 0,
+    "chroma": 128,
+    "frame": [
+      32,
+      12
+    ],
+    "kind": "horizontal runs of first RGB channel",
+    "luma": "16 + (219*gray + 127)//255",
+    "scale_x": 4,
+    "source": [
+      8,
+      8
+    ]
+  },
+  "runs": 37,
+  "schema": 1
+}

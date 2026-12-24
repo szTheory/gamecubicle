@@ -24,6 +24,18 @@ RAM_END = RAM_BASE + MAX_SIZE
 # addze, divw, divwu, mullw, neg, subf, subfc, subfe, subfme, subfze).
 OE_FORMS = {266, 10, 138, 234, 202, 491, 459, 235, 104, 40, 8, 136, 232, 200}
 SPR_OPS = (339, 467)           # mfspr, mtspr: the SPR number is part of the key
+# Opcodes 59 and 63 key per form, never per opcode class. All nine real op-59 forms are A-form, so
+# opcode 59 always keys on its five-bit XO. Opcode 63 keys on its five-bit XO only for the nine
+# A-form extended opcodes, where the low bit of a six-bit XO would be the FRC operand; every other
+# opcode-63 form keys on its ten-bit XO. fsqrts/fsqrt/fre are not in the A-form set: they do not
+# exist (750CL 2.3.1.3) and are refused.
+A_FORM_63 = frozenset((18, 20, 21, 23, 25, 28, 29, 30, 31))
+X_FORM_63 = frozenset((0, 12, 14, 15, 26, 32, 38, 40, 64, 70, 72, 134, 136, 264, 583, 711))
+X_FORM_63_LOW5 = frozenset(xo & 0x1F for xo in X_FORM_63)
+_COLLISION = A_FORM_63 & X_FORM_63_LOW5
+if _COLLISION:
+    raise SystemExit('devkit_scan: opcode-63 A-form and X-form low five bits collide: %s'
+                     % ', '.join(str(xo) for xo in sorted(_COLLISION)))
 
 
 class Refused(Exception):
@@ -77,6 +89,13 @@ def read_tsv(path):
 def key_of(word):
     """The classification key of one instruction word."""
     op = word >> 26
+    if op == 59:                   # all nine real op-59 forms are A-form
+        return (59, (word >> 1) & 0x1F)
+    if op == 63:
+        xo5 = (word >> 1) & 0x1F
+        if xo5 in A_FORM_63:       # A-form: FRC is an operand, not part of the key
+            return (63, xo5)
+        return (63, (word >> 1) & 0x3FF)  # X-form: ten-bit XO
     if op in (19, 31):
         xo = (word >> 1) & 0x3FF
         if op == 31 and (xo & 0x1FF) in OE_FORMS:
@@ -93,13 +112,24 @@ def keys_for_word(word):
     return {key_of(word)}
 
 
-def admitted_keys(oracle=ORACLE):
+def admitted_keys(profile=7, root=ROOT):
+    """The admitted key set of a profile. Profile 7 is the CPU inventory alone; profile 8 or higher
+    adds the admit rows of fixtures/fpu-oracle/inventory.tsv and their words."""
+    oracle = root / 'fixtures/cpu-oracle'
     rows = list(read_tsv(oracle / 'inventory.tsv'))
     admit = {r[0] for r in rows[1:] if len(r) > 2 and r[2] == 'admit'}
-    words = []
+    if profile >= 8:
+        overlay = list(read_tsv(root / 'fixtures/fpu-oracle/inventory.tsv'))
+        admit |= {r[0] for r in overlay[1:] if len(r) > 1 and r[1] == 'admit'}
+    words, covered = [], set()
     for e in json.loads((oracle / 'encodings.json').read_text())['words']:
         if e['form_id'] in admit:
             words.append(int(e['word'], 16))
+            covered.add(e['form_id'])
+    if profile >= 8:
+        for e in json.loads((root / 'fixtures/fpu-oracle/encodings.json').read_text())['words']:
+            if e['form_id'] in admit and e['form_id'] not in covered:
+                words.append(int(e['word'], 16))
     for line in (oracle / 'vectors.txt').read_text().splitlines():
         if line.startswith('case='):
             f = dict(p.split('=', 1) for p in line.split(' ') if '=' in p)
@@ -131,11 +161,11 @@ def scan_image(data, keys):
     return count
 
 
-def scan_file(path, keys=None):
+def scan_file(path, keys=None, profile=7):
     p = Path(path)
     if not p.is_file() or p.stat().st_size > 4 * MAX_SIZE:
         raise Refused('missing or oversized file')
-    return scan_image(p.read_bytes(), keys if keys is not None else admitted_keys())
+    return scan_image(p.read_bytes(), keys if keys is not None else admitted_keys(profile))
 
 
 # ---- hand-built images for the controls (shared with devkit_dol and tests/devkit_controls.py) -------------
@@ -158,8 +188,8 @@ def words(ws):
     return b''.join(struct.pack('>I', w & 0xFFFFFFFF) for w in ws)
 
 
-def self_test():
-    keys = admitted_keys()
+def self_test(profile=7):
+    keys = admitted_keys(profile)
     addi3, blr, lwz = 0x38600001, 0x4E800020, 0x80630000
     good = make_elf([(0x80003100, words([addi3, lwz, blr]), 5, None)])
     assert scan_image(good, keys) == 3, 'good image'
@@ -173,11 +203,29 @@ def self_test():
             return str(e)
         raise SystemExit('devkit_scan self-test: %s was accepted' % what)
 
+    def accepted(img, what):
+        try:
+            return scan_image(img, keys)
+        except Refused as e:
+            raise SystemExit('devkit_scan self-test: %s refused: %s' % (what, e))
+
     lfs, lwarx, ps_add, eciwx, mfmsr, sc = 0xC0230000, 0x7C601828, 0x1060202A, 0x7C60026C, 0x7C6000A6, 0x44000002
-    for name, w in (('lfs', lfs), ('lwarx', lwarx), ('paired single', ps_add), ('eciwx', eciwx), ('mfmsr', mfmsr),
-                    ('sc', sc), ('zero word', 0)):
+    words_refused = (('lwarx', lwarx), ('paired single', ps_add), ('eciwx', eciwx), ('mfmsr', mfmsr),
+                     ('sc', sc), ('zero word', 0))
+    for name, w in words_refused:
         msg = refused(make_elf([(0x80003100, words([addi3, w, blr]), 5, None)]), name, '0x%08x' % w)
         assert 'address 0x80003104' in msg, 'offset missing for ' + name
+    if profile >= 8:
+        # Profile 8 admits the scalar float forms and still refuses the forms it does not list.
+        for name, w in (('lfs', lfs), ('fadds', 0xEC64282A), ('fmul with a varied FRC', 0xFC6401B2)):
+            assert accepted(make_elf([(0x80003100, words([w]), 5, None)]), name) == 1, name + ' admitted'
+        for name, w in (('fres', 0xEC602030), ('frsqrte', 0xFC602034), ('fsqrts', 0xEC60202C),
+                        ('fsqrt', 0xFC60202C)):
+            msg = refused(make_elf([(0x80003100, words([0xEC64282A, w]), 5, None)]), name, '0x%08x' % w)
+            assert 'address 0x80003104' in msg, 'offset missing for ' + name
+    else:
+        msg = refused(make_elf([(0x80003100, words([addi3, lfs, blr]), 5, None)]), 'lfs', '0xc0230000')
+        assert 'address 0x80003104' in msg, 'offset missing for lfs'
     # mfspr of an SPR that is not LR, CTR or XER (SPR 1008) and mftb are refused; mflr is accepted.
     spr1008 = 0x7C6002A6 | (((1008 & 0x1F) << 5 | (1008 >> 5)) << 11)
     refused(make_elf([(0x80003100, words([spr1008]), 5, None)]), 'mfspr 1008')
@@ -196,22 +244,63 @@ def self_test():
     refused(make_elf([(0x80003100, words([blr]), 5, 0x02000000)]), 'segment over 24 MiB', 'outside')
     refused(make_elf([(0x80003102, words([blr]), 5, None)]), 'unaligned code', 'aligned')
     refused(make_elf([(0x80003100, words([blr]), 4, None)]), 'no executable segment', 'no executable')
-    print('DEVKIT_SCAN_SELF_TEST_PASS keys=%d' % len(keys))
+
+    # Opcodes 59 and 63 key per form: the FRC operand of an A-form is not part of its key, and
+    # forms that share a five-bit XO under a different ten-bit XO stay distinct.
+    def same_key(a, b, what):
+        assert key_of(a) == key_of(b), what + ': %r and %r' % (key_of(a), key_of(b))
+
+    def other_key(a, b, what):
+        assert key_of(a) != key_of(b), what + ': both %r' % (key_of(a),)
+
+    fadds, fadds_frc = 0xEC64282A, 0xEC64302A
+    fmul, fmul_frc, fmadd = 0xFC640172, 0xFC6401B2, 0xFC64317A
+    assert len(key_of(fadds)) == 2 and key_of(fadds)[0] == 59, 'op-59 key shape'
+    same_key(fadds, fadds_frc, 'fadds keys vary with FRC')
+    same_key(fmul, fmul_frc, 'fmul keys vary with FRC')
+    other_key(fmul, fmadd, 'fmul and fmadd share a key')
+    other_key(0xFE832000, 0xFE880080, 'fcmpu and mcrfs share a key')
+    other_key(0xFC60048E, 0xFD4A1D8E, 'mffs and mtfsf share a key')
+    other_key(0xFC602090, 0xFC602210, 'fmr and fabs share a key')
+    other_key(0xFC602090, 0xFC602110, 'fmr and fnabs share a key')
+    other_key(0xFC602210, 0xFC602110, 'fabs and fnabs share a key')
+    assert not (A_FORM_63 & X_FORM_63_LOW5), 'opcode-63 low-five sets intersect'
+    # End to end through scan_image with a local key set: fadds is admitted, fsqrts is refused.
+    fadds_only = {(59, 21)}
+    assert scan_image(make_elf([(0x80003100, words([fadds]), 5, None)]), fadds_only) == 1, 'fadds admitted'
+    try:
+        scan_image(make_elf([(0x80003100, words([fadds, 0xEC60202C]), 5, None)]), fadds_only)
+    except Refused as e:
+        assert '0xec60202c' in str(e) and 'address 0x80003104' in str(e), 'fsqrts refusal: ' + str(e)
+    else:
+        raise SystemExit('devkit_scan self-test: fsqrts was accepted')
+    if profile >= 8:
+        print('DEVKIT_SCAN_SELF_TEST_PASS profile=%d keys=%d' % (profile, len(keys)))
+    else:
+        print('DEVKIT_SCAN_SELF_TEST_PASS keys=%d' % len(keys))
     return 0
 
 
 def main(argv):
-    if argv == ['--self-test']:
-        return self_test()
-    if len(argv) == 2 and argv[0] == 'scan':
+    profile, rest = 7, list(argv)
+    if '--profile' in rest:
+        at = rest.index('--profile')
+        if at + 1 >= len(rest) or not rest[at + 1].isdigit() or int(rest[at + 1]) < 1:
+            print('devkit_scan: --profile needs a positive integer', file=sys.stderr)
+            return 2
+        profile = int(rest[at + 1])
+        del rest[at:at + 2]
+    if rest == ['--self-test']:
+        return self_test(profile)
+    if len(rest) == 2 and rest[0] == 'scan':
         try:
-            n = scan_file(argv[1])
+            n = scan_file(rest[1], profile=profile)
         except Refused as e:
             print('devkit_scan: ' + str(e), file=sys.stderr)
             return 1
         print('DEVKIT_SCAN_PASS words=%d' % n)
         return 0
-    print('usage: devkit_scan.py scan FILE.elf | --self-test', file=sys.stderr)
+    print('usage: devkit_scan.py scan FILE.elf [--profile N] | --self-test [--profile N]', file=sys.stderr)
     return 2
 
 

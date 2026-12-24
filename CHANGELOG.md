@@ -3,6 +3,41 @@
 All notable changes to GameCubicle are recorded here. The product version is in
 `VERSION`; GSD milestone labels are planning checkpoints and do not name releases.
 
+## [0.2.0] - 2026-12-24
+
+### Added
+
+- Profile 8 `homebrew-fpu-1` adds scalar single- and double-precision operations,
+  FPSCR state, a register inspector and a hard-float SysV devkit.
+- The Handmade Math vector and arithmetic subset and scalar skeeto/mandel-simd
+  run through the machine. A profile 8 replay draws the frozen 8x8 image through
+  GX and compares the native 32x12 YUYV capture with an independent frame.
+- The normal and ASan/UBSan gates cover `fpu_api`, profile 8 sweep and fuzz,
+  the render and its negative controls.
+
+### Limits
+
+- The scalar model is spec-derived and hardware-unverified. Gekko double behavior
+  includes inference. The 25-bit `fmul(s)` operand rounding quirk and exact
+  `fres` and `frsqrte` tables remain outside the model. Paired singles, GQR,
+  float printf and trigonometric libm remain unsupported.
+- No libogc/SDK, hardware, retail or third-party GameCube compatibility claim.
+- The Steam Deck normal runtime missed its bound. QUAL-02 remains open,
+  relative cost is unmeasured and no further Deck sitting is authorized.
+  Historical cost misses remain open. The capped audio timing sitting remains
+  closed and incomplete.
+
+### Artifact inventory and notices
+
+- `gamecubicle-core-preview-linux-x86_64.zip` contains the libretro core,
+  installer, launcher, license and notices. The release also includes
+  `SHA256SUMS`, these notes and source tag `v0.2.0`.
+- GameCubicle uses Apache-2.0. The package includes the OpenSSL notice.
+  Handmade Math (CC0-1.0, `661fef0`) and skeeto/mandel-simd (Unlicense,
+  `1e9cf34`) supply workload evidence. The source includes the generated
+  scalar image and its derived frame. Upstream workload sources, built
+  workload guests and the producer archive stay local. The ZIP ships no games.
+
 ## [0.1.0] - 2026-12-20
 
 First public preview, closing milestone v1.5 "Run third-party integer C".

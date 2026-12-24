@@ -1,6 +1,6 @@
 /* homebrew-cpu-1 seeded fuzz, bounded state digests, partition independence and scheduler recheck, public API only.
  *
- * usage: cpu_fuzz_api <vectors.txt> [--wrong-leak[=window|ram]]
+ * usage: cpu_fuzz_api <vectors.txt> [--profile 8] [--wrong-leak[=window|ram|fpr|fpscr|msr]]
  *
  * Corpus: the words of the admit vectors that retire, and their one-bit neighbours, picked by a seeded xorshift32
  * (seed 0x46D0C0DE, shifts 13, 17, 5) until FUZZ_WORDS words have run. Each word runs alone from a fresh image
@@ -13,9 +13,13 @@
  * programs end in the same state under budgets 1, 3 and 4096, and six stores to the AI control register that ask
  * for a scheduler recheck end in the same state under budgets 1 and 4096.
  *
+ * --profile 8 creates homebrew-fpu-1, narrows the corpus to the Phase-50 single-form and Phase-51 double admit
+ * vectors that retire, and mixes all 32 FPRs, FPSCR and MSR into the same digest. The default profile-7 run gates
+ * those three reads on GC_CAP_FPU, so its digest, floors and partitions stay byte-identical.
+ *
  * --wrong-leak (default window) perturbs the post-state digest of the first refusal inside a window; --wrong-leak=ram
- * perturbs a byte outside the windows on the first sampled word. Each exits 42 only when exactly that planted
- * difference is the one reported. */
+ * perturbs a byte outside the windows on the first sampled word; --wrong-leak=fpr|fpscr|msr perturbs that field of
+ * the profile-8 digest. Each exits 42 only when exactly that planted difference is the one reported. */
 #include <gamecubicle/gamecubicle.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,7 +54,11 @@ static uint32_t rng(void) {
     return rng_state = x;
 }
 
-static enum { LEAK_NONE, LEAK_WINDOW, LEAK_RAM } leak;
+static enum { LEAK_NONE, LEAK_WINDOW, LEAK_RAM, LEAK_FPR, LEAK_FPSCR, LEAK_MSR } leak;
+/* take_bounded's perturbation codes; 0 is the unperturbed digest. */
+enum { PERTURB_NONE = 0, PERTURB_WINDOW = 1, PERTURB_FPR = 2, PERTURB_FPSCR = 3, PERTURB_MSR = 4 };
+static int profile8;   /* --profile 8: the Phase-50 single-form corpus and the FPR/FPSCR/MSR digest */
+static int fpu_digest; /* set from GC_CAP_FPU on the created machine */
 static unsigned leaks_detected, leaks_planted;
 
 /* ---- image ------------------------------------------------------------------------------------------- */
@@ -104,7 +112,8 @@ static const uint32_t window_base[3] = {ENTRY, UINT32_C(0x80100000), UINT32_C(0x
 
 struct digest { uint64_t bounded; uint64_t ticks; uint32_t pc; };
 
-/* perturb: flip one byte of the first window as read, as if the word had mutated memory. */
+/* perturb: PERTURB_WINDOW flips one byte of the first window as read, as if the word had mutated memory;
+ * PERTURB_FPR/PERTURB_FPSCR/PERTURB_MSR flip that field of the profile-8 digest. */
 static struct digest take_bounded(const gc_machine *m, int perturb) {
     gc_registers r;
     gc_control_registers lr;
@@ -121,10 +130,24 @@ static struct digest take_bounded(const gc_machine *m, int perturb) {
     h = mix(h, (uint64_t)lr.lr << 32 | ctr.ctr);
     h = mix(h, (uint64_t)x.xer);
     h = mix(h, t.ticks);
+    if (fpu_digest) {
+        /* Only the FPU-capable machine reads these, so the default profile-7 digest stays byte-identical. */
+        gc_float_registers f;
+        gc_interrupt_state s;
+        f.struct_size = sizeof(f);
+        s.struct_size = sizeof(s);
+        CHECK(gc_read_float_registers(m, &f) == GC_OK && gc_read_interrupt_state(m, &s) == GC_OK);
+        if (perturb == PERTURB_FPR) f.fpr[0] ^= 1;
+        if (perturb == PERTURB_FPSCR) f.fpscr ^= 1;
+        if (perturb == PERTURB_MSR) s.msr ^= 1;
+        for (unsigned i = 0; i < 32; ++i) h = mix(h, f.fpr[i]);
+        h = mix(h, (uint64_t)f.fpscr);
+        h = mix(h, (uint64_t)s.msr);
+    }
     static uint8_t window[4096];
     for (unsigned i = 0; i < 3; ++i) {
         CHECK(gc_read_memory(m, window_base[i], window, sizeof(window)) == GC_OK);
-        if (perturb && i == 1) window[8] ^= 1;
+        if (perturb == PERTURB_WINDOW && i == 1) window[8] ^= 1;
         h = mix_buffer(h, window, sizeof(window));
     }
     struct digest d = {h, t.ticks, r.pc};
@@ -174,6 +197,32 @@ static uint32_t hex_word(const char *text) {
     return v;
 }
 
+/* The 32 scalar single-precision forms Phase 50 admits, by the vector case label before the slash. */
+static const char *phase50_forms[] = {"lfs", "lfsu", "stfs", "stfsu", "lfsx", "lfsux", "stfsx", "stfsux",
+                                      "fadds", "fsubs", "fmuls", "fdivs",
+                                      "fmadds", "fmsubs", "fnmadds", "fnmsubs",
+                                      "fsel", "fneg", "fabs", "fnabs", "fmr", "frsp",
+                                      "fctiw", "fctiwz", "fcmpo", "fcmpu", "mcrfs",
+                                      "mffs", "mtfsf", "mtfsfi", "mtfsb0", "mtfsb1"};
+/* The 17 double-specific forms Phase 51 admits, by the same vector case label. */
+static const char *phase51_forms[] = {"lfd", "lfdu", "lfdx", "lfdux", "stfd", "stfdu", "stfdx", "stfdux", "stfiwx",
+                                      "fadd", "fsub", "fmul", "fdiv", "fmadd", "fmsub", "fnmadd", "fnmsub"};
+
+static int label_in(const char *label, size_t length, const char *const *forms, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+        if (strlen(forms[i]) == length && !strncmp(label, forms[i], length)) return 1;
+    return 0;
+}
+
+static int profile8_form(const char *line) {
+    if (strncmp(line, "case=", 5)) return 0;
+    const char *slash = strchr(line + 5, '/');
+    if (!slash) return 0;
+    const size_t length = (size_t)(slash - (line + 5));
+    return label_in(line + 5, length, phase50_forms, sizeof(phase50_forms) / sizeof(phase50_forms[0])) ||
+           label_in(line + 5, length, phase51_forms, sizeof(phase51_forms) / sizeof(phase51_forms[0]));
+}
+
 static void read_corpus(const char *path) {
     FILE *f = fopen(path, "r");
     CHECK(f);
@@ -181,10 +230,17 @@ static void read_corpus(const char *path) {
     while (fgets(line, sizeof(line), f)) {
         const char *w = strstr(line, " word=");
         if (line[0] == '#' || !w || !strstr(line, "out:stop=GC_BUDGET_EXHAUSTED")) continue;
+        if (profile8 && !profile8_form(line)) continue;
         const uint32_t word = hex_word(w + 6);
-        unsigned i = 0;
-        while (i < corpus_count && corpus[i] != word) ++i;
-        if (i == corpus_count) { CHECK(corpus_count < MAX_CORPUS); corpus[corpus_count++] = word; }
+        if (profile8) {
+            /* The profile-8 corpus is every single- and double-form admit vector that retires (one per vector). */
+            CHECK(corpus_count < MAX_CORPUS);
+            corpus[corpus_count++] = word;
+        } else {
+            unsigned i = 0;
+            while (i < corpus_count && corpus[i] != word) ++i;
+            if (i == corpus_count) { CHECK(corpus_count < MAX_CORPUS); corpus[corpus_count++] = word; }
+        }
     }
     fclose(f);
     CHECK(corpus_count >= 500);
@@ -193,10 +249,17 @@ static void read_corpus(const char *path) {
 static int is_memory_form(uint32_t word) {
     static const uint16_t ext[] = {23, 55, 87, 119, 279, 311, 343, 375, 534, 790, 151, 183, 215, 247, 407, 439, 662,
                                    918, 54, 86, 246, 278, 982, 1014};
+    static const uint16_t ext_fpu[] = {535, 567, 663, 695, 599, 631, 727, 759, 983};
     const unsigned op = word >> 26, x = (word >> 1) & 0x3ffu;
     if (op >= 32 && op <= 47) return 1;
+    /* The Phase-50 D-form singles and the Phase-51 D-form doubles only count on the FPU-capable run, so the
+     * default counter is unchanged. */
+    if (fpu_digest && (op == 48 || op == 49 || op == 50 || op == 51 || op == 52 || op == 53 || op == 54 ||
+                       op == 55)) return 1;
     if (op != 31) return 0;
     for (size_t i = 0; i < sizeof(ext) / sizeof(ext[0]); ++i) if (ext[i] == x) return 1;
+    if (fpu_digest)
+        for (size_t i = 0; i < sizeof(ext_fpu) / sizeof(ext_fpu[0]); ++i) if (ext_fpu[i] == x) return 1;
     return 0;
 }
 
@@ -251,10 +314,16 @@ static void fuzz_word(gc_machine *m, unsigned index, uint32_t word) {
         return;
     }
     if (p.retired != 0 || p.instruction != word || p.pc != before.pc) report("progress", index, word, 0);
-    const int planted_window = leak == LEAK_WINDOW && leaks_planted == 0;
-    if (planted_window) ++leaks_planted;
-    const struct digest after = take_bounded(m, planted_window);
-    if (after.bounded != before.bounded || after.ticks != before.ticks) report("bounded-digest", index, word, planted_window);
+    int planted = PERTURB_NONE;
+    if (leaks_planted == 0) {
+        if (leak == LEAK_WINDOW) planted = PERTURB_WINDOW;
+        else if (leak == LEAK_FPR) planted = PERTURB_FPR;
+        else if (leak == LEAK_FPSCR) planted = PERTURB_FPSCR;
+        else if (leak == LEAK_MSR) planted = PERTURB_MSR;
+    }
+    if (planted) ++leaks_planted;
+    const struct digest after = take_bounded(m, planted);
+    if (after.bounded != before.bounded || after.ticks != before.ticks) report("bounded-digest", index, word, planted);
     const int sampled = (refused + faulted) % FULL_STRIDE == 0;
     if (p.stop == GC_UNSUPPORTED) ++refused; else ++faulted;
     if (sampled) {
@@ -369,7 +438,13 @@ int main(int argc, char **argv) {
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--wrong-leak") || !strcmp(argv[i], "--wrong-leak=window")) leak = LEAK_WINDOW;
         else if (!strcmp(argv[i], "--wrong-leak=ram")) leak = LEAK_RAM;
-        else { fprintf(stderr, "CPU_FUZZ_FAIL unknown argument %s\n", argv[i]); return 1; }
+        else if (!strcmp(argv[i], "--wrong-leak=fpr")) leak = LEAK_FPR;
+        else if (!strcmp(argv[i], "--wrong-leak=fpscr")) leak = LEAK_FPSCR;
+        else if (!strcmp(argv[i], "--wrong-leak=msr")) leak = LEAK_MSR;
+        else if (!strcmp(argv[i], "--profile") && i + 1 < argc) {
+            CHECK(!strcmp(argv[++i], "8"));
+            profile8 = 1;
+        } else { fprintf(stderr, "CPU_FUZZ_FAIL unknown argument %s\n", argv[i]); return 1; }
     }
     read_corpus(argv[1]);
 
@@ -377,8 +452,13 @@ int main(int argc, char **argv) {
     static uint8_t bytes[IMAGE_BYTES];
     const size_t size = build_image(bytes, first, 2);
     gc_machine *m = NULL;
-    const gc_create_options options = {sizeof(options), 0, GC_PROFILE_HOMEBREW_CPU, GC_CONTENT_DOL};
+    const gc_profile_id profile_id = profile8 ? GC_PROFILE_HOMEBREW_FPU : GC_PROFILE_HOMEBREW_CPU;
+    const gc_create_options options = {sizeof(options), 0, profile_id, GC_CONTENT_DOL};
     CHECK(gc_create_homebrew_ex(&options, bytes, size, &m) == GC_OK);
+    uint32_t caps = 0;
+    CHECK(gc_query_capabilities(m, &caps) == GC_OK);
+    fpu_digest = (caps & GC_CAP_FPU) != 0;
+    if (leak == LEAK_FPR || leak == LEAK_FPSCR || leak == LEAK_MSR) CHECK(fpu_digest);
     gc_guest_time t;
     t.struct_size = sizeof(t);
     CHECK(gc_read_guest_time(m, &t) == GC_OK && t.ticks_per_retired == 3u);
@@ -397,7 +477,9 @@ int main(int argc, char **argv) {
                     leaks_planted, leaks_detected);
             return 1;
         }
-        fprintf(stderr, "EXPECTED_CPU_FUZZ_WRONG_LEAK kind=%s\n", leak == LEAK_RAM ? "ram" : "window");
+        const char *kind = leak == LEAK_RAM ? "ram" : leak == LEAK_WINDOW ? "window" :
+                           leak == LEAK_FPR ? "fpr" : leak == LEAK_FPSCR ? "fpscr" : "msr";
+        fprintf(stderr, "EXPECTED_CPU_FUZZ_WRONG_LEAK kind=%s\n", kind);
         return 42;
     }
     const unsigned faulted_total = faulted;

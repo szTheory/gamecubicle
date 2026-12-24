@@ -1,0 +1,111 @@
+{
+  "schema": "gamecubicle.fpu-upstream-admission.v1",
+  "local_use": true,
+  "redistribution_authorized": false,
+  "publication_authorized": false,
+  "upstreams": [
+    {
+      "name": "HandmadeMath/HandmadeMath",
+      "url": "https://github.com/HandmadeMath/HandmadeMath",
+      "commit": "661fef0893bccfe30342049e848b8d54e7430234",
+      "license": {
+        "id": "CC0-1.0",
+        "evidence_file": "LICENSE",
+        "sha256": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
+      },
+      "files": [
+        {
+          "path": "HandmadeMath.h",
+          "bytes": 105855,
+          "sha256": "21a425ad8d55a25b17c949243226219c0eccf6ed8edf67915ea0804c75b1eb79"
+        },
+        {
+          "path": "LICENSE",
+          "bytes": 6555,
+          "sha256": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673"
+        },
+        {
+          "path": "test/HandmadeTest.h",
+          "bytes": 16622,
+          "sha256": "919f6ac1a4c98bbd71bfe5c6c52bab85917c4f07accd98ff715f46d0cb812919"
+        },
+        {
+          "path": "test/initializer.h",
+          "bytes": 997,
+          "sha256": "511644b687b3d003677954008ec7bd4f17b7a16e7157f32a5d2829fd716fece4"
+        },
+        {
+          "path": "test/HandmadeMath.c",
+          "bytes": 88,
+          "sha256": "5c15f1b5a2216c1bd4a0b348ef2de1c168c5f4012e49e0aa1a79552a808e94be"
+        },
+        {
+          "path": "test/categories/Initialization.h",
+          "bytes": 8947,
+          "sha256": "32f9a1440f27c8f76b79897b6194453b9ac1bf3af30812f89bc2472c13d13fcd"
+        },
+        {
+          "path": "test/categories/VectorOps.h",
+          "bytes": 7834,
+          "sha256": "7ba69fa9110889a15d44ec6812ab826bccde085b39ced349bbded01970052aa5"
+        },
+        {
+          "path": "test/categories/Addition.h",
+          "bytes": 9843,
+          "sha256": "035cab82daeec25b5a62e0eb2a9b738d45747ba7ca8489e868a7f3e14459db10"
+        },
+        {
+          "path": "test/categories/Subtraction.h",
+          "bytes": 9670,
+          "sha256": "e78c34dae9857a4f8a4d79b8e8f9b34f044e917db6a54e0d66a2a69a67d4a153"
+        },
+        {
+          "path": "test/categories/Multiplication.h",
+          "bytes": 27984,
+          "sha256": "db9be3c63fe610c192085eae105a172d6dc25cd81fefd37d061e782a224d4c61"
+        },
+        {
+          "path": "test/categories/Division.h",
+          "bytes": 13250,
+          "sha256": "f99f7d95cbe69cb40065d96f0fe1916935d886cf69e3a5d066f5b4f8ba950e9b"
+        },
+        {
+          "path": "test/categories/Equality.h",
+          "bytes": 1481,
+          "sha256": "b15e832591849accac12edaf3979292ee42df1184df5f83500462226b5e8a9c5"
+        }
+      ],
+      "known_answer_source": "The upstream test files at the pinned commit; the tests are built and registered by this phase and executed in Phase 51.",
+      "notes": "Vector and arithmetic categories only; no trig category is compiled. The vector-op header also registers its one matrix-transpose test."
+    },
+    {
+      "name": "skeeto/mandel-simd",
+      "url": "https://github.com/skeeto/mandel-simd",
+      "commit": "1e9cf34e93cfaa60fba487e722dec2cc33e89ca3",
+      "license": {
+        "id": "Unlicense",
+        "evidence_file": "UNLICENSE",
+        "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+      },
+      "files": [
+        {
+          "path": "mandel.c",
+          "bytes": 4589,
+          "sha256": "9022e0f0aba26925a7cf4393e5b051e7d36a314f8beb149e33959c64fcb1648e"
+        },
+        {
+          "path": "mandel.h",
+          "bytes": 197,
+          "sha256": "3265eb9ba84ee0c1ff6aa8d2fd67b1f19d26a92772f553a16f9275611e1b7eb2"
+        },
+        {
+          "path": "UNLICENSE",
+          "bytes": 1211,
+          "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+        }
+      ],
+      "known_answer_source": "None upstream; an independent project image model is written in Phase 52.",
+      "notes": "Scalar mandel_basic only; the SIMD variants are not admitted or compiled."
+    }
+  ]
+}

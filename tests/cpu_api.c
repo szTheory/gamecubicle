@@ -437,6 +437,14 @@ static void profile_contract(gc_machine *cpu) {
           !strcmp(info.name, GC_HOMEBREW_CPU_PROFILE) && !strcmp(info.name, "homebrew-cpu-1"));
     gc_destroy(gx);
 
+    gc_machine *fpu = create(GC_PROFILE_HOMEBREW_FPU, &im);
+    uint32_t fpu_caps = 0;
+    CHECK(gc_query_capabilities(fpu, &fpu_caps) == GC_OK && fpu_caps == (caps | GC_CAP_FPU) && fpu_caps == 130679u);
+    CHECK(gc_require_capabilities(fpu, GC_CAP_FPU) == GC_OK);
+    CHECK(gc_query_profile(fpu, &info) == GC_OK && info.id == GC_PROFILE_HOMEBREW_FPU &&
+          !strcmp(info.name, GC_HOMEBREW_FPU_PROFILE) && !strcmp(info.name, "homebrew-fpu-1"));
+    gc_destroy(fpu);
+
     gc_progress p;
     CHECK(gc_load_homebrew(cpu, GC_CONTENT_DOL, im.bytes, im.size) == GC_OK && xer_of(cpu) == 0);
     CHECK(gc_advance(cpu, 3, &p) == GC_OK && p.retired == 3 && xer_of(cpu) == UINT32_C(0xc0000000));

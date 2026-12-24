@@ -1,0 +1,46 @@
+{
+  "schema": "gamecubicle.fpu-recipe.v1",
+  "base": "fixtures/compiled/recipe.json",
+  "compile": [
+    "-target",
+    "powerpc-freestanding",
+    "-mcpu=750",
+    "-mno-altivec",
+    "-O{opt}",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-stack-protector",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-pic",
+    "-fno-pie",
+    "-fomit-frame-pointer",
+    "-fno-lto",
+    "-fno-optimize-sibling-calls",
+    "-mfloat-abi=hard",
+    "-ffp-contract=off",
+    "-I",
+    "devkit/include"
+  ],
+  "link": [
+    "-nostdlib",
+    "-Wl,-T,<workload link.ld>",
+    "-Wl,--build-id=none",
+    "-Wl,--no-undefined",
+    "-Wl,-z,max-page-size=4"
+  ],
+  "forbidden": [
+    "-ffast-math",
+    "-Ofast",
+    "-msoft-float",
+    "-mfloat-abi=softfp",
+    "-mhard-float",
+    "-maltivec",
+    "-mabi=altivec"
+  ],
+  "optimization": [
+    "O2",
+    "Os"
+  ]
+}

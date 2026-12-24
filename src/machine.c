@@ -8,11 +8,13 @@
 #include "ai.h"
 #include "audio_ring.h"
 #include "gx.h"
+#include "fpu.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
 #include "test_si.h"
 #include "test_int.h"
 #include "test_ai.h"
+#include "test_fpu.h"
 static unsigned allocation_failure;
 static size_t allocation_attempts, allocation_outstanding;
 int gc_test_alloc_fail_at(unsigned index) {
@@ -58,7 +60,7 @@ struct gc_machine {
     gc_stop terminal;
     uint32_t fault_instruction;
     /* Set once from the profile descriptor; behavior reads these flags, never profile ids. */
-    uint8_t timed, windows, input, has_intr, ext;
+    uint8_t timed, windows, input, has_intr, ext, fp;
     uint64_t ticks; /* Model ticks since reset: K per retired instruction, never cycles. */
     gc_vi vi;       /* Video-interface register file and beam; used only where windows is set. */
     /* Serial-interface register file and the private host pad store; both embedded, so the profile adds no
@@ -74,6 +76,9 @@ struct gc_machine {
     uint8_t video_valid;
     /* Interrupt state (profiles with GC_CAP_INTERRUPT only; embedded, no allocation, reset by gc_reset). */
     gc_intr intr;
+    /* Scalar floating-point state (profiles with GC_CAP_FPU only; embedded, no allocation, reset by gc_reset
+     * and zeroed again on a successful replacement). */
+    gc_fpu fpu;
     gc_ai ai;
     gc_audio_ring *audio;
     gc_gx *gx;
@@ -110,6 +115,9 @@ _Static_assert(sizeof(gc_interrupt_state) == 56 && offsetof(gc_interrupt_state, 
                offsetof(gc_interrupt_state, pending) == 32 && offsetof(gc_interrupt_state, reserved) == 36 &&
                offsetof(gc_interrupt_state, taken_external) == 40 && offsetof(gc_interrupt_state, taken_decrementer) == 48,
                "public gc_interrupt_state layout changed");
+_Static_assert(sizeof(gc_float_registers) == 264 && offsetof(gc_float_registers, struct_size) == 0 &&
+               offsetof(gc_float_registers, fpscr) == 4 && offsetof(gc_float_registers, fpr) == 8,
+               "public gc_float_registers layout changed");
 _Static_assert(GC_INT_EXTERNAL_PENDING == 1u && GC_INT_DECREMENTER_PENDING == 2u && GC_INT_DELIVERABLE == 4u,
                "public interrupt pending bits changed");
 _Static_assert(GC_PAD_PORTS == GC_SI_PORTS && GC_PAD_NONE == 0 && GC_PAD_STANDARD == 1 && GC_PAD_MOTOR_STOP == 0 &&
@@ -146,10 +154,11 @@ static uint32_t signed_immediate(uint32_t word) {
 /* True for every profile that owns the flat guest RAM and accepts the measured
  * homebrew-family forms; false only for the fixed synthetic profile. */
 static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFILE_SYNTHETIC; }
-/* One row per profile, indexed by gc_profile_id. The timed, windows, input, intr and ext columns are copied into
+/* One row per profile, indexed by gc_profile_id. The timed, windows, input, intr, ext and fp columns are copied into
  * the machine and are the only per-profile flags that behavior reads (time-base decode, the alias and
- * hardware windows, the VI beam, the input-gated region rows, the interrupt forms and delivery, and the
- * homebrew-cpu-1 decode forms; ext implies intr). The family column is read only by the constructor option
+ * hardware windows, the VI beam, the input-gated region rows, the interrupt forms and delivery, the
+ * homebrew-cpu-1 decode forms and the scalar floating-point forms; ext implies intr and fp implies ext). The
+ * family column is read only by the constructor option
  * validation; the decode forms read homebrew_family(), which compares the profile id with the
  * synthetic profile. That id is also compared where the synthetic profile differs in storage or
  * completion: gc_destroy, gc_reset, gc_load, gc_load_homebrew and the two completion-pc tests in
@@ -157,27 +166,31 @@ static int homebrew_family(const gc_machine *m) { return m->profile != GC_PROFIL
 typedef struct gc_profile_desc {
     const char *name;
     uint32_t caps;
-    uint8_t family, timed, windows, input, intr, ext;
+    uint8_t family, timed, windows, input, intr, ext, fp;
 } gc_profile_desc;
 #define GC_BASE_CAPS (GC_CAP_DIRECT_ENTRY | GC_CAP_BOUNDED_ADVANCE | GC_CAP_INSPECTION)
 #define GC_HOMEBREW_CAPS (GC_BASE_CAPS | GC_CAP_DOL_LOAD | GC_CAP_ELF_LOAD)
 #define GC_SI_CAPS (GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO | GC_CAP_INPUT)
 static const gc_profile_desc profile_desc[] = {
-    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0, 0, 0},
-    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0, 0, 0},
-    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0, 0, 0},
-    {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0, 0},
-    {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1, 0},
-    {GC_HOMEBREW_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO, 1, 1, 1, 1, 1, 0},
-    {GC_HOMEBREW_GX_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX, 1, 1, 1, 1, 1, 0},
+    {GC_PROFILE, GC_BASE_CAPS, 0, 0, 0, 0, 0, 0, 0},
+    {GC_HOMEBREW_PROFILE, GC_HOMEBREW_CAPS, 1, 0, 0, 0, 0, 0, 0},
+    {GC_HOMEBREW_VI_PROFILE, GC_HOMEBREW_CAPS | GC_CAP_GUEST_TIME | GC_CAP_MMIO | GC_CAP_VIDEO, 1, 1, 1, 0, 0, 0, 0},
+    {GC_HOMEBREW_SI_PROFILE, GC_SI_CAPS, 1, 1, 1, 1, 0, 0, 0},
+    {GC_HOMEBREW_INT_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT, 1, 1, 1, 1, 1, 0, 0},
+    {GC_HOMEBREW_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO, 1, 1, 1, 1, 1, 0, 0},
+    {GC_HOMEBREW_GX_AUDIO_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX, 1, 1, 1, 1, 1, 0, 0},
     {GC_HOMEBREW_CPU_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU,
-     1, 1, 1, 1, 1, 1},
+     1, 1, 1, 1, 1, 1, 0},
+    {GC_HOMEBREW_FPU_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU | GC_CAP_FPU,
+     1, 1, 1, 1, 1, 1, 1},
 };
 _Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO)==15991u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
                GC_PROFILE_HOMEBREW_INT == 4 && GC_PROFILE_HOMEBREW_AUDIO == 5 &&
                GC_PROFILE_HOMEBREW_GX_AUDIO == 6 && GC_CAP_GX == 16384u &&
                GC_PROFILE_HOMEBREW_CPU == 7 && GC_CAP_CPU == 32768u &&
-               sizeof(profile_desc) / sizeof(profile_desc[0]) == 8, "homebrew profile IDs or capabilities changed");
+               GC_PROFILE_HOMEBREW_FPU == 8 && GC_CAP_FPU == 65536u &&
+               (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU | GC_CAP_FPU) == 130679u &&
+               sizeof(profile_desc) / sizeof(profile_desc[0]) == 9, "homebrew profile IDs or capabilities changed");
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
  * and the hardware window holds only the video-interface block. Both aliases show the same
@@ -511,6 +524,10 @@ static void reset_machine(gc_machine *m) {
     vi_reset(&m->vi);
     si_reset(&m->si); /* the whole guest state; the host pad store is kept */
     intr_reset(&m->intr);
+    fpu_reset(&m->fpu);
+    /* Profile 8 keeps MSR[FP] set from reset so its own floating-point forms are admitted; the earlier
+     * profiles leave the register zero as before. */
+    if (m->fp) m->intr.msr |= GC_MSR_FP;
     memset(&m->ai,0,sizeof(m->ai)); m->ai.dma_period=GC_AI_PERIOD_FAST;
     if (m->gx) memset(m->gx, 0, sizeof(*m->gx));
     m->video_valid = 0; /* only the flag: no allocation, no pointer swap */
@@ -754,6 +771,16 @@ int gc_test_int_set_line(gc_machine *m, unsigned level) {
     m->intr.line = (uint8_t)level;
     return 1;
 }
+/* Floating-point seam (src/test_fpu.h). It refuses a machine without the floating-point flag, which is exactly
+ * homebrew-fpu-1. The whole copy is one commit after the last check; a refusal changes nothing. */
+int gc_test_fpu_set(gc_machine *m, const gc_float_registers *regs, uint32_t msr) {
+    if (!m || !m->fp || !regs || regs->struct_size != sizeof(gc_float_registers)) return 0;
+    memcpy(m->fpu.fpr, regs->fpr, sizeof(m->fpu.fpr));
+    m->fpu.fpscr = regs->fpscr;
+    if (msr & GC_MSR_FP) m->intr.msr |= GC_MSR_FP;
+    else m->intr.msr &= ~GC_MSR_FP;
+    return 1;
+}
 int gc_test_vi_consistent(const gc_machine *m) {
     if (!m || !m->timed) return 0;
     const gc_vi *v = &m->vi;
@@ -848,6 +875,7 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
         if (!m->gx) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
     }
     m->timed=row->timed; m->windows=row->windows; m->input=row->input; m->has_intr=row->intr; m->ext=row->ext;
+    m->fp=row->fp;
     m->ram_base=GC_HOMEBREW_RAM_BASE;
     m->ram_size=GC_HOMEBREW_RAM_SIZE;
     reset_machine(m); *out=m; return GC_OK;
@@ -895,6 +923,7 @@ gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
     return (required & ~available) ? GC_UNSUPPORTED_CAPABILITY : GC_OK;
 }
 
+#include "fpu_exec.h"
 #include "cpu.h"
 /* Latch the picture of the field that just ended (parity is the pre-flip parity, at the boundary's own
  * tick). The registers are read live here (project-defined: a fourth deviation beside the timing
@@ -915,8 +944,8 @@ static GC_NOINLINE void video_latch(gc_machine *m, unsigned parity, uint64_t at)
 }
 /* Exception entry (external or decrementer) retires nothing and leaves the clock alone.
  * interrupt.h pins the zero-tick cost used by the scheduler's bounds. */
-static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector) {
-    m->registers.pc = intr_enter(&m->intr, m->registers.pc, vector);
+static GC_NOINLINE void deliver_exception(gc_machine *m, uint32_t vector, const int fp) {
+    m->registers.pc = intr_enter_preserve(&m->intr, m->registers.pc, vector, fp);
 }
 /* The delivery check of the interrupt instantiation, in the locked order after the capability: EE; then the external
  * level, which is the private test line first and only when the stored PI mask is nonzero the device lines
@@ -931,29 +960,30 @@ static GC_ALWAYS_INLINE uint32_t pending_vector(gc_machine *m) {
     if (!(s->msr & GC_MSR_EE)) return 0;
     return intr_select(s, m->ticks / GC_TICKS_PER_TIMEBASE, external_level(m));
 }
-/* The per-instruction slice loop, specialized on the interrupt capability. It is an always-inline body that
- * gc_advance instantiates three times with constant `intr` and `ext`, selected once per call from the machine's
- * capability bytes: the legacy instantiation (intr == 0) has no delivery test in front of the fetch and no interrupt-only
- * decode form in step, because a legacy profile must not pay per instruction for a feature it does not have
- * (the pre-registered hot-loop rule measured that cost; see 20-BENCH.md). Three step() instantiations exist now, one
- * per capability combination. Delivery point, before the fetch, in the locked order: capability here (the constant),
+/* The per-instruction slice loop, specialized on the interrupt, homebrew-cpu-1 and scalar floating-point
+ * capabilities. It is an always-inline body that gc_advance instantiates four times with constant `intr`, `ext` and
+ * `fp`, selected once per call from the machine's capability bytes: the legacy instantiation (intr == 0) has no
+ * delivery test in front of the fetch and no interrupt-only decode form in step, because a legacy profile must not
+ * pay per instruction for a feature it does not have (the pre-registered hot-loop rule measured that cost; see
+ * 20-BENCH.md). Four step() instantiations exist now, one per capability combination; fp implies ext implies intr.
+ * Delivery point, before the fetch, in the locked order: capability here (the constant),
  * then EE, then the sources by priority inside intr_pending. A call that ends exactly before delivery leaves
  * pc at the instruction preceding entry (delivery happens at the first fetch of the next call), and nothing
  * is delivered in a terminal state (the loop test). */
 static GC_ALWAYS_INLINE void run_slice(gc_machine *m, gc_progress *progress, uint32_t end, const int intr,
-                                       const int ext) {
+                                       const int ext, const int fp) {
     while (progress->retired < end && m->terminal == GC_BUDGET_EXHAUSTED) {
         if (m->profile==GC_PROFILE_SYNTHETIC && m->registers.pc == GC_COMPLETION_PC) { m->terminal = GC_COMPLETE; break; }
         if (intr) {
             const uint32_t vector = pending_vector(m);
-            if (vector) deliver_exception(m, vector);
+            if (vector) deliver_exception(m, vector, fp);
         }
         uint32_t pc = m->registers.pc;
         uint32_t word;
         if ((pc & 3u) || !mapped(m,pc, 4)) {
             if (fetch_slow(m, pc, &word)) { m->terminal = GC_FETCH_FAULT; break; }
         } else word = read_word(m->ram + (pc - m->ram_base));
-        const int result = step(m, word, intr, ext);
+        const int result = step(m, word, intr, ext, fp);
         if (result != GC_BUDGET_EXHAUSTED) {
             if (result==GC_STEP_SCHEDULER_RECHECK) {
                 ++progress->retired;
@@ -998,9 +1028,10 @@ gc_status gc_advance(gc_machine *m, uint32_t budget, gc_progress *out) {
         if (clock_room < (uint64_t)work * GC_TICKS_PER_RETIRED)
             work = (uint32_t)(clock_room / GC_TICKS_PER_RETIRED);
         const uint32_t end = progress.retired + work;
-        if (ext) run_slice(m, &progress, end, 1, 1);
-        else if (intr) run_slice(m, &progress, end, 1, 0);
-        else run_slice(m, &progress, end, 0, 0);
+        if (m->fp) run_slice(m, &progress, end, 1, 1, 1);
+        else if (ext) run_slice(m, &progress, end, 1, 1, 0);
+        else if (intr) run_slice(m, &progress, end, 1, 0, 0);
+        else run_slice(m, &progress, end, 0, 0, 0);
 #ifdef GC_TEST_ALLOCATIONS
         if(m->profile==GC_PROFILE_HOMEBREW_AUDIO)++m->ai_scheduler_slices;
 #endif
@@ -1196,6 +1227,19 @@ gc_status gc_read_interrupt_state(const gc_machine *m, gc_interrupt_state *out) 
     *out=(gc_interrupt_state){(uint32_t)sizeof(gc_interrupt_state),0,settled.msr,settled.srr0,settled.srr1,
         intr_dec_read(&settled,tb),GC_PI_CAUSE_BIT16 | pi_device_bits(m),settled.pi_mask,pending,0,
         settled.taken_ext,settled.taken_dec};
+    return GC_OK;
+}
+/* Refusal order copied from gc_read_interrupt_state: NULL arguments, the capability (before out->struct_size is
+ * read, so an uninitialised output is never inspected), then the exact size. The whole 264-byte struct is written
+ * on success; every refusal leaves *out untouched. */
+gc_status gc_read_float_registers(const gc_machine *m, gc_float_registers *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    gc_status status=gc_require_capabilities(m,GC_CAP_FPU);
+    if (status!=GC_OK) return status;
+    if (out->struct_size!=sizeof(gc_float_registers)) return GC_INVALID_ARGUMENT;
+    gc_float_registers result={(uint32_t)sizeof(gc_float_registers),m->fpu.fpscr,{0}};
+    memcpy(result.fpr,m->fpu.fpr,sizeof(result.fpr));
+    *out=result;
     return GC_OK;
 }
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {

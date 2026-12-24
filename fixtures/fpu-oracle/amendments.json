@@ -1,0 +1,44 @@
+{
+  "amendments": [
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/sweep-verdicts.txt": "b47384fd963f593a53955ebeea4074a2e929b6948313420d3a3e765329b081a9",
+        "tools/fpu_reference.py": "7084c098fcb57f3c4b20f446c1bdd178a08b13a0cabc5ddb62dd9eba723f948d"
+      },
+      "manual_section": "tools/fpu_reference.py validate_vectors (ORAC-06 policy label/stop mapping)",
+      "reason": "Phase 49 review WR-02: a policy label must stop with the condition it names, so validate_vectors enforces the label-to-stop mapping; the sweep header records the new model digest."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/sweep-verdicts.txt": "cf1f14aed748c887cc70d9d829082199a12f10b38542700d31b54821af8d8f41",
+        "tools/fpu_reference.py": "7acc3c2df1247a570517bd07a3bbdb0766649b71319df7e351b8759856f25084"
+      },
+      "manual_section": "tools/fpu_reference.py EXPECTED_STOPS (ORAC-06 policy label/stop single source)",
+      "reason": "Phase 49 review IN-01: the label-to-stop map is single-sourced in the model as EXPECTED_STOPS so --check and --check-vectors cannot drift; the sweep header records the new model digest."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/known-answers.txt": "796a62e6fc13a4d88c1a7c2f3fd0a2ae059deb5fdbe6f9bcac3b2b394e73d327",
+        "fixtures/fpu-oracle/vectors.txt": "b504feb451ce8a06f66d2b82ed51bc80b1f9cffb34d7192adfc7e59d961e383d",
+        "tools/fpu_reference.py": "d30a3b9ea5fa04ae6521c3f3a144452e8ab0958e380eb184d52b59ef87168fb0"
+      },
+      "manual_section": "tools/fpu_reference.py fpscr_fpcc (FPCC bit correction: FL/FG/FE/FU at IBM bits 16-19, C preserved at bit 15)",
+      "reason": "PEM Table 2-4 places the compare condition bits FL/FG/FE/FU at FPSCR bits 16-19 with C at bit 15. The frozen model wrote the CR-ordered nibble at shift 13, so LT landed on C and GT/EQ/UN sat one bit high. This amendment shifts the nibble to 12 and clears only bits 16-19, preserving C; it adds GT/EQ/UN known answers with manual derivations. The decode-only sweep verdicts are unchanged."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/vectors.txt": "3fba4b83f4d0c610c33fa6974b1cbacc422307ebd3299c58fcd3bbb9be8e8d29",
+        "tools/fpu_reference.py": "b9af88b6192ea800b0575925480fe0bac21216454a84e6ae1e2f3e5b2e76845a"
+      },
+      "manual_section": "tools/fpu_reference.py _add_load/_add_store/_add_stfiwx (indexed rB operand)",
+      "reason": "Phase 50 review IN-01: every indexed load/store vector used r5=0, so the (rA|0)+rB address addition was untested. The generator now uses r4=address-0x100 and r5=0x100, which keeps each effective address and expected result identical while exercising a nonzero rB. Vectors regenerated (cases=2169); the decode-only Phase-49 sweep file is unchanged and the Phase-50 sweep header records the new model digest."
+    },
+    {
+      "inputs_sha256": {
+        "fixtures/fpu-oracle/semantics-ledger.tsv": "d91735330bc470883df4b9425ecec353d4eb273387de9ed7e68bdd510ee48d4e"
+      },
+      "manual_section": "fixtures/fpu-oracle/semantics-ledger.tsv memory_window (FP cached-RAM-only rule)",
+      "reason": "Phase 50 review WR-01: the memory_window row said FP accesses use cached RAM or the uncached alias, but the frozen State.mapped accepts cached RAM only. The implementation now matches the model, and the row is corrected to cached RAM only with the uncached and low physical aliases faulting, noting the deliberate divergence from the integer word policy."
+    }
+  ]
+}
