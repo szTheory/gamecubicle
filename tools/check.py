@@ -4142,7 +4142,8 @@ def package_stale_control(build, expected):
                     else:
                         value["argv"][0] += "-stale-probe"
                 elif target.name == "oracle.json":
-                    if target == source / "fixtures/game-2048/oracle.json":
+                    if target in (source / "fixtures/game-2048/oracle.json",
+                                  source / "fixtures/paired-guest/oracle.json"):
                         value["schema"] += ".stale-probe"
                     elif target == source / "fixtures/ai/oracle.json":
                         value["ancestry"]["derivation"] += " Stale probe."
