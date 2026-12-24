@@ -118,6 +118,7 @@ build-consumer/gamecubicle_consumer --surface fixtures/surface/fixture.elf build
 build-consumer/gamecubicle_consumer --vi fixtures/vi/fixture.elf
 build-consumer/gamecubicle_consumer --pad fixtures/si/fixture.elf nominal
 build-consumer/gamecubicle_consumer --irq fixtures/irq/fixture.elf nominal
+build-consumer/paired_replay fixtures/paired-guest/fixture.dol fixtures/paired-guest/replay.tsv
 ```
 
 The demonstration reader caps legacy files at 512 bytes, compiled-mode files at
@@ -222,9 +223,15 @@ rules are hardware-unverified; it has no DSP execution or playback. See the
 
 The [homebrew-fpu-1 profile](docs/homebrew-fpu-profile.md) adds scalar floating point
 in profile 8. The third-party float workloads and render exercise a bounded instruction
-set checked against an independent integer model. There are no paired singles, GQR,
+set checked against an independent integer model. Profile 8 excludes paired singles, GQR,
 `fres` or `frsqrte`. The tests establish no libogc/SDK, hardware, retail or third-party
 GameCube compatibility.
+
+The [homebrew-paired-1 profile](docs/homebrew-paired-profile.md) adds profile 9,
+with two inspectable lanes, restricted HID2 and GQR access, indexed quantized
+transfers and paired addition. The original marker guest uses a four-sample
+pad tape and the existing GX and VI route. Its five native YUYV frames and
+packed positions are checked against independent expectations.
 
 The 2048 play evidence is a scripted headless Linux x86-64 run in RetroArch: a grey 128-by-128
 board driven by a fixed direction tape, compared frame by frame with a frozen oracle. It is not

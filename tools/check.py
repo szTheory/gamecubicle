@@ -227,7 +227,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -1049,6 +1049,7 @@ SI_STAGES = (
              sources=(
                  "tests/paired_vectors.c",
                  "src/paired.h",
+                 "src/machine.c",
                  "src/cpu.h",
                  "CMakeLists.txt",
                  "fixtures/paired-oracle/native.tsv",
@@ -1060,10 +1061,37 @@ SI_STAGES = (
                  "tests/paired_vectors.c",
                  "src/fpu.h",
                  "src/fpu_exec.h",
+                 "src/machine.c",
                  "src/cpu.h",
                  "CMakeLists.txt",
              ),
              ctest=("paired_add",), inventories={"paired_add": {"add_vectors", "add_refusals"}}),
+    si_stage("57s", "tests/paired_sweep.c", requires="56p",
+             sources=(
+                 "tests/paired_sweep.c",
+                 "CMakeLists.txt",
+                 "src/paired.h",
+                 "src/paired_add.h",
+             ),
+             ctest=("paired_sweep", "paired_fuzz"),
+             inventories={"paired_sweep": {"paired_primary_sweep", "paired_spr_neighbors"},
+                          "paired_fuzz": {"paired_fuzz_cases", "paired_fuzz_partitions"}},
+             exit42=tuple({"exe": "paired_sweep", "flag": flag, "mode": "exact",
+                           "text": "EXPECTED_PAIRED_SWEEP_CONTROL"}
+                          for flag in ("--wrong-verdict", "--wrong-mask", "--wrong-leak"))),
+    si_stage("57p", "consumer/paired_replay.c", requires="57s",
+             sources=(
+                 "consumer/paired_replay.c",
+                 "CMakeLists.txt",
+                 "consumer/CMakeLists.txt",
+                 "tools/paired_replay.py",
+                 "fixtures/paired-guest/replay.tsv",
+                 "fixtures/paired-guest/fixture.dol",
+                 "tools/package_check.py",
+             ),
+             package=("initial_paired_replay", "relocated_paired_replay"),
+             hooks=(cpu_hook("tools/paired_replay.py", (), "PAIRED_REPLAY_INPUT_PASS", "PAIRED_REPLAY_INPUT_PASS"),),
+             ctest=("paired_replay",), inventories={"paired_replay": {"paired_public_replay", "wrong_input_rejected", "lane_order_rejected", "changed_frame_rejected"}}),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -4577,7 +4605,7 @@ def canonical(build, sanitizers=False):
     if sanitizers:
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
                       ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api",
-                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(set(si["ctest"]) - CPU_PYTHON_CTEST))]
+                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(set(si["ctest"]) - CPU_PYTHON_CTEST - {"paired_add", "paired_fuzz"}))]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")

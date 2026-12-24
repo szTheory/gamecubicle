@@ -542,13 +542,18 @@ def package_proof(build):
         require(not inside(work, ROOT), "consumer workspace must be outside producer tree")
         source = work / "consumer-source"; source.mkdir()
         for name in ("CMakeLists.txt", "main.c", "game_replay.c", "game_replay.h",
-                     "game_gx_replay.c", "game_gx_replay.h"):
+                     "game_gx_replay.c", "game_gx_replay.h", "paired_replay.c"):
             shutil.copy2(ROOT / "consumer" / name, source / name)
         prefix = work / "installed"
         caller = work / "caller-fixtures"; caller.mkdir()
         fixture_names = ("original-dol.dol","original-homebrew.elf","compiled.elf","surface.elf","vi.elf")
         guest_outputs = set(fixture_names) | {"fixture.elf", "surface.elf", "surface_fixture.h", "compiled_fixture.h",
                                               "installed-surface.pgm", "vi.elf", "vi_fixture.h"}
+        paired_files = ("fixture.dol", "replay.tsv")
+        paired_dir = ROOT / "fixtures/paired-guest"
+        for name in paired_files:
+            shutil.copy2(paired_dir / name, caller / name)
+        guest_outputs.update(paired_files)
         expected_fixtures = check.package_fixture_products()
         require(("game.elf" in expected_fixtures) == game_on,
                 "game fixture identity and installed-output evidence must land together")
@@ -654,7 +659,7 @@ def package_proof(build):
             require(sha(Path(selected[1])) == archive_sha, "installed archive identity mismatch")
             evidence.add("archive_identity")
             headers_by_source = {}
-            for translation_unit in ("main.c", "game_replay.c", "game_gx_replay.c"):
+            for translation_unit in ("main.c", "game_replay.c", "game_gx_replay.c", "paired_replay.c"):
                 deps = list(consumer_build.rglob(translation_unit + ".o.d"))
                 require(len(deps) == 1, "compiled %s dependency file missing" % translation_unit)
                 tokens = shlex.split(deps[0].read_text().replace("\\\n", " "))
@@ -673,6 +678,12 @@ def package_proof(build):
 
             evidence.add("compiled_header_identity")
             fixture_identities()
+            for name in paired_files:
+                require(sha(caller / name) == sha(paired_dir / name), "paired input identity mismatch")
+            result = check.strict_json(run([consumer_build / "paired_replay", caller / "fixture.dol",
+                                            caller / "replay.tsv"], env))
+            check.validate_report(result, check.si_requirements()["inventories"]["paired_replay"])
+            evidence.add(stage + "_paired_replay")
             executable = consumer_build / "gamecubicle_consumer"
             require(run([executable],env)==SYNTHETIC_LINE+"\n","legacy zero-argument consumer output changed")
             fixture_identities()
