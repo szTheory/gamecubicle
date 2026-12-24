@@ -1,0 +1,24 @@
+{
+  "schema": "gamecubicle.paired-freeze.v1",
+  "files": {
+    "fixtures/paired-oracle/baseline.md": "651c7f1646c1cb9305991bd9be150559d0f6b3c7a3e3c9f89c2da966865de4b7",
+    "fixtures/paired-oracle/bounds.json": "7c8106a3c0f0e153aa0c79c7fdda3f7057dd80dbf76457548e0dbafa70f7b099",
+    "fixtures/paired-oracle/encodings.json": "93692537335b1dedf26145bd2933d3b999bacbd687c4c62e9bcf70a945cc6b21",
+    "fixtures/paired-oracle/guest-scan.json": "be63c655dec4803b29efa23a04d68f46134ba066e4dfbaf0c934e1b942e06e16",
+    "fixtures/paired-oracle/ledger.md": "d7c81ad63a74848160f3248f207cccee5b6e6be7a1fc222d5615474184b82edd",
+    "fixtures/paired-oracle/native.tsv": "e6fe6013ed35f45bf0a3f13f070e13df6015f65f2101f643a9dc96133be0c2f7",
+    "fixtures/paired-oracle/transitions.tsv": "4c53c671823aac86b068b3fcdda22990050e2103963991934aabe4b2e8e6bf55",
+    "fixtures/paired-oracle/vectors.json": "5e6efeeb02a1b3f72ac7faf6076abcade63a3281c6fba8a2d5a47f3157d516e3",
+    "fixtures/paired-guest/encodings.json": "979e00816b81d7b37c76a0d40fb4c18663bfebac97571e2f29c3550122a7d804",
+    "fixtures/paired-guest/fixture.dol": "da009436f97dd04da6759cdc734aedc9ec4826949207a5a024c1995b07ba92c7",
+    "fixtures/paired-guest/oracle.json": "947c4a93980d008fe424a64639ab525eba83f43f05e79344c1846c02960c0eef",
+    "fixtures/paired-guest/provenance.md": "5ac606c80628de124711cf69157d060001c3ec67bb8409dea51d548974dcb92d",
+    "fixtures/paired-guest/tape.json": "8409540e7e73543193a817701332adcee041b95893c46cdee6ebdbb920d53376",
+    "tools/paired_check.py": "4939c2592969a27dcc75a8ebfe5ed1486299341e163c9b4b577c096b5085b5db",
+    "tools/paired_reference.py": "527194903c2f2ea91422e673a0fe033d141c74346388363f33cc07468a7a8c7d",
+    "tools/fpu_reference.py": "b9af88b6192ea800b0575925480fe0bac21216454a84e6ae1e2f3e5b2e76845a",
+    "tools/paired_guest.py": "11111bbb993dab93acbecc07f9218441bfc66509e3f74413e6cc1524f189d172",
+    "tests/paired_reference_controls.py": "f51e337da8cf0b6b6dab5b6507a8a1ee8719dd25bf32074e9a0e2db3876a7b46",
+    "tests/paired_guest_controls.py": "6dc817226933bc5775a60231c1247c5a8cbde7a40d1c16f5d17080431f18dc9a"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "gamecubicle.paired-bounds.v1",
+  "baseline": "6c1a194faf820c526014aa918550112e1f843c38",
+  "host": "macOS arm64",
+  "probe_ms_per_case": {
+    "normal": [0.154, 0.125, 0.140],
+    "sanitizers": [2.761, 2.997, 2.691]
+  },
+  "limits_seconds": {
+    "offline_oracle": 5,
+    "state_transfer_add_normal": 10,
+    "state_transfer_add_sanitizers": 30,
+    "sweep_fuzz_normal": 10,
+    "sweep_fuzz_sanitizers": 30,
+    "replay_normal": 10,
+    "replay_sanitizers": 30,
+    "installed_normal": 10
+  },
+  "basis": "Three sets of 100 profile 8 create, advance one instruction, destroy cycles per lane. Budget 4096 setup cycles at maximum plus spread (0.183 and 3.303 ms) plus execution and comparisons. Sweep and fuzz reuse machines. Measure added work separately from existing campaigns. Preserve any misses."
+}

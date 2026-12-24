@@ -227,7 +227,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -506,6 +506,7 @@ CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 FPU_ORACLE_FILES = tuple("fixtures/fpu-oracle/" + name for name in (
     "semantics-ledger.tsv", "contradiction-ledger.tsv", "inventory.tsv", "encodings.s", "encodings.json",
     "source-inventory.md", "upstream.json", "recipe-fpu.json", "producer-spike.json"))
+PAIRED_FREEZE_SHA256 = "9eb759b32163181bd363b6e83a41702a34a445a791768fed14f9bd44608fde6b"
 FPU_ORACLE_SCRIPT = "tools/fpu_oracle_check.py"
 FPU_WORKLOAD_SOURCES = tuple("fixtures/fpu-oracle/workloads/" + name for name in (
     "abi/abi_probe.c", "hmm/hmm_subset.c", "kit/libc.c", "kit/devkit/link.ld", "kit/devkit/start.s",
@@ -1003,6 +1004,34 @@ SI_STAGES = (
                              "FPU_RENDER_REF_SELFTEST_PASS cases=4"),
                     cpu_hook("tests/fpu_render_controls.py", (), "FPU_RENDER_CONTROLS_PASS",
                              "FPU_RENDER_CONTROLS_PASS cases=8"))),
+    si_stage("53p", "fixtures/paired-oracle/freeze.json", requires="52g",
+             sources=(
+                 "fixtures/paired-oracle/freeze.json",
+                 "fixtures/paired-oracle/baseline.md",
+                 "fixtures/paired-oracle/bounds.json",
+                 "fixtures/paired-oracle/encodings.json",
+                 "fixtures/paired-oracle/guest-scan.json",
+                 "fixtures/paired-oracle/ledger.md",
+                 "fixtures/paired-oracle/native.tsv",
+                 "fixtures/paired-oracle/transitions.tsv",
+                 "fixtures/paired-oracle/vectors.json",
+                 "fixtures/paired-guest/encodings.json",
+                 "fixtures/paired-guest/fixture.dol",
+                 "fixtures/paired-guest/oracle.json",
+                 "fixtures/paired-guest/provenance.md",
+                 "fixtures/paired-guest/tape.json",
+                 "tools/paired_check.py",
+                 "tools/paired_reference.py",
+                 "tools/fpu_reference.py",
+                 "tools/paired_guest.py",
+                 "tests/paired_reference_controls.py",
+                 "tests/paired_guest_controls.py",
+             ),
+             hooks=(cpu_hook("tools/paired_check.py", (), "PAIRED_CHECK_PASS", "PAIRED_CHECK_PASS"),
+                    cpu_hook("tests/paired_reference_controls.py", (), "PAIRED_REF_CONTROLS_PASS",
+                             "PAIRED_REF_CONTROLS_PASS vectors=8309 controls=9"),
+                    cpu_hook("tests/paired_guest_controls.py", (), "PAIRED_GUEST_CONTROLS_PASS",
+                             "PAIRED_GUEST_CONTROLS_PASS cases=2"),)),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -4294,6 +4323,13 @@ def preflight_check(names, root=ROOT):
 def preflight(root=ROOT, extra=()):
     landed = si_landed_checked(root)
     preflight_check(preflight_paths(root, extra, landed), root)
+    if "53p" in landed:
+        manifest = (root / "fixtures/paired-oracle/freeze.json").read_bytes()
+        if hashlib.sha256(manifest).hexdigest() != PAIRED_FREEZE_SHA256:
+            raise ValueError("paired oracle freeze changed")
+        for name, expected in strict_json(manifest.decode("ascii"))["files"].items():
+            if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
+                raise ValueError("paired oracle input changed: " + name)
     if root.resolve() == ROOT.resolve():
         if GAME_GX_STAGE not in landed and "add_executable(gx_api " in (root / "CMakeLists.txt").read_text():
             raise ValueError("GX canonical enrollment missing")

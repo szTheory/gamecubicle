@@ -1,0 +1,32 @@
+{
+  "button_map": {
+    "down": "0x0004",
+    "left": "0x0001",
+    "right": "0x0002",
+    "up": "0x0008"
+  },
+  "port": 0,
+  "samples": [
+    {
+      "buttons": "0x0002",
+      "sample": 1,
+      "tick": 8108100
+    },
+    {
+      "buttons": "0x0008",
+      "sample": 2,
+      "tick": 8849412
+    },
+    {
+      "buttons": "0x0005",
+      "sample": 3,
+      "tick": 9590724
+    },
+    {
+      "buttons": "0x0000",
+      "sample": 4,
+      "tick": 10332036
+    }
+  ],
+  "schema": "gamecubicle.paired-guest.tape.v1"
+}
