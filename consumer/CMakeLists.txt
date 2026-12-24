@@ -32,3 +32,6 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/selected-package.txt" "${GameCubicle_DIR
 add_executable(gamecubicle_consumer main.c game_replay.c game_replay.h game_gx_replay.c game_gx_replay.h)
 target_link_libraries(gamecubicle_consumer PRIVATE GameCubicle::gamecubicle)
 set_target_properties(gamecubicle_consumer PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+add_executable(paired_replay paired_replay.c)
+target_link_libraries(paired_replay PRIVATE GameCubicle::gamecubicle)
+set_target_properties(paired_replay PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)

@@ -3,6 +3,36 @@
 All notable changes to GameCubicle are recorded here. The product version is in
 `VERSION`; GSD milestone labels are planning checkpoints and do not name releases.
 
+## [0.3.0] - 2026-12-24
+
+### Added
+
+- Profile 9 `homebrew-paired-1` adds a separate paired register inspector,
+  restricted HID2 and GQR access, indexed quantized transfers and `ps_add`.
+  The scalar inspector and default runner stay compatible.
+- The original marker guest uses a four-sample pad tape. The public and
+  installed consumer checks compare five packed positions and native YUYV
+  frames, including a stopped marker. The suite detects wrong input, a
+  swapped lane and a changed frame.
+
+### Limits
+
+- The paired model is hardware-unverified. It covers only indexed transfers
+  and non-recording addition. It does not qualify SDK startup, physical
+  hardware, retail software or broader paired arithmetic.
+- The historical Deck runtime miss and unmeasured relative cost remain open.
+  The audio timing sitting remains closed and incomplete.
+
+### Artifact inventory and notices
+
+- The Linux x86-64 core-only ZIP contains the libretro core, launcher,
+  installer, license and notices including OpenSSL. The release includes
+  SHA256SUMS and source tag v0.3.0.
+- The Apache-2.0 source includes the original marker DOL and its independent
+  expectations. The ZIP excludes games, workloads and fixture data. The
+  earlier Handmade Math (CC0-1.0) and skeeto/mandel-simd (Unlicense) evidence
+  and notices remain part of the source inventory.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

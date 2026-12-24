@@ -20,42 +20,9 @@ static inline void fpu_set_cr_field(gc_machine *m, unsigned field, uint32_t valu
  * rounds once to the requested format, then widens a single result exactly. */
 static inline int fpu_exec_addsub(gc_machine *m, unsigned frt, unsigned fra, unsigned frb, int fmt,
                                   int subtract) {
-    const uint64_t a = m->fpu.fpr[fra], b = m->fpu.fpr[frb];
-    fpu_val va, vb;
-    fpu_unpack(a, 64, &va);
-    fpu_unpack(b, 64, &vb);
-    if (va.kind == FPU_QNAN || va.kind == FPU_SNAN || vb.kind == FPU_QNAN || vb.kind == FPU_SNAN) {
-        const uint64_t ops[2] = {a, b};
-        int snan;
-        const uint64_t bits = fpu_select_nan(ops, 2, &snan);
-        const uint32_t raised = snan ? FPU_VXSNAN : 0u;
-        if (fpu_finish(&m->fpu, frt, bits, raised, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
-        return GC_BUDGET_EXHAUSTED;
-    }
-    const int sb = vb.sign ^ (subtract ? 1 : 0);
-    const int mode = (int)(m->fpu.fpscr & 3u);
-    if (va.kind == FPU_INF || vb.kind == FPU_INF) {
-        if (va.kind == FPU_INF && vb.kind == FPU_INF && va.sign != sb) {
-            int snan;
-            const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
-            if (fpu_finish(&m->fpu, frt, bits, FPU_VXISI, 0, 0, fpu_fprf_class(bits, 64)))
-                return GC_UNSUPPORTED;
-            return GC_BUDGET_EXHAUSTED;
-        }
-        const uint64_t bits = va.kind == FPU_INF
-            ? ((uint64_t)(va.sign & 1) << 63) | (UINT64_C(0x7FF) << 52)
-            : ((uint64_t)(sb & 1) << 63) | (UINT64_C(0x7FF) << 52);
-        if (fpu_finish(&m->fpu, frt, bits, 0u, 0, 0, fpu_fprf_class(bits, 64))) return GC_UNSUPPORTED;
-        return GC_BUDGET_EXHAUSTED;
-    }
-    int sign, exp;
-    fpu_big mag;
-    fpu_exact_add(va.sign, va.mag, va.exp, sb, vb.mag, vb.exp, mode, &sign, &mag, &exp);
-    uint32_t raised;
-    uint64_t bits = fpu_round_pack(sign, &mag, exp, fmt, mode, &raised);
-    const uint32_t cls = fpu_fprf_class(bits, fmt);
-    if (fmt == 32) bits = fpu_single_to_double((uint32_t)bits);
-    if (fpu_finish(&m->fpu, frt, bits, raised, raised ? 1 : 0, raised ? 1 : 0, cls)) return GC_UNSUPPORTED;
+    const fpu_sum sum = fpu_add_result(m->fpu.fpr[fra], m->fpu.fpr[frb], fmt, subtract,
+                                       (int)(m->fpu.fpscr & FPU_RN_BITS));
+    if (fpu_finish(&m->fpu, frt, sum.bits, sum.raised, sum.inexact, sum.inexact, sum.cls)) return GC_UNSUPPORTED;
     return GC_BUDGET_EXHAUSTED;
 }
 
@@ -409,6 +376,7 @@ static inline int fpu_load4(gc_machine *m, unsigned frt, uint32_t address, int u
     uint32_t word;
     if (mem_read32(m, address, &word)) return GC_MEMORY_FAULT;
     m->fpu.fpr[frt] = fpu_single_to_double(word);
+    paired_scalar_result(m, frt, 1, 0);
     if (update) m->registers.gpr[ra] = address;
     return GC_BUDGET_EXHAUSTED;
 }
@@ -433,6 +401,7 @@ static inline int fpu_load8(gc_machine *m, unsigned frt, uint32_t address, int u
     uint32_t hi, lo;
     if (mem_read32(m, address, &hi) || mem_read32(m, address + 4u, &lo)) return GC_MEMORY_FAULT;
     m->fpu.fpr[frt] = ((uint64_t)hi << 32) | lo;
+    paired_scalar_result(m, frt, 0, 0);
     if (update) m->registers.gpr[ra] = address;
     return GC_BUDGET_EXHAUSTED;
 }
