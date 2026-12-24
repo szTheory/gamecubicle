@@ -111,8 +111,7 @@ scan. A workload that needs a 64-bit conversion must not rely on this profile.
 ## The two workloads
 
 Two rights-cleared workloads run through the machine on profile 8. Code, expected values and any generated image
-carry separate rights and provenance records in `fixtures/fpu-oracle/workload-results.json`; both stay local by
-default, no upstream bytes are committed, and the record keeps hashes, counts and the derivation method only.
+carry separate rights and provenance records in `fixtures/fpu-oracle/workload-results.json`; upstream source and built guests stay local. The render fixture retains the independently generated image.
 
 - Handmade Math subset (CC0-1.0): the vector and arithmetic category set, measured at 8 registered categories,
   60 tests and 127 registered covercases. The guest guards those counts before running, then reports
@@ -123,6 +122,37 @@ default, no upstream bytes are committed, and the record keeps hashes, counts an
   `0c720accca302531e03205e017629ac1a6684a258196775edcb054aa615adbe2`, and its sorted distinct byte values are
   `[3, 5, 6, 7, 8, 9, 14]`. The guest must match the digest byte for byte; the emulator run is compared to that
   independent expectation, never used to define it.
+
+## Gekko FP hardware quirks and limits
+
+The model is spec-derived, not hardware-exact. Agreement with the independent integer
+model establishes conformance to its rules. The treatment of Gekko double is inference
+because the public sources leave some binary64 edge cases unspecified. The model omits
+the 25-bit operand rounding quirk of `fmul(s)` and the exact tables for `fres` and
+`frsqrte`.
+
+The refused forms include `psq_l`, `psq_st`, `fres`, `frsqrte`, square root
+instructions, 64-bit integer-to-double conversions and every unlisted word. The
+profile has no paired singles or GQR support. An enabled floating-point exception condition
+refuses the instruction with no mutation. The devkit uses the SysV ABI, not the libogc EABI.
+It provides no float printf or trigonometric libm functions.
+
+These results carry no libogc/SDK, hardware, retail or third-party GameCube compatibility claim.
+
+## The third-party render
+
+The frozen 192-byte skeeto iteration buffer supplies the visible third-party float
+output. The replay test groups equal first-channel values within each RGB row and
+scales each run 4x horizontally. Four GX batches draw 37 quads on the fixed 32x12
+surface. The bottom four rows stay black. Profile 8 copies the surface to the XFB
+and the test compares the native `gc_read_video` capture with an independently
+derived 768-byte YUYV frame. Flipping bit zero of the first buffer byte must change
+the frame. The record retains the hashes and frozen expectation. Built guests stay local.
+
+A separate local run changed one bit of the first matching single-precision addition
+result at guest address `0x800042a4`, from 1.0 to 0.5. The guest completed with a
+different image. The native replay matched the independently derived changed frame
+and rejected the original. The canonical test uses the frozen image and byte control.
 
 ## Verification inventory
 
@@ -136,6 +166,8 @@ Run in both canonical lanes (`python3 tools/check.py --build-dir build` and the 
 | `cpu_sweep_api` | the live 231-word sweep over `fixtures/fpu-oracle/sweep-verdicts.txt`: 49 accepts and 182 refusals over profile 8, all refused over profile 7, with independent per-form keys and a wrong-key-table control |
 | `cpu_fuzz_api` | the seeded fuzz over the single- and double-form corpus, with the FPR, FPSCR and MSR digest and the measured non-vacuity floors |
 | `fpu_phase50_controls` | the live profile-8 sweep line, the frozen profile-7 line and the wrong-verdict, wrong-key-table and wrong-leak controls |
+| `fpu_render_api` | profile 8 GX replay, native YUYV capture and wrong-result control |
+| `fpu_render_controls` | independent derivation and eight planted faults |
 | `fpu_workload_controls` | the offline workload record: the separate rights sections, the pinned counts and digests, the upstream notices, and eleven planted faults |
 
 The float workload is non-gating: bounds are measured, and a miss is recorded rather than fixed by editing a

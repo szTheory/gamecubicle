@@ -281,6 +281,16 @@ if(BUILD_TESTING)
   target_compile_options(cpu_fuzz_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME cpu_fuzz_api COMMAND cpu_fuzz_api "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cpu-oracle/vectors.txt")
   set_tests_properties(cpu_fuzz_api PROPERTIES TIMEOUT 30)
+  add_executable(fpu_render_api tests/fpu_render_api.c)
+  target_include_directories(fpu_render_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(fpu_render_api PRIVATE gamecubicle)
+  set_target_properties(fpu_render_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(fpu_render_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME fpu_render_api COMMAND fpu_render_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/fpu-oracle/render/buffer.bin"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/fpu-oracle/render/frame.yuyv")
+  set_tests_properties(fpu_render_api PROPERTIES TIMEOUT 30)
+
   # fpu_api: homebrew-fpu-1 (profile 8) against the frozen FPU oracle. It links the allocation-test library for
   # the private state seam, includes src/ for the private headers, and takes the three frozen oracle files.
   add_executable(fpu_api tests/fpu_api.c)
@@ -319,6 +329,8 @@ if(BUILD_TESTING)
   # 10 s floor. Python is not instrumented, so the sanitizer lane keeps the same bound.
   add_test(NAME fpu_workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_workload_controls.py")
   set_tests_properties(fpu_workload_controls PROPERTIES TIMEOUT 10)
+  add_test(NAME fpu_render_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_render_controls.py")
+  set_tests_properties(fpu_render_controls PROPERTIES TIMEOUT 10)
   # int_delivery_api (stage 19d): the delivery rules (EE gate, SRR0, entry masks, zero cost, level re-entry, storm bound, terminal
   # state, sticky faults, vector content fault), same wiring as int_api. The marker file tests/int_delivery_api.c turns on stage
   # 19d of the canonical gate.
@@ -575,7 +587,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api fpu_api gcrun)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api fpu_api fpu_render_api gcrun)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -606,6 +618,7 @@ if(BUILD_TESTING)
     target_link_options(cpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(cpu_sweep_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(cpu_fuzz_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(fpu_render_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(fpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(gcrun PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_delivery_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)

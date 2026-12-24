@@ -839,6 +839,15 @@ The rule `no further Deck sitting is authorized` holds. QUAL-02 stays open as a 
 relative cost becomes necessary for a specific decision, the document explains what it would
 settle and proposes the quiet Mac run first. No Deck measurement was taken for this phase.
 
+## Floating-point qualification
+
+The scalar single- and double-precision FPU in `homebrew-fpu-1` is spec-derived and
+hardware-unverified. The canonical `fpu_api` tests, profile 8 sweep and fuzz controls
+check the frozen integer model and refusal behavior. The [profile guide](homebrew-fpu-profile.md)
+describes the third-party render and its limits. The float workload is non-gating.
+The historical cost misses remain open and the capped audio timing sitting remains closed
+and incomplete.
+
 ## Limits and next scope
 
 Qualification covers the original assembly guests and this exact admitted externally
@@ -848,7 +857,7 @@ acceptance and repeatable results do not establish ordinary homebrew or game com
 The ELF address-pair policy and DOL overlap policy are explicit project choices.
 
 No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
-Gekko FPU/paired-single/MMU/cache, GX, tear-accurate or hardware-timed VI scanout,
+paired singles, GQR, MMU, cache, GX, tear-accurate or hardware-timed VI scanout,
 color calibration, interrupt delivery beyond the project-defined `homebrew-int-1` rules, PAL,
 DSP execution/ARAM transfer/retail audio compatibility, SI beyond the project-defined `homebrew-si-1` register file,
 standard-pad transfers, scheduled polls and host pad API, DI, EXI/cards, snapshots,
@@ -859,7 +868,7 @@ embedding is not a security sandbox: accessible buffers and per-instance seriali
 calls are caller obligations. Exhaustive fuzzing and descendant-process cleanup are
 not established. LibFuturo adoption remains unqualified.
 
-There is no software release or publication. Broader admitted producer fixtures, CPU,
+The v1.6 milestone targets release 0.2.0 from green `main`. Broader admitted producer fixtures, CPU,
 guest-derived graphics/input/audio, an original playable loop and separate boot/media/
 persistence routes remain future work requiring their own selected scope and evidence.
 

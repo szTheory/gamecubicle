@@ -478,9 +478,19 @@ FPU_PROFILE_HEADINGS = ("Scope and non-claims", "Registers and state", "Forms", 
                         "The hard-float devkit", "The two workloads", "Verification inventory", "Sources")
 FPU_PROFILE_PHRASES = ("hardware-unverified", "no float printf", "130679")
 # Native tests whose pass line precedes one JSON report line, and the fixture arguments their exit-42 controls need.
-CPU_REPORT_PASS = {"cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
+FPU_RENDER_CASES = Floor("fpu_render_" + name for name in (
+    "buffer", "profile8", "stream", "frame_geometry", "frame_bytes", "nonblank"))
+FPU_RENDER_FILES = tuple("fixtures/fpu-oracle/render/" + name for name in (
+    "buffer.bin", "frame.yuyv", "expectation.json"))
+FPU_LIMITS_PHRASES = (
+    "spec-derived, not hardware-exact", "Gekko double is inference", "25-bit", "fmul(s)",
+    "fres", "frsqrte", "exact tables", "refused forms", "enabled floating-point exception condition",
+    "refuses the instruction with no mutation", "no float printf", "no paired singles", "GQR",
+    "SysV ABI", "not the libogc EABI", "no libogc/SDK, hardware, retail or third-party GameCube compatibility claim")
+CPU_REPORT_PASS = {"fpu_render_api": "FPU_RENDER_PASS ","cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
                    "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS "}
 CPU_CONTROL_ARGS = {
+    "fpu_render_api": FPU_RENDER_FILES[:2],
     "cpu_api": tuple("fixtures/cpu-oracle/" + name for name in ("inventory.tsv", "vectors.txt", "known-answers.txt")),
     "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
     "cpu_fuzz_api": ("fixtures/cpu-oracle/vectors.txt",),
@@ -488,7 +498,7 @@ CPU_CONTROL_ARGS = {
                      ("inventory.tsv", "vectors.txt", "known-answers.txt"))}
 CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
                               "deck_core_observe_controls", "deck_core_oracle", "fpu_controls",
-                              "fpu_oracle_controls", "fpu_workload_controls"})
+                              "fpu_oracle_controls", "fpu_workload_controls", "fpu_render_controls"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 # Phase 48 rows: the FPU oracle ledgers and records, the producer-spike verdict, the pre-FPU bounds and the profile-8
 # scan controls. The nine oracle files are the evidence set the checker reads and that 48i lands; the pre-FPU bounds
@@ -971,7 +981,28 @@ SI_STAGES = (
              hooks=(cpu_hook("tests/fpu_workload_controls.py", (), "FPU_WORKLOAD_CONTROLS_PASS",
                              "FPU_WORKLOAD_CONTROLS_PASS cases=12"),)),
     si_stage("52g", "fixtures/fpu-oracle/render/expectation.json", requires="51p",
-             sources=("fixtures/fpu-oracle/render/expectation.json",)),
+             ctest=("fpu_render_api", "fpu_render_controls"),
+             inventories={"fpu_render_api": FPU_RENDER_CASES},
+             exit42=cpu_exact_controls("fpu_render_api", (("--wrong-result", "EXPECTED_FPU_RENDER_WRONG_RESULT"),)),
+             artifacts=("fpu_render_api",),
+             sources=FPU_RENDER_FILES + ("tools/fpu_render_reference.py", "tests/fpu_render_api.c",
+                      "tests/fpu_render_controls.py", "CMakeLists.txt", FPU_PROFILE_DOC,
+                      "docs/qualification.md", "README.md", "include/gamecubicle/gamecubicle.h",
+                      "fixtures/si-stages.txt", "fixtures/original-sum.json"),
+             docs={FPU_PROFILE_DOC: ("Gekko FP hardware quirks and limits", "The third-party render"),
+                   "docs/qualification.md": ("Floating-point qualification",)},
+             phrases={FPU_PROFILE_DOC: FPU_LIMITS_PHRASES,
+                      "docs/qualification.md": QUAL_02_PHRASES + ("release 0.2.0", "spec-derived",
+                          "hardware-unverified", "the capped audio timing sitting remains closed"),
+                      "README.md": ("homebrew-fpu-1", "third-party float"),
+                      "include/gamecubicle/gamecubicle.h": (
+                          "every binary64 arithmetic, load/store, move and conversion form listed above is admitted",)},
+             hooks=(cpu_hook("tools/fpu_render_reference.py", ("--check",), "FPU_RENDER_REF_PASS",
+                             "FPU_RENDER_REF_PASS buffer=192 frame=768 runs=37"),
+                    cpu_hook("tools/fpu_render_reference.py", ("--self-test",), "FPU_RENDER_REF_SELFTEST_PASS",
+                             "FPU_RENDER_REF_SELFTEST_PASS cases=4"),
+                    cpu_hook("tests/fpu_render_controls.py", (), "FPU_RENDER_CONTROLS_PASS",
+                             "FPU_RENDER_CONTROLS_PASS cases=8"))),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()

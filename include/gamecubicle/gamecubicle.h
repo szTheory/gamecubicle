@@ -196,8 +196,9 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * set) refuses the instruction with no mutation, while the sticky status bits are recorded for non-enabled conditions;
  * once FEX is set, every later arithmetic, conversion and compare form refuses even when it raises no new condition,
  * and the FPSCR moves mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1 and mcrfs still retire and may leave FEX set; NI is stored
- * but inert. The paired-single and binary64 forms and the estimate forms fres and frsqrte are not
- * admitted.
+ * but inert. The paired-single forms, fres, frsqrte and their estimate tables remain outside this profile.
+ * The binary64 forms include fadd, fsub, fmul, fdiv, fmadd, fmsub, fnmadd, fnmsub, lfd, lfdu, lfdx, lfdux,
+ * stfd, stfdu, stfdx, stfdux and stfiwx. Subject to the decoder restrictions, every binary64 arithmetic, load/store, move and conversion form listed above is admitted.
  * gc_load_homebrew accepts all eight homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */

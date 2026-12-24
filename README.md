@@ -220,6 +220,12 @@ rules are hardware-unverified; it has no DSP execution or playback. See the
 [profile guide](docs/homebrew-audio-profile.md) and its
 [installed qualification](docs/qualification.md#installed-audio-qualification).
 
+The [homebrew-fpu-1 profile](docs/homebrew-fpu-profile.md) adds scalar floating point
+in profile 8. The third-party float workloads and render exercise a bounded instruction
+set checked against an independent integer model. There are no paired singles, GQR,
+`fres` or `frsqrte`. The tests establish no libogc/SDK, hardware, retail or third-party
+GameCube compatibility.
+
 The 2048 play evidence is a scripted headless Linux x86-64 run in RetroArch: a grey 128-by-128
 board driven by a fixed direction tape, compared frame by frame with a frozen oracle. It is not
 physical play and makes no color, GX/EFB, audio or third-party compatibility claim. The Steam Deck
