@@ -650,4 +650,43 @@ static inline int fpu_finish(gc_fpu *f, unsigned frt, uint64_t bits, uint32_t ra
     return 0;
 }
 
+typedef struct fpu_sum {
+    uint64_t bits;
+    uint32_t raised, cls;
+    int inexact;
+} fpu_sum;
+
+static inline fpu_sum fpu_add_result(uint64_t a, uint64_t b, int fmt, int subtract, int mode) {
+    fpu_val va, vb;
+    fpu_unpack(a, 64, &va);
+    fpu_unpack(b, 64, &vb);
+    if (va.kind == FPU_QNAN || va.kind == FPU_SNAN || vb.kind == FPU_QNAN || vb.kind == FPU_SNAN) {
+        const uint64_t ops[2] = {a, b};
+        int snan;
+        const uint64_t bits = fpu_select_nan(ops, 2, &snan);
+        const uint32_t raised = snan ? FPU_VXSNAN : 0u;
+        return (fpu_sum){bits, raised, fpu_fprf_class(bits, 64), 0};
+    }
+    const int sb = vb.sign ^ (subtract ? 1 : 0);
+    if (va.kind == FPU_INF || vb.kind == FPU_INF) {
+        if (va.kind == FPU_INF && vb.kind == FPU_INF && va.sign != sb) {
+            int snan;
+            const uint64_t bits = fpu_select_nan(NULL, 0, &snan);
+            return (fpu_sum){bits, FPU_VXISI, fpu_fprf_class(bits, 64), 0};
+        }
+        const uint64_t bits = va.kind == FPU_INF
+            ? ((uint64_t)(va.sign & 1) << 63) | (UINT64_C(0x7FF) << 52)
+            : ((uint64_t)(sb & 1) << 63) | (UINT64_C(0x7FF) << 52);
+        return (fpu_sum){bits, 0u, fpu_fprf_class(bits, 64), 0};
+    }
+    int sign, exp;
+    fpu_big mag;
+    fpu_exact_add(va.sign, va.mag, va.exp, sb, vb.mag, vb.exp, mode, &sign, &mag, &exp);
+    uint32_t raised;
+    uint64_t bits = fpu_round_pack(sign, &mag, exp, fmt, mode, &raised);
+    const uint32_t cls = fpu_fprf_class(bits, fmt);
+    if (fmt == 32) bits = fpu_single_to_double((uint32_t)bits);
+    return (fpu_sum){bits, raised, cls, raised != 0};
+}
+
 #endif

@@ -142,6 +142,10 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
     case 4: {
         if (!fp || m->profile != GC_PROFILE_HOMEBREW_PAIRED || !(m->intr.msr & GC_MSR_FP) ||
             !(m->hid2 & GC_HID2_PSE)) return GC_UNSUPPORTED;
+        if ((word & 2047u) == 42u) {
+            if (paired_add(m, rt, ra, rb) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            break;
+        }
         const unsigned form = word & 127u;
         if (form != 12u && form != 14u) return GC_UNSUPPORTED;
         const int status = paired_transfer(m, word, rt, base, r->gpr[rb]);

@@ -953,6 +953,7 @@ gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
 }
 
 #include "paired.h"
+#include "paired_add.h"
 #include "fpu_exec.h"
 #include "cpu.h"
 /* Latch the picture of the field that just ended (parity is the pre-flip parity, at the boundary's own

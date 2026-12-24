@@ -305,6 +305,8 @@ if(BUILD_TESTING)
   target_compile_options(paired_vectors PRIVATE -Wall -Wextra -Wpedantic -Werror)
   add_test(NAME paired_vectors COMMAND paired_vectors "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/paired-oracle/native.tsv" transfer)
   set_tests_properties(paired_vectors PROPERTIES TIMEOUT 30)
+  add_test(NAME paired_add COMMAND paired_vectors "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/paired-oracle/native.tsv" add)
+  set_tests_properties(paired_add PROPERTIES TIMEOUT 30)
   # fpu_api: homebrew-fpu-1 (profile 8) against the frozen FPU oracle. It links the allocation-test library for
   # the private state seam, includes src/ for the private headers, and takes the three frozen oracle files.
   add_executable(fpu_api tests/fpu_api.c)
