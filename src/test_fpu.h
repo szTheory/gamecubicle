@@ -12,5 +12,6 @@
  * admitted guest instruction can build on its own. Returns 1 after the copy, and 0 with nothing changed for a
  * NULL machine or registers, a struct_size other than sizeof(gc_float_registers), or a machine without
  * GC_CAP_FPU. */
+int gc_test_paired_set(gc_machine *machine, const gc_paired_registers *regs, uint32_t msr);
 int gc_test_fpu_set(gc_machine *machine, const gc_float_registers *regs, uint32_t msr);
 #endif

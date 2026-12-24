@@ -510,6 +510,10 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
              * base before this instruction. */
             if (intr && (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0003a6)) {
                 const unsigned number=ra | (rb << 5);
+                if (number >= 912u && number <= 920u) {
+                    if (paired_spr(m, number, rt, 1) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+                    goto retire;
+                }
                 if (number==GC_SPR_DEC) {
                     if (!intr_dec_write(&m->intr,m->ticks / GC_TICKS_PER_TIMEBASE,r->gpr[rt])) return GC_UNSUPPORTED;
                     goto retire;
@@ -531,6 +535,10 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
              * for this instruction). */
             if (intr && (word & UINT32_C(0xfc0007ff))==UINT32_C(0x7c0002a6)) {
                 const unsigned number=ra | (rb << 5);
+                if (number >= 912u && number <= 920u) {
+                    if (paired_spr(m, number, rt, 0) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+                    goto retire;
+                }
                 if (number==GC_SPR_DEC) {
                     r->gpr[rt]=intr_dec_read(&m->intr,m->ticks / GC_TICKS_PER_TIMEBASE);
                     goto retire;
@@ -771,18 +779,21 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             /* fadds frD,frA,frB (XO 21); fsubs frD,frA,frB (XO 20). */
             if (((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
             if (fpu_exec_addsub(m, rt, ra, rb, 32, xo == 20u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 1, 0);
             break;
         }
         if (xo == 25u) {
             /* fmuls frD,frA,frC (XO 25): the frB field is reserved zero and frC is the second operand. */
             if (((word >> 11) & 31u) != 0u) return GC_UNSUPPORTED;
             if (fpu_exec_mul(m, rt, ra, (word >> 6) & 31u, 32) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 1, 0);
             break;
         }
         if (xo == 18u) {
             /* fdivs frD,frA,frB (XO 18). */
             if (((word >> 6) & 31u) != 0u) return GC_UNSUPPORTED;
             if (fpu_exec_div(m, rt, ra, rb, 32) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 1, 0);
             break;
         }
         if (xo == 29u || xo == 28u || xo == 31u || xo == 30u) {
@@ -794,6 +805,7 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_fma(m, rt, ra, rb, (word >> 6) & 31u, 32, negate_product, negate_addend) !=
                 GC_BUDGET_EXHAUSTED)
                 return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 1, 0);
             break;
         }
         return GC_UNSUPPORTED;
@@ -808,6 +820,7 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
         if (xo5 == 23u) {
             /* fsel frD,frA,frB,frC (A-form XO 23). */
             if (fpu_exec_fsel(m, rt, ra, rb, (word >> 6) & 31u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 0, 0);
             break;
         }
         if (xo5 == 18u || xo5 == 20u || xo5 == 21u) {
@@ -818,12 +831,14 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
                               : xo5 == 20u ? fpu_exec_addsub(m, rt, ra, rb, 64, 1)
                                            : fpu_exec_div(m, rt, ra, rb, 64);
             if (status != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 0, 0);
             break;
         }
         if (xo5 == 25u) {
             /* fmul frD,frA,frC (XO 25): the frB field is reserved zero and frC is the second operand. */
             if (((word >> 11) & 31u) != 0u) return GC_UNSUPPORTED;
             if (fpu_exec_mul(m, rt, ra, (word >> 6) & 31u, 64) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 0, 0);
             break;
         }
         if (xo5 == 28u || xo5 == 29u || xo5 == 30u || xo5 == 31u) {
@@ -835,6 +850,7 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             if (fpu_exec_fma(m, rt, ra, rb, (word >> 6) & 31u, 64, negate_product, negate_addend) !=
                 GC_BUDGET_EXHAUSTED)
                 return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 0, 0);
             break;
         }
         const unsigned xo = (word >> 1) & 0x3ffu;
@@ -842,6 +858,7 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             /* fctiw frD,frB (XO 14) and fctiwz frD,frB (XO 15); FR-A is reserved. */
             if (ra != 0u) return GC_UNSUPPORTED;
             if (fpu_exec_fctiw(m, rt, rb, xo == 15u) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 0, 0);
             break;
         }
         if (xo == 40u || xo == 264u || xo == 136u || xo == 72u || xo == 12u) {
@@ -856,8 +873,11 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             } else if (xo == 72u) {
                 if (fpu_exec_move(m, rt, rb, FPU_MOVE_FMR) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             } else {
+                if (m->profile == GC_PROFILE_HOMEBREW_PAIRED && (m->hid2 & GC_HID2_PSE) &&
+                    !(m->paired_valid & (UINT32_C(1) << rt))) return GC_UNSUPPORTED;
                 if (fpu_exec_frsp(m, rt, rb) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
             }
+            paired_scalar_result(m, rt, xo == 12u, xo == 12u);
             break;
         }
         if (xo == 0u || xo == 32u) {
@@ -879,6 +899,7 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
             /* mffs frD (XO 583): FR-A and FR-B are reserved. */
             if (ra || rb) return GC_UNSUPPORTED;
             if (fpu_exec_mffs(m, rt) != GC_BUDGET_EXHAUSTED) return GC_UNSUPPORTED;
+            paired_scalar_result(m, rt, 0, 0);
             break;
         }
         if (xo == 711u) {

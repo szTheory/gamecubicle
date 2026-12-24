@@ -409,6 +409,7 @@ static inline int fpu_load4(gc_machine *m, unsigned frt, uint32_t address, int u
     uint32_t word;
     if (mem_read32(m, address, &word)) return GC_MEMORY_FAULT;
     m->fpu.fpr[frt] = fpu_single_to_double(word);
+    paired_scalar_result(m, frt, 1, 0);
     if (update) m->registers.gpr[ra] = address;
     return GC_BUDGET_EXHAUSTED;
 }
@@ -433,6 +434,7 @@ static inline int fpu_load8(gc_machine *m, unsigned frt, uint32_t address, int u
     uint32_t hi, lo;
     if (mem_read32(m, address, &hi) || mem_read32(m, address + 4u, &lo)) return GC_MEMORY_FAULT;
     m->fpu.fpr[frt] = ((uint64_t)hi << 32) | lo;
+    paired_scalar_result(m, frt, 0, 0);
     if (update) m->registers.gpr[ra] = address;
     return GC_BUDGET_EXHAUSTED;
 }

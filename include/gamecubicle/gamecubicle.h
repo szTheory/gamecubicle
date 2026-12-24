@@ -30,6 +30,7 @@ typedef enum gc_status {
 #define GC_HOMEBREW_GX_AUDIO_PROFILE "homebrew-gx-audio-1"
 #define GC_HOMEBREW_CPU_PROFILE "homebrew-cpu-1"
 #define GC_HOMEBREW_FPU_PROFILE "homebrew-fpu-1"
+#define GC_HOMEBREW_PAIRED_PROFILE "homebrew-paired-1"
 #define GC_HOMEBREW_RAM_BASE UINT32_C(0x80000000)
 #define GC_HOMEBREW_RAM_SIZE UINT32_C(0x01800000)
 #define GC_MAX_CONTENT_SIZE UINT32_C(0x02000000)
@@ -42,7 +43,8 @@ typedef enum gc_profile_id {
     GC_PROFILE_HOMEBREW_AUDIO, /* 5: homebrew-audio-1 */
     GC_PROFILE_HOMEBREW_GX_AUDIO, /* 6: homebrew-gx-audio-1 */
     GC_PROFILE_HOMEBREW_CPU, /* 7: homebrew-cpu-1 */
-    GC_PROFILE_HOMEBREW_FPU /* 8: homebrew-fpu-1 */
+    GC_PROFILE_HOMEBREW_FPU, /* 8: homebrew-fpu-1 */
+    GC_PROFILE_HOMEBREW_PAIRED /* 9: homebrew-paired-1 */
 } gc_profile_id;
 /* Options for gc_create_homebrew_ex. The caller sets struct_size to
  * sizeof(gc_create_options); flags must be zero. */
@@ -72,6 +74,7 @@ typedef struct gc_profile_info {
 #define GC_CAP_GX UINT32_C(16384)
 #define GC_CAP_CPU UINT32_C(32768)
 #define GC_CAP_FPU UINT32_C(65536)
+#define GC_CAP_PAIRED UINT32_C(131072)
 typedef enum gc_stop {
     GC_BUDGET_EXHAUSTED, GC_COMPLETE, GC_UNSUPPORTED, GC_FETCH_FAULT, GC_MEMORY_FAULT,
     GC_CLOCK_EXHAUSTED
@@ -130,7 +133,8 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * A NULL options or out, options->struct_size < sizeof(gc_create_options), nonzero
  * flags, or a profile other than GC_PROFILE_HOMEBREW, GC_PROFILE_HOMEBREW_VI,
  * GC_PROFILE_HOMEBREW_SI, GC_PROFILE_HOMEBREW_INT, GC_PROFILE_HOMEBREW_AUDIO,
- * GC_PROFILE_HOMEBREW_GX_AUDIO, GC_PROFILE_HOMEBREW_CPU or GC_PROFILE_HOMEBREW_FPU returns
+ * GC_PROFILE_HOMEBREW_GX_AUDIO, GC_PROFILE_HOMEBREW_CPU, GC_PROFILE_HOMEBREW_FPU or
+ * GC_PROFILE_HOMEBREW_PAIRED returns
  * GC_INVALID_ARGUMENT before any allocation. A larger struct_size is accepted and the trailing bytes are ignored.
  * Then the content statuses of gc_create_homebrew apply. Every failure leaves *out
  * untouched. GC_PROFILE_HOMEBREW behaves exactly like gc_create_homebrew;
@@ -199,7 +203,9 @@ gc_status gc_create_homebrew(gc_content_format format, const uint8_t *content,
  * but inert. The paired-single forms, fres, frsqrte and their estimate tables remain outside this profile.
  * The binary64 forms include fadd, fsub, fmul, fdiv, fmadd, fmsub, fnmadd, fnmsub, lfd, lfdu, lfdx, lfdux,
  * stfd, stfdu, stfdx, stfdux and stfiwx. Subject to the decoder restrictions, every binary64 arithmetic, load/store, move and conversion form listed above is admitted.
- * gc_load_homebrew accepts all eight homebrew profiles and keeps the machine's profile. A successful
+ * GC_PROFILE_HOMEBREW_PAIRED adds GC_CAP_PAIRED, restricted HID2 and GQR access and indexed
+ * paired-single instructions. Its scalar view is PS0. See gc_read_paired_registers.
+ * gc_load_homebrew accepts all nine homebrew profiles and keeps the machine's profile. A successful
  * audio-profile replacement also starts an empty successor audio generation. At generation UINT64_MAX,
  * gc_reset and gc_load_homebrew return GC_INVALID_ARGUMENT before changing the machine. */
 gc_status gc_create_homebrew_ex(const gc_create_options *options, const uint8_t *content,
@@ -465,8 +471,8 @@ gc_status gc_read_interrupt_state(const gc_machine *machine, gc_interrupt_state 
 /* gc_read_float_registers reports the scalar floating-point state of a machine with GC_CAP_FPU (homebrew-fpu-1) in one
  * 264-byte struct. It is const and read-only: it never changes the machine, executes no guest access, is idempotent,
  * and is legal before any run and after a sticky stop. The 32 registers hold the full 64-bit register contents;
- * ps0 is the high 32 bits and ps1 is the low 32 bits, so a value produced by a single-precision form appears in
- * the high half. gc_registers retains its original size and layout.
+ * single results are exactly widened to binary64. On profile 9 these are the PS0 values.
+ * gc_registers retains its original size and layout.
  * Layout, fixed and frozen: struct_size u32 at 0, fpscr u32 at 4, fpr u64[32] at 8; the size is 264.
  * Refusal order: NULL machine or out returns GC_INVALID_ARGUMENT; an absent GC_CAP_FPU returns GC_UNSUPPORTED_CAPABILITY
  * before out->struct_size is read; then GC_INVALID_ARGUMENT for a struct_size other than sizeof(gc_float_registers).
@@ -475,9 +481,23 @@ gc_status gc_read_interrupt_state(const gc_machine *machine, gc_interrupt_state 
 typedef struct gc_float_registers {
     uint32_t struct_size;      /* set by the caller to sizeof(gc_float_registers), 264 */
     uint32_t fpscr;
-    uint64_t fpr[32];          /* ps0 = high 32 bits, ps1 = low 32 bits */
+    uint64_t fpr[32];
 } gc_float_registers;
 gc_status gc_read_float_registers(const gc_machine *machine, gc_float_registers *out);
+
+/* Read profile 9 state, including after a stop. The fixed 560-byte layout has
+ * four u32 fields at offsets 0, 4, 8, 12, then GQRs at 16 and two arrays of
+ * widened single encodings at 48 and 304. Bit i of valid marks a usable pair.
+ * Otherwise ps0[i] is scalar-only and ps1[i] is zero. Set struct_size to the
+ * exact size. NULL arguments, absent capability and wrong size are checked
+ * in that order, with the same refusal statuses as gc_read_float_registers.
+ * Refusal leaves the output untouched. */
+typedef struct gc_paired_registers {
+    uint32_t struct_size, fpscr, hid2, valid;
+    uint32_t gqr[8];
+    uint64_t ps0[32], ps1[32];
+} gc_paired_registers;
+gc_status gc_read_paired_registers(const gc_machine *machine, gc_paired_registers *out);
 
 gc_status gc_read_memory(const gc_machine *machine, uint32_t address, void *out, size_t size);
 

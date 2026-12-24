@@ -79,6 +79,9 @@ struct gc_machine {
     /* Scalar floating-point state (profiles with GC_CAP_FPU only; embedded, no allocation, reset by gc_reset
      * and zeroed again on a successful replacement). */
     gc_fpu fpu;
+    /* PS0 aliases the scalar file. Only the paired profile reads this state. */
+    uint64_t ps1[32];
+    uint32_t gqr[8], hid2, paired_valid;
     gc_ai ai;
     gc_audio_ring *audio;
     gc_gx *gx;
@@ -118,6 +121,10 @@ _Static_assert(sizeof(gc_interrupt_state) == 56 && offsetof(gc_interrupt_state, 
 _Static_assert(sizeof(gc_float_registers) == 264 && offsetof(gc_float_registers, struct_size) == 0 &&
                offsetof(gc_float_registers, fpscr) == 4 && offsetof(gc_float_registers, fpr) == 8,
                "public gc_float_registers layout changed");
+_Static_assert(sizeof(gc_paired_registers) == 560 && offsetof(gc_paired_registers, fpscr) == 4 &&
+               offsetof(gc_paired_registers, hid2) == 8 && offsetof(gc_paired_registers, valid) == 12 &&
+               offsetof(gc_paired_registers, gqr) == 16 && offsetof(gc_paired_registers, ps0) == 48 &&
+               offsetof(gc_paired_registers, ps1) == 304, "public gc_paired_registers layout changed");
 _Static_assert(GC_INT_EXTERNAL_PENDING == 1u && GC_INT_DECREMENTER_PENDING == 2u && GC_INT_DELIVERABLE == 4u,
                "public interrupt pending bits changed");
 _Static_assert(GC_PAD_PORTS == GC_SI_PORTS && GC_PAD_NONE == 0 && GC_PAD_STANDARD == 1 && GC_PAD_MOTOR_STOP == 0 &&
@@ -183,6 +190,8 @@ static const gc_profile_desc profile_desc[] = {
      1, 1, 1, 1, 1, 1, 0},
     {GC_HOMEBREW_FPU_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU | GC_CAP_FPU,
      1, 1, 1, 1, 1, 1, 1},
+    {GC_HOMEBREW_PAIRED_PROFILE, GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU |
+     GC_CAP_FPU | GC_CAP_PAIRED, 1, 1, 1, 1, 1, 1, 1},
 };
 _Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO)==15991u && GC_CAP_INTERRUPT == 8192u && GC_SI_CAPS == 7735u &&
                GC_PROFILE_HOMEBREW_INT == 4 && GC_PROFILE_HOMEBREW_AUDIO == 5 &&
@@ -190,7 +199,8 @@ _Static_assert((GC_SI_CAPS | GC_CAP_INTERRUPT) == 15927u && (GC_SI_CAPS | GC_CAP
                GC_PROFILE_HOMEBREW_CPU == 7 && GC_CAP_CPU == 32768u &&
                GC_PROFILE_HOMEBREW_FPU == 8 && GC_CAP_FPU == 65536u &&
                (GC_SI_CAPS | GC_CAP_INTERRUPT | GC_CAP_AUDIO | GC_CAP_GX | GC_CAP_CPU | GC_CAP_FPU) == 130679u &&
-               sizeof(profile_desc) / sizeof(profile_desc[0]) == 9, "homebrew profile IDs or capabilities changed");
+               GC_PROFILE_HOMEBREW_PAIRED == 9 && GC_CAP_PAIRED == 131072u &&
+               sizeof(profile_desc) / sizeof(profile_desc[0]) == 10, "homebrew profile IDs or capabilities changed");
 /* Address windows of the windowed profile (homebrew-vi-1). The cached window is the RAM
  * itself (the fast paths below); the uncached window is a coherent alias of the same RAM,
  * and the hardware window holds only the video-interface block. Both aliases show the same
@@ -525,6 +535,12 @@ static void reset_machine(gc_machine *m) {
     si_reset(&m->si); /* the whole guest state; the host pad store is kept */
     intr_reset(&m->intr);
     fpu_reset(&m->fpu);
+    if (m->profile == GC_PROFILE_HOMEBREW_PAIRED) {
+        memset(m->ps1, 0, sizeof(m->ps1));
+        memset(m->gqr, 0, sizeof(m->gqr));
+        m->hid2 = 0;
+        m->paired_valid = UINT32_MAX;
+    }
     /* Profile 8 keeps MSR[FP] set from reset so its own floating-point forms are admitted; the earlier
      * profiles leave the register zero as before. */
     if (m->fp) m->intr.msr |= GC_MSR_FP;
@@ -773,6 +789,19 @@ int gc_test_int_set_line(gc_machine *m, unsigned level) {
 }
 /* Floating-point seam (src/test_fpu.h). It refuses a machine without the floating-point flag, which is exactly
  * homebrew-fpu-1. The whole copy is one commit after the last check; a refusal changes nothing. */
+int gc_test_paired_set(gc_machine *m, const gc_paired_registers *regs, uint32_t msr) {
+    if (!m || m->profile != GC_PROFILE_HOMEBREW_PAIRED || !regs || regs->struct_size != sizeof(*regs))
+        return 0;
+    memcpy(m->gqr, regs->gqr, sizeof(m->gqr));
+    memcpy(m->fpu.fpr, regs->ps0, sizeof(m->fpu.fpr));
+    memcpy(m->ps1, regs->ps1, sizeof(m->ps1));
+    m->hid2 = regs->hid2;
+    m->paired_valid = regs->valid;
+    m->fpu.fpscr = regs->fpscr;
+    m->intr.msr = (m->intr.msr & ~(GC_MSR_FP | GC_MSR_EE)) | (msr & (GC_MSR_FP | GC_MSR_EE));
+    return 1;
+}
+
 int gc_test_fpu_set(gc_machine *m, const gc_float_registers *regs, uint32_t msr) {
     if (!m || !m->fp || !regs || regs->struct_size != sizeof(gc_float_registers)) return 0;
     memcpy(m->fpu.fpr, regs->fpr, sizeof(m->fpu.fpr));
@@ -923,6 +952,7 @@ gc_status gc_require_capabilities(const gc_machine *m, uint32_t required) {
     return (required & ~available) ? GC_UNSUPPORTED_CAPABILITY : GC_OK;
 }
 
+#include "paired.h"
 #include "fpu_exec.h"
 #include "cpu.h"
 /* Latch the picture of the field that just ended (parity is the pre-flip parity, at the boundary's own
@@ -1242,6 +1272,19 @@ gc_status gc_read_float_registers(const gc_machine *m, gc_float_registers *out) 
     *out=result;
     return GC_OK;
 }
+gc_status gc_read_paired_registers(const gc_machine *m, gc_paired_registers *out) {
+    if (!m || !out) return GC_INVALID_ARGUMENT;
+    if (m->profile != GC_PROFILE_HOMEBREW_PAIRED) return GC_UNSUPPORTED_CAPABILITY;
+    if (out->struct_size != sizeof(*out)) return GC_INVALID_ARGUMENT;
+    gc_paired_registers result = { .struct_size = sizeof(result), .fpscr = m->fpu.fpscr,
+                                   .hid2 = m->hid2, .valid = m->paired_valid };
+    memcpy(result.gqr, m->gqr, sizeof(result.gqr));
+    memcpy(result.ps0, m->fpu.fpr, sizeof(result.ps0));
+    memcpy(result.ps1, m->ps1, sizeof(result.ps1));
+    *out = result;
+    return GC_OK;
+}
+
 gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_t size) {
     if (!m || (size && !out) || !mapped(m,address, size)) return GC_INVALID_ARGUMENT;
     if (size) memcpy(out, m->ram + (address - m->ram_base), size);
