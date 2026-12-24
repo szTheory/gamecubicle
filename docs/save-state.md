@@ -20,10 +20,10 @@ Boolean values are 0 or 1. Total length is **26,327,040 bytes**.
 | 256 | 576 | fpr[32] 8, fpscr 4, ps1[32] 8, gqr[8] 4, hid2 paired_valid 4 |
 | 832 | 64 | msr srr0 srr1 4, taken_ext taken_dec 8, dec_value 4, dec_anchor 8, dec_pending dec_armed 1, pi_mask vi_6c 4 |
 | 896 | 192 | r[64] 2, int_status parity next_tick_valid 1, hlw field_len ticks_per_half_line half_line frame_half_line 4, fields next_tick line_tick 8 |
-| 1088 | 320 | outbuf[4] inbuf[4][2] 4, errstat[4] errlatch[4] lock[4] motor[4] sisr[4] 1, tcint tcintmsk comerr rdstintmsk outlngth inlngth channel 1, sipoll siexilk 4, sibuf[128] 1, poll_en 1, poll_step poll_next generation[4] 4, change_tick[4] 8 |
-| 1408 | 64 | video_valid 1, flags format width height stride_bytes required_bytes parity 4, field_serial latch_tick 8. Reconstruct struct_size locally |
-| 1472 | 192 | control count compare volume 4, anchor 8, pending 1, dma_start dma_length dma_remaining 4, dma_current dma_due dma_period 8, dma_scheduled_period 4, dsp_masks 2, dma_enabled dma_status dma_due_valid 1, pcm[32] 1, captures dma_refusals end_serial 8 |
-| 1664 | 2432 | rgb[1152] pending[53] pending_size config_index quads phase 1, stores commands 2, completed_copies 8, active_trace[644] completed_trace[644] 1, completed_stores completed_commands 2 |
+| 1088 | 288 | outbuf[4] inbuf[4][2] 4, errstat[4] errlatch[4] lock[4] motor[4] sisr[4] 1, tcint tcintmsk comerr rdstintmsk outlngth inlngth channel 1, sipoll siexilk 4, sibuf[128] 1, poll_en 1, poll_step poll_next generation[4] 4, change_tick[4] 8 |
+| 1376 | 64 | video_valid 1, flags format width height stride_bytes required_bytes parity 4, field_serial latch_tick 8. Reconstruct struct_size locally |
+| 1440 | 128 | control count compare volume 4, anchor 8, pending 1, dma_start dma_length dma_remaining 4, dma_current dma_due dma_period 8, dma_scheduled_period 4, dsp_masks 2, dma_enabled dma_status dma_due_valid 1, pcm[32] 1, captures dma_refusals end_serial 8 |
+| 1568 | 2528 | rgb[1152] pending[53] pending_size config_index quads phase 1, stores commands 2, completed_copies 8, active_trace[644] completed_trace[644] 1, completed_stores completed_commands 2 |
 | 4096 | 25165824 | RAM from 0x80000000 |
 | 25169920 | 829440 | Latched YUYV bytes, zero beyond required_bytes and throughout for blank or absent frames |
 | 25999360 | 327680 | Up to 16384 chronological frames, each tick 8, period source_kind 4, left right signed two's complement 2 |

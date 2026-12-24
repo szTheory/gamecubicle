@@ -28,10 +28,8 @@ typedef struct gc_gx {
     gx_phase phase;
     uint16_t stores, commands;
     uint64_t completed_copies;
-#ifdef GC_TEST_ALLOCATIONS
     uint8_t active_trace[GC_GX_RENDER_BYTES], completed_trace[GC_GX_RENDER_BYTES];
     uint16_t completed_stores, completed_commands;
-#endif
 } gc_gx;
 
 typedef struct gx_fixed_command {
@@ -159,9 +157,7 @@ static inline int gx_write_byte(gc_gx *gx, uint8_t value, uint8_t *checked_copy)
     const int trigger = complete && copy && gx->config_index + 1u == GX_COPY_COMMANDS;
     if (trigger && (!checked_copy || gx->completed_copies == UINT64_MAX)) return 1;
     if (complete && drawing && gx_quad(gx, value)) return 1;
-#ifdef GC_TEST_ALLOCATIONS
     gx->active_trace[gx->stores] = value;
-#endif
     ++gx->stores;
     if (!complete) {
         gx->pending[index] = value;
@@ -176,11 +172,9 @@ static inline int gx_write_byte(gc_gx *gx, uint8_t value, uint8_t *checked_copy)
     } else if (trigger) {
         gx_copy_pixels(gx, checked_copy);
         ++gx->completed_copies;
-#ifdef GC_TEST_ALLOCATIONS
         memcpy(gx->completed_trace, gx->active_trace, gx->stores);
         gx->completed_stores = gx->stores;
         gx->completed_commands = gx->commands;
-#endif
         gx->commands = gx->stores = gx->quads = gx->config_index = 0u;
         gx->phase = GX_SETUP;
     } else if (copy) {
