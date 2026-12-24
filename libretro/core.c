@@ -137,6 +137,13 @@ static gc_audio_cursor audio_cursor;
 static uint32_t pixels[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT];
 static unsigned controller = RETRO_DEVICE_JOYPAD;
 static bool faulted;
+/* Only admitted silent titles need a second machine for atomic frame validation. */
+static uint8_t state_dol[64 * 1024];
+static size_t state_dol_size;
+
+static bool manual_states(const struct admitted_game *entry) {
+    return entry->profile == GC_PROFILE_HOMEBREW_CPU || entry->profile == GC_PROFILE_HOMEBREW_PAIRED;
+}
 
 static void diagnostic(enum retro_log_level level, const char *message) {
     if (frontend_log) frontend_log(level, "[GameCubicle] %s\n", message);
@@ -175,7 +182,7 @@ unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 void retro_get_system_info(struct retro_system_info *info) {
     *info = (struct retro_system_info){
         .library_name = "GameCubicle",
-        .library_version = "deck-preview",
+        .library_version = "0.5.0",
         .valid_extensions = "dol",
         .need_fullpath = false,
         .block_extract = true
@@ -219,6 +226,7 @@ bool retro_load_game(const struct retro_game_info *game) {
         diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle, Route, 2048 and Vector Relay DOLs.");
         return false;
     }
+    if (manual_states(entry) && game->size > sizeof state_dol) return false;
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
     if (!environment || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
         diagnostic(RETRO_LOG_ERROR, "The frontend refused XRGB8888 video.");
@@ -235,6 +243,8 @@ bool retro_load_game(const struct retro_game_info *game) {
     if (machine) gc_destroy(machine);
     machine = candidate;
     active_game = entry;
+    state_dol_size = manual_states(entry) ? game->size : 0;
+    if (state_dol_size) memcpy(state_dol, game->data, state_dol_size);
     clear_output();
     publish_controls(entry->controls);
     diagnostic(RETRO_LOG_INFO, entry->load_message);
@@ -246,6 +256,7 @@ void retro_unload_game(void) {
     if (machine) gc_destroy(machine);
     machine = NULL;
     active_game = NULL;
+    state_dol_size = 0;
     clear_output();
     if (had_game) publish_controls(no_controls);
 }
@@ -289,12 +300,17 @@ static bool advance_field(void) {
     return true;
 }
 
-static bool capture_frame(void) {
+static bool convert_frame(const gc_machine *source, uint32_t *output, bool allow_empty) {
     const unsigned width = active_game ? active_game->width : FIELD_WIDTH;
     const unsigned height = active_game ? active_game->height : FIELD_HEIGHT;
     gc_video_info info = {.struct_size = sizeof info};
     uint8_t yuyv[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT * 2];
-    if (gc_read_video(machine, &info, yuyv, sizeof yuyv) != GC_OK ||
+    const gc_status status = gc_read_video(source, &info, yuyv, sizeof yuyv);
+    if (allow_empty && status == GC_NO_FRAME) {
+        memset(output, 0, width * height * sizeof *output);
+        return true;
+    }
+    if (status != GC_OK ||
         info.flags || info.format != GC_VIDEO_YUYV422 || info.width != width ||
         info.height != height || info.stride_bytes != 2 * width ||
         info.required_bytes != width * height * 2) return false;
@@ -303,7 +319,7 @@ static bool capture_frame(void) {
         /* All admitted games use neutral Cb and Cr throughout. */
         if (yuyv[n * 2 + 1] != 128) return false;
         const unsigned luma = limited < 0 ? 0u : limited > 219 ? 255u : (unsigned)(298 * limited + 128) / 256u;
-        pixels[n] = UINT32_C(0xff000000) | (luma << 16) | (luma << 8) | luma;
+        output[n] = UINT32_C(0xff000000) | (luma << 16) | (luma << 8) | luma;
     }
     return true;
 }
@@ -340,7 +356,7 @@ static bool submit_audio(void) {
 }
 
 void retro_run(void) {
-    if (machine && !faulted && (!advance_field() || !capture_frame() ||
+    if (machine && !faulted && (!advance_field() || !convert_frame(machine, pixels, false) ||
         (active_game->profile == GC_PROFILE_HOMEBREW_GX_AUDIO && !submit_audio()))) {
         faulted = true;
         diagnostic(RETRO_LOG_ERROR, "The bounded guest advance or output failed.");
@@ -353,9 +369,35 @@ void retro_run(void) {
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
-size_t retro_serialize_size(void) { return 0; }
-bool retro_serialize(void *data, size_t size) { (void)data; (void)size; return false; }
-bool retro_unserialize(const void *data, size_t size) { (void)data; (void)size; return false; }
+size_t retro_serialize_size(void) {
+    size_t size = 0;
+    if (state_dol_size) (void)gc_state_size(machine, &size);
+    return size;
+}
+
+bool retro_serialize(void *data, size_t size) {
+    return state_dol_size && gc_save_state(machine, data, size) == GC_OK;
+}
+
+bool retro_unserialize(const void *data, size_t size) {
+    if (!data || !state_dol_size || size != retro_serialize_size()) return false;
+    const gc_create_options options = {
+        .struct_size = sizeof options, .profile = active_game->profile, .format = GC_CONTENT_DOL
+    };
+    gc_machine *candidate = NULL;
+    if (gc_create_homebrew_ex(&options, state_dol, state_dol_size, &candidate) != GC_OK) return false;
+    uint32_t restored[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT] = {0};
+    if (gc_restore_state(candidate, data, size) != GC_OK ||
+        !convert_frame(candidate, restored, true)) {
+        gc_destroy(candidate);
+        return false;
+    }
+    gc_destroy(machine);
+    machine = candidate;
+    memcpy(pixels, restored, sizeof pixels);
+    faulted = false;
+    return true;
+}
 void *retro_get_memory_data(unsigned id) { (void)id; return NULL; }
 size_t retro_get_memory_size(unsigned id) { (void)id; return 0; }
 void retro_cheat_reset(void) {}

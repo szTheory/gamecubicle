@@ -282,6 +282,25 @@ static void run_2048_frame(void) {
     ++frame_index;
 }
 
+static void *board_state;
+
+static void no_states(void) {
+    unsigned char dummy = 0;
+    require(!retro_serialize_size() && !retro_serialize(&dummy, 1) &&
+            !retro_unserialize(&dummy, 1), "unsupported_states");
+}
+
+static void *checkpoint(void) {
+    const size_t n = retro_serialize_size();
+    require(n == 26327040, "stable_state_size");
+    unsigned char *data = malloc(n + 1);
+    require(data != NULL, "state_storage");
+    data[n] = 0xa5;
+    require(!retro_serialize(data,n-1) && !retro_serialize(NULL,n) &&
+            retro_serialize(data,n+1) && data[n] == 0xa5, "save_bounds");
+    return data;
+}
+
 static void check_2048(const char *path) {
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info game = read_game(path, dol);
@@ -300,6 +319,23 @@ static void check_2048(const char *path) {
     for (size_t n = 0; n < sizeof game_2048_steps / sizeof *game_2048_steps; ++n)
         run_2048_frame();
 
+    if (!wrong_tape) {
+        retro_reset();
+        frame_index = 0;
+        run_2048_frame();
+        board_state = checkpoint();
+        const size_t size = retro_serialize_size();
+        cpu_buttons = LEFT;
+        run_frame();
+        cpu_buttons = 0;
+        run_frame();
+        require(frame_digest() != expected_digest("move_1"), "board_divergence");
+        require(!retro_unserialize(board_state,size-1) && !retro_unserialize(board_state,size+1),
+                "board_load_bounds");
+        require(retro_unserialize(board_state,size), "board_resume");
+        frame_index = 1;
+        while (frame_index < sizeof game_2048_steps / sizeof *game_2048_steps) run_2048_frame();
+    }
     const unsigned updates = descriptor_updates, videos = video_frames;
     reject_changed_game(&game, dol);
     require(described_buttons == CPU_CONTROLS && descriptor_updates == updates, "cpu_2048_refused_controls");
@@ -322,6 +358,7 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
     video_height = HEIGHT;
     retro_set_audio_sample(single_audio);
     require(retro_load_game(&puzzle), "paddle_to_route");
+    no_states();
     require(described_buttons == ROUTE_CONTROLS, "route_controls");
     struct retro_system_av_info av;
     retro_get_system_av_info(&av);
@@ -421,6 +458,11 @@ static void check_relay(const char *path, const char *frames) {
     FILE *oracle = fopen(frames, "r");
     require(oracle != NULL, "relay_oracle");
     char line[1700], hex[1537], boot[1537];
+    void *relay_state = NULL;
+    const size_t size = retro_serialize_size();
+    require(board_state && !retro_unserialize(board_state,size), "cross_title_refusal");
+    free(board_state);
+    board_state = NULL;
     for (frame_index = 0; frame_index <= 27; ++frame_index) {
         unsigned step;
         int buttons;
@@ -429,6 +471,12 @@ static void check_relay(const char *path, const char *frames) {
                        &step, &buttons, hex) == 3 && step == frame_index && strlen(hex) == 1536,
                 "relay_checkpoint");
         if (!frame_index) memcpy(boot, hex, sizeof boot);
+        if (frame_index == 4) {
+            relay_state = checkpoint();
+            route_buttons = LEFT;
+            for (unsigned j = 0; j < 12; ++j) run_frame();
+            require(retro_unserialize(relay_state,size), "relay_resume");
+        }
         if (frame_index == 9) {
             const unsigned updates = descriptor_updates;
             reject_changed_game(&game, dol);
@@ -449,6 +497,8 @@ static void check_relay(const char *path, const char *frames) {
     retro_unload_game();
     require(retro_load_game(&game), "relay_reload");
     relay_frame(boot, 0);
+    require(retro_serialize_size() == size && retro_unserialize(relay_state,size), "relay_fresh_resume");
+    free(relay_state);
     route_active = false;
     puts("libretro_relay_smoke_pass");
 }
@@ -481,7 +531,9 @@ int main(int argc, char **argv) {
             av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "core_metadata");
     reject_changed_game(&game, dol);
     reject_video_format(&game);
+    no_states();
     require(retro_load_game(&game), "content_admission");
+    no_states();
     require(described_buttons == PADDLE_CONTROLS, "paddle_controls");
     retro_get_system_av_info(&av);
     require(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "paddle_av_info");
@@ -509,6 +561,8 @@ int main(int argc, char **argv) {
     if (argc - first >= 3) check_2048(argv[first + 2]);
     if (argc - first == 5) check_relay(argv[first + 3], argv[first + 4]);
     retro_unload_game();
+    no_states();
+    free(board_state);
     retro_deinit();
     printf("libretro_smoke_pass frames=%u cue=%u partial_batch=handled\n", FRAMES, cue_samples);
     return EXIT_SUCCESS;
