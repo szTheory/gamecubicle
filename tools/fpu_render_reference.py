@@ -83,18 +83,26 @@ def check_history():
     if not (ROOT / ".git").exists():
         print("history_unavailable")
         return
-    def first(path):
-        commits = subprocess.check_output(
-            ["git", "log", "--reverse", "--format=%H", "--", path],
-            cwd=ROOT, text=True).splitlines()
-        return commits[0] if commits else None
-
-    freeze = first(str(RECORD.relative_to(ROOT)))
-    test = first("tests/fpu_render_api.c")
-    require(freeze and freeze != test, "missing independent freeze")
-    if test:
-        subprocess.run(["git", "merge-base", "--is-ancestor", freeze, test],
+    if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"],
+                               cwd=ROOT, text=True).strip() == "true":
+        print("history_unavailable")
+        return
+    test = subprocess.check_output(
+        ["git", "log", "--reverse", "--format=%H", "--", "tests/fpu_render_api.c"],
+        cwd=ROOT, text=True).splitlines()
+    if not test:
+        print("history_unavailable")
+        return
+    for path in (BUFFER, FRAME, RECORD):
+        relative = str(path.relative_to(ROOT))
+        frozen = subprocess.check_output(
+            ["git", "log", "-1", "--format=%H", "--", relative],
+            cwd=ROOT, text=True).strip()
+        require(frozen and frozen != test[0], "missing independent freeze")
+        subprocess.run(["git", "merge-base", "--is-ancestor", frozen, test[0]],
                        cwd=ROOT, check=True)
+        require(subprocess.check_output(["git", "show", "HEAD:" + relative],
+                                       cwd=ROOT) == path.read_bytes(), "uncommitted fixture")
     print("derived_before_test")
 
 

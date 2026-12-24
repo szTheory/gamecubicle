@@ -141,15 +141,11 @@ static void report(void) {
     puts("]}");
 }
 
-int main(int argc, char **argv) {
-    uint8_t image[IMAGE_SIZE], expected[FRAME_SIZE], frame[FRAME_SIZE];
+static int run_render(const uint8_t *image, const uint8_t *expected, int wrong) {
+    uint8_t frame[FRAME_SIZE];
     /* At most one run per source pixel, rounded up to a whole batch. */
     enum { BATCHES = (64 + GC_GX_RENDER_QUADS - 1) / GC_GX_RENDER_QUADS };
     uint8_t dol[DATA_OFFSET + BATCHES * GC_GX_RENDER_BYTES] = {0};
-    int wrong = argc == 4 && strcmp(argv[3], "--wrong-result") == 0;
-    if ((!wrong && argc != 3) || !read_exact(argv[1], image, sizeof image) ||
-        !valid_image(image) || !read_exact(argv[2], expected, sizeof expected)) return 1;
-    if (wrong) image[0] ^= 1;
     unsigned runs;
     size_t size = stream(dol + DATA_OFFSET, image, &runs);
     if (runs != (wrong ? 38u : 37u) || size != (wrong ? 2522u : 2495u)) return 1;
@@ -170,9 +166,24 @@ int main(int argc, char **argv) {
     if (wrong || !equal) return 1;
     for (size_t i = 2; i < FRAME_SIZE; i += 2) {
         if (frame[i] != frame[0]) {
-            report();
             return 0;
         }
     }
     return 1;
+}
+
+int main(int argc, char **argv) {
+    int wrong = argc == 4 && strcmp(argv[3], "--wrong-result") == 0;
+    if (!wrong && argc != 3) return 1;
+    uint8_t image[IMAGE_SIZE], expected[FRAME_SIZE];
+    if (!read_exact(argv[1], image, sizeof image) || !valid_image(image) ||
+        !read_exact(argv[2], expected, sizeof expected)) return 1;
+    /* A stale frame must fail the baseline, never count as a detected fault. */
+    if (run_render(image, expected, 0) != 0) return 1;
+    if (wrong) {
+        image[0] ^= 1;
+        return run_render(image, expected, 1);
+    }
+    report();
+    return 0;
 }
