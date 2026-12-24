@@ -139,6 +139,15 @@ static GC_ALWAYS_INLINE int step(gc_machine *m, uint32_t word, const int intr, c
     const int family = homebrew_family(m);
     uint32_t next = r->pc + 4u;
     switch (op) {
+    case 4: {
+        if (!fp || m->profile != GC_PROFILE_HOMEBREW_PAIRED || !(m->intr.msr & GC_MSR_FP) ||
+            !(m->hid2 & GC_HID2_PSE)) return GC_UNSUPPORTED;
+        const unsigned form = word & 127u;
+        if (form != 12u && form != 14u) return GC_UNSUPPORTED;
+        const int status = paired_transfer(m, word, rt, base, r->gpr[rb]);
+        if (status != GC_BUDGET_EXHAUSTED) return status;
+        break;
+    }
     case 14: r->gpr[rt] = base + signed_immediate(word); break;
     case 15: r->gpr[rt] = base + ((word & UINT32_C(0xffff)) << 16); break;
     case 24: r->gpr[ra] = r->gpr[rt] | (word & UINT32_C(0xffff)); break;

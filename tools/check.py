@@ -227,7 +227,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -1045,6 +1045,15 @@ SI_STAGES = (
                  "fixtures/paired-oracle/transitions.tsv",
              ),
              ctest=("paired_state",), inventories={"paired_state": {"transitions", "controls", "lifecycle", "toggle", "legacy"}}),
+    si_stage("55p", "tests/paired_vectors.c", requires="54p",
+             sources=(
+                 "tests/paired_vectors.c",
+                 "src/paired.h",
+                 "src/cpu.h",
+                 "CMakeLists.txt",
+                 "fixtures/paired-oracle/native.tsv",
+             ),
+             ctest=("paired_vectors",), inventories={"paired_vectors": {"transfer_vectors", "memory_faults"}}),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
