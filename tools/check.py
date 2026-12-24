@@ -227,7 +227,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -857,10 +857,10 @@ SI_STAGES = (
              docs={"docs/homebrew-cpu-profile.md": CPU_PROFILE_HEADINGS,
                    "docs/qualification.md": ("Installed 2048 play qualification",)},
              phrases={"docs/homebrew-cpu-profile.md": ("homebrew-cpu-1", "65143", "hardware-unverified"),
-                      "README.md": ("Paddle, Route and 2048", "homebrew-cpu-1"),
-                      "libretro/deck/README.md": ("Paddle, Route and 2048",),
-                      "libretro/deck-core/README.md": ("Paddle, Route and 2048",),
-                      "docs/steam-deck.md": QUAL_02_PHRASES + ("three exact local DOLs", "per-title geometry"),
+                      "README.md": ("Paddle, Route, 2048 and Vector Relay", "homebrew-cpu-1"),
+                      "libretro/deck/README.md": ("Paddle, Route, 2048 and Vector Relay",),
+                      "libretro/deck-core/README.md": ("Paddle, Route, 2048 and Vector Relay",),
+                      "docs/steam-deck.md": QUAL_02_PHRASES + ("four exact local DOLs", "per-title geometry"),
                       "docs/qualification.md": QUAL_02_PHRASES,
                       "docs/upstream-workloads.md": ("test mode", "playable guest"),
                       "docs/devkit.md": ("playable guest",)},
@@ -1092,6 +1092,14 @@ SI_STAGES = (
              package=("initial_paired_replay", "relocated_paired_replay"),
              hooks=(cpu_hook("tools/paired_replay.py", (), "PAIRED_REPLAY_INPUT_PASS", "PAIRED_REPLAY_INPUT_PASS"),),
              ctest=("paired_replay",), inventories={"paired_replay": {"paired_public_replay", "wrong_input_rejected", "lane_order_rejected", "changed_frame_rejected"}}),
+    si_stage("60r", "tests/relay.c", requires="57p",
+             sources=("tests/relay.c", "tools/relay_guest.py", "tools/relay_check.py",
+                      "tools/relay_reference.py", "fixtures/vector-relay/rules.md",
+                      "fixtures/vector-relay/frames.tsv", "fixtures/vector-relay/game.dol",
+                      "fixtures/vector-relay/game.json", "fixtures/vector-relay/probe.dol",
+                      "fixtures/vector-relay/probe.json"),
+             ctest=("relay_timing", "relay_game"),
+             inventories={"relay_timing": {"relay_timing", "relay_reset"}, "relay_game": {"relay_game", "suppressed_update"}}),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -4384,6 +4392,11 @@ def preflight_check(names, root=ROOT):
 def preflight(root=ROOT, extra=()):
     landed = si_landed_checked(root)
     preflight_check(preflight_paths(root, extra, landed), root)
+    if "60r" in landed and root.resolve() == ROOT.resolve():
+        result = subprocess.run([sys.executable, "-I", root / "tools/relay_check.py"],
+                                capture_output=True, timeout=30, text=True)
+        if result.returncode or result.stdout != "RELAY_CHECK_PASS\n":
+            raise ValueError("Vector Relay offline admission failed: " + result.stderr)
     if "53p" in landed:
         manifest = (root / "fixtures/paired-oracle/freeze.json").read_bytes()
         if hashlib.sha256(manifest).hexdigest() != PAIRED_FREEZE_SHA256:
@@ -4603,9 +4616,12 @@ def canonical(build, sanitizers=False):
     if not commands or any("-std=c17" not in row["command"] and "/std:c17" not in row["command"] for row in commands):
         raise ValueError("explicit strict C17 not established")
     if sanitizers:
+        shared_targets = {"paired_add": "paired_vectors", "paired_fuzz": "paired_sweep",
+                          "relay_game": "relay", "relay_timing": "relay"}
+        targets = {shared_targets.get(name, name) for name in set(si["ctest"]) - CPU_PYTHON_CTEST}
         link_files = [build / ("CMakeFiles/" + name + ".dir/link.txt") for name in
                       ("native_api", "homebrew_api", "allocation_api", "compiled_api", "surface_api", "forms_api", "time_mmio_api",
-                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(set(si["ctest"]) - CPU_PYTHON_CTEST - {"paired_add", "paired_fuzz"}))]
+                       "video_api", "ai_api", "game_dol_api") + tuple(sorted(targets))]
         if (any("-fsanitize=address,undefined" not in row["command"] or "-fno-sanitize-recover=all" not in row["command"] for row in commands)
             or any(not p.is_file() or "-fsanitize=address,undefined" not in p.read_text() for p in link_files)):
             raise ValueError("sanitizer compile/link evidence unavailable; instrumentation not qualified")

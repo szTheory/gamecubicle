@@ -3,9 +3,9 @@
 The optional Linux x86-64 adapter consumes the installed GameCubicle C
 archive. RetroArch supplies the frontend, and ES-DE can launch the separate
 GameCubicle system through the included wrapper. The current adapter accepts
-three exact local DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
+four exact local DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
 `homebrew-si-1` with four directions and no guest audio, and 2048 uses
-`homebrew-cpu-1` with four directions and a grey board. The Linux binary
+`homebrew-cpu-1` with four directions and a grey board. [Vector Relay](vector-relay.md) uses the silent paired profile. The Linux binary
 requires glibc 2.34 or later. The physical device and Flatpak runtime remain
 field tests. [Deck setup](../libretro/deck/README.md) ·
 [profile-7 document](homebrew-cpu-profile.md)
@@ -117,7 +117,7 @@ docker exec gamecubicle-core-preview sh -c '
 
 Then observe the ZIP the first run built. Copy a `git archive` of the commit
 saved at export time into the container, because the observer is not part of
-the export, and supply the three exact local DOLs by path. `build/core-preview`
+the export, and supply the three legacy local DOLs by path. `build/core-preview`
 must not already exist, or `docker cp` puts the results one level deeper.
 `xdotool` is installed with the packages above, before the network is
 disconnected, so the scripted 2048 run needs no network after provisioning.

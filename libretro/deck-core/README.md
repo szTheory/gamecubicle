@@ -2,13 +2,14 @@
 
 This local bundle holds the GameCubicle libretro core and its ES-DE and
 RetroArch setup files. It holds no DOL and no game. The admitted demos
-Paddle, Route and 2048 are supplied separately, and the core accepts only
+Paddle, Route, 2048 and Vector Relay are supplied separately, and the core accepts only
 those exact files. The Linux x86-64 core requires glibc 2.34 or later.
 
 ## Install
 
-1. Before copying or extracting the ZIP, compare its SHA-256 with
-   `archive.sha256` in the `candidate.json` supplied beside it.
+1. Before copying or extracting the ZIP, verify it with the accompanying
+   `SHA256SUMS` using `sha256sum -c SHA256SUMS`. For a local rehearsal,
+   compare its SHA-256 with `archive.sha256` in the candidate receipt.
 2. Extract it, open a terminal in the extracted folder and check the files
    before installing:
 
@@ -22,7 +23,7 @@ those exact files. The Linux x86-64 core requires glibc 2.34 or later.
    sh install-on-deck.sh "/path/to/ES-DE" "/path/to/ROMs"
    ```
 
-3. Copy the exact Paddle, Route or 2048 DOL into the `gamecubicle` folder under
+3. Copy the exact Paddle, Route, 2048 or Vector Relay DOL into the `gamecubicle` folder under
    your ROM directory.
 4. Restart ES-DE and open **GameCubicle**. If you already had a custom
    `es_systems.xml`, add the supplied GameCubicle `<system>` entry inside its
@@ -41,6 +42,10 @@ It grants read-only access to the two needed directories for that launch.
 [RetroArch documentation](https://docs.libretro.com/guides/install-linux/)
 
 ## Controls and limits
+
+Vector Relay uses the D-pad to collect three targets in order. Avoid the
+moving gray block. Release and press **A** or **Start** after a win or loss
+to restart. Its silent 32×12 game uses the paired-single profile.
 
 Paddle uses **Start** or **A** to start and **D-pad Left/Right** to move. Route
 and 2048 use all four **D-pad** directions; Route returns to its starting tile

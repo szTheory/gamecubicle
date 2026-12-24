@@ -2,7 +2,7 @@
 
 Use this local preview with ES-DE and either the standalone RetroArch
 Flatpak (`org.libretro.RetroArch`) or a native RetroArch executable. It
-runs the admitted demos Paddle, Route and 2048. The Linux x86-64 core
+runs the admitted demos Paddle, Route, 2048 and Vector Relay. The Linux x86-64 core
 requires glibc 2.34 or later.
 
 ## Install on the Deck
@@ -46,6 +46,8 @@ It grants read-only access to the two needed directories for that launch.
   **A** to return to the starting tile.
 - 2048: use the **D-pad** in all four directions. Each press is one move; the
   board merges equal tiles and adds a tile after a move that changes it.
+- Vector Relay: move with the **D-pad** and collect the brightest target first.
+  Avoid the gray hazard. Release and press **A** or **Start** to restart after a round.
 - Quit through RetroArch's menu or configured quit shortcut.
 
 ## Preview limits

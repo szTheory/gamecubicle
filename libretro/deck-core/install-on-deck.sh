@@ -31,5 +31,5 @@ elif ! cmp -s "$bundle/es_systems.xml" "$systems"; then
         "$bundle/es_systems.xml" "$systems"
 fi
 
-printf 'This bundle holds no games. Copy the exact Paddle or Route DOL into %s,\n' "$rom_root/gamecubicle"
+printf 'This bundle holds no games. Copy the exact Paddle, Route, 2048 or Vector Relay DOL into %s,\n' "$rom_root/gamecubicle"
 printf 'then restart ES-DE and open GameCubicle.\n'

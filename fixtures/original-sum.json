@@ -2,7 +2,7 @@
   "schema": 1,
   "profile": "synthetic-integer-1",
   "source": "tools/check.py",
-  "source_sha256": "566fe2158facee02b9f7fdd262de0f570054e7968ff04a967dcecaf0b877abb6",
+  "source_sha256": "1275aca2bf89c4cdfb5f8dbe24ff7fb4cb2a6f46deda47868164bc00b1d282fb",
   "binary_sha256": "684f5d22c3a77b9722e875061bd11897b85fb5219230e70ac1f2e5090e362a2f",
   "binary_size": 52,
   "byte_order": "big",

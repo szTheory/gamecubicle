@@ -3,6 +3,27 @@
 All notable changes to GameCubicle are recorded here. The product version is in
 `VERSION`; GSD milestone labels are planning checkpoints and do not name releases.
 
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- [Vector Relay](docs/vector-relay.md) uses paired-single movement, three
+  ordered pickups and a moving hazard. The silent 32×12 game accepts the
+  D-pad and restarts on a fresh A or Start press after a round.
+- The Linux x86-64 adapter admits the exact Vector Relay DOL. It reports
+  static geometry through the libretro AV query. The callback tests cover
+  all four games, including rejected loads, reset and reload.
+- The source includes the original game and timing probe, independent
+  input and frame expectations, and offline instruction admission.
+  The [release inventory](docs/release-rights-v0.4.0.md) describes the
+  contents and notices. Supply the game separately from the core-only ZIP.
+
+### Limits
+
+- The software model remains hardware-unverified. Headless testing leaves
+  physical Deck play, Flatpak access and ES-DE discovery open. The prior
+  Deck runtime and cost limitations remain.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

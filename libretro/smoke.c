@@ -15,7 +15,7 @@ enum {
 
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
 static unsigned route_buttons, described_buttons, descriptor_updates;
-static unsigned cpu_buttons, geometry_calls, geometry_width, geometry_height;
+static unsigned cpu_buttons;
 static unsigned video_width = WIDTH, video_height = HEIGHT;
 static bool refuse_video, interrupted, route_active, cpu_active, wrong_tape;
 static uint32_t frame[WIDTH_2048 * HEIGHT_2048];
@@ -128,13 +128,9 @@ static bool environment(unsigned command, void *value) {
         }
         return true;
     }
-    case RETRO_ENVIRONMENT_SET_GEOMETRY: {
-        const struct retro_game_geometry *geometry = value;
-        ++geometry_calls;
-        geometry_width = geometry->base_width;
-        geometry_height = geometry->base_height;
-        return true;
-    }
+    case RETRO_ENVIRONMENT_SET_GEOMETRY:
+        require(false, "unexpected_dynamic_geometry");
+        return false;
     default:
         return false;
     }
@@ -293,11 +289,8 @@ static void check_2048(const char *path) {
     video_width = WIDTH_2048;
     video_height = HEIGHT_2048;
     retro_set_audio_sample(single_audio);
-    const unsigned geometry_before = geometry_calls;
     require(retro_load_game(&game), "cpu_2048_load");
     require(described_buttons == CPU_CONTROLS, "cpu_2048_controls");
-    require(geometry_calls == geometry_before + 1 && geometry_width == WIDTH_2048 &&
-            geometry_height == HEIGHT_2048, "cpu_2048_geometry");
     struct retro_system_av_info av;
     retro_get_system_av_info(&av);
     require(av.geometry.base_width == WIDTH_2048 && av.geometry.base_height == HEIGHT_2048,
@@ -388,13 +381,86 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
     puts("libretro_route_smoke_pass");
 }
 
+static void relay_frame(const char *hex, int buttons) {
+    route_buttons = 0;
+    if (buttons & 1) route_buttons |= LEFT;
+    if (buttons & 2) route_buttons |= RIGHT;
+    if (buttons & 4) route_buttons |= DOWN;
+    if (buttons & 8) route_buttons |= UP;
+    if (buttons & 256) route_buttons |= frame_index == 27 ? START : RESTART;
+    run_frame();
+    for (unsigned i = 0; i < WIDTH*HEIGHT; ++i) {
+        unsigned luma;
+        require(sscanf(hex+4*i, "%2x", &luma) == 1, "relay_luma");
+        unsigned gray;
+        switch (luma) {
+        case 16: gray = 0; break;
+        case 71: gray = 64; break;
+        case 126: gray = 128; break;
+        case 181: gray = 192; break;
+        case 235: gray = 255; break;
+        default: require(false, "relay_palette"); return;
+        }
+        require(frame[i] == (UINT32_C(0xff000000) | gray*UINT32_C(0x010101)), "relay_pixel");
+    }
+}
+
+static void check_relay(const char *path, const char *frames) {
+    unsigned char dol[DOL_CAPACITY];
+    const struct retro_game_info game = read_game(path, dol);
+    video_width = WIDTH;
+    video_height = HEIGHT;
+    route_active = true;
+    require(retro_load_game(&game), "relay_load");
+    require(described_buttons == ROUTE_CONTROLS, "relay_controls");
+    struct retro_system_av_info av;
+    retro_get_system_av_info(&av);
+    require(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT &&
+            av.geometry.max_width == WIDTH && av.geometry.max_height == HEIGHT &&
+            av.timing.fps == 60000.0/1001.0, "relay_av_info");
+    FILE *oracle = fopen(frames, "r");
+    require(oracle != NULL, "relay_oracle");
+    char line[1700], hex[1537], boot[1537];
+    for (frame_index = 0; frame_index <= 27; ++frame_index) {
+        unsigned step;
+        int buttons;
+        require(fgets(line, sizeof line, oracle) &&
+                sscanf(line, "win %u %d %*s %*s %*s %*s %*s %*s %*s %*s %*s %1536s",
+                       &step, &buttons, hex) == 3 && step == frame_index && strlen(hex) == 1536,
+                "relay_checkpoint");
+        if (!frame_index) memcpy(boot, hex, sizeof boot);
+        if (frame_index == 9) {
+            const unsigned updates = descriptor_updates;
+            reject_changed_game(&game, dol);
+            reject_video_format(&game);
+            struct retro_game_info short_game = game;
+            --short_game.size;
+            require(!retro_load_game(&short_game) && interrupted, "relay_short");
+            interrupted = false;
+            require(!retro_load_game(NULL) && interrupted, "relay_null");
+            interrupted = false;
+            require(descriptor_updates == updates && described_buttons == ROUTE_CONTROLS, "relay_refusal");
+        }
+        relay_frame(hex, buttons);
+    }
+    require(fclose(oracle) == 0, "relay_close");
+    retro_reset();
+    relay_frame(boot, 256);
+    retro_unload_game();
+    require(retro_load_game(&game), "relay_reload");
+    relay_frame(boot, 0);
+    route_active = false;
+    puts("libretro_relay_smoke_pass");
+}
+
+
 int main(int argc, char **argv) {
     int first = 1;
     if (argc >= 2 && strcmp(argv[1], "--wrong-tape") == 0) {
         wrong_tape = true;
         first = 2;
     }
-    require(argc - first == 1 || argc - first == 2 || argc - first == 3, "arguments");
+    require(argc - first == 1 || argc - first == 2 || argc - first == 3 || argc - first == 5, "arguments");
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info game = read_game(argv[first], dol);
 
@@ -440,7 +506,8 @@ int main(int argc, char **argv) {
     require(!interrupted, "reset");
     at(6, 2, 0xffffff, "reset_picture");
     if (argc - first >= 2) check_route(&game, argv[first + 1]);
-    if (argc - first == 3) check_2048(argv[first + 2]);
+    if (argc - first >= 3) check_2048(argv[first + 2]);
+    if (argc - first == 5) check_relay(argv[first + 3], argv[first + 4]);
     retro_unload_game();
     retro_deinit();
     printf("libretro_smoke_pass frames=%u cue=%u partial_batch=handled\n", FRAMES, cue_samples);

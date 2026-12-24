@@ -35,6 +35,16 @@ static const struct retro_input_descriptor route_controls[] = {
     {0, 0, 0, 0, NULL}
 };
 
+static const struct retro_input_descriptor relay_controls[] = {
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move left"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move right"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Move up"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move down"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Restart round"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Restart round"},
+    {0, 0, 0, 0, NULL}
+};
+
 static const struct retro_input_descriptor cpu_2048_controls[] = {
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Move left"},
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Move right"},
@@ -97,6 +107,20 @@ static const struct admitted_game {
         .controls = cpu_2048_controls,
         .native_refusal = "The native machine refused the 2048 game DOL.",
         .load_message = "Loaded the exact 2048 game through " GC_HOMEBREW_CPU_PROFILE "."
+    },
+    {
+        .size = 7872,
+        .sha = {
+            0x1c, 0x2d, 0x21, 0xd7, 0x3b, 0x03, 0x72, 0x18, 0x66, 0xc3, 0x5b, 0x51, 0x19, 0xaa, 0x0e, 0x06,
+            0xbb, 0x1f, 0x70, 0x8e, 0x78, 0x2a, 0xf0, 0xdc, 0x43, 0x47, 0x54, 0x0a, 0x12, 0x2b, 0x4c, 0x5e
+        },
+        .profile = GC_PROFILE_HOMEBREW_PAIRED,
+        .width = 32,
+        .height = 12,
+        .directions = true,
+        .controls = relay_controls,
+        .native_refusal = "The native machine refused the Vector Relay DOL.",
+        .load_message = "Loaded the exact Vector Relay game through " GC_HOMEBREW_PAIRED_PROFILE "."
     }
 };
 
@@ -192,7 +216,7 @@ static void clear_output(void) {
 bool retro_load_game(const struct retro_game_info *game) {
     const struct admitted_game *entry = match_game(game);
     if (!entry) {
-        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle demo, Route puzzle and 2048 game DOLs.");
+        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle, Route, 2048 and Vector Relay DOLs.");
         return false;
     }
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
@@ -213,10 +237,6 @@ bool retro_load_game(const struct retro_game_info *game) {
     active_game = entry;
     clear_output();
     publish_controls(entry->controls);
-    const struct retro_game_geometry geometry = {
-        entry->width, entry->height, entry->width, entry->height, (float)entry->width / entry->height
-    };
-    if (environment) (void)environment(RETRO_ENVIRONMENT_SET_GEOMETRY, (void *)&geometry);
     diagnostic(RETRO_LOG_INFO, entry->load_message);
     return true;
 }
@@ -280,7 +300,7 @@ static bool capture_frame(void) {
         info.required_bytes != width * height * 2) return false;
     for (size_t n = 0; n < (size_t)width * height; ++n) {
         const int limited = (int)yuyv[n * 2] - 16;
-        /* Both admitted games use neutral Cb and Cr throughout. */
+        /* All admitted games use neutral Cb and Cr throughout. */
         if (yuyv[n * 2 + 1] != 128) return false;
         const unsigned luma = limited < 0 ? 0u : limited > 219 ? 255u : (unsigned)(298 * limited + 128) / 256u;
         pixels[n] = UINT32_C(0xff000000) | (luma << 16) | (luma << 8) | luma;
