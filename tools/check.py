@@ -227,7 +227,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r", "65s")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -1100,6 +1100,13 @@ SI_STAGES = (
                       "fixtures/vector-relay/probe.json"),
              ctest=("relay_timing", "relay_game"),
              inventories={"relay_timing": {"relay_timing", "relay_reset"}, "relay_game": {"relay_game", "suppressed_update"}}),
+    si_stage("65s", "tests/save_state.c", requires="60r",
+             sources=("tests/save_state.c", "src/state.h", "src/state_digest.h",
+                      "docs/save-state.md", "fixtures/save-state/replay.tsv",
+                      "fixtures/save-state/README.md"),
+             ctest=("save_state",),
+             inventories={"save_state": {"state_replay", "state_refusal", "state_partial",
+                                         "state_interrupt", "state_reset"}}),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
