@@ -4306,7 +4306,7 @@ def validate_private_build(build):
     variants = {name:set() for name in ("machine.c","dol.c","elf.c")}
     for row in commands:
         command = row["command"]
-        private = bool(re.search(r"(?:gamecubicle_alloc_test|allocation_api|gx_api)\.dir",command))
+        private = bool(re.search(r"(?:gamecubicle_alloc_test|allocation_api|gx_api|save_state)\.dir",command))
         defines = [token for token in shlex.split(command) if token.startswith(("-DGC_TEST_ALLOCATIONS","/DGC_TEST_ALLOCATIONS"))]
         if (private and defines not in (["-DGC_TEST_ALLOCATIONS=1"],["/DGC_TEST_ALLOCATIONS=1"])) or (not private and defines):
             raise ValueError("private allocation macro leaked or missing")
