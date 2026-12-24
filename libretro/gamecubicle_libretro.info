@@ -1,6 +1,6 @@
 display_name = "Nintendo - GameCube (GameCubicle)"
 corename = "GameCubicle"
-display_version = "Deck Preview"
+display_version = "0.5.0"
 supported_extensions = "dol"
 systemname = "Nintendo GameCube"
 systemid = "nintendo_gamecube"
@@ -10,4 +10,4 @@ license = "Apache-2.0"
 permissions = ""
 firmware_count = 0
 supports_no_game = "false"
-savestate = "false"
+savestate = "true"

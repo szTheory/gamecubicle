@@ -115,6 +115,16 @@ gc_status gc_create(const uint8_t *image, size_t size, gc_machine **out);
  * No allocation is required after creation. */
 gc_status gc_load(gc_machine *machine, const uint8_t *image, size_t size);
 gc_status gc_reset(gc_machine *machine);
+
+/* Manual state v1 for DOLs on homebrew-cpu-1 and homebrew-paired-1.
+ * Use separate caller-owned storage. Size is constant. Save writes only
+ * the required prefix. Restore requires exactly that size and the same
+ * original DOL and profile. Success preserves current host pads and reset
+ * content and invalidates old audio cursors. Refusal changes neither
+ * machine nor output. States contain private guest RAM and executable code. */
+gc_status gc_state_size(const gc_machine *machine, size_t *size);
+gc_status gc_save_state(const gc_machine *machine, void *buffer, size_t capacity);
+gc_status gc_restore_state(gc_machine *machine, const void *buffer, size_t size);
 void gc_destroy(gc_machine *machine);
 
 /* Explicit project-defined flat direct entry; no firmware/console boot is done.

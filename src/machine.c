@@ -9,6 +9,7 @@
 #include "audio_ring.h"
 #include "gx.h"
 #include "fpu.h"
+#include "state_digest.h"
 #ifdef GC_TEST_ALLOCATIONS
 #include "test_alloc.h"
 #include "test_si.h"
@@ -51,6 +52,8 @@ struct gc_machine {
     uint32_t ram_base, ram_size;
     gc_profile_id profile;
     gc_load_plan plan;
+    uint32_t state_dol_size;
+    uint8_t state_dol_digest[32];
     uint8_t image[GC_RAM_SIZE];
     size_t image_size;
     gc_registers registers;
@@ -877,6 +880,15 @@ static gc_status prepare_homebrew(gc_content_format f,const uint8_t *b,size_t si
     }
     return GC_OK;
 }
+static void state_identity(gc_machine *m, gc_content_format format, const uint8_t *bytes, size_t size) {
+    m->state_dol_size = 0;
+    if (format == GC_CONTENT_DOL &&
+        (m->profile == GC_PROFILE_HOMEBREW_CPU || m->profile == GC_PROFILE_HOMEBREW_PAIRED)) {
+        state_digest(bytes, size, m->state_dol_digest);
+        m->state_dol_size = (uint32_t)size;
+    }
+}
+
 /* Shared constructor body. The profile is already validated to be a homebrew-family row. */
 static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const uint8_t *b,size_t size,gc_machine **out) {
     if (!out) return GC_INVALID_ARGUMENT;
@@ -887,6 +899,7 @@ static gc_status create_homebrew(gc_profile_id profile,gc_content_format f,const
     if (!m) { gc_owned_free(plan.payload); return GC_OUT_OF_MEMORY; }
     const gc_profile_desc *row=&profile_desc[profile];
     m->profile=profile;
+    state_identity(m,f,b,size);
     m->plan=plan;
     m->ram=gc_owned_malloc(GC_HOMEBREW_RAM_SIZE);
     if (!m->ram) { gc_destroy(m); return GC_OUT_OF_MEMORY; }
@@ -931,6 +944,7 @@ gc_status gc_load_homebrew(gc_machine *m,gc_content_format f,const uint8_t *b,si
     if (status!=GC_OK) return status;
     /* Validation and allocation are complete. Installing the plan and resetting cannot fail. */
     uint8_t *old=m->plan.payload;
+    state_identity(m,f,b,size);
     m->plan=plan;
     reset_machine(m);
     gc_owned_free(old);
@@ -1291,3 +1305,5 @@ gc_status gc_read_memory(const gc_machine *m, uint32_t address, void *out, size_
     if (size) memcpy(out, m->ram + (address - m->ram_base), size);
     return GC_OK;
 }
+
+#include "state.h"

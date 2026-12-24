@@ -10,6 +10,21 @@ requires glibc 2.34 or later. The physical device and Flatpak runtime remain
 field tests. [Deck setup](../libretro/deck/README.md) ·
 [profile-7 document](homebrew-cpu-profile.md)
 
+## Manual slots
+
+Version 0.5.0 supports manual states for Vector Relay and 2048 only. Use
+the same exact game and core version for loading. Follow the
+[slot instructions](../libretro/deck-core/README.md#manual-states) and keep
+states private because they contain guest RAM. For a headless check with
+RetroArch 1.14.0, put the matching metadata beside the installed core and
+run the following from the checkout. The test uses disposable settings and
+slot files, checks the resumed pictures and requires a corrupt slot to fail.
+
+```sh
+xvfb-run -a python3 tools/slot_check.py /path/to/gamecubicle_libretro.so \
+  /path/to/local-2048.dol fixtures/vector-relay/game.dol
+```
+
 ## Build and verify the private candidate
 
 Run the commands in a clean Linux x86-64 environment from the checkout.
