@@ -2,6 +2,7 @@
 """Measure time per field on this host with an admitted DOL. See docs/field-timing.md.
 
 python3 -I tools/field_time.py [--require-host CLASS] [--json-out PATH]
+python3 -I tools/field_time.py --self-test
 
 Builds tools/field_time.c with the core sources outside the repository, replays the
 committed pad tape, and prints a summary and one FIELD_TIME_RECORD line. The host
@@ -12,7 +13,9 @@ Exit: 0 ran, 1 harness failure, 2 usage, 3 workload drift, 4 host differs from
 --require-host. A slow result never changes the exit status.
 """
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -362,17 +365,267 @@ def measure(options):
     print('FIELD_TIME_RECORD ' + compact(record))
 
 
+# Self-test: named cases with negative controls, run through the code above.
+
+RECORD_KEYS = frozenset((
+    'schema', 'host_class', 'host_reason', 'cpu_brand', 'logical_cpus', 'virtualized', 'dmi_product', 'governor',
+    'epp', 'load_before', 'load_after', 'quiet', 'container_os', 'host_os', 'commit', 'dirty',
+    'build_inputs_sha256', 'compiler', 'flags', 'clock', 'cpu_clock', 'workload', 'dol', 'dol_sha256',
+    'tape_sha256', 'profile', 'fields_per_pass', 'passes', 'timed_fields', 'instructions_per_field', 'p50_ms',
+    'p95_ms', 'p99_ms', 'max_ms', 'advance_p95_ms', 'read_p95_ms', 'cpu_p95_ms', 'pass_p95_ms',
+    'over_budget_fields'))
+SELF_TEST_NAMES = (
+    'translated_rosetta', 'darwin_arm64', 'linux_aarch64', 'translated_qemu', 'linux_x86_64_amd_intel',
+    'steam_deck_and_unconfirmed', 'deck_dmi_translated', 'require_host_mismatch_exit4',
+    'dol_flipped_byte_refused_before_build', 'tape_changed_hex_exit3', 'tape_changed_input_exit3',
+    'percentile_and_budget_boundary', 'json_out_inside_repo_refused', 'record_key_allow_list',
+    'missing_compiler_names_the_document')
+ROSETTA_MAP = '7ffff7fc0000-7ffff7fc1000 r-xp 00000000 00:00 0    /run/rosetta/rosetta\n'
+DECK_BRAND = 'AMD Custom APU 0405'
+
+
+def require(ok, what='expectation not met'):
+    if not ok:
+        raise AssertionError(what)
+
+
+def synthetic_facts(**changes):
+    """A Linux x86-64 host with raw strings; classification reads them as it reads observed ones."""
+    facts = {'system': 'Linux', 'machine': 'x86_64', 'brand': '', 'hypervisor': 'no',
+             'maps': '55d0c0000000-55d0c0001000 r-xp 00000000 08:01 42    /usr/bin/python3\n',
+             'dmi_vendor': '', 'dmi_product': '', 'governor': '', 'epp': '', 'container_os': '', 'host_os': ''}
+    facts.update(changes)
+    return facts
+
+
+def expect_class(expected, **changes):
+    got = classify(synthetic_facts(**changes))
+    require(got == expected, 'classified %s, expected %s for %s' % (got, expected, changes))
+
+
+@contextlib.contextmanager
+def replaced(name, value):
+    """Replace one module name for the duration of a case."""
+    saved = globals()[name]
+    globals()[name] = value
+    try:
+        yield
+    finally:
+        globals()[name] = saved
+
+
+def run_main(argv):
+    """(status, stdout, stderr) of main(argv)."""
+    out, err = io.StringIO(), io.StringIO()
+    status = 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            main(argv)
+        except SystemExit as stop:
+            status = stop.code
+    return status, out.getvalue(), err.getvalue()
+
+
+def never_build(cc, work):
+    raise AssertionError('a build was started')
+
+
+def edited_tape(work, name, column, edit):
+    """A copy of the tape with one column of row 2 changed."""
+    lines = (ROOT / WORKLOAD['tape']).read_text().split('\n')
+    columns = lines[1].split(' ')
+    require(len(columns) == 13, 'tape column count')
+    changed = edit(columns[column])
+    require(changed != columns[column], 'the tape edit changed nothing')
+    columns[column] = changed
+    lines[1] = ' '.join(columns)
+    path = work / name
+    path.write_text('\n'.join(lines))
+    return path
+
+
+def expect_drift(work, tape):
+    """The whole runner on a changed tape stops with status 3 at row 2; the driver is built once."""
+    binary = work / 'field_time'
+    if not binary.is_file():
+        build_driver(require_compiler(), work)
+    with replaced('WORKLOAD', dict(WORKLOAD, tape=str(tape))), replaced('build_driver', lambda cc, into: binary):
+        status, output, errors = run_main([])
+    require(status == 3 and 'FIELD_DRIFT row 2:' in errors and 'FIELD_TIME_RECORD' not in output,
+            'status %s: %s' % (status, errors.strip()))
+
+
+def case_translated_rosetta(work):
+    brand, hypervisor = cpuinfo_facts('processor\t: 0\nvendor_id\t: VirtualApple\n'
+                                      'model name\t: VirtualApple @ 2.50GHz\nflags\t\t: fpu vme de\n')
+    require((brand, hypervisor) == ('VirtualApple @ 2.50GHz', 'no'), 'cpuinfo parse')
+    expect_class(('not-a-target', 'translated'), brand=brand, maps=ROSETTA_MAP)
+    expect_class(('not-a-target', 'translated'), brand=brand)
+    # A brand that looks native does not hide the mapped translator.
+    expect_class(('not-a-target', 'translated'), brand='Intel(R) Core(TM) i7 CPU', maps=ROSETTA_MAP)
+
+
+def case_darwin_arm64(work):
+    expect_class(('not-a-target', 'darwin'), system='Darwin', machine='arm64', brand='Apple M1')
+    expect_class(('not-a-target', 'darwin'), system='Darwin', brand='Intel(R) Core(TM) i7 CPU')
+    expect_class(('not-a-target', 'os'), system='Windows', machine='AMD64', brand='AMD Ryzen 7')
+
+
+def case_linux_aarch64(work):
+    expect_class(('not-a-target', 'arch'), machine='aarch64')
+    expect_class(('not-a-target', 'arch'), machine='aarch64', brand='AMD Ryzen 7')
+
+
+def case_translated_qemu(work):
+    expect_class(('not-a-target', 'translated'), brand='QEMU Virtual CPU version 2.5+')
+    expect_class(('not-a-target', 'translated'), brand='AMD EPYC 7763 64-Core Processor',
+                 maps='00400000-00401000 r-xp 00000000 00:00 0    /usr/bin/qemu-x86_64-static\n')
+
+
+def case_linux_x86_64_amd_intel(work):
+    expect_class(('linux-x86_64', None), brand='AMD EPYC 7763 64-Core Processor')
+    expect_class(('linux-x86_64', None), brand='Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz')
+    expect_class(('not-a-target', 'unknown-cpu'), brand='')
+
+
+def case_steam_deck_and_unconfirmed(work):
+    for product in ('Jupiter', 'Galileo'):
+        expect_class(('steam-deck', None), brand=DECK_BRAND, dmi_vendor='Valve', dmi_product=product)
+    expect_class(('not-a-target', 'deck-unconfirmed'), brand=DECK_BRAND)
+    expect_class(('not-a-target', 'deck-unconfirmed'), brand=DECK_BRAND, dmi_vendor='Valve', dmi_product='Other')
+
+
+def case_deck_dmi_translated(work):
+    deck = {'dmi_vendor': 'Valve', 'dmi_product': 'Jupiter'}
+    expect_class(('not-a-target', 'translated'), brand=DECK_BRAND, maps=ROSETTA_MAP, **deck)
+    expect_class(('not-a-target', 'translated'), brand='VirtualApple @ 2.50GHz', **deck)
+
+
+def case_require_host_mismatch_exit4(work):
+    other = 'linux-x86_64' if classify(collect_facts())[0] == 'steam-deck' else 'steam-deck'
+    with replaced('build_driver', never_build):
+        status, output, errors = run_main(['--require-host', other])
+    require(status == 4 and 'FIELD_TIME_HOST_MISMATCH' in errors and 'FIELD_TIME_RECORD' not in output,
+            'status %s: %s' % (status, errors.strip()))
+
+
+def case_dol_flipped_byte_refused_before_build(work):
+    data = bytearray((ROOT / WORKLOAD['dol']).read_bytes())
+    data[len(data) // 2] ^= 1
+    copy = work / 'flipped.dol'
+    copy.write_bytes(data)
+    with replaced('WORKLOAD', dict(WORKLOAD, dol=str(copy))), replaced('build_driver', never_build):
+        status, output, errors = run_main([])
+    require(status == 1 and 'DOL SHA-256' in errors and not output, 'status %s: %s' % (status, errors.strip()))
+
+
+def case_tape_changed_hex_exit3(work):
+    expect_drift(work, edited_tape(work, 'hex.tsv', 12, lambda text: '%02x' % (int(text[:2], 16) ^ 1) + text[2:]))
+
+
+def case_tape_changed_input_exit3(work):
+    expect_drift(work, edited_tape(work, 'input.tsv', 2, lambda text: '1' if text == '2' else text))
+
+
+def case_percentile_and_budget_boundary(work):
+    values = list(range(20, 0, -1))
+    require([percentile(values, percent) for percent in (50, 95, 99)] == [10, 19, 20], 'nearest rank')
+    require(over_budget([16683333]) == 0 and over_budget([16683334]) == 1, 'budget boundary')
+
+
+def case_json_out_inside_repo_refused(work):
+    target = ROOT / 'docs/field-time-selftest.json'
+    require(not target.exists(), 'the control path already exists')
+    with replaced('build_driver', never_build):
+        status, output, errors = run_main(['--json-out', str(target)])
+    require(status == 1 and '--json-out' in errors and not output and not target.exists(),
+            'status %s: %s' % (status, errors.strip()))
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from strings(item)
+
+
+def case_record_key_allow_list(work):
+    facts = synthetic_facts(brand='AMD EPYC 7763 64-Core Processor', dmi_vendor='Example Vendor',
+                            dmi_product='Example Board 0001')
+    passes = [{'clock': 'CLOCK_MONOTONIC', 'cpu_clock': 'CLOCK_THREAD_CPUTIME_ID',
+               'instructions_per_field': FIELD_WORK,
+               **{key: [1000000 * number + field for field in range(FIELDS_PER_PASS)] for key in ARRAYS}}
+              for number in range(1, PASSES + 1)]
+    path = work / 'record.json'
+    with replaced('collect_facts', lambda: facts), replaced('build_driver', lambda cc, into: into), \
+            replaced('run_driver', lambda binary, dol, tape, count: passes):
+        status, output, errors = run_main(['--json-out', str(path)])
+    require(status == 0, 'status %s: %s' % (status, errors.strip()))
+    lines = [line for line in output.splitlines() if line.startswith('FIELD_TIME_RECORD ')]
+    require(len(lines) == 1, 'record line count')
+    record = json.loads(lines[0].split(' ', 1)[1])
+    written = json.loads(path.read_text())
+    require(set(record) == RECORD_KEYS, 'record keys differ: %s' % sorted(set(record) ^ RECORD_KEYS))
+    require(set(written) == RECORD_KEYS | {'per_field'} and
+            {key: value for key, value in written.items() if key != 'per_field'} == record, '--json-out object')
+    require(set(written['per_field']) == set(ARRAYS) and
+            all(len(written['per_field'][key]) == PASSES * FIELDS_PER_PASS for key in ARRAYS), 'per-field arrays')
+    require(record['dmi_product'] is None, 'dmi_product kept for a vendor other than Valve')
+    for private in (os.environ.get('HOME', ''), platform.node()):
+        require(len(private) < 2 or not any(private in text for text in strings(written)),
+                'a value carries the home path or the host name')
+
+
+def case_missing_compiler_names_the_document(work):
+    try:
+        require_compiler(lookup=lambda name: None)
+    except FieldTimeStop as stop:
+        require(stop.status == 1 and 'docs/field-timing.md' in str(stop) and 'Distrobox' in str(stop), str(stop))
+    else:
+        raise AssertionError('a missing compiler was accepted')
+
+
+def self_test():
+    cases = (case_translated_rosetta, case_darwin_arm64, case_linux_aarch64, case_translated_qemu,
+             case_linux_x86_64_amd_intel, case_steam_deck_and_unconfirmed, case_deck_dmi_translated,
+             case_require_host_mismatch_exit4, case_dol_flipped_byte_refused_before_build,
+             case_tape_changed_hex_exit3, case_tape_changed_input_exit3, case_percentile_and_budget_boundary,
+             case_json_out_inside_repo_refused, case_record_key_allow_list,
+             case_missing_compiler_names_the_document)
+    executed = []
+    with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-selftest-') as name:
+        for case in cases:
+            label = case.__name__[len('case_'):]
+            try:
+                case(Path(name))
+            except (Exception, SystemExit) as error:
+                fail('self-test case %s: %s' % (label, error))
+            executed.append(label)
+            print('FIELD_TIME_CASE %s ok' % label, flush=True)
+    if tuple(executed) != SELF_TEST_NAMES:
+        fail('self-test inventory: ran %d cases, the list names %d' % (len(executed), len(SELF_TEST_NAMES)))
+    print('FIELD_TIME_SELFTEST_PASS cases=%d' % len(executed))
+
+
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument('--require-host', choices=TARGETS, help='exit 4 unless the host is of this class')
     parser.add_argument('--json-out', type=Path, help='also write the record with the raw per-field times')
-    return parser.parse_args(argv)
+    parser.add_argument('--self-test', action='store_true', help='run the named controls and print no record')
+    options = parser.parse_args(argv)
+    if options.self_test and (options.require_host or options.json_out):
+        parser.error('--self-test takes no other option')
+    return options
 
 
 def main(argv):
     options = parse_arguments(argv)
     try:
-        measure(options)
+        if options.self_test:
+            self_test()
+        else:
+            measure(options)
     except FieldTimeStop as stop:
         print(stop, file=sys.stderr)
         raise SystemExit(stop.status)
