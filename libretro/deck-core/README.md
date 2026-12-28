@@ -59,10 +59,10 @@ bundle local.
 
 ## Manual states
 
-GameCubicle 0.5.0 supports RetroArch manual slots for the exact Vector Relay
+GameCubicle 0.5.1 supports RetroArch manual slots for the exact Vector Relay
 and 2048 DOLs. With the game running, select a slot in Quick Menu and choose
-Save State. To resume, load the same DOL with this version of the core and
-choose Load State in that slot. On the tested Linux RetroArch 1.14.0 setup,
+Save State. To resume, load the same DOL with this version of the core, or load
+a 0.5.0 slot, and choose Load State in that slot. On the tested Linux RetroArch 1.14.0 setup,
 F2 saves and F4 loads. Keep the core information file installed so RetroArch
 enables the controls.
 

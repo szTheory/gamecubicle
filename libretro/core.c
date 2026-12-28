@@ -182,7 +182,7 @@ unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 void retro_get_system_info(struct retro_system_info *info) {
     *info = (struct retro_system_info){
         .library_name = "GameCubicle",
-        .library_version = "0.5.0",
+        .library_version = "0.5.1",
         .valid_extensions = "dol",
         .need_fullpath = false,
         .block_extract = true
