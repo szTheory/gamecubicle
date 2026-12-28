@@ -4874,6 +4874,7 @@ def canonical(build, sanitizers=False):
         stamp = time.perf_counter()
         gx_native["controls"] = check_game_gx.run_canonical_controls(build / "gx_api")
         timings["game_gx_controls_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()  # native_controls must not repeat the DOL or GX seconds: stage_timings.py adds them up
     game_replay["controls"] = {
         "wrong_mailbox": game_controls["--wrong-mailbox"],
         "unsupported_entry_standalone": game_controls["--unsupported-entry"],
