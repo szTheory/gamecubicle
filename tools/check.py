@@ -1935,6 +1935,17 @@ def run_si_campaigns(build, merged, case_names, runner=None, observed=None):
     return results
 
 
+# These scripts build their own plain Release scratch tree with a scrubbed environment, so a second lane repeats it.
+NATIVE_ONLY_CAMPAIGNS = ("si_mutants", "irq_mutants")
+
+
+def lane_campaigns(merged, sanitizers):
+    # The campaigns this lane runs, and an explicit receipt entry for each one it leaves to the native lane.
+    skipped = {campaign["key"]: {"status": "not_applicable", "reason": "plain-release-build-runs-in-native-lane"}
+               for campaign in merged["campaigns"] if sanitizers and campaign["key"] in NATIVE_ONLY_CAMPAIGNS}
+    return dict(merged, campaigns=[c for c in merged["campaigns"] if c["key"] not in skipped]), skipped
+
+
 class ControlCounter:
     """Counts passed controls; a control that accepts a bad input or rejects for another reason raises."""
 
@@ -2692,6 +2703,38 @@ def si_campaign_controls():
         "SI mutant campaign missing or out of order: si_mutants, irq_mutants")
     c.expect("campaigns are serial isolated hooks", all(
         item["hook"].get("isolated") is True and item["hook"].get("timeout", 0) >= 900 for item in both["campaigns"]))
+    return c.checks
+
+
+def lane_campaign_controls():
+    # The sanitizer skip holds only while SI and IRQ configure a plain Release tree that inherits nothing from the lane.
+    c = ControlCounter("lane campaigns")
+    merged = si_requirements()
+    before = copy.deepcopy(merged)
+    native, native_skipped = lane_campaigns(merged, False)
+    c.expect("the native lane keeps every campaign in order and skips none",
+             [item["key"] for item in native["campaigns"]] == ["si_mutants", "irq_mutants", "ai_mutants"]
+             and native_skipped == {})
+    sanitized, skipped = lane_campaigns(merged, True)
+    c.expect("the sanitizer lane keeps exactly ai_mutants",
+             [item["key"] for item in sanitized["campaigns"]] == ["ai_mutants"])
+    entry = {"status": "not_applicable", "reason": "plain-release-build-runs-in-native-lane"}
+    c.expect("the sanitizer lane names exactly SI and IRQ as not applicable",
+             skipped == {"si_mutants": entry, "irq_mutants": entry})
+    c.expect("the merged stage table is not changed", merged == before)
+    for name in NATIVE_ONLY_CAMPAIGNS:
+        module = importlib.import_module(name)
+        with tempfile.TemporaryDirectory(prefix="gamecubicle-plain-release-") as directory:
+            campaign = module.Campaign(Path(directory), time.monotonic())
+            calls = []
+            def record(args, timeout):
+                calls.append(list(args))
+                return 0, "", False
+            campaign.spawn = record
+            campaign.configure()
+            c.expect(name + " configures a plain-Release scratch tree with a scrubbed environment",
+                     calls == [["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release",
+                                "-DBUILD_TESTING=ON"]] and set(campaign.env) == {"PATH", "HOME", "TMPDIR"})
     return c.checks
 
 
@@ -4021,6 +4064,7 @@ def si_glob_sources(globs, root=ROOT, explicit=()):
     return sorted(found)
 
 
+PRODUCER_NAME_PIN = "fixtures/producer-evidence-names.txt"
 PRODUCER_SOURCES = ("VERSION", "CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c", "src/cpu.h",
            "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
            "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
@@ -4042,11 +4086,24 @@ PRODUCER_SOURCES = ("VERSION", "CMakeLists.txt", "cmake/GameCubicleConfig.cmake.
            "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "tools/probe_vi.py",
            "tools/producer.py", "tools/forms_reference.py", "fixtures/vi-probe/probe-report.json",
            "fixtures/vi/vi_guest.c", "fixtures/vi/start.s", "fixtures/vi/link.ld", "fixtures/vi/recipe.json",
-           "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
+           "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf", PRODUCER_NAME_PIN)
+# The real refusal runs of package_stale_control, as (root, name, kind); roots and names match the name pin. A missing
+# file or module is refused by the reader or the import, so only the stale probes catch an accept-anything validator.
+PACKAGE_REFUSAL_PROBES = (
+    ("source", "src/dol.c", "stale"),
+    ("source", "tools/package_check.py", "stale"),
+    ("source", "fixtures/original-sum.json", "stale"),
+    ("artifact", "compiled_api", "stale"),
+    ("artifact", "ctest-results.xml", "stale"),
+    ("artifact", "surface-api-report.json", "stale_json"),
+    ("artifact", "generated/surface.elf", "missing"),
+    ("source", "fixtures/compiled/fixture.elf", "missing"),
+    ("source", "tools/build_surface.py", "missing"),
+    ("source", "tools/build_vi.py", "missing"),
+)
 
 
-def producer_evidence(build):
-    # Bind local test evidence to the actual inputs and outputs, not timestamps.
+def producer_evidence_names():
     sources = PRODUCER_SOURCES
     merged = si_requirements()
     sources = tuple(dict.fromkeys(sources + SI_BASE_SOURCES + tuple(merged["sources"])))
@@ -4063,8 +4120,70 @@ def producer_evidence(build):
                  "surface-api-report.json", "surface-controls-report.json", "forms_api", "time_mmio_api",
                  "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json")
     artifacts = tuple(dict.fromkeys(artifacts + tuple(merged["artifacts"])))
+    return sources, artifacts
+
+
+def producer_evidence(build):
+    # Bind local test evidence to the actual inputs and outputs, not timestamps.
+    sources, artifacts = producer_evidence_names()
     return {"schema": 1, "sources": {name: digest_regular_bounded(ROOT / name) for name in sources},
             "artifacts": {name: digest_regular_bounded(build / name) for name in artifacts}}
+
+
+def pinned_producer_names(root=ROOT):
+    # The hand-maintained expected names, one "source PATH" or "artifact NAME" line each. Read on demand, never at
+    # import (package scratch copies import check).
+    path = Path(root) / PRODUCER_NAME_PIN
+    if not path.is_file():
+        raise ValueError("producer evidence name pin missing")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if len(set(lines)) != len(lines):
+        raise ValueError("producer evidence name pin duplicate line")
+    if any(not line.startswith(("source ", "artifact ")) for line in lines):
+        raise ValueError("producer evidence name pin line is neither source nor artifact")
+    return frozenset(lines)
+
+
+def producer_name_problems(sources, artifacts, pinned):
+    # Equality in both directions. The expected side comes only from the pin, never from the tables that build the
+    # names, so a removed table row cannot vanish from both sides.
+    actual = {"source " + name for name in sources} | {"artifact " + name for name in artifacts}
+    return (["producer evidence name missing: " + line for line in sorted(pinned - actual)]
+            + ["producer evidence name not in the pin: " + line for line in sorted(actual - pinned)])
+
+
+def producer_name_controls():
+    c = ControlCounter("producer names")
+    pinned = pinned_producer_names()
+    sources, artifacts = producer_evidence_names()
+    problems = producer_name_problems(sources, artifacts, pinned)
+    c.expect("the evidence names equal the pin: " + "; ".join(problems), not problems)
+    c.expect("a dropped source is reported by name", producer_name_problems(
+        tuple(name for name in sources if name != "tests/compiled_controls.py"), artifacts, pinned)
+        == ["producer evidence name missing: source tests/compiled_controls.py"])
+    c.expect("a dropped artifact is reported by name", producer_name_problems(
+        sources, tuple(name for name in artifacts if name != "compiled_api"), pinned)
+        == ["producer evidence name missing: artifact compiled_api"])
+    c.expect("an unlisted name is reported", producer_name_problems(sources + ("unlisted.c",), artifacts, pinned)
+             == ["producer evidence name not in the pin: source unlisted.c"])
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-name-pin-") as directory:
+        root = Path(directory)
+        c.expect_error("a missing pin", lambda: pinned_producer_names(root), "producer evidence name pin missing")
+        pin = root / PRODUCER_NAME_PIN
+        pin.parent.mkdir(parents=True)
+        pin.write_text("source a\nsource a\n", encoding="utf-8")
+        c.expect_error("a duplicate line", lambda: pinned_producer_names(root),
+                       "producer evidence name pin duplicate line")
+        pin.write_text("source a\nother b\n", encoding="utf-8")
+        c.expect_error("an unknown line", lambda: pinned_producer_names(root),
+                       "producer evidence name pin line is neither source nor artifact")
+    c.expect("ten refusal probes without duplicates", len(PACKAGE_REFUSAL_PROBES) == 10
+             and len({(root, name) for root, name, _ in PACKAGE_REFUSAL_PROBES}) == 10)
+    c.expect("six refusal probes change a file", sum(
+        kind in ("stale", "stale_json") for _, _, kind in PACKAGE_REFUSAL_PROBES) == 6)
+    c.expect("every refusal probe targets a pinned name",
+             all(root + " " + name in pinned for root, name, _ in PACKAGE_REFUSAL_PROBES))
+    return c.checks
 
 
 def validate_producer_evidence(actual, expected):
@@ -4169,40 +4288,9 @@ def package_stale_control(build, expected):
         receipt = copied / "package-proof.json"
         retained_pgm = copied / "installed-surface.pgm"
         retained_pcm = copied / "installed-audio.s16be"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","tools/package_check.py","tools/check.py","README.md","docs/homebrew-profile.md","docs/qualification.md","fixtures/original-sum.json",".github/workflows/check.yml","tools/regression.json",
-            "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
-            "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
-            "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
-            "tests/surface_api.c", "tests/surface_controls.py", "tests/forms_api.c", "fixtures/surface/surface.c",
-            "src/vi.h", "tests/time_mmio_api.c", "tools/time_reference.py", "docs/homebrew-vi-profile.md",
-            "fixtures/surface/admission.json", "fixtures/surface/oracle.json",
-            "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf",
-            "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "fixtures/vi/oracle.json",
-            "fixtures/vi/admission.json", "fixtures/vi/fixture.elf")]
-        probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
-            "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
-            "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
-            "surface-api-report.json", "surface-controls-report.json", "surface_api", "forms_api",
-            "time_mmio_api", "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json",
-            )]
-        probes += [(source/name,"missing") for name in ("fixtures/compiled/fixture.elf",
-            "fixtures/surface/fixture.elf", "fixtures/surface/oracle.json", "tests/surface_api.c",
-            "tests/surface_controls.py", "tools/build_surface.py", "fixtures/vi/fixture.elf",
-            "fixtures/vi/oracle.json", "tests/video_api.c", "tools/build_vi.py")]
-        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api","forms_api","time_mmio_api","video_api")]
-        probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
-        # SI evidence: the always-on sources, then every landed stage source and artifact.
-        merged = si_requirements()
-        audio_on = "audio_output" in merged["receipt_keys"]
-        si_exes = tuple(merged["ctest"])
-        json_rules = ("recipe.json", "oracle.json", "admission.json", "probe-report.json",
-                      "contract.json", "tape.json", "freeze.json")
-        probes += [(source/name, "stale") for name in SI_BASE_SOURCES]
-        probes += [(source/name, "stale") for name in merged["sources"]
-                   if name not in SI_BASE_SOURCES and (not name.endswith(".json") or Path(name).name in json_rules)
-                   and name not in {path for _name, path, _key in merged["fixture_products"]}]
-        probes += [(copied/name, "stale" if name in si_exes else "missing") for name in merged["artifacts"]]
-        probes = list(dict.fromkeys(probes))
+        roots = {"source": source, "artifact": copied}
+        probes = [(roots[root] / name, kind) for root, name, kind in PACKAGE_REFUSAL_PROBES]
+        audio_on = "audio_output" in si_requirements()["receipt_keys"]
 
         def mutate_stale(target, original):
             if target.suffix == ".py":
@@ -4211,54 +4299,14 @@ def package_stale_control(build, expected):
                 target.write_bytes(original + b"\n")
             elif target.suffix == ".json":
                 value = strict_json(original.decode())
-                if target.name == "recipe.json":
-                    if target == source / "fixtures/game-2048/recipe.json":
-                        value["schema"] += ".stale-probe"
-                    else:
-                        value["argv"][0] += "-stale-probe"
-                elif target.name == "oracle.json":
-                    if target in (source / "fixtures/game-2048/oracle.json",
-                                  source / "fixtures/paired-guest/oracle.json"):
-                        value["schema"] += ".stale-probe"
-                    elif target == source / "fixtures/ai/oracle.json":
-                        value["ancestry"]["derivation"] += " Stale probe."
-                    elif target == source / "fixtures/game-gx/oracle.json":
-                        value["evidence_class"] += " Stale probe."
-                    elif target == source / "fixtures/game-gx-stage/oracle.json":
-                        value["evidence_class"] += " Stale probe."
-                    elif isinstance(value.get("source_scope"), str):
-                        value["source_scope"] += " Stale probe."
-                    else:
-                        value["ancestry"] += " Stale probe."
-                elif target.name == "admission.json":
-                    if target == source / GAME_GX_ADMISSION:
-                        value["scope"]["local_use"] = False
-                    else:
-                        rights = value.get("rights")
-                        if rights is None and isinstance(value.get("rights_decision"), dict):
-                            rights = value["rights_decision"]
-                        if rights is None:
-                            value["stale_probe"] = True
-                        else:
-                            key = next(key for key, item in rights.items() if isinstance(item, str))
-                            rights[key] += " Stale probe."
-                elif target.name == "probe-report.json":
-                    value["stale_probe"] = True
-                elif target.name in ("contract.json", "tape.json", "freeze.json"):
-                    value["stale_probe"] = True
-                elif target.name == "original-sum.json":
+                if target.name == "original-sum.json":
                     value["source_sha256"] = "0" * 64
-                elif target.name == "regression.json":
-                    value["workflow"]["test_command"] += " --stale-probe"
                 elif target.name in ("surface-api-report.json", "surface-controls-report.json"):
                     value["cases"][0]["checks"] += 1
                 else:
                     raise ValueError("unclassified JSON package-stale probe: " + target.name)
                 target.write_text(json.dumps(value, indent=2) + "\n")
-            elif target.name in ("fixture.elf", "fixture.dol"):
-                changed = bytearray(original); changed[400] ^= 1
-                target.write_bytes(changed)
-            elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api", "video_api") + si_exes:
+            elif target.name == "compiled_api":
                 target.write_bytes(original + b"stale-artifact-probe")
             else:
                 target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
@@ -4362,7 +4410,7 @@ def active_mutant_preflights(root, landed):
 
 
 def preflight_paths(root=ROOT, extra=(), landed=None):
-    names = [SI_GATE_DECISION, "tools/regression.json"]
+    names = [SI_GATE_DECISION, "tools/regression.json", PRODUCER_NAME_PIN]
     names.extend(SI_BASE_SOURCES)
     names.extend(si_requirements(root, landed)["sources"])
     cmake = root / "CMakeLists.txt"
@@ -4574,6 +4622,7 @@ def canonical(build, sanitizers=False):
     ctest_jobs_controls(); si_stage_controls()
     si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
     cpu_wiring_controls()
+    producer_name_controls(); lane_campaign_controls()
     history = oracle_history(ROOT, "23d" in landed) if "22o" in landed else None
     cpu_history = cpu_oracle_history(ROOT) if "46o" in landed else None
     if cpu_history is not None:
@@ -4837,7 +4886,8 @@ def canonical(build, sanitizers=False):
     }
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
-    si_campaigns = run_si_campaigns(build, si, si_case_names(si), observed=observed_cases)
+    lane, skipped_campaigns = lane_campaigns(si, sanitizers)
+    si_campaigns = run_si_campaigns(build, lane, si_case_names(si), observed=observed_cases)
     adapter = adapter_stage(build) if "46c" in landed and not sanitizers else None
     homebrew_controls()
     artifact_controls()
@@ -4862,6 +4912,9 @@ def canonical(build, sanitizers=False):
     else:
         proof_path = build / "package-proof.json"
         producer = producer_evidence(build)
+        problems = producer_name_problems(producer["sources"], producer["artifacts"], pinned_producer_names())
+        if problems:
+            raise ValueError("; ".join(problems))
         producer_evidence_controls(producer)
         (build / "producer-evidence.json").write_text(json.dumps(producer, indent=2)+"\n")
         package_stale_control(build, producer)
@@ -4906,6 +4959,7 @@ def canonical(build, sanitizers=False):
         receipt["cpu_oracle_self_test"] = {"status": "SKIPPED", "reason": "separate-ci-step"}
     if adapter is not None:
         receipt["adapter_compile"] = adapter
+    receipt.update(skipped_campaigns)
     receipt.update(si_campaigns)
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
@@ -4937,7 +4991,7 @@ ADAPTER_LINE = re.compile(r"ADAPTER_COMPILE status=(PASS|SKIPPED)(?: reason=(hos
 CPU_WORKFLOW_FRAGMENTS = (
     "fetch-depth: 0", "persist-credentials: false", "GAMECUBICLE_REQUIRE_ADAPTER", "GAMECUBICLE_LIBRETRO_HEADER",
     ADAPTER_HEADER_URL, ADAPTER_HEADER_SHA256, "sha256sum -c", "name: CPU oracle checker self-test",
-    "python3 -I tools/cpu_oracle_check.py --self-test")
+    "python3 -I tools/cpu_oracle_check.py --self-test", "PYTHONUNBUFFERED", "tools/stage_timings.py")
 
 
 def cpu_roster_problems(rosters):
@@ -5185,6 +5239,7 @@ def main():
         mutation_anchor_controls()
         si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
         cpu_wiring_controls()
+        producer_name_controls(); lane_campaign_controls()
         game_replay_receipt_controls()
         game_output_api_receipt_controls()
         print("PASS: stage controls")
