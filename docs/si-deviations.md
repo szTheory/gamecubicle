@@ -131,5 +131,6 @@ profiles on this page.
   The closed stage prefix covers only the six stages of version 0.6; a version 0.7 stage marker deleted together with
   its pin line would still pass the gate, and only review of the pin and git history catches it. This is a known,
   open limitation that is not scheduled and has no closing admission yet.
-- The planted-mutant campaign does not mutate the three new interpreter forms; their evidence is the independent form
-  vectors.
+- The serial-interface planted-mutant campaign also mutates the three new interpreter forms (`bclr_bo12`,
+  `rlwimi_merge`, `stwux_update_order`); their expected values come from the independent form vectors. That campaign
+  and the interrupt campaign run in the native lane only.

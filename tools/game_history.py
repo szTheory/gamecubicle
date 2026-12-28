@@ -15,7 +15,7 @@ import game_inputs
 LEDGER = "fixtures/game-history.json"
 LEDGER_SHA256 = "a1ec26499ccec0fd8d98accfe4423c78807e956995d4c98018917d67f75a3d37"
 MIGRATION_LEDGER = "fixtures/game-history-planning-migration.json"
-MIGRATION_SHA256 = "85ac352c98874862bcf85e4a2858094d51bed0abcf353455258ca200144f3901"
+MIGRATION_SHA256 = "8b1d2a69becb4898c3029505730169a67bc2846139dd2acac630fd46f13ea80c"
 SCHEMA = "gamecubicle.game-history.v1"
 ELF_ADMISSION = "fixtures/game/admission.json"
 DOL_ADMISSION = "fixtures/game/dol-admission.json"
@@ -54,6 +54,7 @@ MIGRATION_ROSTER = (
     (ELF_ADMISSION, "audio_profile_source", "docs/homebrew-audio-profile.md", True),
     (FORM_RULE, "source_identities", "tools/probe_ai.py", False),
     (STATIC_REPORT, "source_identities", "tools/probe_ai.py", False),
+    (ELF_ADMISSION, "controller_profile_source", "docs/homebrew-si-profile.md", True),
 )
 ARTIFACT_IDENTITIES = {
     ELF_ADMISSION: (46926, "8b1d61c079d0b5b37bbc81e11de43ea3e54e26bcc880c542a475a2059b2183ae"),

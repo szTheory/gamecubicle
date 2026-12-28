@@ -518,13 +518,15 @@ rules and an independent Python model, not a hardware or library result.
   rumble records with a literal tape from the independent model, and has four exit-42 controls (a wrong byte, a wrong
   port, swapped trigger and click, a swapped word). Split invariance holds across calls of different sizes as
   long as each pad store lands at its tick.
-- Mutant campaign. `tools/si_mutants.py` runs an unmutated control and eight planted mutants (a poll latch point,
+- Mutant campaign. `tools/si_mutants.py` runs an unmutated control and eleven planted mutants (a poll latch point,
   a port-bound comparison, the port stride, a stick axis swap, a trigger-versus-click swap, a rumble polarity,
-  a write-one-to-clear rule and a region fall-through) on scratch copies, each applied exactly once; a survivor, a
-  timeout or a build error is never counted as a detection. It is enrolled as the canonical stage 18m. Only a fully
-  detected campaign is cached, and `GC_SI_MUTANTS_FRESH=1` forces a cold re-measure. The campaign does not mutate the
-  three new interpreter forms (`bclr` with BO 12, `rlwimi`, `stwux`); their evidence is the independent form vectors
-  of `tools/forms_reference.py`, not a planted mutant.
+  a write-one-to-clear rule, a region fall-through and one for each of the three new interpreter forms) on scratch
+  copies, each applied exactly once; a survivor, a timeout or a build error is never counted as a detection. The
+  interpreter-form mutants are `bclr_bo12` (detected by `forms_compare_record`), `rlwimi_merge` (detected by
+  `forms_logical`) and `stwux_update_order` (detected by `forms_memory_refusals`); the expected values for those forms
+  still come from the independent vectors of `tools/forms_reference.py`. The campaign is enrolled as the canonical
+  stage 18m and runs in the native lane (see [Local cost and CI](#local-cost-and-ci)). Only a fully detected campaign
+  is cached, and `GC_SI_MUTANTS_FRESH=1` forces a cold re-measure.
 - Installed route. The two installed builds replay the tape through `gc_set_pad_port`, `gc_read_guest_time` and
   the video and pad read-outs, as described in Installed pad qualification.
 - Stage pin. The canonical check compares the landed SI stage set with the pin file `fixtures/si-stages.txt` as it
@@ -591,7 +593,7 @@ Where the project had to choose, the choice and its label are on [the deviations
 | Interrupt profile (`homebrew-int-1`) | the interrupt stage inventories and the installed `--irq` route (exactly 3,728 bytes; nominal, fine and mixed partitions; wrong-partition, raw-flip and starved-handler failure controls; a hashed `irq_output` receipt in both builds). The case-to-stage mapping, the property table and the cost bound are in Interrupt inventories and cost, and the limits are in [the profile document](homebrew-int-profile.md) |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
-| CI preparation | Three hosted Linux jobs (native, sanitizers, pinned-Debian adapter) behind one fail-closed `ci-ok` rollup; measured critical path about 5 minutes |
+| CI preparation | Three hosted Linux jobs (native, sanitizers, pinned-Debian adapter) behind one fail-closed `ci-ok` rollup. The longest hosted lane of a run was a median 414 s (317 to 451 s, three runs) with the trimmed gate and 618 s (614 to 725 s, three runs) before it; run IDs are in [Local cost and CI](#local-cost-and-ci) |
 
 The separate report inventories remain mandatory. Empty reports and successful CTest
 exit alone cannot qualify a result. Passed-output capture is bounded to 1 MiB to retain
@@ -637,15 +639,52 @@ and relocation, and performs zero producer rebuilds. Its receipt distinguishes t
 counts from native/control and compile/build timings; stage totals do not attribute the
 observed time change to any one check. The private core source compilation supplies
 distinct failure-injection evidence; normal production tests still execute the normal
-library. The sanitizer lane performs no duplicate package proof. Negative freshness
-probes refuse before consumer builds, and input controls reuse an already-built consumer.
-No duplicate consumer build or producer rebuild remains within a successful package run.
+library. The sanitizer lane performs no duplicate package proof.
+
+Before it builds anything, the gate compares the names of its evidence sources and
+artifacts with the checked-in list `fixtures/producer-evidence-names.txt`, in both
+directions, and the normal package stage repeats that comparison. The package stage then
+runs ten real refusals (six with a changed file, four with a missing file or module) and
+one routing probe, in which a matching digest does not excuse a drifted regression
+command. Each refuses before a consumer build, and input controls reuse an already-built
+consumer. This is fewer actual refusals than before: the earlier gate ran 368 of them,
+plus the routing probe. The other evidence names are now covered by the list comparison
+and by the equality check on the recorded digests, not by an individual refusal run, so
+the two are not equivalent coverage. No duplicate consumer build or producer rebuild
+remains within a successful package run.
 
 The hosted workflow runs three Linux jobs — native, sanitizers, and the adapter in the
 pinned Debian image — and one fail-closed `ci-ok` rollup that branch protection requires.
-Hosted run 50410965980 measured 4m06s native, 4m59s sanitizers and 39s adapter, a 4m59s
-critical path. There is no matrix, cache or artifact upload in the contract lanes, and
-local durations are not hosted estimates or emulator throughput. Inspect actual hosted
+Each lane prints `GATE_STAGE` lines with its stage seconds, and each gate lane prints one
+`GATE_CAMPAIGN` line per mutant campaign; `python3 -I tools/stage_timings.py <build-dir>`
+prints the same lines from a local receipt. The `native_controls` stage already includes
+the campaign seconds, so the two are not added.
+
+The SI and IRQ mutant campaigns run in the native lane only. Each builds its own plain
+Release scratch tree with a scrubbed environment, which a sanitizer lane run would only
+repeat, so the sanitizer lane records both as not applicable. The AI campaign runs in
+both lanes.
+
+Hosted job seconds on `ubuntu-24.04` runners, before and after this change and the
+refusal reduction above. Each figure is the median of three runs, with the range.
+
+| Hosted job seconds | Before (three runs) | After (three runs) |
+|---|---|---|
+| native | 487 (484 to 618) | 352 (317 to 451) |
+| sanitizers | 614 (601 to 725) | 364 (247 to 414) |
+| adapter | 32 (31 to 33) | 33 (33 to 33) |
+| longest lane of each run | 618 (614 to 725) | 414 (317 to 451) |
+
+The runs before are 52366884351, 52366930322 and 52366952618, and the runs after are
+52388876314, 52388874109 and 52388877900. The sanitizer lane was the longest in two of
+the three runs before; after the change neither gate lane is consistently the longest.
+Hosted runners spread widely, and unchanged work also ran faster in the runs after (the
+native mutant campaigns took about 19% less), so not all of the difference comes from
+the change. The work it directly removed was a median 242 s of SI and IRQ campaigns in
+each sanitizer run, and the native package stage fell from a median 61.0 s to 20.4 s.
+These are hosted figures, not local estimates or emulator throughput.
+
+There is no matrix, cache or artifact upload in the contract lanes. Inspect actual hosted
 timings before adding a cache, matrix, dependency or concurrency. Versioned regression
 routing is validated and freshness-bound so a generic CMake detection no-op cannot
 qualify.
