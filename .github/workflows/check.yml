@@ -20,6 +20,8 @@ env:
   CMAKE_BUILD_PARALLEL_LEVEL: "4"
   # Hosted runners are slower than the development host, especially under ASan/UBSan.
   GC_TEST_TIMEOUT_SCALE: "4"
+  # Unbuffered gate output, so the hosted log timestamps show when each line was written.
+  PYTHONUNBUFFERED: "1"
 
 jobs:
   native:
@@ -38,6 +40,8 @@ jobs:
         run: python3 -I tools/cpu_oracle_check.py --self-test
       - name: Native semantics and installed package
         run: python3 tools/check.py --build-dir build
+      - name: Gate stage timings
+        run: python3 -I tools/stage_timings.py build
 
   sanitizers:
     runs-on: ubuntu-24.04
@@ -50,6 +54,8 @@ jobs:
           fetch-depth: 0
       - name: Instrumented native inputs and harness
         run: python3 tools/check.py --build-dir build-sanitizers --sanitizers
+      - name: Gate stage timings
+        run: python3 -I tools/stage_timings.py build-sanitizers
 
   adapter:
     runs-on: ubuntu-24.04
@@ -79,12 +85,15 @@ jobs:
           from pathlib import Path
           import sys
           from tempfile import TemporaryDirectory
+          import time
 
           sys.path.insert(0, "tools")
           from check import adapter_stage
 
           with TemporaryDirectory() as build_dir:
+              started = time.perf_counter()
               adapter_stage(Path(build_dir))
+              print("GATE_STAGE name=adapter_compile seconds=%.1f" % (time.perf_counter() - started))
           PY
 
   ci-ok:
