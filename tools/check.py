@@ -4908,7 +4908,10 @@ def canonical(build, sanitizers=False):
     # Each landed campaign is validated against its own required set and written under its own receipt key.
     lane, skipped_campaigns = lane_campaigns(si, sanitizers)
     si_campaigns = run_si_campaigns(build, lane, si_case_names(si), observed=observed_cases)
-    adapter = adapter_stage(build) if "46c" in landed and not sanitizers else None
+    if not sanitizers:
+        # run_si_campaigns only compares with the list it was given. The native lane owes the whole table.
+        validate_si_campaign_results(si, si_campaigns)
+    adapter =adapter_stage(build) if "46c" in landed and not sanitizers else None
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
