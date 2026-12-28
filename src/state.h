@@ -10,17 +10,32 @@ enum {
 _Static_assert(STATE_SIZE == 26327040, "state format v1");
 
 static uint32_t state_crc(const uint8_t *data) {
-    uint32_t table[256];
+    uint32_t table[8][256];
     for (unsigned i = 0; i < 256; ++i) {
         uint32_t c = i;
         for (unsigned bit = 0; bit < 8; ++bit)
             c = (c >> 1) ^ ((c & 1) ? UINT32_C(0xedb88320) : 0);
-        table[i] = c;
+        table[0][i] = c;
+    }
+    for (unsigned i = 0; i < 256; ++i) {
+        uint32_t c = table[0][i];
+        for (unsigned row = 1; row < 8; ++row) {
+            c = table[0][c & 255] ^ (c >> 8);
+            table[row][i] = c;
+        }
     }
     uint32_t crc = UINT32_MAX;
-    for (size_t i = 0; i < STATE_SIZE; ++i) {
-        const uint8_t byte = i >= 56 && i < 60 ? 0 : data[i];
-        crc = table[(crc ^ byte) & 255] ^ (crc >> 8);
+    /* Each row advances a byte's contribution through that many zero bytes.
+       The checksum occupies the first four bytes of the block at offset 56. */
+    _Static_assert(STATE_SIZE % 8 == 0, "whole CRC blocks");
+    for (size_t i = 0; i < STATE_SIZE; i += 8) {
+        const uint8_t *p = data + i;
+        if (i != 56)
+            crc ^= (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                   ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+        crc = table[7][crc & 255] ^ table[6][(crc >> 8) & 255] ^
+              table[5][(crc >> 16) & 255] ^ table[4][crc >> 24] ^
+              table[3][p[4]] ^ table[2][p[5]] ^ table[1][p[6]] ^ table[0][p[7]];
     }
     return ~crc;
 }

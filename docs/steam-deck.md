@@ -12,8 +12,8 @@ field tests. [Deck setup](../libretro/deck/README.md) ·
 
 ## Manual slots
 
-Version 0.5.0 supports manual states for Vector Relay and 2048 only. Use
-the same exact game and core version for loading. Follow the
+Version 0.5.1 supports manual states for Vector Relay and 2048 only. Use
+the same exact game for loading. Version 0.5.1 also loads 0.5.0 slots. Follow the
 [slot instructions](../libretro/deck-core/README.md#manual-states) and keep
 states private because they contain guest RAM. For a headless check with
 RetroArch 1.14.0, put the matching metadata beside the installed core and

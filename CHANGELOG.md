@@ -3,6 +3,35 @@
 All notable changes to GameCubicle are recorded here. The product version is in
 `VERSION`; GSD milestone labels are planning checkpoints and do not name releases.
 
+## [0.5.1] - 2026-12-28
+
+### Changed
+
+- Saving and loading a manual state is faster. The state checksum now uses
+  portable slicing-by-eight CRC32. Median native save and load times with an
+  active game fell by about 77% in local measurements on macOS arm64.
+- The state format is unchanged. Slots made with 0.5.0 load in 0.5.1.
+
+### Limits
+
+- Rewind stays disabled. It exceeded the frame budget in a translated Linux
+  x86-64 test, which says nothing about Steam Deck hardware.
+- Physical Steam Deck play, Flatpak access and ES-DE discovery remain
+  unverified. Games are supplied separately from the core-only ZIP.
+
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- Manual save states for Vector Relay and 2048, through the native API and
+  RetroArch slots. See the [state format](docs/save-state.md).
+
+### Limits
+
+- Paddle and Route do not support states. Keep automatic saves, rewind and
+  runahead disabled. A slot contains guest RAM, so keep it private.
+- Physical Steam Deck play and Flatpak access remain unverified.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
