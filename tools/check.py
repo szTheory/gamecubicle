@@ -5011,7 +5011,10 @@ ADAPTER_LINE = re.compile(r"ADAPTER_COMPILE status=(PASS|SKIPPED)(?: reason=(hos
 CPU_WORKFLOW_FRAGMENTS = (
     "fetch-depth: 0", "persist-credentials: false", "GAMECUBICLE_REQUIRE_ADAPTER", "GAMECUBICLE_LIBRETRO_HEADER",
     ADAPTER_HEADER_URL, ADAPTER_HEADER_SHA256, "sha256sum -c", "name: CPU oracle checker self-test",
-    "python3 -I tools/cpu_oracle_check.py --self-test", "PYTHONUNBUFFERED", "tools/stage_timings.py")
+    "python3 -I tools/cpu_oracle_check.py --self-test", 'PYTHONUNBUFFERED: "1"',
+    # One fragment per lane: a shared substring would not notice one lane losing its timing line.
+    "python3 -I tools/stage_timings.py build\n", "python3 -I tools/stage_timings.py build-sanitizers\n",
+    "GATE_STAGE name=adapter_compile ")
 
 
 def cpu_roster_problems(rosters):
