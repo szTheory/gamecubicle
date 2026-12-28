@@ -2738,6 +2738,26 @@ def lane_campaign_controls():
     return c.checks
 
 
+def current_profile_controls():
+    # The SI profile keeps its admitted identity in the history ledger; admission must still refuse any edit to it.
+    import build_game
+    c = ControlCounter("current profile")
+    refusal = "admission verification failed: historical game identity: current bytes of " + SI_PROFILE_DOC
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-current-profile-",
+                                     dir=build_game._private_temp_root()) as directory:
+        root = Path(directory)
+        build_game._copy_control_tree(ROOT, root)
+        verify = lambda: build_game.verify_admission(root, verify_independent=False)
+        c.expect("admission accepts the pinned profile", verify()["game_execution_invocations"] == 0)
+        profile = root / SI_PROFILE_DOC
+        original = profile.read_bytes()
+        for label, data in (("an appended junk line", original + b"junk\n"),
+                            ("a profile replaced by one junk line", b"junk\n")):
+            profile.write_bytes(data)
+            c.expect_error(label, verify, refusal)
+    return c.checks
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -4622,7 +4642,7 @@ def canonical(build, sanitizers=False):
     ctest_jobs_controls(); si_stage_controls()
     si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
     cpu_wiring_controls()
-    producer_name_controls(); lane_campaign_controls()
+    producer_name_controls(); lane_campaign_controls(); current_profile_controls()
     history = oracle_history(ROOT, "23d" in landed) if "22o" in landed else None
     cpu_history = cpu_oracle_history(ROOT) if "46o" in landed else None
     if cpu_history is not None:
@@ -5239,7 +5259,7 @@ def main():
         mutation_anchor_controls()
         si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
         cpu_wiring_controls()
-        producer_name_controls(); lane_campaign_controls()
+        producer_name_controls(); lane_campaign_controls(); current_profile_controls()
         game_replay_receipt_controls()
         game_output_api_receipt_controls()
         print("PASS: stage controls")

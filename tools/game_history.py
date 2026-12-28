@@ -56,6 +56,12 @@ MIGRATION_ROSTER = (
     (STATIC_REPORT, "source_identities", "tools/probe_ai.py", False),
     (ELF_ADMISSION, "controller_profile_source", "docs/homebrew-si-profile.md", True),
 )
+# The SI profile was corrected after its admission. Its ledger row keeps the admitted identity; this pins the bytes on
+# disk now, so admission refuses the next edit until someone re-pins it on purpose.
+CURRENT_PINS = {
+    (ELF_ADMISSION, "controller_profile_source", "docs/homebrew-si-profile.md"):
+        (36115, "9bcfbbc542bd6abb259083edd16c4ee72a3a62adac5220ba7b0fb0f2d6d9d9d1"),
+}
 ARTIFACT_IDENTITIES = {
     ELF_ADMISSION: (46926, "8b1d61c079d0b5b37bbc81e11de43ea3e54e26bcc880c542a475a2059b2183ae"),
     DOL_ADMISSION: (10961, "4c72f49b03ce711c44057091660ea1a318a7cae448cced7d92fd10a6537af83b"),
@@ -104,15 +110,27 @@ def load_rows(root, ledger, digest, roster):
     return result
 
 
+class Ledger(dict):
+    """The historical rows, and the checkout they were read from."""
+
+    def __init__(self, rows, root):
+        super().__init__(rows)
+        self.root = root
+
+
 def load(root=game_inputs.ROOT):
-    return (load_rows(root, LEDGER, LEDGER_SHA256, ROSTER)
-            | load_rows(root, MIGRATION_LEDGER, MIGRATION_SHA256, MIGRATION_ROSTER))
+    return Ledger(load_rows(root, LEDGER, LEDGER_SHA256, ROSTER)
+                  | load_rows(root, MIGRATION_LEDGER, MIGRATION_SHA256, MIGRATION_ROSTER), root)
 
 
 def lookup(entries, artifact, role, path):
-    row = entries.get((artifact, role, path))
+    key = (artifact, role, path)
+    row = entries.get(key)
     if row is None:
         return None
+    if key in CURRENT_PINS:
+        data = game_inputs.read_regular(path, game_inputs.MAX_JSON_BYTES, root=entries.root)
+        _require((len(data), _sha(data)) == CURRENT_PINS[key], "current bytes of " + path)
     return {field: row[field] for field in ("size_bytes", "sha256")}
 
 
