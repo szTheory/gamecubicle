@@ -53,6 +53,7 @@ Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 uses
 `homebrew-cpu-1`; see [the profile-7 document](docs/homebrew-cpu-profile.md).
 The [Steam Deck preview build and setup](docs/steam-deck.md) covers the build,
 the scripted 2048 run and the limits. See [Vector Relay](docs/vector-relay.md) for the new game.
+[Field timing](docs/field-timing.md) covers how to measure the core's time per field on a Steam Deck or a native x86-64 Linux host.
 
 ## Reproduce the fixture
 
