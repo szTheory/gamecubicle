@@ -407,7 +407,8 @@ SELF_TEST_NAMES = (
     'dol_flipped_byte_refused_before_build', 'tape_changed_hex_exit3', 'tape_changed_input_exit3',
     'percentile_and_budget_boundary', 'json_out_inside_repo_refused', 'record_key_allow_list',
     'missing_compiler_names_the_document', 'emulator_cpuid_signature', 'emulated_host_refused_before_timing',
-    'json_out_failure_keeps_the_record', 'build_inputs_are_the_c_files')
+    'json_out_failure_keeps_the_record', 'build_inputs_are_the_c_files', 'record_figures',
+    'bad_driver_output_refused', 'driver_failure_exit1')
 ROSETTA_MAP = '7ffff7fc0000-7ffff7fc1000 r-xp 00000000 00:00 0    /run/rosetta/rosetta\n'
 DECK_BRAND = 'AMD Custom APU 0405'
 EPYC_BRAND = 'AMD EPYC 7763 64-Core Processor'
@@ -690,6 +691,55 @@ def case_build_inputs_are_the_c_files(work):
             require(build_inputs_digest() != before, 'a change to %s left the digest unchanged' % name)
 
 
+def case_record_figures(work):
+    # Field r of 1..927 takes r * 20000 ns to advance, 1 ms + r * 1000 ns to read and r * 3000 ns of
+    # CPU, and each pass holds its 309 values of r in descending order. Nearest rank over 927 fields is
+    # r = 464, 881 and 918 for p50, p95 and p99; the p95 of a pass is its 294th smallest.
+    passes = []
+    for number in range(PASSES):
+        ranks = range((number + 1) * FIELDS_PER_PASS, number * FIELDS_PER_PASS, -1)
+        passes.append(dict(synthetic_passes()[number], advance_ns=[20000 * r for r in ranks],
+                           read_ns=[1000000 + 1000 * r for r in ranks], cpu_ns=[3000 * r for r in ranks]))
+    status, output, errors = stubbed_run([], passes)
+    require(status == 0, 'status %s: %s' % (status, errors.strip()))
+    record = printed_record(output)
+    expected = {'timed_fields': 927, 'p50_ms': 10.744, 'p95_ms': 19.501, 'p99_ms': 20.278, 'max_ms': 20.467,
+                'advance_p95_ms': 17.62, 'read_p95_ms': 1.881, 'cpu_p95_ms': 2.643,
+                'pass_p95_ms': [7.174, 13.663, 20.152], 'over_budget_fields': 181}
+    got = {key: record[key] for key in expected}
+    require(got == expected, 'record figures %s' % got)
+
+
+def driver_output(**changes):
+    """The driver's stdout for synthetic passes, with the given keys of the last pass replaced."""
+    rows = [dict(row, **{'pass': number, 'rows': FIELDS_PER_PASS})
+            for number, row in enumerate(synthetic_passes(), 1)]
+    rows[-1].update(changes)
+    return ''.join(json.dumps(row) + '\n' for row in rows)
+
+
+def case_bad_driver_output_refused(work):
+    require(len(parse_passes(driver_output(), PASSES)) == PASSES, 'good driver output was refused')
+    for changes in ({'advance_ns': [0] * (FIELDS_PER_PASS - 1)}, {'read_ns': [-1] + [0] * (FIELDS_PER_PASS - 1)},
+                    {'instructions_per_field': FIELD_WORK - 1}):
+        try:
+            parse_passes(driver_output(**changes), PASSES)
+        except FieldTimeStop as stop:
+            require('driver output shape' in str(stop), str(stop))
+        else:
+            raise AssertionError('accepted driver output with a bad %s' % ', '.join(changes))
+
+
+def case_driver_failure_exit1(work):
+    binary = built_driver(work)
+    short = work / 'short.tsv'
+    short.write_text(''.join((ROOT / WORKLOAD['tape']).read_text().splitlines(True)[:-1]))
+    with replaced('WORKLOAD', dict(WORKLOAD, tape=str(short))), replaced('build_driver', lambda cc, into: binary):
+        status, output, errors = run_main([])
+    require(status == 1 and 'driver status 1: FIELD_FAIL' in errors and 'FIELD_TIME_RECORD' not in output,
+            'status %s: %s' % (status, errors.strip()))
+
+
 def self_test():
     cases = (case_translated_rosetta, case_darwin_arm64, case_linux_aarch64, case_translated_qemu,
              case_linux_x86_64_amd_intel, case_steam_deck_and_unconfirmed, case_deck_dmi_translated,
@@ -698,7 +748,8 @@ def self_test():
              case_json_out_inside_repo_refused, case_record_key_allow_list,
              case_missing_compiler_names_the_document, case_emulator_cpuid_signature,
              case_emulated_host_refused_before_timing, case_json_out_failure_keeps_the_record,
-             case_build_inputs_are_the_c_files)
+             case_build_inputs_are_the_c_files, case_record_figures, case_bad_driver_output_refused,
+             case_driver_failure_exit1)
     executed = []
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-selftest-') as name:
         for case in cases:
