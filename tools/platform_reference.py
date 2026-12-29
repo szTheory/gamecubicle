@@ -6,9 +6,28 @@
   --self-test    planted model mutants; each must make the comparison fail
 
 The model is written from the contract below and from the video profile's published field rules, before the guest
-that draws the picture. It reads no guest source, no build output and no emulator frame. Colour conversion uses the
+that plays the sequence. It reads no guest source, no build output and no emulator frame. Colour conversion uses the
 8-bit BT.601 integer formulas of
 https://learn.microsoft.com/en-us/windows/win32/medfound/recommended-8-bit-yuv-formats-for-video-rendering
+
+GUEST CONTRACT
+  A field is 8 108 100 model ticks and a frame is two fields, 16 216 200 model ticks. The time base is the model
+  ticks divided by 12, so one frame is 1 351 350 time base ticks. The layer's fixed step is that NTSC frame,
+  29.97 Hz: a present shows the back buffer at the next frame wrap.
+  gc_platform_init returns just after a frame wrap with black shown. Then for n from 0 to 13 the guest
+    draws rows 0 to 119 of frame n,
+    waits 700 000 time base ticks, which is more than one field,
+    reads the buttons,
+    draws rows 120 to 239,
+    for n equal to 7 waits a further 1 700 000 ticks,
+    presents, reads the time base and logs the frame number, the buttons and that reading.
+  After the loop it waits 1 400 000 ticks and returns 0. Drawing and logging are taken to fit in what is left of the
+  last frame step of each iteration.
+
+PAD TAPE
+  The buttons the host holds while frame n is read, n from 0, are the GC_PAD_* values of the public header, one at a
+  time and then together: 0001 0002 0004 0008 0010 0020 0040 0100 0200 0400 0800 1000, then all of them, 1f7f, then
+  none, 0000. The picture does not depend on the buttons.
 
 PICTURE CONTRACT
   Frame n, n from 0, is 320 by 240 pixels, one big-endian halfword per pixel: high byte Y, low byte Cb for even x
@@ -22,14 +41,18 @@ PICTURE CONTRACT
     V = (( 112 r -  94 g -  18 b + 128) >> 8) + 128
   Black is Y 16 with both chroma samples 128.
 
-FIELD SCHEDULE, by latched field serial: 1 and 2 are blank (the display is not enabled yet), 3 and 4 black,
-5 and 6 frame 0.
+FIELD SCHEDULE, by latched field serial: 1 and 2 are blank (the display is not enabled yet). Then each picture is on
+screen for the frames the next iteration takes: black while frame 0 is made, frame n while frame n + 1 is made, and
+frame 13 through the trailing wait. An iteration takes one frame, so two fields; iteration 7 takes two, so frame 6
+is on screen for four fields and nothing is skipped or stepped twice.
 
 TABLE  Comment lines start with #. A row is tab separated: serial, kind (blank, black or frame), frame number or -,
 FNV-1a64 of rows 0 to 119, FNV-1a64 of rows 120 to 239 (76800 bytes each, 16 lowercase hex digits, - for blank),
-pad mask to set after this serial is latched (4 hex digits or -), expected time base ticks since the previous
-present (decimal or -). The last two columns are - throughout this schedule.
+pad mask to set after this serial is latched (4 hex digits or -), and on the first field of frames 1 to 13 the time
+base ticks since the previous present (decimal, else -). The mask for frame 0 is set after serial 2, the mask for
+frame n after the serial before frame n - 1 first appears, which is the wrap iteration n starts on.
 """
+import functools
 import sys
 from pathlib import Path
 
@@ -42,11 +65,12 @@ WIDTH, HEIGHT = 320, 240
 SOLID_ROWS, BAR_WIDTH = 192, 40
 BARS = ((255, 255, 255), (255, 255, 0), (0, 255, 255), (0, 255, 0),
         (255, 0, 255), (255, 0, 0), (0, 0, 255), (0, 0, 0))
-# (field serial, kind, frame number or None)
-SCHEDULE = ((1, 'blank', None), (2, 'blank', None), (3, 'black', None), (4, 'black', None),
-            (5, 'frame', 0), (6, 'frame', 0))
-# Frame 0 cannot show a missing bar rotation, so the mutants are compared over one further frame as well.
-PROBE = SCHEDULE + ((7, 'frame', 1), (8, 'frame', 1))
+FIELD_TICKS = 8108100
+TIME_BASE_DIVIDER = 12
+FRAMES = 14
+MID_WAIT, LONG_FRAME, LONG_WAIT, TAIL_WAIT = 700000, 7, 1700000, 1400000
+MASKS = (0x0001, 0x0002, 0x0004, 0x0008, 0x0010, 0x0020, 0x0040, 0x0100, 0x0200, 0x0400, 0x0800, 0x1000,
+         0x1F7F, 0x0000)
 HEADER = ('# Platform layer field table, written by tools/platform_reference.py --write from its picture contract.\n'
           '# serial\tkind\tframe\ttop_fnv1a64\tbottom_fnv1a64\tpad_after\tticks_since_present\n')
 
@@ -54,8 +78,32 @@ HEADER = ('# Platform layer field table, written by tools/platform_reference.py 
 class Model:
     """The contract, with one switch per planted mutant."""
 
-    def __init__(self, swap_chroma=False, y_green=129, rotate=True, shift=0):
+    def __init__(self, swap_chroma=False, y_green=129, rotate=True, shift=0, long_wait=LONG_WAIT, pad_shift=0,
+                 step_fields=2, frozen=False):
         self.swap_chroma, self.y_green, self.rotate, self.shift = swap_chroma, y_green, rotate, shift
+        self.long_wait, self.pad_shift, self.step_fields, self.frozen = long_wait, pad_shift, step_fields, frozen
+
+    def frames_taken(self, n):
+        """Frame steps from the wrap iteration n starts on to the wrap its present lands on."""
+        work = MID_WAIT + (self.long_wait if n == LONG_FRAME else 0)
+        return work // (2 * FIELD_TICKS // TIME_BASE_DIVIDER) + 1
+
+    def schedule(self):
+        """One [kind, frame or None, pad mask or None, ticks or None] per field serial, from serial 1."""
+        step = 2 * FIELD_TICKS // TIME_BASE_DIVIDER
+        taken = [self.frames_taken(n) for n in range(FRAMES)]
+        # (kind, frame, frames on screen)
+        pictures = [('black', None, taken[0])]
+        pictures += [('frame', n, taken[n + 1] if n + 1 < FRAMES else TAIL_WAIT // step) for n in range(FRAMES)]
+        fields = [['blank', None, None, None] for _ in range(2)]
+        for iteration, (kind, frame, frames) in enumerate(pictures):
+            if iteration < FRAMES:  # it starts on the wrap this picture goes up on
+                fields[-1][2] = MASKS[(iteration - self.pad_shift) % FRAMES]
+            first = len(fields)
+            fields += [[kind, frame, None, None] for _ in range(2 * frames)]
+            if frame:
+                fields[first][3] = taken[frame] * (self.step_fields * FIELD_TICKS // TIME_BASE_DIVIDER)
+        return fields
 
     def convert(self, rgb):
         r, g, b = rgb
@@ -76,12 +124,15 @@ class Model:
         """The 153600 bytes of a black picture or of frame n."""
         if kind == 'black':
             return bytes((16, 128)) * (WIDTH * HEIGHT)
+        if self.frozen:
+            n = 0
         solid = ((17 * n + 40) % 256, (53 * n + 80) % 256, (101 * n + 120) % 256)
         turn = n if self.rotate else 0
         bars = [BARS[(x // BAR_WIDTH + turn) % len(BARS)] for x in range(WIDTH)]
         return self.row([solid] * WIDTH) * SOLID_ROWS + self.row(bars) * (HEIGHT - SOLID_ROWS)
 
 
+@functools.lru_cache(maxsize=None)  # most mutants leave most pictures unchanged
 def fnv1a64(data):
     value = 0xCBF29CE484222325
     for byte in data:
@@ -89,12 +140,13 @@ def fnv1a64(data):
     return '%016x' % value
 
 
-def render(schedule, model):
-    """The table bytes of a schedule under a model."""
+def render(model):
+    """The table bytes of the sequence under a model."""
+    fields = model.schedule()
     lines = [HEADER]
     digests = {}
-    for index, (serial, _, _) in enumerate(schedule):
-        _, kind, frame = schedule[max(index - model.shift, 0)]
+    for index, (_, _, pad, ticks) in enumerate(fields):
+        kind, frame = fields[max(index - model.shift, 0)][:2]
         if (kind, frame) not in digests:
             if kind == 'blank':
                 digests[kind, frame] = ('-', '-')
@@ -102,8 +154,8 @@ def render(schedule, model):
                 picture = model.picture(kind, frame)
                 half = len(picture) // 2
                 digests[kind, frame] = (fnv1a64(picture[:half]), fnv1a64(picture[half:]))
-        top, bottom = digests[kind, frame]
-        lines.append('%d\t%s\t%s\t%s\t%s\t-\t-\n' % (serial, kind, '-' if frame is None else frame, top, bottom))
+        lines.append('\t'.join((str(index + 1), kind, '-' if frame is None else str(frame)) + digests[kind, frame] +
+                               ('-' if pad is None else '%04x' % pad, '-' if ticks is None else str(ticks))) + '\n')
     return ''.join(lines).encode('ascii')
 
 
@@ -118,8 +170,9 @@ def fail(message):
 
 
 def pass_line():
-    frames = {frame for _, kind, frame in SCHEDULE if kind == 'frame'}
-    print('PLATFORM_REFERENCE_PASS fields=%d frames=%d' % (len(SCHEDULE), len(frames)))
+    fields = Model().schedule()
+    frames = {frame for kind, frame, _, _ in fields if kind == 'frame'}
+    print('PLATFORM_REFERENCE_PASS fields=%d frames=%d' % (len(fields), len(frames)))
     return 0
 
 
@@ -128,14 +181,14 @@ def check():
         return fail(TABLE_NAME + ' is missing; run --write')
     with TABLE.open('rb') as stream:
         committed = stream.read(65537)
-    if not matches(render(SCHEDULE, Model()), committed):
+    if not matches(render(Model()), committed):
         return fail(TABLE_NAME + ' differs from the model')
     return pass_line()
 
 
 def write():
     TABLE.parent.mkdir(parents=True, exist_ok=True)
-    TABLE.write_bytes(render(SCHEDULE, Model()))
+    TABLE.write_bytes(render(Model()))
     return pass_line()
 
 
@@ -176,14 +229,22 @@ def self_test():
                      ((255, 0, 0), (82, 90, 240)), ((0, 0, 255), (41, 240, 110))):
         if model.convert(rgb) != yuv:
             return fail('conversion of %r is %r, not %r' % (rgb, model.convert(rgb), yuv))
-    broken = broken_behaviours(render(SCHEDULE, model))
+    reference = render(model)
+    broken = broken_behaviours(reference)
     if broken:
         return fail('the model does not show: ' + ', '.join(broken))
-    reference = render(PROBE, model)
-    mutants = (('swapped Cb and Cr', Model(swap_chroma=True)), ('changed conversion constant', Model(y_green=128)),
-               ('schedule shifted by one field', Model(shift=1)), ('bar rotation of zero', Model(rotate=False)))
-    for name, mutant in mutants:
-        if matches(reference, render(PROBE, mutant)):
+    # (name, mutant, the written behaviour it must also break, or None where only the comparison can see it)
+    mutants = (('swapped Cb and Cr', Model(swap_chroma=True), None),
+               ('changed conversion constant', Model(y_green=128), None),
+               ('schedule shifted by one field', Model(shift=1), 'field sequence'),
+               ('bar rotation of zero', Model(rotate=False), None),
+               ('long frame of two fields', Model(long_wait=0), 'field sequence'),
+               ('pad tape shifted by one frame', Model(pad_shift=1), 'pad tape'),
+               ('cadence of one field', Model(step_fields=1), 'cadence'),
+               ('picture that does not change with the frame', Model(frozen=True), 'distinct top halves'))
+    for name, mutant, behaviour in mutants:
+        table = render(mutant)
+        if matches(reference, table) or (behaviour and behaviour not in broken_behaviours(table)):
             return fail('mutant survived: ' + name)
     print('PLATFORM_REFERENCE_SELF_TEST_PASS mutants=%d' % len(mutants))
     return 0
