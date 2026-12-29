@@ -61,7 +61,7 @@
     "devkit/include/gc_result.h": "5205778aeefb3e766307e8a5ce838907e0b3f30c7eb3186b344e934e9be87998",
     "devkit/include/stdbool.h": "e92ca71ece0eed54ed5c0d2812032f5d35860d59c9b951c1c37aa8b5c895d5b5",
     "devkit/include/stddef.h": "48518eebd39099ce8fe1eedec9bc2c0c1774ed7fd8fd44b6dbbd1034fab8cc9b",
-    "devkit/include/stdint.h": "69930d8a36234a6dc81147239f377e829c18bde4cd5bb715cfdb9f7a501bfa1b",
+    "devkit/include/stdint.h": "43819358014c694d595e0aa2c6911cee627491bb3dbd9ad685055d2a5a91bae3",
     "devkit/include/stdlib.h": "13169d95c2b92f2a20fe61b92b464eb56e92867b6ca9f734dddea4d400a40b57",
     "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
     "devkit/libc.c": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",

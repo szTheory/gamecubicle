@@ -181,8 +181,8 @@
       "size_bytes": 251
     },
     "devkit/include/stdint.h": {
-      "sha256": "69930d8a36234a6dc81147239f377e829c18bde4cd5bb715cfdb9f7a501bfa1b",
-      "size_bytes": 602
+      "sha256": "43819358014c694d595e0aa2c6911cee627491bb3dbd9ad685055d2a5a91bae3",
+      "size_bytes": 770
     },
     "devkit/include/stdlib.h": {
       "sha256": "13169d95c2b92f2a20fe61b92b464eb56e92867b6ca9f734dddea4d400a40b57",
