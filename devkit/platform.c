@@ -1,16 +1,21 @@
 /* Developer kit platform layer. Original project text, freestanding.
  *
  * The register values, the field-end picture latch and the display interrupt status used here are described in
- * docs/homebrew-vi-profile.md. The display programming is proven against this core only; hardware-unverified. */
+ * docs/homebrew-vi-profile.md, the pad registers and their polling in docs/homebrew-si-profile.md. Both are proven
+ * against this core only; hardware-unverified. */
 #include "gc_platform.h"
 
 #define VI16(offset) (*(volatile uint16_t *)(0xCC002000u + (offset)))
 #define VI32(offset) (*(volatile uint32_t *)(0xCC002000u + (offset)))
+#define SI32(offset) (*(volatile uint32_t *)(0xCC006400u + (offset)))
+#define SI_PORT0_NOREP 0x08000000u /* status word: no pad answered; write 1 to clear */
+#define SI_PORT0_RDST 0x20000000u  /* status word: a poll has delivered an unread state */
 #define PIXELS (GC_VIDEO_WIDTH * GC_VIDEO_HEIGHT)
 #define BLACK 0x1080u
 
 static uint16_t buffers[2][PIXELS] __attribute__((aligned(32)));
 static uint32_t back;
+static uint32_t buttons;
 
 /* Writes a buffer out of the data cache before the display reads it. The windows of this core are coherent, so
  * this changes nothing here; it is for hardware (an assumption, hardware-unverified). */
@@ -52,6 +57,8 @@ void gc_platform_init(void) {
     VI16(0x12) = 0x0019;
     VI16(0x48) = 0x1414; /* 320 pixels per line, rows 640 bytes apart */
     VI16(0x4A) = 0;      /* no horizontal scaling */
+    SI32(0x00) = 0x00400300u; /* port 0 polls with command 0x40, mode 3, motor off */
+    SI32(0x30) = 0x01000080u; /* poll port 0 once per field */
     wait_frame_wrap();
     show(buffers[0]);
     VI16(0x02) = 0x0001; /* display enable */
@@ -76,6 +83,22 @@ void gc_video_colour(uint8_t r, uint8_t g, uint8_t b, uint16_t *even, uint16_t *
     const int32_t v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
     *even = (uint16_t)((y << 8) | u);
     *odd = (uint16_t)((y << 8) | v);
+}
+
+/* A poll of an empty port delivers no data, only the no-response bit, so that bit is what clears a removed pad's
+ * buttons. Reading the first data word locks the pair and reading the second releases it. */
+uint32_t gc_pad_buttons(void) {
+    const uint32_t status = SI32(0x38);
+    if (status & SI_PORT0_NOREP) {
+        SI32(0x38) = SI_PORT0_NOREP;
+        buttons = 0;
+    }
+    if (status & SI_PORT0_RDST) {
+        const uint32_t high = SI32(0x04);
+        (void)SI32(0x08);
+        buttons = (high & 0x80000000u) ? 0u : (high >> 16) & GC_BUTTON_MASK;
+    }
+    return buttons;
 }
 
 uint32_t gc_time_ticks(void) {
