@@ -359,8 +359,11 @@ def announce_host(facts, required):
 
 
 def measure(options):
-    if options.json_out is not None and not bench.json_out_allowed(options.json_out):
-        fail('--json-out must be outside the repository or under build/ or build-*/')
+    if options.json_out is not None:
+        if not bench.json_out_allowed(options.json_out):
+            fail('--json-out must be outside the repository or under build/ or build-*/')
+        if options.json_out.is_dir():
+            fail('--json-out is a directory')
     dol, tape = ROOT / WORKLOAD['dol'], ROOT / WORKLOAD['tape']
     check_dol(dol, WORKLOAD['dol_sha256'])
     facts = collect_facts()
@@ -380,11 +383,12 @@ def measure(options):
         facts = probed
         passes = run_driver(binary, dol, tape, PASSES)
     record, per_field = make_record(facts, (load_before, load_average()), os.cpu_count(), provenance, passes)
+    # Print before writing: a failed write must not lose the measurement.
+    report(record)
+    print('FIELD_TIME_RECORD ' + compact(record), flush=True)
     if options.json_out is not None:
         options.json_out.parent.mkdir(parents=True, exist_ok=True)
         options.json_out.write_text(compact(dict(record, per_field=per_field)) + '\n')
-    report(record)
-    print('FIELD_TIME_RECORD ' + compact(record))
 
 
 # Self-test: named cases with negative controls, run through the code above.
@@ -401,7 +405,8 @@ SELF_TEST_NAMES = (
     'steam_deck_and_unconfirmed', 'deck_dmi_translated', 'require_host_mismatch_exit4',
     'dol_flipped_byte_refused_before_build', 'tape_changed_hex_exit3', 'tape_changed_input_exit3',
     'percentile_and_budget_boundary', 'json_out_inside_repo_refused', 'record_key_allow_list',
-    'missing_compiler_names_the_document', 'emulator_cpuid_signature', 'emulated_host_refused_before_timing')
+    'missing_compiler_names_the_document', 'emulator_cpuid_signature', 'emulated_host_refused_before_timing',
+    'json_out_failure_keeps_the_record')
 ROSETTA_MAP = '7ffff7fc0000-7ffff7fc1000 r-xp 00000000 00:00 0    /run/rosetta/rosetta\n'
 DECK_BRAND = 'AMD Custom APU 0405'
 EPYC_BRAND = 'AMD EPYC 7763 64-Core Processor'
@@ -655,6 +660,19 @@ def case_emulated_host_refused_before_timing(work):
     require((record['host_class'], record['host_reason']) == ('not-a-target', 'translated'), 'emulated record')
 
 
+def case_json_out_failure_keeps_the_record(work):
+    with replaced('build_driver', never_build):
+        status, output, errors = run_main(['--json-out', str(work)])
+    require(status == 1 and '--json-out is a directory' in errors and not output,
+            'status %s: %s' % (status, errors.strip()))
+    # A path below a regular file passes every check before the run and fails at the write.
+    blocker = work / 'blocker'
+    blocker.write_text('')
+    status, output, errors = stubbed_run(['--json-out', str(blocker / 'record.json')], synthetic_passes())
+    require(status == 1 and 'FIELD_TIME_FAIL' in errors, 'status %s: %s' % (status, errors.strip()))
+    printed_record(output)
+
+
 def self_test():
     cases = (case_translated_rosetta, case_darwin_arm64, case_linux_aarch64, case_translated_qemu,
              case_linux_x86_64_amd_intel, case_steam_deck_and_unconfirmed, case_deck_dmi_translated,
@@ -662,7 +680,7 @@ def self_test():
              case_tape_changed_hex_exit3, case_tape_changed_input_exit3, case_percentile_and_budget_boundary,
              case_json_out_inside_repo_refused, case_record_key_allow_list,
              case_missing_compiler_names_the_document, case_emulator_cpuid_signature,
-             case_emulated_host_refused_before_timing)
+             case_emulated_host_refused_before_timing, case_json_out_failure_keeps_the_record)
     executed = []
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-selftest-') as name:
         for case in cases:

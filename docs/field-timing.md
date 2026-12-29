@@ -49,7 +49,9 @@ Options:
 
 - `--json-out PATH` also writes the record to a file, with the raw `advance_ns`,
   `read_ns` and `cpu_ns` arrays (927 values each) under `per_field`. The path
-  must be outside the repository or under `build/` or `build-*/`.
+  must be outside the repository or under `build/` or `build-*/`, and not a
+  directory. The file is written after the record line is printed, so a failed
+  write exits 1 and keeps the printed record.
 - `--require-host linux-x86_64` or `--require-host steam-deck` stops before the
   build when the host is not of that class. An emulator that only the built
   driver can see stops the run after the build, before any timing.
@@ -61,7 +63,7 @@ Exit status:
 | Status | Meaning |
 | --- | --- |
 | 0 | The run finished. A slow result does not change this. |
-| 1 | Harness failure, such as a changed DOL, a refused output path, a build error or a failed control. |
+| 1 | Harness failure, such as a changed DOL, a refused output path, a failed write, a build error or a failed control. |
 | 2 | Usage. |
 | 3 | The replay differed from the tape. |
 | 4 | The host is not of the required class. |
