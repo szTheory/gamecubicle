@@ -51,7 +51,8 @@ Options:
   `read_ns` and `cpu_ns` arrays (927 values each) under `per_field`. The path
   must be outside the repository or under `build/` or `build-*/`.
 - `--require-host linux-x86_64` or `--require-host steam-deck` stops before the
-  build when the host is not of that class.
+  build when the host is not of that class. An emulator that only the built
+  driver can see stops the run after the build, before any timing.
 - `--self-test` runs named controls on the tool itself and prints no record. It
   needs the compiler too.
 
@@ -106,14 +107,20 @@ environment variable changes it. The first matching row of this table applies.
 | --- | --- | --- |
 | `not-a-target` | `darwin` or `os` | The system is not Linux. |
 | `not-a-target` | `arch` | The machine is not x86-64. |
-| `not-a-target` | `translated` | The CPU brand names VirtualApple or QEMU, or the process maps name rosetta or qemu. |
-| `steam-deck` | none | DMI vendor Valve with product Jupiter or Galileo, and AMD in the CPU brand. |
-| `not-a-target` | `deck-unconfirmed` | The CPU brand names a Custom APU without that DMI pair. |
+| `not-a-target` | `translated` | The CPU brand names VirtualApple or QEMU, the process maps name rosetta or qemu, or CPUID in the built driver gives the name of QEMU's TCG emulator. |
+| `steam-deck` | none | DMI vendor Valve with product Jupiter or Galileo, AMD in the CPU brand, and CPU flags without `hypervisor`. |
+| `not-a-target` | `deck-unconfirmed` | The CPU brand names a Custom APU and the row above does not match. |
 | `linux-x86_64` | none | AMD or Intel in the CPU brand. |
 | `not-a-target` | `unknown-cpu` | Anything else, including a CPU brand that cannot be read. |
 
-An emulator that presents a vendor CPU brand and maps nothing named after itself
-would not be detected. Such a run still does not count.
+The CPUID check needs the built driver, so the `FIELD_TIME_HOST` line is printed
+a second time when that check changes the class.
+
+These checks catch only a translator or emulator that names itself. QEMU can be
+told to hide its CPUID name (`tcg-cpuid=off`), and other emulators may give
+none. Such a run with a vendor CPU brand reads `linux-x86_64` and still does not
+count. The record's `virtualized` field does not tell a virtual machine from an
+emulator.
 
 ## Results
 

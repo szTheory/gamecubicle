@@ -4,6 +4,7 @@
  * host clocks stay here, outside the core.
  *
  * Usage: field_time <dol> <tape> <passes 1..16>
+ *        field_time --cpuid-signature
  * Exit:  0 ok, 1 harness failure, 2 usage, 3 workload drift (FIELD_DRIFT names the
  *        1-based tape row). Never a slowdown.
  *
@@ -27,6 +28,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#endif
 
 #if defined(__APPLE__) && defined(CLOCK_MONOTONIC_RAW)
 #define FIELD_CLOCK_ID CLOCK_MONOTONIC_RAW
@@ -183,7 +187,21 @@ static void print_column(const char *name, const uint64_t values[ROW_COUNT]) {
     printf("]");
 }
 
+/* The 12 bytes of CPUID leaf 0x40000000 as hex, or an empty line off x86. A hypervisor or
+ * QEMU's TCG emulator names itself there; on bare hardware the bytes mean nothing. */
+static int print_signature(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    unsigned a, b, c, d;
+    __cpuid(0x40000000u, a, b, c, d);
+    const unsigned words[3] = {b, c, d};
+    for (unsigned i = 0; i < 12; ++i) printf("%02x", (words[i / 4] >> (8 * (i % 4))) & 0xffu);
+#endif
+    printf("\n");
+    return fflush(stdout) || ferror(stdout) ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--cpuid-signature")) return print_signature();
     unsigned passes = 0;
     if (argc == 4) {
         const char *text = argv[3];

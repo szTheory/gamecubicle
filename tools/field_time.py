@@ -6,8 +6,8 @@ python3 -I tools/field_time.py --self-test
 
 Builds tools/field_time.c with the core sources outside the repository, replays the
 committed pad tape, and prints a summary and one FIELD_TIME_RECORD line. The host
-class is derived from observed facts and cannot be set. Not part of tools/check.py
-or CTest.
+class is derived from observed facts and cannot be set; an emulator that does not name
+itself is not detected. Not part of tools/check.py or CTest.
 
 Exit: 0 ran, 1 harness failure, 2 usage, 3 workload drift, 4 host differs from
 --require-host. A slow result never changes the exit status.
@@ -44,6 +44,7 @@ FIELDS_PER_PASS = 309
 FIELD_WORK = 2702700
 PASSES = 3
 BUDGET_NS = 16683333  # 1001/60000 s
+TCG_SIGNATURE = b'TCGTCGTCGTCG'  # CPUID leaf 0x40000000 under QEMU's TCG emulator
 BUILD_TIMEOUT = 600
 DRIVER_TIMEOUT = 600
 TARGETS = ('steam-deck', 'linux-x86_64')
@@ -119,6 +120,7 @@ def collect_facts():
         'brand': brand,
         'hypervisor': hypervisor,
         'maps': read_text('/proc/self/maps'),
+        'signature': b'',  # only a built binary can read it; see cpuid_signature
         'dmi_vendor': one_line(read_text('/sys/class/dmi/id/sys_vendor')),
         'dmi_product': one_line(read_text('/sys/class/dmi/id/product_name')),
         'governor': one_line(read_text(cpufreq + 'scaling_governor')),
@@ -129,7 +131,7 @@ def collect_facts():
 
 
 def translation_marker(brand, maps):
-    """True when the process runs under instruction translation or emulation."""
+    """True when a known translator or emulator names itself. Silence does not prove hardware."""
     return any(mark in brand for mark in ('VirtualApple', 'QEMU')) or any(mark in maps for mark in ('rosetta', 'qemu'))
 
 
@@ -140,9 +142,10 @@ def classify(facts):
         return 'not-a-target', 'darwin' if facts['system'] == 'Darwin' else 'os'
     if facts['machine'] not in ('x86_64', 'amd64'):
         return 'not-a-target', 'arch'
-    if translation_marker(brand, facts['maps']):
+    if translation_marker(brand, facts['maps']) or facts['signature'] == TCG_SIGNATURE:
         return 'not-a-target', 'translated'
-    if facts['dmi_vendor'] == 'Valve' and facts['dmi_product'] in ('Jupiter', 'Galileo') and 'AMD' in brand:
+    if (facts['dmi_vendor'] == 'Valve' and facts['dmi_product'] in ('Jupiter', 'Galileo') and 'AMD' in brand
+            and facts['hypervisor'] == 'no'):
         return 'steam-deck', None
     if 'Custom APU' in brand:
         return 'not-a-target', 'deck-unconfirmed'
@@ -190,6 +193,15 @@ def build_driver(cc, work):
     if result.returncode:
         fail('compile failed: ' + result.stdout[-2000:])
     return binary
+
+
+def cpuid_signature(binary):
+    """What the built driver reads at CPUID leaf 0x40000000; empty off x86."""
+    result = bench.command([binary, '--cpuid-signature'], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True)
+    if result.returncode:
+        fail('driver CPUID probe status %d' % result.returncode)
+    return bytes.fromhex(result.stdout.strip())
 
 
 def count(value):
@@ -337,18 +349,22 @@ def report(record):
         print('This host is not a target (%s): these figures are not a target result.' % record['host_reason'])
 
 
+def announce_host(facts, required):
+    """Print the FIELD_TIME_HOST line, then stop when the class is not the required one."""
+    host_class, reason = classify(facts)
+    print('FIELD_TIME_HOST class=%s reason=%s brand=%s' % (host_class, reason or 'none', facts['brand'] or 'unknown'),
+          flush=True)
+    if required and required != host_class:
+        raise FieldTimeStop('FIELD_TIME_HOST_MISMATCH: required %s, this host is %s' % (required, host_class), 4)
+
+
 def measure(options):
     if options.json_out is not None and not bench.json_out_allowed(options.json_out):
         fail('--json-out must be outside the repository or under build/ or build-*/')
     dol, tape = ROOT / WORKLOAD['dol'], ROOT / WORKLOAD['tape']
     check_dol(dol, WORKLOAD['dol_sha256'])
     facts = collect_facts()
-    host_class, reason = classify(facts)
-    print('FIELD_TIME_HOST class=%s reason=%s brand=%s' % (host_class, reason or 'none', facts['brand'] or 'unknown'),
-          flush=True)
-    if options.require_host and options.require_host != host_class:
-        raise FieldTimeStop('FIELD_TIME_HOST_MISMATCH: required %s, this host is %s' %
-                            (options.require_host, host_class), 4)
+    announce_host(facts, options.require_host)
     cc = require_compiler()
     commit, dirty = git_state()
     provenance = {'commit': commit, 'dirty': dirty, 'build_inputs_sha256': build_inputs_digest(),
@@ -356,7 +372,13 @@ def measure(options):
                   'tape_sha256': hashlib.sha256(read_capped(tape, TAPE_CAP, 'tape')).hexdigest()}
     load_before = load_average()
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-') as name:
-        passes = run_driver(build_driver(cc, Path(name)), dol, tape, PASSES)
+        binary = build_driver(cc, Path(name))
+        # An emulated host can look native until CPUID is read, which takes a built binary.
+        probed = dict(facts, signature=cpuid_signature(binary))
+        if classify(probed) != classify(facts):
+            announce_host(probed, options.require_host)
+        facts = probed
+        passes = run_driver(binary, dol, tape, PASSES)
     record, per_field = make_record(facts, (load_before, load_average()), os.cpu_count(), provenance, passes)
     if options.json_out is not None:
         options.json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -379,9 +401,10 @@ SELF_TEST_NAMES = (
     'steam_deck_and_unconfirmed', 'deck_dmi_translated', 'require_host_mismatch_exit4',
     'dol_flipped_byte_refused_before_build', 'tape_changed_hex_exit3', 'tape_changed_input_exit3',
     'percentile_and_budget_boundary', 'json_out_inside_repo_refused', 'record_key_allow_list',
-    'missing_compiler_names_the_document')
+    'missing_compiler_names_the_document', 'emulator_cpuid_signature', 'emulated_host_refused_before_timing')
 ROSETTA_MAP = '7ffff7fc0000-7ffff7fc1000 r-xp 00000000 00:00 0    /run/rosetta/rosetta\n'
 DECK_BRAND = 'AMD Custom APU 0405'
+EPYC_BRAND = 'AMD EPYC 7763 64-Core Processor'
 
 
 def require(ok, what='expectation not met'):
@@ -392,7 +415,7 @@ def require(ok, what='expectation not met'):
 def synthetic_facts(**changes):
     """A Linux x86-64 host with raw strings; classification reads them as it reads observed ones."""
     facts = {'system': 'Linux', 'machine': 'x86_64', 'brand': '', 'hypervisor': 'no',
-             'maps': '55d0c0000000-55d0c0001000 r-xp 00000000 08:01 42    /usr/bin/python3\n',
+             'maps': '55d0c0000000-55d0c0001000 r-xp 00000000 08:01 42    /usr/bin/python3\n', 'signature': b'',
              'dmi_vendor': '', 'dmi_product': '', 'governor': '', 'epp': '', 'container_os': '', 'host_os': ''}
     facts.update(changes)
     return facts
@@ -444,11 +467,40 @@ def edited_tape(work, name, column, edit):
     return path
 
 
-def expect_drift(work, tape):
-    """The whole runner on a changed tape stops with status 3 at row 2; the driver is built once."""
+def built_driver(work):
+    """The real driver, built once per self-test."""
     binary = work / 'field_time'
     if not binary.is_file():
         build_driver(require_compiler(), work)
+    return binary
+
+
+def synthetic_passes():
+    """Driver rows in which every array of a pass counts up from a base of that pass."""
+    return [{'clock': 'CLOCK_MONOTONIC', 'cpu_clock': 'CLOCK_THREAD_CPUTIME_ID',
+             'instructions_per_field': FIELD_WORK,
+             **{key: [1000000 * number + field for field in range(FIELDS_PER_PASS)] for key in ARRAYS}}
+            for number in range(1, PASSES + 1)]
+
+
+def stubbed_run(argv, passes, signature=b'', facts=None, run=None):
+    """main(argv) on synthetic facts, by default a native host; nothing is compiled, probed or timed."""
+    facts = facts or synthetic_facts(brand=EPYC_BRAND)
+    with replaced('collect_facts', lambda: facts), replaced('build_driver', lambda cc, into: into), \
+            replaced('cpuid_signature', lambda binary: signature), \
+            replaced('run_driver', run or (lambda binary, dol, tape, count: passes)):
+        return run_main(argv)
+
+
+def printed_record(output):
+    lines = [line for line in output.splitlines() if line.startswith('FIELD_TIME_RECORD ')]
+    require(len(lines) == 1, 'record line count')
+    return json.loads(lines[0].split(' ', 1)[1])
+
+
+def expect_drift(work, tape):
+    """The whole runner on a changed tape stops with status 3 at row 2."""
+    binary = built_driver(work)
     with replaced('WORKLOAD', dict(WORKLOAD, tape=str(tape))), replaced('build_driver', lambda cc, into: binary):
         status, output, errors = run_main([])
     require(status == 3 and 'FIELD_DRIFT row 2:' in errors and 'FIELD_TIME_RECORD' not in output,
@@ -491,6 +543,9 @@ def case_linux_x86_64_amd_intel(work):
 def case_steam_deck_and_unconfirmed(work):
     for product in ('Jupiter', 'Galileo'):
         expect_class(('steam-deck', None), brand=DECK_BRAND, dmi_vendor='Valve', dmi_product=product)
+        # A guest given the Deck's firmware strings and CPU brand is not a Deck.
+        expect_class(('not-a-target', 'deck-unconfirmed'), brand=DECK_BRAND, dmi_vendor='Valve',
+                     dmi_product=product, hypervisor='yes')
     expect_class(('not-a-target', 'deck-unconfirmed'), brand=DECK_BRAND)
     expect_class(('not-a-target', 'deck-unconfirmed'), brand=DECK_BRAND, dmi_vendor='Valve', dmi_product='Other')
 
@@ -551,20 +606,11 @@ def strings(value):
 
 
 def case_record_key_allow_list(work):
-    facts = synthetic_facts(brand='AMD EPYC 7763 64-Core Processor', dmi_vendor='Example Vendor',
-                            dmi_product='Example Board 0001')
-    passes = [{'clock': 'CLOCK_MONOTONIC', 'cpu_clock': 'CLOCK_THREAD_CPUTIME_ID',
-               'instructions_per_field': FIELD_WORK,
-               **{key: [1000000 * number + field for field in range(FIELDS_PER_PASS)] for key in ARRAYS}}
-              for number in range(1, PASSES + 1)]
+    facts = synthetic_facts(brand=EPYC_BRAND, dmi_vendor='Example Vendor', dmi_product='Example Board 0001')
     path = work / 'record.json'
-    with replaced('collect_facts', lambda: facts), replaced('build_driver', lambda cc, into: into), \
-            replaced('run_driver', lambda binary, dol, tape, count: passes):
-        status, output, errors = run_main(['--json-out', str(path)])
+    status, output, errors = stubbed_run(['--json-out', str(path)], synthetic_passes(), facts=facts)
     require(status == 0, 'status %s: %s' % (status, errors.strip()))
-    lines = [line for line in output.splitlines() if line.startswith('FIELD_TIME_RECORD ')]
-    require(len(lines) == 1, 'record line count')
-    record = json.loads(lines[0].split(' ', 1)[1])
+    record = printed_record(output)
     written = json.loads(path.read_text())
     require(set(record) == RECORD_KEYS, 'record keys differ: %s' % sorted(set(record) ^ RECORD_KEYS))
     require(set(written) == RECORD_KEYS | {'per_field'} and
@@ -586,13 +632,37 @@ def case_missing_compiler_names_the_document(work):
         raise AssertionError('a missing compiler was accepted')
 
 
+def case_emulator_cpuid_signature(work):
+    expect_class(('not-a-target', 'translated'), brand=EPYC_BRAND, signature=TCG_SIGNATURE)
+    expect_class(('not-a-target', 'translated'), brand=DECK_BRAND, dmi_vendor='Valve', dmi_product='Jupiter',
+                 signature=TCG_SIGNATURE)
+    # Controls: hardware virtualization, hosted runners included, names itself differently and is not refused.
+    for signature in (b'Microsoft Hv', b'KVMKVMKVM\0\0\0', b'XenVMMXenVMM', bytes(12)):
+        expect_class(('linux-x86_64', None), brand=EPYC_BRAND, hypervisor='yes', signature=signature)
+    require(len(cpuid_signature(built_driver(work))) in (0, 12), 'driver CPUID probe shape')
+
+
+def case_emulated_host_refused_before_timing(work):
+    def never_run(*arguments):
+        raise AssertionError('timed an emulated host that was to be refused')
+
+    status, output, errors = stubbed_run(['--require-host', 'linux-x86_64'], None, TCG_SIGNATURE, run=never_run)
+    require(status == 4 and 'FIELD_TIME_HOST_MISMATCH' in errors and 'reason=translated' in output
+            and 'FIELD_TIME_RECORD' not in output, 'status %s: %s' % (status, errors.strip()))
+    status, output, errors = stubbed_run([], synthetic_passes(), TCG_SIGNATURE)
+    require(status == 0, 'status %s: %s' % (status, errors.strip()))
+    record = printed_record(output)
+    require((record['host_class'], record['host_reason']) == ('not-a-target', 'translated'), 'emulated record')
+
+
 def self_test():
     cases = (case_translated_rosetta, case_darwin_arm64, case_linux_aarch64, case_translated_qemu,
              case_linux_x86_64_amd_intel, case_steam_deck_and_unconfirmed, case_deck_dmi_translated,
              case_require_host_mismatch_exit4, case_dol_flipped_byte_refused_before_build,
              case_tape_changed_hex_exit3, case_tape_changed_input_exit3, case_percentile_and_budget_boundary,
              case_json_out_inside_repo_refused, case_record_key_allow_list,
-             case_missing_compiler_names_the_document)
+             case_missing_compiler_names_the_document, case_emulator_cpuid_signature,
+             case_emulated_host_refused_before_timing)
     executed = []
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-selftest-') as name:
         for case in cases:
