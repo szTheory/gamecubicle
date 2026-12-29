@@ -22,6 +22,47 @@ The 2048 platform layer is a playable guest built the same way: it uses the kit'
 supplies its own link script, renderer and random-number generator. It is a guest, not a kit example, and the
 kit does not claim that its own examples exercise the same path.
 
+## Video, pad and time
+
+`devkit/platform.c` with `devkit/include/gc_platform.h` is a small platform layer: a 320x240 colour picture from two
+buffers, the buttons of one pad and the time base. Add `devkit/platform.c` to the sources of `compile`.
+`devkit/examples/frames.c` is its example, 14 frames that read the pad:
+
+```sh
+python3 -I tools/devkit_build.py compile devkit/examples/frames.c devkit/platform.c devkit/libc.c --out build/frames.elf --dol build/frames.dol
+build/gcrun build/frames.elf
+```
+
+`gcrun` attaches no pad and shows no picture; it only reports that the program completed.
+
+| Call | What it does |
+| ---- | ------------ |
+| `gc_platform_init()` | call once first; sets up the display with black shown and the poll of the pad in port 0 |
+| `gc_video_back()` | the buffer to draw into; ask again after every present |
+| `gc_video_present()` | waits for the next frame wrap and shows the back buffer |
+| `gc_video_colour(r, g, b, &even, &odd)` | the two halfwords of one colour |
+| `gc_pad_buttons()` | the buttons of the pad in port 0 at its last poll, 0 with no pad |
+| `gc_time_ticks()` | the low word of the time base |
+
+- Picture: `GC_VIDEO_WIDTH` (320) by `GC_VIDEO_HEIGHT` (240) pixels in YUYV 4:2:2, written directly by the program:
+  one halfword per pixel, high byte Y, low byte Cb for even x and Cr for odd x. Make the pair of each colour with
+  `gc_video_colour` beforehand and keep it in a table; nothing is converted at present time. The back buffer holds an
+  old picture, so redraw all of it before each present.
+- Step: make one game step per `gc_video_present`. The fixed step is the NTSC frame, 29.97 Hz. Work that overruns a
+  frame keeps the last picture up longer: the game runs in slow motion and never takes extra steps.
+- Buttons: `GC_BUTTON_LEFT` 0x0001, `RIGHT` 0x0002, `DOWN` 0x0004, `UP` 0x0008, `Z` 0x0010, `R_CLICK` 0x0020,
+  `L_CLICK` 0x0040, `A` 0x0100, `B` 0x0200, `X` 0x0400, `Y` 0x0800, `START` 0x1000; `GC_BUTTON_MASK` is all of them.
+  The layer does not read or write sticks, analog triggers, pad ports 1 to 3 or rumble.
+- Time: the time base runs at 40.5 MHz and its low word wraps after about 106 s, so use unsigned differences. The
+  kit has no 64-bit division.
+
+The gate runs the committed `fixtures/platform/frames.dol` through `tests/platform_api.c` and compares every latched
+field, the buttons read and the time between presents with a table that `tools/platform_reference.py` writes without
+reading the guest. A second image, built with `-D GC_FRAMES_TEAR`, keeps drawing into one buffer and must be caught.
+The limits of that proof: this core has no scanout, so "half drawn" means drawing into the shown buffer and says
+nothing about a flip in the middle of a field; and the video interface values, the serial interface values and the
+cache flush are hardware-unverified.
+
 ## Report and exit codes
 
 `gcrun` prints one `key=value` per line, in this order: `format` (`gcrun-1`), `outcome`, `stop`, `pc`,
@@ -53,8 +94,9 @@ drift.
 `tools/devkit_scan.py scan FILE.elf` reads only the executable program segments and refuses any word whose opcode
 (and, for opcodes 19 and 31, extended opcode, and the SPR number for `mfspr` and `mtspr`) is not an admitted form of
 the profile, naming the word and its address. Floating point, paired-single, string, `lwarx`/`stwcx.`, `eciwx`,
-privileged and unlisted words are refused. Read-only data lives in its own non-executable segment so it is not read
-as code.
+privileged and unlisted words are refused. The four reads of the time base (`mfspr` and `mftb` of TBR 268 and 269)
+are admitted by exact word, with only the destination register free. Read-only data lives in its own non-executable
+segment so it is not read as code.
 
 `tools/devkit_dol.py convert FILE.elf --out FILE.dol` is deliberately narrow: loadable segments become at most 7 text
 and 11 data sections (18 DOL sections), contiguous zero-filled tails merge into one BSS range (the merge is
@@ -73,7 +115,7 @@ ELF.
 - 18 DOL sections (7 text, 11 data) plus one BSS range.
 - 32 ELF program headers at most; only `PT_LOAD` segments (note, TLS and null headers are ignored).
 - Big endian PowerPC ELF32 only.
-- No interrupts or devices are needed or provided.
+- The kit uses no interrupts; the platform layer polls the video interface and the serial interface.
 - Time is model time, not cycles.
 - Hardware behavior is unverified.
 - No SDK or libogc compatibility is claimed.

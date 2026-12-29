@@ -53,6 +53,7 @@ artifact libgamecubicle.a
 artifact libgamecubicle_alloc_test.a
 artifact native_api
 artifact pad_api
+artifact platform_api
 artifact si-proof.json
 artifact si_api
 artifact si_guest_api
@@ -77,6 +78,10 @@ source consumer/game_replay.c
 source consumer/game_replay.h
 source consumer/main.c
 source consumer/paired_replay.c
+source devkit/examples/frames.c
+source devkit/include/gc_platform.h
+source devkit/include/stdint.h
+source devkit/platform.c
 source docs/devkit.md
 source docs/game-probe-profile.md
 source docs/homebrew-audio-profile.md
@@ -125,6 +130,7 @@ source fixtures/cpu-oracle/manual-mnemonics.txt
 source fixtures/cpu-oracle/source-inventory.md
 source fixtures/cpu-oracle/sweep-verdicts.txt
 source fixtures/cpu-oracle/vectors.txt
+source fixtures/devkit/admission.json
 source fixtures/fpu-oracle/amendments.json
 source fixtures/fpu-oracle/baseline.md
 source fixtures/fpu-oracle/bounds.json
@@ -233,6 +239,9 @@ source fixtures/paired-oracle/ledger.md
 source fixtures/paired-oracle/native.tsv
 source fixtures/paired-oracle/transitions.tsv
 source fixtures/paired-oracle/vectors.json
+source fixtures/platform/expected.tsv
+source fixtures/platform/frames-tear.dol
+source fixtures/platform/frames.dol
 source fixtures/producer-evidence-names.txt
 source fixtures/save-state/README.md
 source fixtures/save-state/replay.tsv
@@ -339,12 +348,14 @@ source tests/paired_reference_controls.py
 source tests/paired_state.c
 source tests/paired_sweep.c
 source tests/paired_vectors.c
+source tests/platform_api.c
 source tests/relay.c
 source tests/runner_controls.py
 source tests/save_state.c
 source tests/si_api.c
 source tests/si_guest_api.c
 source tests/si_transfer_api.c
+source tests/stage_timings_controls.py
 source tests/surface_api.c
 source tests/surface_controls.py
 source tests/time_mmio_api.c
@@ -401,6 +412,7 @@ source tools/paired_check.py
 source tools/paired_guest.py
 source tools/paired_reference.py
 source tools/paired_replay.py
+source tools/platform_reference.py
 source tools/probe_ai.py
 source tools/probe_game.py
 source tools/probe_game_gx.py
@@ -416,6 +428,7 @@ source tools/relay_reference.py
 source tools/run_workloads.py
 source tools/si_mutants.py
 source tools/si_reference.py
+source tools/stage_timings.py
 source tools/time_reference.py
 source tools/upstream_fetch.py
 source tools/video_reference.py

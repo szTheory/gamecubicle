@@ -7,7 +7,8 @@ controls need no compiler, SDK or CRT. Cases: planted forbidden words are refuse
 data is not read as code; the converter refuses what it cannot map with a named reason; a converted DOL runs to the same
 report and exit code as its ELF under gcrun; the result block address and magic agree across the header, the link
 script, the start file and the runner; the section and size numbers the tools state match the loader; every tool's
-self-test passes. Each agreement check is itself run against a planted disagreement. Exit 0 when all pass."""
+self-test passes; the committed frame guest completes under gcrun. Each agreement check is itself run against a
+planted disagreement. Exit 0 when all pass."""
 import os
 import re
 import subprocess
@@ -229,8 +230,20 @@ def c_self_tests(tmp):
         expect(code == 0 and 'PASS' in out, '%s self-test: %d %r %r' % (t, code, out, err))
 
 
+def c_platform_guest(tmp, gcrun):
+    """The committed frame guest runs to completion under the command-line runner."""
+    scale = os.environ.get('GC_TEST_TIMEOUT_SCALE', '')
+    limit = 45 * (int(scale) if re.fullmatch(r'[1-9][0-9]?', scale) else 1)
+    r = subprocess.run([gcrun, os.path.join(ROOT, 'fixtures', 'platform', 'frames.dol')], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=limit)
+    out = r.stdout.decode()
+    expect(r.returncode == 0 and 'outcome=completed' in out.splitlines(),
+           'frame guest: code %d, %r' % (r.returncode, out))
+
+
 CASES = [('scan_planted', c_scan_planted), ('dol_refusals', c_dol_refusals), ('dol_equals_elf', c_dol_equals_elf),
-         ('agreement', c_agreement), ('numbers', c_numbers), ('self_tests', c_self_tests)]
+         ('agreement', c_agreement), ('numbers', c_numbers), ('self_tests', c_self_tests),
+         ('platform_guest', c_platform_guest)]
 
 
 def main(argv):
@@ -240,7 +253,7 @@ def main(argv):
     gcrun = os.path.abspath(argv[1])
     with tempfile.TemporaryDirectory() as tmp:
         for name, fn in CASES:
-            if fn is c_dol_equals_elf:
+            if fn in (c_dol_equals_elf, c_platform_guest):
                 fn(tmp, gcrun)
             else:
                 fn(tmp)
