@@ -1,0 +1,26 @@
+/* Developer kit platform layer: a 320x240 colour picture from two buffers, and the time base. Original project text.
+ *
+ * Drawing. The caller writes YUYV 4:2:2 halfwords straight into the back buffer: one halfword per pixel, high byte
+ * Y, low byte Cb for even x and Cr for odd x, GC_VIDEO_WIDTH halfwords per row. The back buffer holds an old
+ * picture and must be fully redrawn before each present. Nothing is converted at present time; make the halfword
+ * pair of each colour with gc_video_colour beforehand and keep it in a table.
+ *
+ * Time. gc_video_present shows the back buffer at the next frame wrap, so it paces one step per two fields.
+ * gc_time_ticks returns the low word of the time base, which runs at 40.5 MHz and wraps after about 106 s: use
+ * unsigned differences. The kit has no 64-bit division.
+ *
+ * Proven against this core only; hardware-unverified. */
+#ifndef GC_PLATFORM_H
+#define GC_PLATFORM_H
+#include <stdint.h>
+
+#define GC_VIDEO_WIDTH 320u
+#define GC_VIDEO_HEIGHT 240u
+
+void gc_platform_init(void);
+uint16_t *gc_video_back(void);
+void gc_video_present(void);
+void gc_video_colour(uint8_t r, uint8_t g, uint8_t b, uint16_t *even, uint16_t *odd);
+uint32_t gc_time_ticks(void);
+
+#endif

@@ -24,6 +24,10 @@ RAM_END = RAM_BASE + MAX_SIZE
 # addze, divw, divwu, mullw, neg, subf, subfc, subfe, subfme, subfze).
 OE_FORMS = {266, 10, 138, 234, 202, 491, 459, 235, 104, 40, 8, 136, 232, 200}
 SPR_OPS = (339, 467)           # mfspr, mtspr: the SPR number is part of the key
+# Reads of the time base (TBR 268 and 269) in their mfspr (XO 339) and mftb (XO 371) spellings. They are matched by
+# exact word beside the key set: only the destination register is free, so TBR 270, the record bit and the
+# time-base writes stay refused.
+TIME_BASE_READS = frozenset((0x7C0C42A6, 0x7C0D42A6, 0x7C0C42E6, 0x7C0D42E6))
 # Opcodes 59 and 63 key per form, never per opcode class. All nine real op-59 forms are A-form, so
 # opcode 59 always keys on its five-bit XO. Opcode 63 keys on its five-bit XO only for the nine
 # A-form extended opcodes, where the low bit of a six-bit XO would be the FRC operand; every other
@@ -107,6 +111,11 @@ def key_of(word):
     return (op,)
 
 
+def is_time_base_read(word):
+    """True for the four time-base read spellings with any destination register."""
+    return (word & 0xFC1FFFFF) in TIME_BASE_READS
+
+
 def keys_for_word(word):
     """Every key an admitted word stands for (the OE bit set or clear is the same form)."""
     return {key_of(word)}
@@ -152,7 +161,7 @@ def scan_image(data, keys):
             raise Refused('executable segment %d is not word sized and aligned' % s['index'])
         for o in range(0, s['filesz'], 4):
             w = be32(data, s['offset'] + o)
-            if key_of(w) not in keys:
+            if key_of(w) not in keys and not is_time_base_read(w):
                 raise Refused('refused word 0x%08x at address 0x%08x (file offset 0x%x, segment %d)'
                               % (w, s['vaddr'] + o, s['offset'] + o, s['index']))
             count += 1
