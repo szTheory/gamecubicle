@@ -1,0 +1,8 @@
+# Platform layer field table, written by tools/platform_reference.py --write from its picture contract.
+# serial	kind	frame	top_fnv1a64	bottom_fnv1a64	pad_after	ticks_since_present
+1	blank	-	-	-	-	-
+2	blank	-	-	-	-	-
+3	black	-	b11c4b7fbb579325	b11c4b7fbb579325	-	-
+4	black	-	b11c4b7fbb579325	b11c4b7fbb579325	-	-
+5	frame	0	8044fd4a3fe52f25	71c47bfeed36bd25	-	-
+6	frame	0	8044fd4a3fe52f25	71c47bfeed36bd25	-	-
