@@ -274,7 +274,8 @@ def git_state():
 
 
 def build_inputs_digest():
-    paths = [path for name in ('src', 'include') for path in (ROOT / name).rglob('*') if path.is_file()]
+    # C files only: ignored desktop and editor files are not build inputs, and dirty does not report them.
+    paths = [path for name in ('src', 'include') for path in (ROOT / name).rglob('*.[ch]') if path.is_file()]
     paths += [DRIVER, ROOT / 'tools/field_time.py']
     digest = hashlib.sha256()
     for relative, path in sorted((path.relative_to(ROOT).as_posix(), path) for path in paths):
@@ -406,7 +407,7 @@ SELF_TEST_NAMES = (
     'dol_flipped_byte_refused_before_build', 'tape_changed_hex_exit3', 'tape_changed_input_exit3',
     'percentile_and_budget_boundary', 'json_out_inside_repo_refused', 'record_key_allow_list',
     'missing_compiler_names_the_document', 'emulator_cpuid_signature', 'emulated_host_refused_before_timing',
-    'json_out_failure_keeps_the_record')
+    'json_out_failure_keeps_the_record', 'build_inputs_are_the_c_files')
 ROSETTA_MAP = '7ffff7fc0000-7ffff7fc1000 r-xp 00000000 00:00 0    /run/rosetta/rosetta\n'
 DECK_BRAND = 'AMD Custom APU 0405'
 EPYC_BRAND = 'AMD EPYC 7763 64-Core Processor'
@@ -673,6 +674,22 @@ def case_json_out_failure_keeps_the_record(work):
     printed_record(output)
 
 
+def case_build_inputs_are_the_c_files(work):
+    tree = work / 'tree'
+    for name in ('src/core.c', 'include/core/core.h', 'tools/field_time.c', 'tools/field_time.py'):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(name)
+    with replaced('ROOT', tree), replaced('DRIVER', tree / 'tools/field_time.c'):
+        clean = build_inputs_digest()
+        for name in ('include/.DS_Store', 'src/.core.c.swp', 'src/core.c~'):
+            (tree / name).write_text('left by a desktop or an editor')
+        require(build_inputs_digest() == clean, 'a file the compiler never reads changed the digest')
+        for name in ('src/core.c', 'include/core/core.h'):
+            before = build_inputs_digest()
+            (tree / name).write_text('changed')
+            require(build_inputs_digest() != before, 'a change to %s left the digest unchanged' % name)
+
+
 def self_test():
     cases = (case_translated_rosetta, case_darwin_arm64, case_linux_aarch64, case_translated_qemu,
              case_linux_x86_64_amd_intel, case_steam_deck_and_unconfirmed, case_deck_dmi_translated,
@@ -680,7 +697,8 @@ def self_test():
              case_tape_changed_hex_exit3, case_tape_changed_input_exit3, case_percentile_and_budget_boundary,
              case_json_out_inside_repo_refused, case_record_key_allow_list,
              case_missing_compiler_names_the_document, case_emulator_cpuid_signature,
-             case_emulated_host_refused_before_timing, case_json_out_failure_keeps_the_record)
+             case_emulated_host_refused_before_timing, case_json_out_failure_keeps_the_record,
+             case_build_inputs_are_the_c_files)
     executed = []
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-selftest-') as name:
         for case in cases:
