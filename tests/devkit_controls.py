@@ -58,6 +58,7 @@ def lis(rd, imm): return addis(rd, 0, imm)
 LOOP = 0x48000000
 RESULT, MAGIC = 0x80F00000, 0x47435231
 LFS, LWARX = 0xC0230000, 0x7C601828
+TB_READ, TBR_270, TB_WRITE = 0x7C6C42E6, 0x7C6E42E6, 0x7C7C43A6  # mftb 3,268; mftb 3,270; mttbl 3
 
 
 def completing(data_addr, bss_addr):
@@ -79,6 +80,16 @@ def c_scan_planted(tmp):
     img = ds.make_elf([(0x80003100, ds.words([li(3, 1), LOOP]), 5, None), (0x80004000, ds.words([LFS, LWARX]), 4, None)])
     code, out, err = tool('tools/devkit_scan.py', 'scan', write(tmp, 'ro.elf', img))
     expect(code == 0 and 'DEVKIT_SCAN_PASS words=2' in out, 'rodata read as code: %d %r %r' % (code, out, err))
+    # reading the time base passes; TBR 270 and a write of the time base do not
+    prog = ds.words([li(3, 1), TB_READ, LOOP])
+    code, out, err = tool('tools/devkit_scan.py', 'scan', write(tmp, 'tb.elf', ds.make_elf([(0x80003100, prog, 5, None)])))
+    expect(code == 0 and 'DEVKIT_SCAN_PASS words=3' in out, 'time-base read: code %d, %r %r' % (code, out, err))
+    for name, word in (('TBR 270', TBR_270), ('time-base write', TB_WRITE)):
+        prog = ds.words([li(3, 1), word, LOOP])
+        code, out, err = tool('tools/devkit_scan.py', 'scan',
+                              write(tmp, 'tbx.elf', ds.make_elf([(0x80003100, prog, 5, None)])))
+        expect(code != 0 and '0x%08x' % word in err and '0x80003104' in err,
+               'planted %s: code %d, %r' % (name, code, err))
     code, out, err = tool('tools/devkit_scan.py', 'scan', os.path.join(tmp, 'nothere.elf'))
     expect(code != 0, 'missing file accepted')
     code, out, err = tool('tools/devkit_scan.py', 'scan', write(tmp, 'junk.elf', os.urandom(64)))

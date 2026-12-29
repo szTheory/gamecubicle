@@ -50,10 +50,10 @@ produced guest. The families are:
 Refused are floating-point, paired-single, MMU, string, `lwarx`/`stwcx.`, `eciwx`/`ecowx`,
 privileged forms, `mcrxr` beyond the hand-composed exception noted below, and every word the
 inventory does not list. The time-base reads `mftb` and `mftbu` remain inherited from
-`homebrew-vi-1` and still execute, but the inventory marks them inherited rather than admitted, so
-the profile-7 scan refuses a produced guest that emits them. A guest that needs pacing must use a
-device ready bit or a bounded counter instead. The 2048 platform layer paces its serial-interface
-poll this way.
+`homebrew-vi-1` and still execute. The inventory marks them inherited rather than admitted, and the
+profile inventory, its 117 keys and its frozen sweeps are unchanged. The developer kit's scan admits
+the four read spellings by exact word beside that key set; TBR 270, the record bit and writes of the
+time base stay refused. The 2048 platform layer still paces on its serial-interface poll.
 
 `mcrxr` is admitted with a hand-composed word as an explicit exception to the oracle-first rule; the
 inventory and the oracle record it as that exception. Divide by zero and the other undefined
@@ -112,9 +112,10 @@ interface latches it at the field boundary. The frame API returns packed YUYV by
 renderer writes a grey value to both luma bytes and the fixed chroma bytes, so the picture is grey,
 not color. The observer compares the latched frame against the frozen oracle at every checkpoint.
 
-Guest time is the `homebrew-vi-1` model clock. A profile-7 guest that needs pacing must not read the
-time base in a produced build (the scan refuses it); it uses a device ready bit or a bounded counter.
-The 2048 guest therefore advances only when the serial interface reports a fresh poll.
+Guest time is the `homebrew-vi-1` model clock. The developer kit's scan admits the four read spellings
+of the time base (`mfspr` and `mftb` of TBR 268 and 269) by exact word, so a produced profile-7 guest
+can read it. The 2048 guest does not: it paces on the serial interface and advances only when that
+reports a fresh poll.
 
 ## Oracle and independence
 
@@ -144,7 +145,7 @@ labeled spec-derived, hardware-unverified.
 | `dcbf`, `dcbst`, `icbi` | require the addressed byte mapped; change no data |
 | `dcbt`, `dcbtst` | no-op and never fault |
 | `mcrxr` | admitted with a hand-composed word as an explicit exception to the oracle-first rule |
-| Time-base reads | inherited and executable, but not admitted for a produced guest |
+| Time-base reads | inherited and executable; the developer kit scan admits the four read spellings by exact word |
 
 These choices are listed in the oracle and in the inventory; the gate checks that the two agree.
 

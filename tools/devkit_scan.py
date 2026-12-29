@@ -9,8 +9,9 @@ flag are read as code; read-only data in a separate non-executable segment is no
 its primary opcode and, for opcodes 19 and 31, the 10-bit extended opcode (the overflow-enable bit is folded
 for the arithmetic forms that have one); for mfspr and mtspr the SPR number is part of the key. The admitted
 key set is built at run time from fixtures/cpu-oracle (encodings.json words and vectors.txt words of forms whose
-inventory.tsv disposition is admit), read only. Anything else is refused with the word and its offset.
-Stdlib only."""
+inventory.tsv disposition is admit), read only. The four reads of the time base (mfspr and mftb of TBR 268 and
+269) are admitted beside that set by exact word. Anything else is refused with the word and its offset. scan_dol
+applies the same rule to the text sections of a DOL. Stdlib only."""
 import json, struct, sys
 from pathlib import Path
 
@@ -116,6 +117,11 @@ def is_time_base_read(word):
     return (word & 0xFC1FFFFF) in TIME_BASE_READS
 
 
+def admitted(word, keys):
+    """The one acceptance rule of both containers."""
+    return key_of(word) in keys or is_time_base_read(word)
+
+
 def keys_for_word(word):
     """Every key an admitted word stands for (the OE bit set or clear is the same form)."""
     return {key_of(word)}
@@ -161,9 +167,37 @@ def scan_image(data, keys):
             raise Refused('executable segment %d is not word sized and aligned' % s['index'])
         for o in range(0, s['filesz'], 4):
             w = be32(data, s['offset'] + o)
-            if key_of(w) not in keys and not is_time_base_read(w):
+            if not admitted(w, keys):
                 raise Refused('refused word 0x%08x at address 0x%08x (file offset 0x%x, segment %d)'
                               % (w, s['vaddr'] + o, s['offset'] + o, s['index']))
+            count += 1
+    if not count:
+        raise Refused('no executable words')
+    return count
+
+
+def scan_dol(data, keys):
+    """Scan the text sections of a DOL image; return the number of words read. The input is untrusted: the header
+    length and the bounds and alignment of every section are checked before a word of it is read. Raises Refused
+    naming word and address."""
+    if len(data) < 0x100 or len(data) > 4 * MAX_SIZE:
+        raise Refused('size outside the accepted range')
+    count = 0
+    for slot in range(7):            # text slots; the eleven data slots are not code
+        off = be32(data, 4 * slot)
+        addr = be32(data, 0x48 + 4 * slot)
+        size = be32(data, 0x90 + 4 * slot)
+        if not size:
+            continue
+        if off < 0x100 or off + size > len(data):
+            raise Refused('text section %d outside the file' % slot)
+        if size % 4 or addr % 4:
+            raise Refused('text section %d is not word sized and aligned' % slot)
+        for o in range(0, size, 4):
+            w = be32(data, off + o)
+            if not admitted(w, keys):
+                raise Refused('refused word 0x%08x at address 0x%08x (file offset 0x%x, text section %d)'
+                              % (w, addr + o, off + o, slot))
             count += 1
     if not count:
         raise Refused('no executable words')
@@ -195,6 +229,19 @@ def make_elf(segments, entry=0x80003100, extra_headers=()):
 
 def words(ws):
     return b''.join(struct.pack('>I', w & 0xFFFFFFFF) for w in ws)
+
+
+def make_dol(sections):
+    """sections: list of (slot, vaddr, bytes, size or None); slots 0 to 6 are text, 7 to 17 data. Returns a DOL
+    whose stated sizes may differ from the bytes it holds."""
+    head, body = bytearray(0x100), b''
+    for slot, vaddr, blob, size in sections:
+        struct.pack_into('>I', head, 4 * slot, 0x100 + len(body))
+        struct.pack_into('>I', head, 0x48 + 4 * slot, vaddr)
+        struct.pack_into('>I', head, 0x90 + 4 * slot, len(blob) if size is None else size)
+        body += blob
+    struct.pack_into('>I', head, 0xE0, 0x80003100)
+    return bytes(head) + body
 
 
 def self_test(profile=7):
@@ -235,9 +282,20 @@ def self_test(profile=7):
     else:
         msg = refused(make_elf([(0x80003100, words([addi3, lfs, blr]), 5, None)]), 'lfs', '0xc0230000')
         assert 'address 0x80003104' in msg, 'offset missing for lfs'
-    # mfspr of an SPR that is not LR, CTR or XER (SPR 1008) and mftb are refused; mflr is accepted.
+    # Reading the time base is admitted by exact word, under every profile. The mfspr words are assembler output
+    # (mftb 3,268 and 3,269 in fixtures/cpu-oracle/encodings.json) and all four are the reference literals of
+    # tests/forms_api.c; the last is the first with destination register 31.
+    for name, w in (('mfspr 3,268', 0x7C6C42A6), ('mfspr 3,269', 0x7C6D42A6), ('mftb 3,268', 0x7C6C42E6),
+                    ('mftb 3,269', 0x7C6D42E6), ('mfspr 31,268', 0x7FEC42A6)):
+        assert accepted(make_elf([(0x80003100, words([w]), 5, None)]), name) == 1, name + ' admitted'
+    # Their neighbours stay refused: TBR 270, the record bit and the writes of SPR 268 and of TBL (SPR 284).
+    for name, w in (('mfspr TBR 270', 0x7C6E42A6), ('mftb TBR 270', 0x7C6E42E6), ('mfspr with record bit', 0x7C6C42A7),
+                    ('mftb with record bit', 0x7C6C42E7), ('mtspr 268', 0x7C6C43A6), ('mttbl', 0x7C7C43A6)):
+        msg = refused(make_elf([(0x80003100, words([addi3, w, blr]), 5, None)]), name, '0x%08x' % w)
+        assert 'address 0x80003104' in msg, 'offset missing for ' + name
+    # mfspr of an SPR that is not LR, CTR, XER or the time base (SPR 1008) is refused; mflr is accepted.
     spr1008 = 0x7C6002A6 | (((1008 & 0x1F) << 5 | (1008 >> 5)) << 11)
-    refused(make_elf([(0x80003100, words([spr1008]), 5, None)]), 'mfspr 1008')
+    refused(make_elf([(0x80003100, words([spr1008]), 5, None)]), 'mfspr 1008', '0x%08x' % spr1008)
     mflr = 0x7C0802A6
     assert scan_image(make_elf([(0x80003100, words([mflr]), 5, None)]), keys) == 1, 'mflr'
     # an overflow-enabled form is the same form as its plain spelling
@@ -283,6 +341,28 @@ def self_test(profile=7):
         assert '0xec60202c' in str(e) and 'address 0x80003104' in str(e), 'fsqrts refusal: ' + str(e)
     else:
         raise SystemExit('devkit_scan self-test: fsqrts was accepted')
+    # The same rule over the text sections of a DOL, with the container checks of scan_dol.
+    def dol_refused(img, what, expect):
+        try:
+            scan_dol(img, keys)
+        except Refused as e:
+            if expect not in str(e):
+                raise SystemExit('devkit_scan self-test: %s refused for the wrong reason: %s' % (what, e))
+            return
+        raise SystemExit('devkit_scan self-test: %s was accepted' % what)
+
+    clean = words([addi3, 0x7C6C42A6, blr])
+    assert scan_dol(make_dol([(0, 0x80003100, clean, None)]), keys) == 3, 'good DOL'
+    assert scan_dol(make_dol([(0, 0x80003100, clean, None), (7, 0x80004000, words([lwarx]), None)]), keys) == 3, \
+        'DOL data section read as code'
+    for name, w in (('lwarx', lwarx),) + ((('lfs', lfs),) if profile < 8 else ()):
+        dol_refused(make_dol([(0, 0x80003100, words([addi3, w, blr]), None)]), 'DOL with ' + name,
+                    'refused word 0x%08x at address 0x80003104' % w)
+    dol_refused(make_dol([(1, 0x80003100, clean, 16)]), 'DOL section past the end of the file', 'outside the file')
+    dol_refused(make_dol([(0, 0x80003100, clean, 10)]), 'DOL section of a partial word', 'word sized')
+    dol_refused(make_dol([(0, 0x80003102, clean, None)]), 'unaligned DOL section', 'aligned')
+    dol_refused(make_dol([(7, 0x80004000, clean, None)]), 'DOL without text', 'no executable')
+    dol_refused(make_dol([])[:0xFF], 'truncated DOL header', 'size outside')
     if profile >= 8:
         print('DEVKIT_SCAN_SELF_TEST_PASS profile=%d keys=%d' % (profile, len(keys)))
     else:
