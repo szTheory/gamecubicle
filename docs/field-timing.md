@@ -142,8 +142,12 @@ named in the row, not later commits.
 | Native x86-64 Linux (GitHub-hosted VM) | AMD EPYC 9V45 96-Core Processor | `bd46f715499e4cc919cc9eb37cb74ae91490432f`, `869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/vector-relay/game.dol`, `1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e` | 10.823 | 11.74 | 13.254 | 23.658 | 4 of 927 | [52592116533](https://github.com/szTheory/gamecubicle/actions/runs/52592116533) |
 | Steam Deck | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
 
-In each native run p99 is under the 16.683 ms budget, and some single fields
-miss it: 3, 4 and 4 of 927. The Steam Deck has not been measured.
+In each of the three runs in the table p99 is under the 16.683 ms budget, and some
+single fields miss it: 3, 4 and 4 of 927. This holds for that CPU model only.
+Another hosted run, on an Intel Xeon 8370C, was over budget: p50 18.374 ms, p95
+18.567 ms, all 927 fields over. It is not a table row, and no same-host
+comparison was made. Name the CPU with any pass or miss. The Steam Deck has not
+been measured.
 
 ### Hosted records
 
