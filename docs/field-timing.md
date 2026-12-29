@@ -120,10 +120,34 @@ would not be detected. Such a run still does not count.
 A figure is entered only from a run whose record names that host class. A figure
 from a Mac or from a translated run is never entered.
 
+The native x86-64 Linux rows come from the `adapter` job of the `Native contract`
+workflow, started by hand three times at one commit on GitHub-hosted runners.
+Those hosts are shared virtual machines. Each run is listed on its own; none is
+averaged or picked as the best. The figures measure the commit, compiler and DOL
+named in the row, not later commits.
+
 | Host | CPU | Build (commit, inputs digest, compiler) | DOL | p50 ms | p95 ms | p99 ms | max ms | over budget | Run |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Native x86-64 Linux | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+| Native x86-64 Linux (GitHub-hosted VM) | AMD EPYC 9V45 96-Core Processor | `bd46f715499e4cc919cc9eb37cb74ae91490432f`, `869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/vector-relay/game.dol`, `1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e` | 10.562 | 10.984 | 13.053 | 21.326 | 3 of 927 | [52590115015](https://github.com/szTheory/gamecubicle/actions/runs/52590115015) |
+| Native x86-64 Linux (GitHub-hosted VM) | AMD EPYC 9V45 96-Core Processor | `bd46f715499e4cc919cc9eb37cb74ae91490432f`, `869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/vector-relay/game.dol`, `1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e` | 10.25 | 10.796 | 12.111 | 22.292 | 4 of 927 | [52592099979](https://github.com/szTheory/gamecubicle/actions/runs/52592099979) |
+| Native x86-64 Linux (GitHub-hosted VM) | AMD EPYC 9V45 96-Core Processor | `bd46f715499e4cc919cc9eb37cb74ae91490432f`, `869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/vector-relay/game.dol`, `1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e` | 10.823 | 11.74 | 13.254 | 23.658 | 4 of 927 | [52592116533](https://github.com/szTheory/gamecubicle/actions/runs/52592116533) |
 | Steam Deck | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+
+In each native run p99 is under the 16.683 ms budget, and some single fields
+miss it: 3, 4 and 4 of 927. The Steam Deck has not been measured.
+
+### Hosted records
+
+Each line below is the `FIELD_TIME_RECORD` line from that run's log, in the order
+of the table rows. Run 52590115015 shows as failed because its sanitizer job hit
+a fixed 10 s limit on one negative control. Its `adapter` job, which printed the
+record, passed.
+
+```text
+FIELD_TIME_RECORD {"advance_p95_ms":10.984,"build_inputs_sha256":"869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749","clock":"CLOCK_MONOTONIC","commit":"bd46f715499e4cc919cc9eb37cb74ae91490432f","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"AMD EPYC 9V45 96-Core Processor","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":10.984,"dirty":false,"dmi_product":null,"dol":"fixtures/vector-relay/game.dol","dol_sha256":"1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e","epp":null,"fields_per_pass":309,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":0.71,"load_before":0.62,"logical_cpus":4,"max_ms":21.326,"over_budget_fields":3,"p50_ms":10.562,"p95_ms":10.984,"p99_ms":13.053,"pass_p95_ms":[10.764,10.819,11.448],"passes":3,"profile":"homebrew-paired-1","quiet":true,"read_p95_ms":0.0,"schema":"gamecubicle.field-time/1","tape_sha256":"2945bef4ad368783ef1b6911e6faf0294a8708feb34e3f22498c746c60a24b77","timed_fields":927,"virtualized":true,"workload":"relay"}
+FIELD_TIME_RECORD {"advance_p95_ms":10.796,"build_inputs_sha256":"869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749","clock":"CLOCK_MONOTONIC","commit":"bd46f715499e4cc919cc9eb37cb74ae91490432f","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"AMD EPYC 9V45 96-Core Processor","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":10.796,"dirty":false,"dmi_product":null,"dol":"fixtures/vector-relay/game.dol","dol_sha256":"1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e","epp":null,"fields_per_pass":309,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":0.72,"load_before":0.6,"logical_cpus":4,"max_ms":22.292,"over_budget_fields":4,"p50_ms":10.25,"p95_ms":10.796,"p99_ms":12.111,"pass_p95_ms":[10.729,10.86,10.671],"passes":3,"profile":"homebrew-paired-1","quiet":true,"read_p95_ms":0.0,"schema":"gamecubicle.field-time/1","tape_sha256":"2945bef4ad368783ef1b6911e6faf0294a8708feb34e3f22498c746c60a24b77","timed_fields":927,"virtualized":true,"workload":"relay"}
+FIELD_TIME_RECORD {"advance_p95_ms":11.74,"build_inputs_sha256":"869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749","clock":"CLOCK_MONOTONIC","commit":"bd46f715499e4cc919cc9eb37cb74ae91490432f","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"AMD EPYC 9V45 96-Core Processor","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":11.74,"dirty":false,"dmi_product":null,"dol":"fixtures/vector-relay/game.dol","dol_sha256":"1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e","epp":null,"fields_per_pass":309,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":0.82,"load_before":0.47,"logical_cpus":4,"max_ms":23.658,"over_budget_fields":4,"p50_ms":10.823,"p95_ms":11.74,"p99_ms":13.254,"pass_p95_ms":[11.768,12.234,11.298],"passes":3,"profile":"homebrew-paired-1","quiet":true,"read_p95_ms":0.0,"schema":"gamecubicle.field-time/1","tape_sha256":"2945bef4ad368783ef1b6911e6faf0294a8708feb34e3f22498c746c60a24b77","timed_fields":927,"virtualized":true,"workload":"relay"}
+```
 
 ## Limits
 
