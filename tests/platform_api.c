@@ -1,10 +1,17 @@
-/* Runs the kit's platform example and compares every latched field with the table of tools/platform_reference.py.
- * Public API only. The expected bytes are never computed here.
+/* Runs the kit's platform example and checks it against the table of tools/platform_reference.py: every latched
+ * field, the buttons the guest read, the time between its presents, and that no field is half drawn. Public API
+ * only. The expected bytes are never computed here.
  *
- *   platform_api FRAMES.dol EXPECTED.tsv [--wrong-frame]
+ *   platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape]
  *
- * --wrong-frame flips one captured byte of field 5 and must find exactly that difference: exit 42 with the marker
- * EXPECTED_PLATFORM_WRONG_FRAME on stderr. Every other failure exits 1. */
+ * Without a flag there are four runs: FRAMES.dol with a pad that follows the table's tape; with no pad; with the pad
+ * removed halfway; and TEAR.dol, the same source with a planted drawing bug, which must show a half-drawn field.
+ * "Half drawn" means that the picture on screen was drawn into: this core has no scanout, so it cannot show a flip
+ * in the middle of a field.
+ *
+ * Each flag plants one difference in a run of FRAMES.dol and must find exactly that: exit 42 with its marker on
+ * stderr and nothing on stdout. --wrong-frame flips one captured byte of field 9; --wrong-tape holds frame 3's
+ * buttons with the A bit flipped. Every other failure exits 1. */
 #include "gamecubicle/gamecubicle.h"
 #include "../devkit/include/gc_platform.h"
 #include "../devkit/include/gc_result.h"
@@ -19,20 +26,59 @@
 } } while (0)
 
 _Static_assert(GC_VIDEO_WIDTH == 320u && GC_VIDEO_HEIGHT == 240u, "the table is for a 320x240 picture");
+#define SAME_BUTTON(name) _Static_assert(GC_BUTTON_##name == GC_PAD_##name, "GC_BUTTON_" #name " is GC_PAD_" #name)
+SAME_BUTTON(LEFT);
+SAME_BUTTON(RIGHT);
+SAME_BUTTON(DOWN);
+SAME_BUTTON(UP);
+SAME_BUTTON(Z);
+SAME_BUTTON(R_CLICK);
+SAME_BUTTON(L_CLICK);
+SAME_BUTTON(A);
+SAME_BUTTON(B);
+SAME_BUTTON(X);
+SAME_BUTTON(Y);
+SAME_BUTTON(START);
+_Static_assert(GC_BUTTON_MASK == GC_PAD_BUTTON_MASK, "the button masks agree");
 
 enum {
-    DOL_BYTES = 4 * 1024 * 1024, TABLE_BYTES = 64 * 1024, MAX_ROWS = 256, FRAME_BYTES = 320 * 240 * 2,
-    HALF_BYTES = FRAME_BYTES / 2, WRONG_SERIAL = 5, BOUND = 200000000
+    DOL_BYTES = 4 * 1024 * 1024, TABLE_BYTES = 64 * 1024, MAX_ROWS = 256, MAX_FRAMES = 64,
+    FRAME_BYTES = 320 * 240 * 2, HALF_BYTES = FRAME_BYTES / 2, LINE_BYTES = 19 /* "F nn mmmm tttttttt\n" */,
+    BOUND = 200000000, CADENCE_SLACK = 8, WRONG_SERIAL = 9, WRONG_TAPE_FRAME = 3
 };
+_Static_assert(MAX_FRAMES * LINE_BYTES <= GC_RESULT_LOG_BYTES, "the guest log fits the result block");
 
 typedef struct {
     int blank;
+    int state; /* 0 black, n + 1 frame n */
     char top[17], bottom[17];
+    int pad; /* buttons to hold from this field on, or -1 */
 } row;
 
-static uint8_t dol[DOL_BYTES + 1], frame[FRAME_BYTES];
-static char table[TABLE_BYTES + 1];
-static row rows[MAX_ROWS];
+typedef struct {
+    row rows[MAX_ROWS];
+    unsigned count, frames;
+    uint32_t tape[MAX_FRAMES]; /* buttons held while frame n is read */
+    uint32_t step[MAX_FRAMES]; /* time base ticks from present n - 1 to present n */
+} expectation;
+
+typedef struct {
+    const uint8_t *dol;
+    size_t size;
+    int pad;                  /* a standard pad is attached at the start */
+    unsigned removed_from;    /* the frame from whose tape entry on there is no pad; 0 never */
+    int wrong_frame, wrong_tape, planted_tear;
+} options;
+
+typedef struct {
+    unsigned matched, differing, first_differing, classified, torn;
+    int planted;
+    uint32_t mask[MAX_FRAMES], time[MAX_FRAMES];
+} observation;
+
+static uint8_t dol[DOL_BYTES + 1], tear_dol[DOL_BYTES + 1], frame[FRAME_BYTES];
+static char text[TABLE_BYTES + 1];
+static expectation expected;
 
 static size_t read_file(const char *path, void *out, size_t limit) {
     FILE *file = fopen(path, "rb");
@@ -54,16 +100,28 @@ static int decimal(const char *s, unsigned *out) {
     return 1;
 }
 
+/* Exactly this many lowercase hex digits. */
+static int hexadecimal(const char *s, unsigned digits, uint32_t *out) {
+    uint32_t value = 0;
+    for (unsigned i = 0; i < digits; ++i) {
+        if (s[i] >= '0' && s[i] <= '9') value = value << 4 | (uint32_t)(s[i] - '0');
+        else if (s[i] >= 'a' && s[i] <= 'f') value = value << 4 | (uint32_t)(s[i] - 'a' + 10);
+        else return 0;
+    }
+    *out = value;
+    return 1;
+}
+
 static int digest_text(const char *s) { return strlen(s) == 16 && strspn(s, "0123456789abcdef") == 16; }
 
-/* Tab separated: serial, kind, frame, top digest, bottom digest, pad mask, ticks. Serials count up from 1. The
- * last two columns are not used yet and must be "-". */
-static unsigned read_table(const char *path) {
-    const size_t size = read_file(path, table, TABLE_BYTES);
-    CHECK(table[size - 1] == '\n' && !memchr(table, '\0', size));
-    table[size] = '\0';
-    unsigned count = 0;
-    for (char *line = table, *end; *line; line = end + 1) {
+/* Tab separated: serial, kind, frame, top digest, bottom digest, pad mask, ticks. Serials count up from 1. There is
+ * one pad mask per frame, in frame order, and one step for every frame after the first. */
+static void read_table(const char *path, expectation *e) {
+    const size_t size = read_file(path, text, TABLE_BYTES);
+    CHECK(text[size - 1] == '\n' && !memchr(text, '\0', size));
+    text[size] = '\0';
+    unsigned masks = 0;
+    for (char *line = text, *end; *line; line = end + 1) {
         end = strchr(line, '\n');
         *end = '\0';
         if (*line == '#') continue;
@@ -76,14 +134,20 @@ static unsigned read_table(const char *path) {
             CHECK(fields < 7);
             field[fields++] = p + 1;
         }
-        CHECK(fields == 7 && count < MAX_ROWS);
+        CHECK(fields == 7 && e->count < MAX_ROWS);
         unsigned serial = 0, number = 0;
-        CHECK(decimal(field[0], &serial) && serial == count + 1);
-        row *r = &rows[count++];
+        CHECK(decimal(field[0], &serial) && serial == e->count + 1);
+        row *r = &e->rows[e->count++];
         r->blank = !strcmp(field[1], "blank");
         CHECK(r->blank || !strcmp(field[1], "black") || !strcmp(field[1], "frame"));
-        if (!strcmp(field[1], "frame")) CHECK(decimal(field[2], &number));
-        else CHECK(!strcmp(field[2], "-"));
+        const int is_frame = !strcmp(field[1], "frame");
+        if (is_frame) {
+            CHECK(decimal(field[2], &number) && number < MAX_FRAMES);
+            r->state = (int)number + 1;
+            if (number + 1 > e->frames) e->frames = number + 1;
+        } else {
+            CHECK(!strcmp(field[2], "-"));
+        }
         if (r->blank) {
             CHECK(!strcmp(field[3], "-") && !strcmp(field[4], "-"));
         } else {
@@ -91,10 +155,25 @@ static unsigned read_table(const char *path) {
             memcpy(r->top, field[3], sizeof r->top);
             memcpy(r->bottom, field[4], sizeof r->bottom);
         }
-        CHECK(!strcmp(field[5], "-") && !strcmp(field[6], "-"));
+        r->pad = -1;
+        if (strcmp(field[5], "-")) {
+            uint32_t mask = 0;
+            CHECK(strlen(field[5]) == 4 && hexadecimal(field[5], 4, &mask) && !(mask & ~GC_PAD_BUTTON_MASK));
+            CHECK(masks < MAX_FRAMES);
+            e->tape[masks++] = mask;
+            r->pad = (int)mask;
+        }
+        if (strcmp(field[6], "-")) {
+            unsigned ticks = 0;
+            CHECK(is_frame && number && !e->step[number] && decimal(field[6], &ticks) && ticks);
+            e->step[number] = ticks;
+        }
     }
-    CHECK(count);
-    return count;
+    CHECK(e->frames && masks == e->frames);
+    for (unsigned n = 1; n < e->frames; ++n) CHECK(e->step[n]);
+    /* What the controls and the removed-pad run rely on. */
+    CHECK(e->count >= WRONG_SERIAL && !e->rows[WRONG_SERIAL - 1].blank && e->frames > WRONG_TAPE_FRAME);
+    CHECK(e->tape[e->frames / 2 - 1]);
 }
 
 static uint64_t fnv1a64(const uint8_t *bytes, size_t n) {
@@ -103,11 +182,22 @@ static uint64_t fnv1a64(const uint8_t *bytes, size_t n) {
     return value;
 }
 
+static void digest_halves(char top[17], char bottom[17]) {
+    snprintf(top, 17, "%016" PRIx64, fnv1a64(frame, HALF_BYTES));
+    snprintf(bottom, 17, "%016" PRIx64, fnv1a64(frame + HALF_BYTES, HALF_BYTES));
+}
+
 static int same_picture(const row *r) {
     char top[17], bottom[17];
-    snprintf(top, sizeof top, "%016" PRIx64, fnv1a64(frame, HALF_BYTES));
-    snprintf(bottom, sizeof bottom, "%016" PRIx64, fnv1a64(frame + HALF_BYTES, HALF_BYTES));
+    digest_halves(top, bottom);
     return !strcmp(top, r->top) && !strcmp(bottom, r->bottom);
+}
+
+/* The picture of the table (black or a frame) that one half of the captured field belongs to, or -1. */
+static int state_of(const expectation *e, const char *digest, int lower) {
+    for (unsigned i = 0; i < e->count; ++i)
+        if (!e->rows[i].blank && !strcmp(digest, lower ? e->rows[i].bottom : e->rows[i].top)) return e->rows[i].state;
+    return -1;
 }
 
 static uint32_t big_endian(const uint8_t *p) {
@@ -123,22 +213,65 @@ static int completed(const gc_machine *m) {
     return 1;
 }
 
-int main(int argc, char **argv) {
-    const int wrong_frame = argc == 4 && !strcmp(argv[3], "--wrong-frame");
-    if (argc != 3 && !wrong_frame) {
-        fprintf(stderr, "usage: platform_api FRAMES.dol EXPECTED.tsv [--wrong-frame]\n");
-        return 1;
+/* One line per present, of one fixed shape; nothing is read past the size those lines take. */
+static void read_log(const gc_machine *m, unsigned frames, observation *seen) {
+    uint8_t length[4], log[MAX_FRAMES * LINE_BYTES];
+    CHECK(gc_read_memory(m, GC_RESULT_ADDRESS + GC_RESULT_LOG_LENGTH_OFFSET, length, sizeof length) == GC_OK);
+    CHECK(big_endian(length) == frames * LINE_BYTES);
+    CHECK(gc_read_memory(m, GC_RESULT_ADDRESS + GC_RESULT_LOG_OFFSET, log, frames * LINE_BYTES) == GC_OK);
+    for (unsigned n = 0; n < frames; ++n) {
+        const char *line = (const char *)log + n * LINE_BYTES;
+        CHECK(line[0] == 'F' && line[1] == ' ' && line[2] == '0' + (int)(n / 10) && line[3] == '0' + (int)(n % 10));
+        CHECK(line[4] == ' ' && hexadecimal(line + 5, 4, &seen->mask[n]));
+        CHECK(line[9] == ' ' && hexadecimal(line + 10, 8, &seen->time[n]) && line[18] == '\n');
     }
-    const size_t dol_size = read_file(argv[1], dol, DOL_BYTES);
-    const unsigned count = read_table(argv[2]);
-    const gc_create_options options = {.struct_size = sizeof options, .profile = GC_PROFILE_HOMEBREW_CPU,
-                                       .format = GC_CONTENT_DOL};
-    gc_machine *m = NULL;
-    CHECK(gc_create_homebrew_ex(&options, dol, dol_size, &m) == GC_OK);
+}
 
+static void set_pad(gc_machine *m, uint32_t device, uint32_t buttons) {
+    const gc_pad_port pad = {.struct_size = sizeof pad, .device = device, .buttons = buttons};
+    CHECK(gc_set_pad_port(m, 0, &pad) == GC_OK);
+}
+
+/* The field just latched, against its row. */
+static void look(const gc_machine *m, gc_video_info *info, unsigned serial, const options *o, observation *seen) {
+    const row *r = &expected.rows[serial - 1];
+    if (r->blank) {
+        CHECK(info->flags == GC_VIDEO_BLANK);
+        ++seen->matched;
+        return;
+    }
+    CHECK(!info->flags && info->format == GC_VIDEO_YUYV422 && info->width == 320 && info->height == 240 &&
+          info->stride_bytes == 640 && info->required_bytes == FRAME_BYTES);
+    CHECK(gc_read_video(m, info, frame, sizeof frame) == GC_OK);
+    if (o->planted_tear) {
+        char top[17], bottom[17];
+        digest_halves(top, bottom);
+        const int upper = state_of(&expected, top, 0), lower = state_of(&expected, bottom, 1);
+        ++seen->classified;
+        if (upper >= 0 && lower >= 0 && upper != lower) ++seen->torn;
+        return;
+    }
+    int same = same_picture(r);
+    if (o->wrong_frame && serial == WRONG_SERIAL && same) { /* plant only on a field that was right */
+        frame[0] ^= 1u;
+        same = same_picture(r);
+        seen->planted = !same;
+    }
+    if (same) ++seen->matched;
+    else if (!seen->differing++) seen->first_differing = serial;
+}
+
+static observation run(const options *o) {
+    const gc_create_options create = {.struct_size = sizeof create, .profile = GC_PROFILE_HOMEBREW_CPU,
+                                      .format = GC_CONTENT_DOL};
+    gc_machine *m = NULL;
+    CHECK(gc_create_homebrew_ex(&create, o->dol, o->size, &m) == GC_OK);
+    set_pad(m, o->pad ? GC_PAD_STANDARD : GC_PAD_NONE, 0);
+
+    observation seen = {0};
     uint64_t serial = 0, retired = 0;
-    unsigned differing = 0, first_differing = 0, planted = 0;
-    int done = 0;
+    unsigned entry = 0; /* the next tape entry, which is its frame number */
+    int attached = o->pad, done = 0;
     while (!done) {
         gc_progress progress;
         CHECK(gc_advance(m, 4096, &progress) == GC_OK && progress.stop == GC_BUDGET_EXHAUSTED);
@@ -154,37 +287,121 @@ int main(int argc, char **argv) {
         if (info.field_serial != serial) {
             CHECK(info.field_serial == serial + 1); /* a skipped field would go unchecked */
             serial = info.field_serial;
-            if (serial <= count) {
-                const row *r = &rows[serial - 1];
-                if (r->blank) {
-                    CHECK(info.flags == GC_VIDEO_BLANK);
-                } else {
-                    CHECK(!info.flags && info.format == GC_VIDEO_YUYV422 && info.width == 320 &&
-                          info.height == 240 && info.stride_bytes == 640 && info.required_bytes == FRAME_BYTES);
-                    CHECK(gc_read_video(m, &info, frame, sizeof frame) == GC_OK);
-                    int same = same_picture(r);
-                    if (wrong_frame && serial == WRONG_SERIAL && same) {
-                        frame[0] ^= 1u;
-                        same = same_picture(r);
-                        planted = !same;
+            if (serial <= expected.count) {
+                look(m, &info, (unsigned)serial, o, &seen);
+                const int pad = expected.rows[serial - 1].pad;
+                if (pad >= 0) {
+                    const unsigned n = entry++;
+                    if (o->removed_from && n == o->removed_from) {
+                        set_pad(m, GC_PAD_NONE, 0);
+                        attached = 0;
                     }
-                    if (!same && !differing++) first_differing = (unsigned)serial;
+                    if (attached)
+                        set_pad(m, GC_PAD_STANDARD,
+                                (uint32_t)pad ^ (o->wrong_tape && n == WRONG_TAPE_FRAME ? GC_PAD_A : 0u));
                 }
             }
         }
-        done = serial >= count && completed(m);
+        done = serial >= expected.count && completed(m);
     }
+    read_log(m, expected.frames, &seen);
     gc_destroy(m);
-    if (wrong_frame && planted && differing == 1) {
-        fprintf(stderr, "EXPECTED_PLATFORM_WRONG_FRAME\n");
-        return 42;
+    return seen;
+}
+
+static void fail(const char *what, unsigned where, uint32_t got, uint32_t want) {
+    fprintf(stderr, "platform_api: %s at %u: %" PRIu32 ", not %" PRIu32 "\n", what, where, got, want);
+    exit(1);
+}
+
+static void check_fields(const char *which, const observation *seen) {
+    if (seen->differing) {
+        fprintf(stderr, "platform_api: %s run: %u fields differ from the table, the first is field %u\n", which,
+                seen->differing, seen->first_differing);
+        exit(1);
     }
-    if (differing) {
-        fprintf(stderr, "platform_api: %u fields differ from the table, the first is field %u\n", differing,
-                first_differing);
+    CHECK(seen->matched == expected.count);
+}
+
+static uint32_t cadence_error(const observation *seen, unsigned n) {
+    const uint32_t passed = seen->time[n] - seen->time[n - 1], want = expected.step[n];
+    return passed > want ? passed - want : want - passed;
+}
+
+int main(int argc, char **argv) {
+    const int wrong_frame = argc == 5 && !strcmp(argv[4], "--wrong-frame");
+    const int wrong_tape = argc == 5 && !strcmp(argv[4], "--wrong-tape");
+    if (argc != 4 && !wrong_frame && !wrong_tape) {
+        fprintf(stderr, "usage: platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape]\n");
         return 1;
     }
-    CHECK(!wrong_frame);
-    printf("PLATFORM_PASS fields=%u\n", count);
+    const size_t dol_size = read_file(argv[1], dol, DOL_BYTES);
+    const size_t tear_size = read_file(argv[2], tear_dol, DOL_BYTES);
+    read_table(argv[3], &expected);
+    const unsigned frames = expected.frames;
+
+    const options with_pad = {.dol = dol, .size = dol_size, .pad = 1,
+                              .wrong_frame = wrong_frame, .wrong_tape = wrong_tape};
+    const observation first = run(&with_pad);
+
+    if (wrong_frame || wrong_tape) {
+        unsigned masks = 0, late = 0;
+        for (unsigned n = 0; n < frames; ++n) masks += first.mask[n] != expected.tape[n];
+        for (unsigned n = 1; n < frames; ++n) late += cadence_error(&first, n) > CADENCE_SLACK;
+        if (wrong_frame && first.planted && first.differing == 1 && first.first_differing == WRONG_SERIAL &&
+            first.matched == expected.count - 1 && !masks && !late) {
+            fprintf(stderr, "EXPECTED_PLATFORM_WRONG_FRAME\n");
+            return 42;
+        }
+        if (wrong_tape && !first.differing && first.matched == expected.count && masks == 1 &&
+            first.mask[WRONG_TAPE_FRAME] == (expected.tape[WRONG_TAPE_FRAME] ^ GC_PAD_A) && !late) {
+            fprintf(stderr, "EXPECTED_PLATFORM_WRONG_TAPE\n");
+            return 42;
+        }
+        fprintf(stderr, "platform_api: the planted difference was not seen alone: fields=%u buttons=%u cadence=%u\n",
+                first.differing, masks, late);
+        return 1;
+    }
+
+    check_fields("pad", &first);
+    for (unsigned n = 0; n < frames; ++n)
+        if (first.mask[n] != expected.tape[n]) fail("buttons of frame", n, first.mask[n], expected.tape[n]);
+    for (unsigned n = 1; n < frames; ++n)
+        if (cadence_error(&first, n) > CADENCE_SLACK)
+            fail("ticks before the present of frame", n, first.time[n] - first.time[n - 1], expected.step[n]);
+
+    const options without_pad = {.dol = dol, .size = dol_size};
+    const observation none = run(&without_pad);
+    check_fields("no-pad", &none);
+    for (unsigned n = 0; n < frames; ++n)
+        if (none.mask[n]) fail("buttons with no pad of frame", n, none.mask[n], 0);
+
+    const options pad_removed = {.dol = dol, .size = dol_size, .pad = 1, .removed_from = frames / 2};
+    const observation removed = run(&pad_removed);
+    check_fields("removed-pad", &removed);
+    for (unsigned n = 0; n < frames; ++n) {
+        const uint32_t want = n < frames / 2 ? expected.tape[n] : 0u;
+        if (removed.mask[n] != want) fail("buttons around the pad's removal of frame", n, removed.mask[n], want);
+    }
+
+    const options planted = {.dol = tear_dol, .size = tear_size, .pad = 1, .planted_tear = 1};
+    const observation tear = run(&planted);
+    if (!tear.torn) {
+        fprintf(stderr, "platform_api: no half-drawn field in the planted run\n");
+        return 1;
+    }
+
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("PLATFORM_PASS fields=%u frames=%u torn=%u\n", expected.count, frames, tear.torn);
+    printf("{\"ndebug\":%s,\"cases\":[{\"name\":\"platform_sequence\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"platform_pad\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"platform_cadence\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"platform_no_pad\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"platform_tear_detected\",\"checks\":%u,\"status\":\"passed\"}]}\n",
+           ndebug, first.matched, frames, frames - 1, 2 * frames, tear.classified);
     return 0;
 }
