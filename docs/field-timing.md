@@ -145,9 +145,12 @@ named in the row, not later commits.
 In each of the three runs in the table p99 is under the 16.683 ms budget, and some
 single fields miss it: 3, 4 and 4 of 927. This holds for that CPU model only.
 Another hosted run, on an Intel Xeon 8370C, was over budget: p50 18.374 ms, p95
-18.567 ms, all 927 fields over. It is not a table row, and no same-host
-comparison was made. Name the CPU with any pass or miss. The Steam Deck has not
-been measured.
+18.567 ms, all 927 fields over. That was run 52599461464, at merge commit
+`e7c2dc3a9184cd5e3d2cf482d7f107bd5f98a703` with inputs digest
+`508e8cd987c9749f41911dc7a7f7d23d0cd30ffdf9a9dd20f88b16b8e13dca13`,
+cc (Debian 12.2.0-14+deb12u1) 12.2.0 and the same DOL. It is not a table row,
+and no same-host comparison was made. Name the CPU with any pass or miss. The
+Steam Deck has not been measured.
 
 ### Hosted records
 
