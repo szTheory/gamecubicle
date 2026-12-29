@@ -139,6 +139,35 @@ def write():
     return pass_line()
 
 
+def broken_behaviours(table):
+    """What the table of the full sequence must show, written out here rather than taken from the model. Returns the
+    names of the behaviours it does not show."""
+    rows = [line.split('\t') for line in table.decode('ascii').splitlines() if not line.startswith('#')]
+    # Two blank fields, two black ones, then frames 0 to 13 on two fields each, except frame 6 on four.
+    shown = [('blank', '-')] * 2 + [('black', '-')] * 2
+    for n in range(14):
+        shown += [('frame', str(n))] * (4 if n == 6 else 2)
+    broken = []
+    if [(int(r[0]), r[1], r[2]) for r in rows] != [(i + 1,) + pair for i, pair in enumerate(shown)]:
+        broken.append('field sequence')
+    # The mask for frame 0 after serial 2; for frame n, after the serial before frame n-1 first appears.
+    pads = {2: '0001', 4: '0002', 6: '0004', 8: '0008', 10: '0010', 12: '0020', 14: '0040', 16: '0100', 20: '0200',
+            22: '0400', 24: '0800', 26: '1000', 28: '1f7f', 30: '0000'}
+    if {int(r[0]): r[5] for r in rows if r[5] != '-'} != pads:
+        broken.append('pad tape')
+    # One step per present on the first field of frames 1 to 13, two steps into frame 7.
+    steps = {serial: '1351350' for serial in (7, 9, 11, 13, 15, 17, 23, 25, 27, 29, 31, 33)}
+    steps[21] = '2702700'
+    if {int(r[0]): r[6] for r in rows if r[6] != '-'} != steps:
+        broken.append('cadence')
+    black = {half for r in rows if r[1] == 'black' for half in r[3:5]}
+    for column in (3, 4):
+        halves = {(r[2], r[column]) for r in rows if r[1] == 'frame'}
+        if len({digest for _, digest in halves}) != 14 or len(halves) != 14 or black & {d for _, d in halves}:
+            broken.append('distinct %s halves' % ('top' if column == 3 else 'bottom'))
+    return broken
+
+
 def self_test():
     # Published BT.601 studio-range values anchor the formulas independently of this file. Pure green is left out:
     # the integer form truncates its luma one below the rounded floating-point value that is usually quoted.
@@ -147,6 +176,9 @@ def self_test():
                      ((255, 0, 0), (82, 90, 240)), ((0, 0, 255), (41, 240, 110))):
         if model.convert(rgb) != yuv:
             return fail('conversion of %r is %r, not %r' % (rgb, model.convert(rgb), yuv))
+    broken = broken_behaviours(render(SCHEDULE, model))
+    if broken:
+        return fail('the model does not show: ' + ', '.join(broken))
     reference = render(PROBE, model)
     mutants = (('swapped Cb and Cr', Model(swap_chroma=True)), ('changed conversion constant', Model(y_green=128)),
                ('schedule shifted by one field', Model(shift=1)), ('bar rotation of zero', Model(rotate=False)))
