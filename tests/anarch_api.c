@@ -1,9 +1,20 @@
 /* Replays a tape on the committed Anarch image and compares every latched field with the table that a host build of
  * the same source drew (tools/anarch_reference.py). Public API only. The expected bytes are never computed here.
  *
- *   anarch_api GAME.dol SLOW.dol TAPE TABLE
+ *   anarch_api GAME.dol SLOW.dol TAPE TABLE [--prefix N | --measure | --wrong-frame | --wrong-tape]
  *
- * SLOW.dol is the image with one planted long frame, for a control; a run without a flag does not execute it.
+ * Without a flag every segment of the tape runs, and the pass line is followed by one line of JSON that names what was
+ * compared. SLOW.dol is the image with one planted long frame, for a control; no run here executes it.
+ *
+ * --prefix N runs only the first N frames of the first segment and does not report the case anarch_coverage.
+ * --measure compares a tape of any content with its table, without milestones, and prints the longest frame of each
+ * segment.
+ *
+ * Each of the other two flags plants one difference in a short run of the coverage segment and must find exactly that,
+ * through the assertions of the normal run: exit 42 with its marker on stderr and nothing on stdout. The planted frame
+ * K is the thirteenth after the first playing frame without a button; the game ignores the attack button for the first
+ * 400 ms of play. --wrong-frame flips one captured byte in the lower half of the first field of frame K; --wrong-tape
+ * holds frame K's buttons with the A bit flipped. Every other failure exits 1.
  *
  * Before any run the committed table must reach its milestones: the run that the tape is meant to show happens in it.
  *
@@ -32,7 +43,9 @@ enum {
     MAX_SEGMENTS = 16, MAX_FRAMES = 16384, NAME_BYTES = 32,
     FRAME_BYTES = 320 * 240 * 2, FIELDS_PER_FRAME = 2,
     FIELD_INSTRUCTIONS = 2702700, MAX_WORK_TICKS = 2 * 675675 /* two fields of the time base */,
-    COUNT_OFFSET = 0, WORK_OFFSET = 4 /* from the result block's check words */
+    COUNT_OFFSET = 0, WORK_OFFSET = 4 /* from the result block's check words */,
+    PLANT_AFTER = 13 /* frames of play before the planted one: 400 ms of 33 ms steps, and one more */,
+    PLANT_LIMIT = 90 /* a control stays short: the gate gives it little time */, PLANT_TAIL = 8
 };
 
 typedef struct {
@@ -82,9 +95,15 @@ static const milestone MILESTONES[] = {
 enum { WEAPON_CHANGES = 2 }; /* between two playing frames of the coverage segment */
 
 typedef struct {
+    int wrong_frame, wrong_tape;
+    unsigned at; /* the frame the difference is planted in */
+} plant;
+
+typedef struct {
     unsigned compared, differing, first_differing;
     unsigned off_cadence, first_off, off_fields;
     uint32_t max_work, max_work_frame;
+    int planted; /* the captured byte of a field that was right was flipped */
 } observation;
 
 static uint8_t dol[DOL_BYTES + 1], slow_dol[DOL_BYTES + 1], frame[FRAME_BYTES];
@@ -303,8 +322,9 @@ static void set_pad(gc_machine *m, const entry *e) {
     CHECK(gc_set_pad_port(m, 0, &pad) == GC_OK);
 }
 
-/* The field just latched, against the row of the frame on screen. */
-static void compare(const gc_machine *m, gc_video_info *info, const segment *s, unsigned on_screen, observation *seen) {
+/* The field just latched, against the row of the frame on screen; flip plants a wrong byte in a field that is right. */
+static void compare(const gc_machine *m, gc_video_info *info, const segment *s, unsigned on_screen, int flip,
+                    observation *seen) {
     if (info->flags || info->format != GC_VIDEO_YUYV422 || info->width != 320 || info->height != 240 ||
         info->stride_bytes != 640 || info->required_bytes != FRAME_BYTES) {
         fprintf(stderr, "anarch_api: segment %s frame %u: the field is not a 320x240 picture\n", s->name, on_screen);
@@ -312,11 +332,17 @@ static void compare(const gc_machine *m, gc_video_info *info, const segment *s, 
     }
     CHECK(gc_read_video(m, info, frame, sizeof frame) == GC_OK);
     ++seen->compared;
-    if (fnv1a64(frame, sizeof frame) != digests[s->first + on_screen] && !seen->differing++)
-        seen->first_differing = on_screen;
+    const uint64_t want = digests[s->first + on_screen];
+    uint64_t got = fnv1a64(frame, sizeof frame);
+    if (flip && got == want) {
+        frame[FRAME_BYTES / 2] ^= 1u; /* the lower half */
+        got = fnv1a64(frame, sizeof frame);
+        seen->planted = got != want;
+    }
+    if (got != want && !seen->differing++) seen->first_differing = on_screen;
 }
 
-static observation run(const uint8_t *image, size_t size, const segment *s) {
+static observation run(const uint8_t *image, size_t size, const segment *s, const plant *planted) {
     const gc_create_options create = {.struct_size = sizeof create, .profile = GC_PROFILE_HOMEBREW_CPU,
                                       .format = GC_CONTENT_DOL};
     const entry *entries = &input.entries[s->first];
@@ -349,7 +375,8 @@ static observation run(const uint8_t *image, size_t size, const segment *s) {
             CHECK(info.field_serial == serial + 1); /* a skipped field would go unchecked */
             serial = info.field_serial;
             if (presented) {
-                compare(m, &info, s, presented - 1, &seen);
+                const unsigned on_screen = presented - 1;
+                compare(m, &info, s, on_screen, planted->wrong_frame && on_screen == planted->at && !fields, &seen);
                 ++fields;
             }
         }
@@ -368,55 +395,131 @@ static observation run(const uint8_t *image, size_t size, const segment *s) {
             seen.max_work = work;
             seen.max_work_frame = presented - 1;
         }
-        if (presented + 1 < s->count) set_pad(m, &entries[presented + 1]);
+        if (presented + 1 < s->count) {
+            entry next = entries[presented + 1];
+            if (planted->wrong_tape && presented + 1 == planted->at) next.buttons ^= GC_PAD_A;
+            set_pad(m, &next);
+        }
     }
     gc_destroy(m);
     return seen;
 }
 
-/* Every field as in the table, two fields per frame, the work of every frame inside two fields. */
+/* The assertions on a run, returned as the set that failed: every field as in the table, two fields per frame, the
+ * work of every frame inside two fields. The runs and the failing controls all use this. */
+enum { BAD_FIELDS = 1, BAD_CADENCE = 2, BAD_WORK = 4 };
+
+static unsigned judge(const segment *s, const observation *seen) {
+    unsigned failed = 0;
+    if (seen->differing || seen->compared != FIELDS_PER_FRAME * s->count) failed |= BAD_FIELDS;
+    if (seen->off_cadence) failed |= BAD_CADENCE;
+    if (seen->max_work >= MAX_WORK_TICKS) failed |= BAD_WORK;
+    return failed;
+}
+
 static void require_good(const segment *s, const observation *seen) {
-    int failed = 0;
-    if (seen->differing || seen->compared != FIELDS_PER_FRAME * s->count) {
+    const unsigned failed = judge(s, seen);
+    if (!failed) return;
+    if (failed & BAD_FIELDS) {
         fprintf(stderr, "anarch_api: segment %s: %u fields compared for %u frames, %u differ", s->name,
                 seen->compared, s->count, seen->differing);
         if (seen->differing) fprintf(stderr, ", the first in frame %u", seen->first_differing);
         fputc('\n', stderr);
-        failed = 1;
     }
-    if (seen->off_cadence) {
+    if (failed & BAD_CADENCE)
         fprintf(stderr,
                 "anarch_api: segment %s: frames not on screen for two fields: %u, the first is frame %u with %u\n",
                 s->name, seen->off_cadence, seen->first_off, seen->off_fields);
-        failed = 1;
-    }
-    if (seen->max_work >= MAX_WORK_TICKS) {
+    if (failed & BAD_WORK)
         fprintf(stderr, "anarch_api: segment %s: the work of frame %" PRIu32 " took %" PRIu32 " ticks, not under %d\n",
                 s->name, seen->max_work_frame, seen->max_work, MAX_WORK_TICKS);
-        failed = 1;
+    exit(1);
+}
+
+/* The planted frame, from the table and the tape. */
+static unsigned planted_frame(const segment *s) {
+    unsigned i = 0;
+    while (i < s->count && !(rows[s->first + i].state == 1 && !input.entries[s->first + i].buttons)) ++i;
+    const unsigned at = i + PLANT_AFTER;
+    CHECK(at < PLANT_LIMIT && at + PLANT_TAIL < s->count);
+    return at;
+}
+
+/* One run of the coverage segment up to a few frames past the planted one. */
+static int control(size_t size, int wrong_tape) {
+    const segment *coverage = find_segment(&input, "coverage");
+    const unsigned at = planted_frame(coverage);
+    segment part = *coverage;
+    part.count = at + 1u + PLANT_TAIL;
+    const plant planted = {.wrong_frame = !wrong_tape, .wrong_tape = wrong_tape, .at = at};
+    const observation seen = run(dol, size, &part, &planted);
+    /* Every frame before the planted one matched, and nothing but the picture differed. */
+    if (judge(&part, &seen) == BAD_FIELDS && seen.compared == FIELDS_PER_FRAME * part.count &&
+        seen.first_differing == at && (wrong_tape || (seen.planted && seen.differing == 1))) {
+        fprintf(stderr, "EXPECTED_ANARCH_WRONG_%s\n", wrong_tape ? "TAPE" : "FRAME");
+        return 42;
     }
-    if (failed) exit(1);
+    fprintf(stderr,
+            "anarch_api: the planted difference was not seen alone: frame %u planted, %u of %u fields compared, %u "
+            "differ (first frame %u), %u frames off cadence, longest work %" PRIu32 " ticks\n",
+            at, seen.compared, FIELDS_PER_FRAME * part.count, seen.differing, seen.first_differing, seen.off_cadence,
+            seen.max_work);
+    return 1;
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        fprintf(stderr, "usage: anarch_api GAME.dol SLOW.dol TAPE TABLE\n");
+    const char *flag = argc >= 6 ? argv[5] : "";
+    const int measure = argc == 6 && !strcmp(flag, "--measure");
+    const int wrong_frame = argc == 6 && !strcmp(flag, "--wrong-frame");
+    const int wrong_tape = argc == 6 && !strcmp(flag, "--wrong-tape");
+    unsigned prefix = 0;
+    if (argc != 5 && !measure && !wrong_frame && !wrong_tape &&
+        !(argc == 7 && !strcmp(flag, "--prefix") && decimal(argv[6], &prefix) && prefix)) {
+        fprintf(stderr, "usage: anarch_api GAME.dol SLOW.dol TAPE TABLE "
+                        "[--prefix N | --measure | --wrong-frame | --wrong-tape]\n");
         return 1;
     }
     const size_t size = read_file(argv[1], "image", dol, DOL_BYTES);
     (void)read_file(argv[2], "slow image", slow_dol, DOL_BYTES);
     read_tape(argv[3], &input);
     read_table(argv[4], &input);
-    (void)require_milestones(&input);
+    const unsigned milestones = measure ? 0 : require_milestones(&input);
+    if (wrong_frame || wrong_tape) return control(size, wrong_tape);
 
-    unsigned fields = 0;
+    static const plant nothing;
+    if (prefix && prefix > input.segments[0].count) {
+        fprintf(stderr, "anarch_api: the first segment has %u frames, not %u\n", input.segments[0].count, prefix);
+        return 1;
+    }
+    unsigned frames = 0, fields = 0, coverage = 0;
     uint32_t max_work = 0;
-    for (unsigned i = 0; i < input.segment_count; ++i) {
-        const observation seen = run(dol, size, &input.segments[i]);
-        require_good(&input.segments[i], &seen);
+    for (unsigned i = 0; i < (prefix ? 1u : input.segment_count); ++i) {
+        segment part = input.segments[i];
+        if (prefix) part.count = prefix;
+        const observation seen = run(dol, size, &part, &nothing);
+        if (measure) {
+            printf("segment %s frames=%u max_work_ticks=%" PRIu32 "\n", part.name, part.count, seen.max_work);
+            fflush(stdout); /* the figure of a segment that fails is printed too */
+        }
+        require_good(&part, &seen);
+        frames += part.count;
         fields += seen.compared;
+        if (!prefix && (!strcmp(part.name, "coverage") || !strcmp(part.name, "controls"))) coverage += part.count;
         if (seen.max_work > max_work) max_work = seen.max_work;
     }
-    printf("ANARCH_PASS frames=%u fields=%u max_work_ticks=%" PRIu32 "\n", input.frames, fields, max_work);
+    if (measure) return 0;
+
+#ifdef NDEBUG
+    const char *ndebug = "true";
+#else
+    const char *ndebug = "false";
+#endif
+    printf("ANARCH_PASS frames=%u fields=%u max_work_ticks=%" PRIu32 "\n", frames, fields, max_work);
+    printf("{\"ndebug\":%s,\"cases\":[{\"name\":\"anarch_sequence\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"anarch_cadence\",\"checks\":%u,\"status\":\"passed\"},"
+           "{\"name\":\"anarch_milestones\",\"checks\":%u,\"status\":\"passed\"}",
+           ndebug, fields, frames, milestones);
+    if (coverage) printf(",{\"name\":\"anarch_coverage\",\"checks\":%u,\"status\":\"passed\"}", coverage);
+    printf("]}\n");
     return 0;
 }

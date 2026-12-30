@@ -44,7 +44,8 @@ static uint32_t stick_buttons(uint32_t sticks) {
 
 /* Which pad button is which game key. B is jump while playing and cancel everywhere else: the map is left with cancel.
  * On the level-done screen right and strafe right would call the save hook and make the next level say "saved",
- * although nothing is stored, so they are not reported there; left and strafe left still go on. The main stick counts as the D-pad, under the same rule. */
+ * although nothing is stored, so they are not reported there; left and strafe left still go on. The main stick counts
+ * as the D-pad, under the same rule. */
 int8_t SFG_keyPressed(uint8_t key) {
     const int playing = SFG_game.state == SFG_GAME_STATE_PLAYING;
     const int won = SFG_game.state == SFG_GAME_STATE_WIN;

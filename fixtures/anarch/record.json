@@ -47,7 +47,7 @@
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
     "devkit/platform.c": "b2567d35db4f388b82438fdb88736b013942d2e0474dfda9e3c4459383ae87de",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d",
-    "games/anarch/anarch.c": "1cfa41ca9ad4467801a036c8d2d1756e2d5f25bb9f6da4d432e6624253ebd8ed"
+    "games/anarch/anarch.c": "a4eb103123f581fb7dbab899b19b9a0a72ba1de66caccaf27d89ddff5019347c"
   },
   "redistribution": "The owner approved on 2026-12-28 publishing the pinned source, its license and the game file built from it, once the checks pass.",
   "schema": "gamecubicle.anarch-admission.v1",
