@@ -58,9 +58,40 @@ static const struct retro_input_descriptor anarch_controls[] = {
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Turn right"},
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Move forward"},
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move back"},
-    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Attack / confirm"},
     {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Attack / confirm"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B, "Jump / cancel"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X, "Previous weapon"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y, "Next weapon"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L, "Strafe left"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R, "Strafe right"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "Show map while held"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Menu"},
+    {0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Turn"},
+    {0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Move"},
     {0, 0, 0, 0, NULL}
+};
+
+/* A title that takes the whole pad lists here which pad button each RetroPad button is; its left stick is then the
+ * main stick. A title without a list has the preview controls: the D-pad, with START or A as the pad's A. */
+struct pad_button {
+    unsigned id;
+    uint32_t button; /* 0 ends the list */
+};
+
+static const struct pad_button anarch_buttons[] = {
+    {RETRO_DEVICE_ID_JOYPAD_LEFT, GC_PAD_LEFT},
+    {RETRO_DEVICE_ID_JOYPAD_RIGHT, GC_PAD_RIGHT},
+    {RETRO_DEVICE_ID_JOYPAD_UP, GC_PAD_UP},
+    {RETRO_DEVICE_ID_JOYPAD_DOWN, GC_PAD_DOWN},
+    {RETRO_DEVICE_ID_JOYPAD_A, GC_PAD_A},
+    {RETRO_DEVICE_ID_JOYPAD_B, GC_PAD_B},
+    {RETRO_DEVICE_ID_JOYPAD_X, GC_PAD_X},
+    {RETRO_DEVICE_ID_JOYPAD_Y, GC_PAD_Y},
+    {RETRO_DEVICE_ID_JOYPAD_L, GC_PAD_L_CLICK},
+    {RETRO_DEVICE_ID_JOYPAD_R, GC_PAD_R_CLICK},
+    {RETRO_DEVICE_ID_JOYPAD_SELECT, GC_PAD_Z},
+    {RETRO_DEVICE_ID_JOYPAD_START, GC_PAD_START},
+    {0, 0}
 };
 
 static const struct retro_input_descriptor no_controls[] = {{0, 0, 0, 0, NULL}};
@@ -74,6 +105,7 @@ static const struct admitted_game {
     bool directions;
     bool colour; /* false: every pixel of the guest has neutral chroma, and any other is a failure */
     const struct retro_input_descriptor *controls;
+    const struct pad_button *buttons; /* NULL: the preview controls */
     const char *native_refusal;
     const char *load_message;
 } admitted_games[] = {
@@ -145,6 +177,7 @@ static const struct admitted_game {
         .directions = true,
         .colour = true,
         .controls = anarch_controls,
+        .buttons = anarch_buttons,
         .native_refusal = "The native machine refused the Anarch game DOL.",
         .load_message = "Loaded the exact Anarch game through " GC_HOMEBREW_CPU_PROFILE "."
     }
@@ -302,18 +335,36 @@ static bool down(unsigned button) {
     return input_state && input_state(0, RETRO_DEVICE_JOYPAD, 0, button);
 }
 
+/* A libretro axis, -32768..32767 or its negation, as the pad's signed offset from neutral. */
+static int8_t stick_axis(int value) {
+    const int offset = value / 256;
+    return (int8_t)(offset < -128 ? -128 : offset > 127 ? 127 : offset);
+}
+
+static int left_stick(unsigned id) {
+    return input_state ? input_state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, id) : 0;
+}
+
 static bool advance_field(void) {
     gc_pad_port pad = {.struct_size = sizeof pad};
     if (input_poll) input_poll();
     if (controller == RETRO_DEVICE_JOYPAD) {
         pad.device = GC_PAD_STANDARD;
-        if (down(RETRO_DEVICE_ID_JOYPAD_LEFT)) pad.buttons |= GC_PAD_LEFT;
-        if (down(RETRO_DEVICE_ID_JOYPAD_RIGHT)) pad.buttons |= GC_PAD_RIGHT;
-        if (active_game->directions) {
-            if (down(RETRO_DEVICE_ID_JOYPAD_UP)) pad.buttons |= GC_PAD_UP;
-            if (down(RETRO_DEVICE_ID_JOYPAD_DOWN)) pad.buttons |= GC_PAD_DOWN;
+        if (active_game->buttons) {
+            for (const struct pad_button *map = active_game->buttons; map->button; ++map)
+                if (down(map->id)) pad.buttons |= map->button;
+            /* libretro's Y grows downward, the pad's upward. */
+            pad.stick_x = stick_axis(left_stick(RETRO_DEVICE_ID_ANALOG_X));
+            pad.stick_y = stick_axis(-left_stick(RETRO_DEVICE_ID_ANALOG_Y));
+        } else {
+            if (down(RETRO_DEVICE_ID_JOYPAD_LEFT)) pad.buttons |= GC_PAD_LEFT;
+            if (down(RETRO_DEVICE_ID_JOYPAD_RIGHT)) pad.buttons |= GC_PAD_RIGHT;
+            if (active_game->directions) {
+                if (down(RETRO_DEVICE_ID_JOYPAD_UP)) pad.buttons |= GC_PAD_UP;
+                if (down(RETRO_DEVICE_ID_JOYPAD_DOWN)) pad.buttons |= GC_PAD_DOWN;
+            }
+            if (down(RETRO_DEVICE_ID_JOYPAD_START) || down(RETRO_DEVICE_ID_JOYPAD_A)) pad.buttons |= GC_PAD_A;
         }
-        if (down(RETRO_DEVICE_ID_JOYPAD_START) || down(RETRO_DEVICE_ID_JOYPAD_A)) pad.buttons |= GC_PAD_A;
     }
     if (gc_set_pad_port(machine, 0, &pad) != GC_OK) return false;
     uint32_t work = FIELD_WORK;

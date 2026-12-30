@@ -14,11 +14,17 @@ enum {
     CUE = 4800, FRAMES = 103, DOL_CAPACITY = 256 * 1024,
     ANARCH_ROWS = 4096, /* per segment of the table */
     TABLE_LINE = 256,
-    ALIGN_BOUND = 600 /* retro_run calls within which the first changed picture must appear */
+    ALIGN_BOUND = 600, /* retro_run calls within which the first changed picture must appear */
+    /* The run that shows row j gets the pad of tape entry j + PAD_OFFSET: the guest reads its pad right after a
+     * present, for the frame after the next. Measured; no other value from 1 to 3 gives the table's pictures. */
+    PAD_OFFSET = 2,
+    /* The coverage entry whose A the wrong-tape control flips: a frame of play on level 0 where A is not held. */
+    PLANTED_ENTRY = 87,
+    STICK_DEAD = 40 /* counts the game ignores on each axis of the main stick, games/anarch/anarch.c */
 };
 
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
-static unsigned route_buttons, described_buttons, descriptor_updates;
+static unsigned route_buttons, described_buttons, described_axes, descriptor_updates;
 static unsigned cpu_buttons;
 static unsigned video_width = WIDTH, video_height = HEIGHT;
 static bool refuse_video, interrupted, route_active, cpu_active, anarch_active, wrong_tape;
@@ -127,11 +133,16 @@ static bool environment(unsigned command, void *value) {
         const struct retro_input_descriptor *descriptors = value;
         ++descriptor_updates;
         described_buttons = 0;
+        described_axes = 0;
         for (const struct retro_input_descriptor *d = descriptors; d->description; ++d) {
-            require(d->port == 0 && d->device == RETRO_DEVICE_JOYPAD && d->index == 0 && d->id < 16,
+            /* Only the Anarch title takes a stick. */
+            const bool axis = anarch_active && d->device == RETRO_DEVICE_ANALOG &&
+                              d->index == RETRO_DEVICE_INDEX_ANALOG_LEFT && d->id <= RETRO_DEVICE_ID_ANALOG_Y;
+            require(d->port == 0 && (axis || (d->device == RETRO_DEVICE_JOYPAD && d->index == 0 && d->id < 16)),
                     "descriptor_port");
-            require(*d->description && !(described_buttons & (1u << d->id)), "descriptor_label");
-            described_buttons |= 1u << d->id;
+            unsigned *described = axis ? &described_axes : &described_buttons;
+            require(*d->description && !(*described & (1u << d->id)), "descriptor_label");
+            *described |= 1u << d->id;
         }
         return true;
     }
@@ -186,6 +197,74 @@ static size_t audio(const int16_t *pcm, size_t count) {
     return count;
 }
 
+/* One row of fixtures/anarch/xrgb.tsv: the pad of a tape frame and the digest the host build expects of its picture. */
+struct anarch_row {
+    uint64_t digest;
+    unsigned buttons, x, y;
+};
+
+static struct anarch_segment {
+    const char *name;
+    unsigned count;
+    struct anarch_row rows[ANARCH_ROWS];
+} anarch_segments[] = {{.name = "coverage"}, {.name = "controls"}};
+
+/* The replay under way: which segment, the retro_run being made, and once known the run of row 0's first field. */
+static const struct anarch_segment *anarch_replay;
+static unsigned anarch_run, anarch_first_run;
+static bool anarch_aligned;
+/* Drive every axis that the game counts to the libretro extreme instead: the pictures must not change. */
+static bool full_stick;
+
+/* The pad of this run: entry 0 until the alignment is known and before row 0, then the entry of the frame on screen
+ * plus PAD_OFFSET, the segment's last one past its end. */
+static const struct anarch_row *anarch_pad(void) {
+    unsigned n = 0;
+    if (anarch_aligned && anarch_run >= anarch_first_run)
+        n = (anarch_run - anarch_first_run) / 2 + PAD_OFFSET;
+    return &anarch_replay->rows[n < anarch_replay->count ? n : anarch_replay->count - 1];
+}
+
+/* Which RetroPad button the frontend holds for each pad bit of a tape entry. */
+static const struct {
+    unsigned pad, id;
+} anarch_wiring[] = {
+    {0x0001, RETRO_DEVICE_ID_JOYPAD_LEFT},  {0x0002, RETRO_DEVICE_ID_JOYPAD_RIGHT},
+    {0x0004, RETRO_DEVICE_ID_JOYPAD_DOWN},  {0x0008, RETRO_DEVICE_ID_JOYPAD_UP},
+    {0x0010, RETRO_DEVICE_ID_JOYPAD_SELECT}, /* Z */
+    {0x0020, RETRO_DEVICE_ID_JOYPAD_R},     {0x0040, RETRO_DEVICE_ID_JOYPAD_L},
+    {0x0100, RETRO_DEVICE_ID_JOYPAD_A},     {0x0200, RETRO_DEVICE_ID_JOYPAD_B},
+    {0x0400, RETRO_DEVICE_ID_JOYPAD_X},     {0x0800, RETRO_DEVICE_ID_JOYPAD_Y},
+    {0x1000, RETRO_DEVICE_ID_JOYPAD_START}
+};
+
+enum { ANARCH_PAD_BITS = 0x1f7f, ANARCH_BUTTONS = 0xffff & ~((1u << RETRO_DEVICE_ID_JOYPAD_L2) |
+       (1u << RETRO_DEVICE_ID_JOYPAD_R2) | (1u << RETRO_DEVICE_ID_JOYPAD_L3) | (1u << RETRO_DEVICE_ID_JOYPAD_R3)) };
+
+/* A tape stick byte as a libretro axis; the Y axis of libretro grows downward. */
+static int16_t anarch_axis(unsigned byte, int sign) {
+    const int value = sign * ((int)byte - 128) * 256;
+    require(value >= INT16_MIN && value <= INT16_MAX, "anarch_stick");
+    return (int16_t)value;
+}
+
+static int16_t anarch_input(unsigned device, unsigned index, unsigned id) {
+    const struct anarch_row *row = anarch_pad();
+    if (device == RETRO_DEVICE_JOYPAD) {
+        require(index == 0, "input_port");
+        for (size_t n = 0; n < sizeof anarch_wiring / sizeof *anarch_wiring; ++n)
+            if (anarch_wiring[n].id == id) return (row->buttons & anarch_wiring[n].pad) != 0;
+        return 0;
+    }
+    require(device == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_LEFT &&
+            id <= RETRO_DEVICE_ID_ANALOG_Y, "input_port");
+    const bool x = id == RETRO_DEVICE_ID_ANALOG_X;
+    const unsigned byte = x ? row->x : row->y;
+    if (full_stick && (byte > 128 + STICK_DEAD || byte < 128 - STICK_DEAD))
+        return (byte > 128) == x ? INT16_MAX : INT16_MIN;
+    return anarch_axis(byte, x ? 1 : -1);
+}
+
 static void single_audio(int16_t left, int16_t right) {
     (void)left;
     (void)right;
@@ -195,8 +274,9 @@ static void single_audio(int16_t left, int16_t right) {
 static void poll(void) { ++pad_polls; }
 
 static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id) {
-    require(port == 0 && device == RETRO_DEVICE_JOYPAD && index == 0, "input_port");
-    if (anarch_active) return 0;
+    require(port == 0, "input_port");
+    if (anarch_active) return anarch_input(device, index, id);
+    require(device == RETRO_DEVICE_JOYPAD && index == 0, "input_port");
     if (cpu_active) return id < 16 && (cpu_buttons & (1u << id)) != 0;
     if (route_active) return id < 16 && (route_buttons & (1u << id)) != 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_LEFT) return frame_index == 1;
@@ -532,18 +612,6 @@ static void check_relay(const char *path, const char *frames) {
     puts("libretro_relay_smoke_pass");
 }
 
-/* One row of fixtures/anarch/xrgb.tsv: the pad of a tape frame and the digest the host build expects of its picture. */
-struct anarch_row {
-    uint64_t digest;
-    unsigned buttons, x, y;
-};
-
-static struct anarch_segment {
-    const char *name;
-    unsigned count;
-    struct anarch_row rows[ANARCH_ROWS];
-} anarch_segments[] = {{.name = "coverage"}, {.name = "controls"}};
-
 /* Exactly this many lowercase hex digits. */
 static uint64_t hex_field(const char *text, size_t digits) {
     require(strlen(text) == digits, "anarch_table_field");
@@ -591,6 +659,7 @@ static void read_anarch_table(const char *path) {
             .buttons = (unsigned)hex_field(field[2], 4), .x = (unsigned)hex_field(field[3], 2),
             .y = (unsigned)hex_field(field[4], 2), .digest = hex_field(field[5], 16)
         };
+        require(!(s->rows[s->count - 1].buttons & ~(unsigned)ANARCH_PAD_BITS), "anarch_table_buttons");
     }
     require(!ferror(file) && fclose(file) == 0, "anarch_table_read");
     require(segment == 1 && anarch_segments[1].count, "anarch_table_segments");
@@ -628,19 +697,27 @@ static struct retro_game_info load_anarch(const char *path) {
     return game;
 }
 
+static void run_anarch(unsigned run) {
+    anarch_run = frame_index = run;
+    run_frame();
+}
+
 /* Runs until the first picture that differs from row 0 and returns the retro_run that shows the first field of row 0.
  * Every tape frame lasts two fields and one retro_run advances one, so row j is on screen in runs k0 + 2j and
  * k0 + 2j + 1. Every run before the change must show row 0, which also covers the fields before the first present: the
- * guest shows black until then, and row 0 is black. *changed is the first changed row; its first field has been run. */
+ * guest shows black until then, and row 0 is black. *changed is the first changed row; its first field has been run.
+ * The pad is entry 0 all the way, so every entry up to the one this run would get has to equal it. */
 static unsigned align_anarch(const struct anarch_segment *s, unsigned *changed) {
     unsigned j = 1;
     while (j < s->count && s->rows[j].digest == s->rows[0].digest) ++j;
-    require(j < s->count, "anarch_align");
+    require(j < s->count && j + PAD_OFFSET < s->count, "anarch_align");
+    for (unsigned n = 1; n <= j + PAD_OFFSET; ++n)
+        require(s->rows[n].buttons == s->rows[0].buttons && s->rows[n].x == s->rows[0].x &&
+                s->rows[n].y == s->rows[0].y, "anarch_align");
     unsigned k = 0;
     for (;; ++k) {
         require(k < ALIGN_BOUND, "anarch_align");
-        frame_index = k;
-        run_frame();
+        run_anarch(k);
         const uint64_t actual = picture_digest();
         if (actual == s->rows[j].digest) break;
         require(actual == s->rows[0].digest, "anarch_align");
@@ -650,28 +727,60 @@ static unsigned align_anarch(const struct anarch_segment *s, unsigned *changed) 
     return k - 2 * j;
 }
 
-/* The rows before the tape's first input takes effect: the menu, in colour. */
-static void check_anarch(const char *path, const char *table) {
-    read_anarch_table(table);
-    (void)load_anarch(path);
-    const struct anarch_segment *s = &anarch_segments[0];
-    unsigned idle = 0;
-    while (idle < s->count && !s->rows[idle].buttons && s->rows[idle].x == 0x80 && s->rows[idle].y == 0x80) ++idle;
+/* Every row of one segment, both of its fields, on a machine that has just been loaded or reset. Returns the number of
+ * rows compared and sets *first_run to the run of row 0. */
+static unsigned replay_anarch(const struct anarch_segment *s, unsigned *first_run, bool *colour) {
+    anarch_replay = s;
+    anarch_aligned = false;
     unsigned changed = 0;
     const unsigned k0 = align_anarch(s, &changed);
-    require(changed < idle, "anarch_align");
-    bool colour = has_colour();
-    for (unsigned k = k0 + 2 * changed + 1; k < k0 + 2 * idle; ++k) {
-        frame_index = k;
-        run_frame();
-        require(picture_digest() == s->rows[(k - k0) / 2].digest, "anarch_digest");
-        colour = colour || has_colour();
+    anarch_first_run = k0;
+    anarch_aligned = true;
+    unsigned compared = changed; /* the rows before the change were on screen during the alignment */
+    for (unsigned k = k0 + 2 * changed + 1; k < k0 + 2 * s->count; ++k) {
+        run_anarch(k);
+        const unsigned row = (k - k0) / 2;
+        if (picture_digest() != s->rows[row].digest) {
+            fprintf(stderr, "libretro_smoke:anarch_digest segment=%s row=%u frame=%u\n", s->name, row, k);
+            exit(EXIT_FAILURE);
+        }
+        *colour = *colour || has_colour();
+        if ((k - k0) % 2) ++compared; /* its second field */
     }
+    require(compared == s->count, "anarch_count");
+    *first_run = k0;
+    return compared;
+}
+
+static void check_anarch(const char *path, const char *table) {
+    read_anarch_table(table);
+    struct anarch_segment *coverage = &anarch_segments[0];
+    if (wrong_tape) {
+        require(PLANTED_ENTRY < coverage->count, "anarch_table_rows");
+        coverage->rows[PLANTED_ENTRY].buttons ^= 0x0100; /* A */
+    }
+    anarch_replay = coverage;
+    (void)load_anarch(path);
+    require(described_buttons == ANARCH_BUTTONS && described_axes == 3, "anarch_controls");
+    bool colour = false;
+    unsigned first_run = 0, again = 0, compared[2];
+    compared[0] = replay_anarch(coverage, &first_run, &colour);
+    printf("libretro_anarch_align first_run=%u pad_offset=%d\n", first_run, PAD_OFFSET);
+    retro_reset();
+    compared[1] = replay_anarch(&anarch_segments[1], &again, &colour);
+    require(again == first_run, "anarch_align");
     require(colour, "anarch_grey");
-    printf("libretro_anarch_idle_pass rows=%u first_run=%u\n", idle, k0);
+    /* A frontend sends -32768 for fully up, one count past what the pad's offset holds once negated. */
+    retro_reset();
+    full_stick = true;
+    const unsigned pushed = replay_anarch(&anarch_segments[1], &again, &colour);
+    require(again == first_run, "anarch_align");
+    printf("libretro_anarch_full_stick_pass controls=%u\n", pushed);
     anarch_active = false;
     retro_unload_game();
     run_unloaded();
+    require(!wrong_tape, "wrong_tape_accepted");
+    printf("libretro_anarch_smoke_pass coverage=%u controls=%u\n", compared[0], compared[1]);
 }
 
 /* The callbacks every mode uses. */
@@ -686,7 +795,8 @@ static void start(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 4 && strcmp(argv[1], "--anarch") == 0) {
+    if (argc == 4 && (strcmp(argv[1], "--anarch") == 0 || strcmp(argv[1], "--anarch-wrong-tape") == 0)) {
+        wrong_tape = strcmp(argv[1], "--anarch-wrong-tape") == 0;
         start();
         retro_set_audio_sample(single_audio);
         check_anarch(argv[2], argv[3]);
