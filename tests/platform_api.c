@@ -5,9 +5,10 @@
  *   platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape]
  *
  * Without a flag there are four runs: FRAMES.dol with a pad that follows the table's tape; with no pad; with the pad
- * removed halfway; and TEAR.dol, the same source with a planted drawing bug, which must show a half-drawn field.
- * "Half drawn" means that the picture on screen was drawn into: this core has no scanout, so it cannot show a flip
- * in the middle of a field.
+ * removed halfway; and TEAR.dol, the same source with a planted drawing bug. Every run classifies every field: the
+ * first three must show no half-drawn one, and the planted one must show some and differ from the table. "Half drawn"
+ * means that the picture on screen was drawn into: this core has no scanout, so it cannot show a flip in the middle
+ * of a field.
  *
  * Each flag plants one difference in a run of FRAMES.dol and must find exactly that: exit 42 with its marker on
  * stderr and nothing on stdout. --wrong-frame flips one captured byte of field 9; --wrong-tape holds frame 3's
@@ -243,14 +244,11 @@ static void look(const gc_machine *m, gc_video_info *info, unsigned serial, cons
     CHECK(!info->flags && info->format == GC_VIDEO_YUYV422 && info->width == 320 && info->height == 240 &&
           info->stride_bytes == 640 && info->required_bytes == FRAME_BYTES);
     CHECK(gc_read_video(m, info, frame, sizeof frame) == GC_OK);
-    if (o->planted_tear) {
-        char top[17], bottom[17];
-        digest_halves(top, bottom);
-        const int upper = state_of(&expected, top, 0), lower = state_of(&expected, bottom, 1);
-        ++seen->classified;
-        if (upper >= 0 && lower >= 0 && upper != lower) ++seen->torn;
-        return;
-    }
+    char top[17], bottom[17];
+    digest_halves(top, bottom);
+    const int upper = state_of(&expected, top, 0), lower = state_of(&expected, bottom, 1);
+    ++seen->classified;
+    if (upper >= 0 && lower >= 0 && upper != lower) ++seen->torn;
     int same = same_picture(r);
     if (o->wrong_frame && serial == WRONG_SERIAL && same) { /* plant only on a field that was right */
         frame[0] ^= 1u;
@@ -320,6 +318,10 @@ static void check_fields(const char *which, const observation *seen) {
                 seen->differing, seen->first_differing);
         exit(1);
     }
+    if (seen->torn) {
+        fprintf(stderr, "platform_api: %s run: %u fields are half drawn\n", which, seen->torn);
+        exit(1);
+    }
     CHECK(seen->matched == expected.count);
 }
 
@@ -386,8 +388,9 @@ int main(int argc, char **argv) {
 
     const options planted = {.dol = tear_dol, .size = tear_size, .pad = 1, .planted_tear = 1};
     const observation tear = run(&planted);
-    if (!tear.torn) {
-        fprintf(stderr, "platform_api: no half-drawn field in the planted run\n");
+    if (!tear.torn || !tear.differing) {
+        fprintf(stderr, "platform_api: the planted run was not caught: half drawn=%u fields that differ=%u\n",
+                tear.torn, tear.differing);
         return 1;
     }
 
