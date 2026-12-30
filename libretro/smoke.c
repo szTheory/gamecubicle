@@ -20,7 +20,12 @@ enum {
     PAD_OFFSET = 2,
     /* The coverage entry whose A the wrong-tape control flips: a frame of play on level 0 where A is not held. */
     PLANTED_ENTRY = 87,
-    STICK_DEAD = 40 /* counts the game ignores on each axis of the main stick, games/anarch/anarch.c */
+    STICK_DEAD = 40, /* counts the game ignores on each axis of the main stick, games/anarch/anarch.c */
+    /* The coverage row after whose second field the state is saved. It is in level play: column 4 of
+     * fixtures/anarch/expected.tsv, the game state, reads 1 from row 74 past the rows resumed here. */
+    SAVE_ROW = 200,
+    RESUME_ROWS = 60,
+    DIVERGE_BOUND = 60 /* retro_run calls with other input within which the picture must leave the table */
 };
 
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
@@ -215,10 +220,13 @@ static unsigned anarch_run, anarch_first_run;
 static bool anarch_aligned;
 /* Drive every axis that the game counts to the libretro extreme instead: the pictures must not change. */
 static bool full_stick;
+/* When set, the frontend holds this instead of the tape. */
+static const struct anarch_row *held;
 
 /* The pad of this run: entry 0 until the alignment is known and before row 0, then the entry of the frame on screen
  * plus PAD_OFFSET, the segment's last one past its end. */
 static const struct anarch_row *anarch_pad(void) {
+    if (held) return held;
     unsigned n = 0;
     if (anarch_aligned && anarch_run >= anarch_first_run)
         n = (anarch_run - anarch_first_run) / 2 + PAD_OFFSET;
@@ -727,9 +735,9 @@ static unsigned align_anarch(const struct anarch_segment *s, unsigned *changed) 
     return k - 2 * j;
 }
 
-/* Every row of one segment, both of its fields, on a machine that has just been loaded or reset. Returns the number of
- * rows compared and sets *first_run to the run of row 0. */
-static unsigned replay_anarch(const struct anarch_segment *s, unsigned *first_run, bool *colour) {
+/* The first `rows` rows of one segment, both fields of each, on a machine that has just been loaded or reset. Returns
+ * the number of rows compared and sets *first_run to the run of row 0. */
+static unsigned replay_anarch(const struct anarch_segment *s, unsigned rows, unsigned *first_run, bool *colour) {
     anarch_replay = s;
     anarch_aligned = false;
     unsigned changed = 0;
@@ -737,7 +745,8 @@ static unsigned replay_anarch(const struct anarch_segment *s, unsigned *first_ru
     anarch_first_run = k0;
     anarch_aligned = true;
     unsigned compared = changed; /* the rows before the change were on screen during the alignment */
-    for (unsigned k = k0 + 2 * changed + 1; k < k0 + 2 * s->count; ++k) {
+    require(changed < rows && rows <= s->count, "anarch_count");
+    for (unsigned k = k0 + 2 * changed + 1; k < k0 + 2 * rows; ++k) {
         run_anarch(k);
         const unsigned row = (k - k0) / 2;
         if (picture_digest() != s->rows[row].digest) {
@@ -747,12 +756,146 @@ static unsigned replay_anarch(const struct anarch_segment *s, unsigned *first_ru
         *colour = *colour || has_colour();
         if ((k - k0) % 2) ++compared; /* its second field */
     }
-    require(compared == s->count, "anarch_count");
+    require(compared == rows, "anarch_count");
     *first_run = k0;
     return compared;
 }
 
-static void check_anarch(const char *path, const char *table) {
+/* The RESUME_ROWS rows after the save point, both fields, with the tape's input. The first time every picture must be
+ * the table's and is kept in seen; after a restore it must be the one kept. */
+static void resume_anarch(const struct anarch_segment *s, unsigned first_run, uint64_t seen[2 * RESUME_ROWS],
+                          bool restored) {
+    for (unsigned i = 0; i < 2 * RESUME_ROWS; ++i) {
+        run_anarch(first_run + 2 * (SAVE_ROW + 1) + i);
+        const uint64_t actual = picture_digest();
+        if (restored) {
+            require(actual == seen[i], "anarch_resume");
+        } else {
+            require(actual == s->rows[SAVE_ROW + 1 + i / 2].digest, "anarch_state_table");
+            seen[i] = actual;
+        }
+    }
+}
+
+/* A refused state leaves the machine as it was: it saves the same bytes before and after. */
+static void refuse_state(const void *data, size_t size, void *before, void *after, const char *reason) {
+    const size_t n = retro_serialize_size();
+    require(retro_serialize(before, n) && !retro_unserialize(data, size) && retro_serialize(after, n) &&
+            memcmp(before, after, n) == 0, reason);
+}
+
+/* The next field of the replay is still the table's. */
+static void next_anarch(const struct anarch_segment *s, unsigned first_run, unsigned *run) {
+    run_anarch(*run);
+    require(picture_digest() == s->rows[(*run - first_run) / 2].digest, "anarch_state_disturbed");
+    ++*run;
+}
+
+static void load_relay_beside_anarch(const struct retro_game_info *relay) {
+    anarch_active = false;
+    route_active = true;
+    route_buttons = 0;
+    video_width = WIDTH;
+    video_height = HEIGHT;
+    require(retro_load_game(relay), "anarch_relay_load");
+}
+
+static void load_anarch_again(const struct retro_game_info *game) {
+    route_active = false;
+    anarch_active = true;
+    video_width = WIDTH_ANARCH;
+    video_height = HEIGHT_ANARCH;
+    require(retro_load_game(game), "anarch_load");
+}
+
+/* Save in level play, go elsewhere, restore and replay; do the same on a freshly loaded machine; then the states that
+ * must be refused. Vector Relay gives the state of another title. */
+static void check_anarch_states(const struct retro_game_info *game, const char *relay_path) {
+    const struct anarch_segment *s = &anarch_segments[0];
+    require(SAVE_ROW + RESUME_ROWS < s->count, "anarch_table_rows");
+    unsigned char dol[DOL_CAPACITY];
+    const struct retro_game_info relay = read_game(relay_path, dol);
+    bool colour = false;
+    unsigned first_run = 0;
+    retro_reset();
+    (void)replay_anarch(s, SAVE_ROW + 1, &first_run, &colour);
+    require(has_colour(), "anarch_grey");
+    void *state = checkpoint();
+    const size_t size = retro_serialize_size();
+    uint64_t seen[2 * RESUME_ROWS];
+    resume_anarch(s, first_run, seen, false);
+
+    /* Other input until the picture is not the table's, so that a restore that does nothing cannot pass. */
+    unsigned run = first_run + 2 * (SAVE_ROW + 1 + RESUME_ROWS);
+    const struct anarch_row other = {.buttons = 0x0001 /* left */, .x = 128, .y = 128};
+    held = &other;
+    bool diverged = false;
+    for (unsigned n = 0; n < DIVERGE_BOUND && !diverged; ++n, ++run) {
+        run_anarch(run);
+        diverged = picture_digest() != s->rows[(run - first_run) / 2].digest;
+    }
+    held = NULL;
+    require(diverged, "anarch_divergence");
+
+    require(retro_unserialize(state, size), "anarch_restore");
+    resume_anarch(s, first_run, seen, true);
+    retro_unload_game();
+    require(retro_load_game(game), "anarch_load");
+    require(retro_serialize_size() == size && retro_unserialize(state, size), "anarch_fresh_restore");
+    resume_anarch(s, first_run, seen, true);
+
+    /* A state of Vector Relay, taken after its player has moved. */
+    load_relay_beside_anarch(&relay);
+    for (frame_index = 0; frame_index < 2; ++frame_index) run_frame();
+    const uint64_t relay_boot = picture_digest();
+    route_buttons = RIGHT;
+    for (frame_index = 0; frame_index < 8; ++frame_index) run_frame();
+    route_buttons = 0;
+    for (frame_index = 0; frame_index < 2; ++frame_index) run_frame();
+    const uint64_t relay_moved = picture_digest();
+    require(relay_moved != relay_boot, "anarch_relay_moved");
+    void *relay_state = checkpoint();
+
+    load_anarch_again(game);
+    require(retro_unserialize(state, size), "anarch_restore");
+    run = first_run + 2 * (SAVE_ROW + 1);
+    unsigned char *before = malloc(size), *after = malloc(size);
+    require(before && after, "state_storage");
+    unsigned refused = 0;
+    refuse_state(state, size - 1, before, after, "anarch_short_state");
+    next_anarch(s, first_run, &run);
+    ++refused;
+    refuse_state(state, size + 1, before, after, "anarch_long_state"); /* checkpoint() holds one byte more */
+    next_anarch(s, first_run, &run);
+    ++refused;
+    unsigned char *body = (unsigned char *)state + size / 2;
+    *body ^= 1;
+    refuse_state(state, size, before, after, "anarch_flipped_state");
+    *body ^= 1;
+    next_anarch(s, first_run, &run);
+    ++refused;
+    refuse_state(relay_state, size, before, after, "anarch_takes_relay_state");
+    next_anarch(s, first_run, &run);
+    ++refused;
+    require(retro_unserialize(state, size), "anarch_restore"); /* the flipped byte was what was refused */
+
+    load_relay_beside_anarch(&relay);
+    require(retro_unserialize(relay_state, size), "anarch_relay_restore"); /* and that state is a good one */
+    refuse_state(state, size, before, after, "relay_takes_anarch_state");
+    frame_index = 0;
+    run_frame();
+    require(picture_digest() == relay_moved, "relay_state_disturbed");
+    ++refused;
+    load_anarch_again(game);
+
+    free(before);
+    free(after);
+    free(relay_state);
+    free(state);
+    printf("libretro_anarch_state_pass resumed=%d refused=%u\n", RESUME_ROWS, refused);
+}
+
+static void check_anarch(const char *path, const char *table, const char *relay_path) {
     read_anarch_table(table);
     struct anarch_segment *coverage = &anarch_segments[0];
     if (wrong_tape) {
@@ -760,22 +903,24 @@ static void check_anarch(const char *path, const char *table) {
         coverage->rows[PLANTED_ENTRY].buttons ^= 0x0100; /* A */
     }
     anarch_replay = coverage;
-    (void)load_anarch(path);
+    const struct retro_game_info game = load_anarch(path);
     require(described_buttons == ANARCH_BUTTONS && described_axes == 3, "anarch_controls");
     bool colour = false;
     unsigned first_run = 0, again = 0, compared[2];
-    compared[0] = replay_anarch(coverage, &first_run, &colour);
+    compared[0] = replay_anarch(coverage, coverage->count, &first_run, &colour);
     printf("libretro_anarch_align first_run=%u pad_offset=%d\n", first_run, PAD_OFFSET);
     retro_reset();
-    compared[1] = replay_anarch(&anarch_segments[1], &again, &colour);
+    compared[1] = replay_anarch(&anarch_segments[1], anarch_segments[1].count, &again, &colour);
     require(again == first_run, "anarch_align");
     require(colour, "anarch_grey");
     /* A frontend sends -32768 for fully up, one count past what the pad's offset holds once negated. */
     retro_reset();
     full_stick = true;
-    const unsigned pushed = replay_anarch(&anarch_segments[1], &again, &colour);
+    const unsigned pushed = replay_anarch(&anarch_segments[1], anarch_segments[1].count, &again, &colour);
     require(again == first_run, "anarch_align");
     printf("libretro_anarch_full_stick_pass controls=%u\n", pushed);
+    full_stick = false;
+    check_anarch_states(&game, relay_path);
     anarch_active = false;
     retro_unload_game();
     run_unloaded();
@@ -795,11 +940,11 @@ static void start(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 4 && (strcmp(argv[1], "--anarch") == 0 || strcmp(argv[1], "--anarch-wrong-tape") == 0)) {
+    if (argc == 5 && (strcmp(argv[1], "--anarch") == 0 || strcmp(argv[1], "--anarch-wrong-tape") == 0)) {
         wrong_tape = strcmp(argv[1], "--anarch-wrong-tape") == 0;
         start();
         retro_set_audio_sample(single_audio);
-        check_anarch(argv[2], argv[3]);
+        check_anarch(argv[2], argv[3], argv[4]);
         retro_deinit();
         return EXIT_SUCCESS;
     }
