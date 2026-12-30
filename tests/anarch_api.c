@@ -5,6 +5,8 @@
  *
  * SLOW.dol is the image with one planted long frame, for a control; a run without a flag does not execute it.
  *
+ * Before any run the committed table must reach its milestones: the run that the tape is meant to show happens in it.
+ *
  * Each tape segment gets a new machine. The guest publishes the number of frames it has presented, so a field latched
  * while that number is n shows frame n - 1 and is compared with row n - 1. Every frame must be on screen for exactly
  * two fields, and the work of every frame, measured by the guest, must fit two fields of the time base.
@@ -50,6 +52,36 @@ typedef struct {
 } tape;
 
 typedef struct {
+    unsigned state, level, weapon; /* of one table row */
+} game_row;
+
+/* What the table must reach, in this order within a segment; tools/anarch_reference.py holds the same list. The
+ * states are those of game.h: playing 1, level done 2, death 3, map 6, level start 7, menu 8. */
+typedef struct {
+    const char *segment, *name;
+    unsigned state;
+    int level; /* -1: any */
+} milestone;
+
+static const milestone MILESTONES[] = {
+    {"coverage", "menu", 8, -1},
+    {"coverage", "level start", 7, -1},
+    {"coverage", "playing", 1, -1},
+    {"coverage", "level 0 exit", 2, 0},
+    {"coverage", "level 1 start", 7, 1},
+    {"coverage", "level 1 playing", 1, 1},
+    {"coverage", "death", 3, -1},
+    {"coverage", "restart", 1, -1},
+    {"controls", "playing", 1, -1},
+    {"controls", "map", 6, -1},
+    {"controls", "playing after the map", 1, -1},
+    {"controls", "menu after playing", 8, -1},
+    {"controls", "playing after the menu", 1, -1},
+};
+
+enum { WEAPON_CHANGES = 2 }; /* between two playing frames of the coverage segment */
+
+typedef struct {
     unsigned compared, differing, first_differing;
     unsigned off_cadence, first_off, off_fields;
     uint32_t max_work, max_work_frame;
@@ -58,6 +90,7 @@ typedef struct {
 static uint8_t dol[DOL_BYTES + 1], slow_dol[DOL_BYTES + 1], frame[FRAME_BYTES];
 static char tape_text[TAPE_BYTES + 1], table_text[TABLE_BYTES + 1];
 static uint64_t digests[MAX_FRAMES]; /* one per tape frame, in tape order */
+static game_row rows[MAX_FRAMES];    /* likewise */
 static tape input;
 
 static void refuse(const char *kind, unsigned line, const char *why) {
@@ -200,16 +233,53 @@ static void read_table(const char *path, const tape *t) {
         if (split(text, '\t', field, 7) != 7) refuse("table", line, "not seven fields");
         if (row == t->frames) refuse("table", line, "more rows than the tape has frames");
         while (row >= t->segments[s].first + t->segments[s].count) ++s;
-        unsigned number = 0, value = 0;
+        unsigned number = 0, value[4] = {0};
         const segment *at = &t->segments[s];
         if (strcmp(field[0], at->name) || !decimal(field[1], &number) || number != row - at->first)
             refuse("table", line, "the row is not the tape's next frame");
         if (!hexadecimal(field[2], 16, &digests[row])) refuse("table", line, "bad digest");
-        for (unsigned i = 3; i < 7; ++i)
-            if (!decimal(field[i], &value)) refuse("table", line, "bad number");
+        for (unsigned i = 0; i < 4; ++i)
+            if (!decimal(field[3 + i], &value[i])) refuse("table", line, "bad number");
+        rows[row] = (game_row){value[0], value[1], value[2]};
         ++row;
     }
     if (row != t->frames) refuse("table", line, "fewer rows than the tape has frames");
+}
+
+static const segment *find_segment(const tape *t, const char *name) {
+    for (unsigned i = 0; i < t->segment_count; ++i)
+        if (!strcmp(t->segments[i].name, name)) return &t->segments[i];
+    return NULL;
+}
+
+static void lacks(const char *segment_of, const char *what) {
+    fprintf(stderr, "anarch_api: the table lacks the milestone \"%s\" of segment %s\n", what, segment_of);
+    exit(1);
+}
+
+/* The number of milestones; a table that misses one ends the run. */
+static unsigned require_milestones(const tape *t) {
+    unsigned found = 0, at = 0, end = 0;
+    const char *current = "";
+    for (size_t i = 0; i < sizeof MILESTONES / sizeof *MILESTONES; ++i, ++found, ++at) {
+        const milestone *want = &MILESTONES[i];
+        if (strcmp(current, want->segment)) {
+            current = want->segment;
+            const segment *s = find_segment(t, current);
+            at = s ? s->first : 0;
+            end = s ? s->first + s->count : 0;
+        }
+        while (at < end && !(rows[at].state == want->state &&
+                             (want->level < 0 || rows[at].level == (unsigned)want->level)))
+            ++at;
+        if (at >= end) lacks(current, want->name);
+    }
+    const segment *s = find_segment(t, "coverage");
+    unsigned changes = 0;
+    for (unsigned i = s->first + 1; i < s->first + s->count; ++i)
+        changes += rows[i - 1].state == 1 && rows[i].state == 1 && rows[i - 1].weapon != rows[i].weapon;
+    if (changes < WEAPON_CHANGES) lacks("coverage", "two weapon changes while playing");
+    return found + 1;
 }
 
 static uint64_t fnv1a64(const uint8_t *bytes, size_t n) {
@@ -337,6 +407,7 @@ int main(int argc, char **argv) {
     (void)read_file(argv[2], "slow image", slow_dol, DOL_BYTES);
     read_tape(argv[3], &input);
     read_table(argv[4], &input);
+    (void)require_milestones(&input);
 
     unsigned fields = 0;
     uint32_t max_work = 0;
