@@ -110,6 +110,9 @@ jobs:
           python3 tools/deck_build.py --libretro-header "$RUNNER_TEMP/libretro-api/libretro.h" --output "$RUNNER_TEMP/anarch-core" >/dev/null
           echo "GATE_STAGE name=adapter_anarch_build seconds=$(($(date +%s) - started))"
       - name: Anarch colour table matches the host build
+        env:
+          # The workflow sets CC=clang for every job, and this container has no clang.
+          CC: cc
         run: |
           started=$(date +%s)
           python3 tools/anarch_xrgb.py --self-test
