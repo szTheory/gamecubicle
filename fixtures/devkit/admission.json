@@ -5,8 +5,8 @@
   ],
   "claim": "Works with the pinned Zig producer; other LLVM builds are untested.",
   "dols": {
-    "fixtures/platform/frames-tear.dol": "cdcc7571baab0e689d034f46ec6c7016449ef3ab36ebd95ef3192a39f9ad2bb9",
-    "fixtures/platform/frames.dol": "d0691a9ecfa57bb1a1f0731e3b32271269801325c9be9fe8e56466d5a7479b5b"
+    "fixtures/platform/frames-tear.dol": "100a11e732a7d53b7e55da026a2159d40500565f77224031f26d0e5ffdea2474",
+    "fixtures/platform/frames.dol": "da14c3fe210e660d32ee570c39832547e7d392cc6179bcb44815c19068de8018"
   },
   "example_sources": [
     "devkit/examples/sum.c",
@@ -72,7 +72,7 @@
     "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
     "devkit/libc.c": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
-    "devkit/platform.c": "aa81a88d93a14121c35713530b3b66a5102424e83e54a446abbc3368dd3ac1b8",
+    "devkit/platform.c": "9e4853fce9775f03c17f983c5e8242a8d1640d8c6bd0e8cdd72085d04f1b7495",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d"
   }
 }

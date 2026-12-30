@@ -58,6 +58,7 @@ void gc_platform_init(void) {
     VI16(0x48) = 0x1414; /* 320 pixels per line, rows 640 bytes apart */
     VI16(0x4A) = 0;      /* no horizontal scaling */
     SI32(0x00) = 0x00400300u; /* port 0 polls with command 0x40, mode 3, motor off */
+    SI32(0x38) = 0x80000000u; /* write request: hands the command word to the poll; no effect on this core */
     SI32(0x30) = 0x01000080u; /* poll port 0 once per field */
     wait_frame_wrap();
     show(buffers[0]);
