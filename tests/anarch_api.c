@@ -20,6 +20,8 @@
  * must find every field as in the table and exactly one frame, the planted one, on screen for more than two fields.
  *
  * Before any run the committed table must reach its milestones: the run that the tape is meant to show happens in it.
+ * That includes one segment for each of the ten levels, with enough frames of play on the level and A held in some.
+ * The case anarch_levels is reported only when all ten of those segments were compared.
  *
  * Each tape segment gets a new machine. The guest publishes the number of frames it has presented, so a field latched
  * while that number is n shows frame n - 1 and is compared with row n - 1. Every frame must be on screen for exactly
@@ -50,7 +52,8 @@ enum {
     PLANT_AFTER = 13 /* frames of play before the planted one: 400 ms of 33 ms steps, and one more */,
     PLANT_LIMIT = 90 /* a control stays short: the gate gives it little time */, PLANT_TAIL = 8,
     CADENCE_FRAMES = 48,
-    LONG_FRAME = 39 /* ANARCH_SLOW_FRAME=40 waits before it presents frame 40, so frame 39 stays on the screen */
+    LONG_FRAME = 39 /* ANARCH_SLOW_FRAME=40 waits before it presents frame 40, so frame 39 stays on the screen */,
+    LEVELS = 10, LEVEL_PLAYING = 60
 };
 
 typedef struct {
@@ -281,6 +284,27 @@ static void lacks(const char *segment_of, const char *what) {
     exit(1);
 }
 
+/* The level of a segment named "level0" to "level9", or -1. */
+static int level_of(const char *name) {
+    return !strncmp(name, "level", 5) && name[5] >= '0' && name[5] <= '9' && !name[6] ? name[5] - '0' : -1;
+}
+
+/* Each level has its segment, with frames of play on that level and A held in some of them. */
+static void require_levels(const tape *t) {
+    for (unsigned level = 0; level < LEVELS; ++level) {
+        char name[NAME_BYTES];
+        (void)snprintf(name, sizeof name, "level%u", level);
+        const segment *s = find_segment(t, name);
+        unsigned playing = 0, firing = 0;
+        for (unsigned i = s ? s->first : 0; s && i < s->first + s->count; ++i) {
+            if (rows[i].state != 1 || rows[i].level != level) continue;
+            ++playing;
+            firing += (t->entries[i].buttons & GC_PAD_A) != 0;
+        }
+        if (playing < LEVEL_PLAYING || !firing) lacks(name, "60 frames of play on its level with A held in some");
+    }
+}
+
 /* The number of milestones; a table that misses one ends the run. */
 static unsigned require_milestones(const tape *t) {
     unsigned found = 0, at = 0, end = 0;
@@ -303,7 +327,8 @@ static unsigned require_milestones(const tape *t) {
     for (unsigned i = s->first + 1; i < s->first + s->count; ++i)
         changes += rows[i - 1].state == 1 && rows[i].state == 1 && rows[i - 1].weapon != rows[i].weapon;
     if (changes < WEAPON_CHANGES) lacks("coverage", "two weapon changes while playing");
-    return found + 1;
+    require_levels(t);
+    return found + 1 + LEVELS;
 }
 
 static uint64_t fnv1a64(const uint8_t *bytes, size_t n) {
@@ -520,7 +545,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "anarch_api: the first segment has %u frames, not %u\n", input.segments[0].count, prefix);
         return 1;
     }
-    unsigned frames = 0, fields = 0, coverage = 0;
+    unsigned frames = 0, fields = 0, coverage = 0, levels = 0;
     uint32_t max_work = 0;
     for (unsigned i = 0; i < (prefix ? 1u : input.segment_count); ++i) {
         segment part = input.segments[i];
@@ -534,6 +559,7 @@ int main(int argc, char **argv) {
         frames += part.count;
         fields += seen.compared;
         if (!prefix && (!strcmp(part.name, "coverage") || !strcmp(part.name, "controls"))) coverage += part.count;
+        if (!prefix && level_of(part.name) >= 0) ++levels; /* segment names are unique */
         if (seen.max_work > max_work) max_work = seen.max_work;
     }
     if (measure) return 0;
@@ -549,6 +575,7 @@ int main(int argc, char **argv) {
            "{\"name\":\"anarch_milestones\",\"checks\":%u,\"status\":\"passed\"}",
            ndebug, fields, frames, milestones);
     if (coverage) printf(",{\"name\":\"anarch_coverage\",\"checks\":%u,\"status\":\"passed\"}", coverage);
+    if (levels == LEVELS) printf(",{\"name\":\"anarch_levels\",\"checks\":%u,\"status\":\"passed\"}", levels);
     printf("]}\n");
     return 0;
 }

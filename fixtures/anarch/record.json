@@ -16,14 +16,14 @@
       "fixtures/anarch/anarch.dol": "bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5"
     },
     "table": {
-      "fixtures/anarch/expected.tsv": "a7a29fbd6cdf08fe3e8623bf09b5d16c1e954e054e1e420c799d11574189f714"
+      "fixtures/anarch/expected.tsv": "e483aa75c10cb092cbce5e205f4e6b46dd3397603033d43b34f95855962ab316"
     },
     "table_builder": {
       "tests/anarch_host.c": "2c5e19e2a1100d8d89aafa817c9fe635205512a4b0cebef595aa0e8de1466639"
     },
     "table_origin": "Built on the host from games/anarch/anarch.c, the upstream headers and the table builder; never taken from an emulated run.",
     "tape": {
-      "fixtures/anarch/tape.txt": "9da976bccda35b9561f78bd59670eb01fd77b94fe5dff7e0f411540ea8ec015c"
+      "fixtures/anarch/tape.txt": "67595d754b19b293899f73c5afe2d2bb243fcd7d4f1edef1f884d43b0ce01205"
     },
     "test_images": {
       "fixtures/anarch/anarch-slow.dol": "A test image with one planted slow frame; never part of a release."
