@@ -24,7 +24,7 @@ enum { TAPE_BYTES = 256 * 1024, MAX_SEGMENTS = 16, MAX_FRAMES = 16384, NAME_BYTE
 /* The layer this build supplies: two buffers that swap on present, and the pad of the tape. */
 static uint16_t screens[2][GC_VIDEO_WIDTH * GC_VIDEO_HEIGHT];
 static unsigned drawing;
-static uint32_t held;
+static uint32_t held, held_sticks;
 
 void gc_platform_init(void) {
     for (unsigned i = 0; i < GC_VIDEO_WIDTH * GC_VIDEO_HEIGHT; i++) screens[0][i] = screens[1][i] = 0x1080u;
@@ -40,6 +40,7 @@ void gc_video_colour(uint8_t r, uint8_t g, uint8_t b, uint16_t *even, uint16_t *
     *odd = (uint16_t)((y << 8) | v);
 }
 uint32_t gc_pad_buttons(void) { return held; }
+uint32_t gc_pad_sticks(void) { return held_sticks; }
 uint32_t gc_time_ticks(void) { return 0; }
 
 typedef struct {
@@ -187,7 +188,9 @@ int main(int argc, char **argv) {
     }
     anarch_boot();
     for (unsigned i = 0; i < s->count; ++i) {
-        held = entries[s->first + i].buttons; /* 0 with no pad */
+        const entry *e = &entries[s->first + i];
+        held = e->buttons; /* 0 with no pad */
+        held_sticks = (uint32_t)e->x << 8 | e->y; /* 0x8080 with no pad */
         anarch_frame();
         printf("%s\t%u\t%016llx\t%u\t%u\t%u\t%u\n", s->name, i, (unsigned long long)digest(screens[drawing ^ 1u]),
                (unsigned)SFG_game.state, (unsigned)SFG_currentLevel.levelNumber, (unsigned)SFG_player.weapon,

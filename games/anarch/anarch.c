@@ -26,15 +26,25 @@
 
 #define RESULT_CHECK ((volatile uint32_t *)(GC_RESULT_ADDRESS + GC_RESULT_CHECK_OFFSET))
 #define SLOW_TICKS 2100000u /* a field is about 675675 ticks of the time base */
+#define STICK_DEAD 40       /* counts from the centre that the main stick ignores, on each axis */
 
 static uint16_t yuyv[256][2]; /* the game's palette as halfword pairs of the layer */
 static uint16_t *back;        /* the buffer being drawn */
 static uint32_t buttons;      /* the pad as read at the start of the frame */
+static uint32_t stick;        /* the D-pad buttons the main stick of that poll stands for */
 static uint32_t presented;    /* frames presented so far */
+
+/* The main stick as D-pad buttons: an axis counts once it is more than STICK_DEAD counts from the centre byte 0x80.
+ * X above the centre is right and Y above it is up (hardware-unverified). */
+static uint32_t stick_buttons(uint32_t sticks) {
+    const int32_t x = (int32_t)(sticks >> 8 & 0xFFu) - 0x80, y = (int32_t)(sticks & 0xFFu) - 0x80;
+    return (x > STICK_DEAD ? GC_BUTTON_RIGHT : x < -STICK_DEAD ? GC_BUTTON_LEFT : 0u) |
+           (y > STICK_DEAD ? GC_BUTTON_UP : y < -STICK_DEAD ? GC_BUTTON_DOWN : 0u);
+}
 
 /* Which pad button is which game key. B is jump while playing and cancel everywhere else: the map is left with cancel.
  * On the level-done screen right and strafe right would call the save hook and make the next level say "saved",
- * although nothing is stored, so they are not reported there; left and strafe left still go on. Sticks are not read. */
+ * although nothing is stored, so they are not reported there; left and strafe left still go on. The main stick counts as the D-pad, under the same rule. */
 int8_t SFG_keyPressed(uint8_t key) {
     const int playing = SFG_game.state == SFG_GAME_STATE_PLAYING;
     const int won = SFG_game.state == SFG_GAME_STATE_WIN;
@@ -55,7 +65,7 @@ int8_t SFG_keyPressed(uint8_t key) {
     case SFG_KEY_MENU: button = GC_BUTTON_START; break;
     default: break; /* no button for C, free look or weapon cycling */
     }
-    return (buttons & button) != 0;
+    return ((buttons | stick) & button) != 0;
 }
 
 void SFG_getMouseOffset(int16_t *x, int16_t *y) {
@@ -112,6 +122,7 @@ static void anarch_boot(void) {
 
 static void anarch_frame(void) {
     buttons = gc_pad_buttons();
+    stick = stick_buttons(gc_pad_sticks()); /* after the buttons: the stick of the same poll */
     back = gc_video_back();
     const uint32_t start = gc_time_ticks();
     SFG_mainLoopBody();

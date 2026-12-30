@@ -12,14 +12,14 @@
   "claim": "model time against this core; hardware-unverified",
   "generated": {
     "dols": {
-      "fixtures/anarch/anarch-slow.dol": "f58e989064fccaae1af33eb1f08696b8cf1335f4e12c0987d1c7233ee54eb85c",
-      "fixtures/anarch/anarch.dol": "1637b673f975cc248a671c7a4f21cd88dd734b7e8dda3f7497299f7dc0fcffed"
+      "fixtures/anarch/anarch-slow.dol": "64f96eaf2c78f225ab58fc70a3156f4175bc924125ca3009fb797b331ecf872c",
+      "fixtures/anarch/anarch.dol": "bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5"
     },
     "table": {
       "fixtures/anarch/expected.tsv": "7a99487dd0611cb9504604f506b122521136a46230c902d8974edfeee32a0748"
     },
     "table_builder": {
-      "tests/anarch_host.c": "645ab45bad36e350c4ad3796bdde0c8c207b6354fcd62e77a15756722dc01313"
+      "tests/anarch_host.c": "2c5e19e2a1100d8d89aafa817c9fe635205512a4b0cebef595aa0e8de1466639"
     },
     "table_origin": "Built on the host from games/anarch/anarch.c, the upstream headers and the table builder; never taken from an emulated run.",
     "tape": {
@@ -47,7 +47,7 @@
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
     "devkit/platform.c": "b2567d35db4f388b82438fdb88736b013942d2e0474dfda9e3c4459383ae87de",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d",
-    "games/anarch/anarch.c": "19c5ed6cdaab8f7585b6f43381d6535094d12a2604cb4cdaee7886e108a29c46"
+    "games/anarch/anarch.c": "1cfa41ca9ad4467801a036c8d2d1756e2d5f25bb9f6da4d432e6624253ebd8ed"
   },
   "redistribution": "The owner approved on 2026-12-28 publishing the pinned source, its license and the game file built from it, once the checks pass.",
   "schema": "gamecubicle.anarch-admission.v1",
