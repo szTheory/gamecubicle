@@ -565,8 +565,10 @@ FPU_ORACLE_SELF_TEST_LINE = re.compile(
     r"FPU_ORACLE_PASS mode=self-test cases=([1-9][0-9]*) caught=[a-z0-9_,]+")
 
 
-def cpu_exact_controls(exe, flags_and_markers):
-    return tuple({"exe": exe, "flag": flag, "mode": "exact", "text": marker} for flag, marker in flags_and_markers)
+def cpu_exact_controls(exe, flags_and_markers, **limit):
+    # limit: timeout=seconds for a control that cannot keep the default of the exit-42 run (10 s, scaled).
+    return tuple({"exe": exe, "flag": flag, "mode": "exact", "text": marker, **limit}
+                 for flag, marker in flags_and_markers)
 
 
 def cpu_stage_sources(*names):
@@ -1163,9 +1165,10 @@ SI_STAGES = (
     si_stage("76p", "tools/anarch_reference.py", requires="75p",
              ctest=("anarch_api",),
              inventories={"anarch_api": ANARCH_CASES},
+             # Each control emulates up to about a hundred game frames: 9.4 s under ASan/UBSan on a busy host.
              exit42=cpu_exact_controls("anarch_api", (("--wrong-frame", "EXPECTED_ANARCH_WRONG_FRAME"),
                                                       ("--wrong-tape", "EXPECTED_ANARCH_WRONG_TAPE"),
-                                                      ("--wrong-cadence", "EXPECTED_ANARCH_WRONG_CADENCE"))),
+                                                      ("--wrong-cadence", "EXPECTED_ANARCH_WRONG_CADENCE")), timeout=40),
              artifacts=("anarch_api",),
              hooks=(fixed_hook("tools/anarch_reference.py", ("--check",),
                                "ANARCH_REFERENCE_PASS files=9 frames=4350 segments=12"),
@@ -5032,7 +5035,7 @@ def canonical(build, sanitizers=False):
                        build / "generated/game-expectations.bin", si_case["flag"]]
         elif si_case["exe"] in CPU_CONTROL_ARGS:
             command = [build / si_case["exe"], *(ROOT / name for name in CPU_CONTROL_ARGS[si_case["exe"]]), si_case["flag"]]
-        negative = run_process(command, timeout=10, separate_stderr=True)
+        negative = run_process(command, timeout=si_case.get("timeout", 10), separate_stderr=True)
         validate_si_exit42(negative, si_case)
         if si_case["exe"] == "game_guest_api":
             game_controls[si_case["flag"]] = validate_game_replay_control(negative, si_case["flag"])
