@@ -377,11 +377,27 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/platform/frames-tear.dol"
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/platform/expected.tsv")
   set_tests_properties(platform_api PROPERTIES TIMEOUT 60)
-  # anarch_api: the committed Anarch image against the frames of its host build (public API only). Not yet a CTest.
+  # anarch_api: the committed Anarch image against the frames of its host build (public API only). The native build
+  # runs the whole tape of 4350 frames: 169 to 225 s wall, about 135 s of CPU. The ASan/UBSan build replays only the
+  # first 300 frames of the first segment: 22 s. Measured on a busy macOS arm64 host. The gate requires the full run
+  # in the native lane.
   add_executable(anarch_api tests/anarch_api.c)
   target_link_libraries(anarch_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(anarch_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   target_compile_options(anarch_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  set(ANARCH_LANE_ARGS "")
+  set(ANARCH_TIMEOUT 600)
+  if(GAMECUBICLE_SANITIZERS)
+    set(ANARCH_LANE_ARGS --prefix 300)
+    set(ANARCH_TIMEOUT 120)
+  endif()
+  add_test(NAME anarch_api COMMAND anarch_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/anarch.dol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/anarch-slow.dol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/tape.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/expected.tsv"
+    ${ANARCH_LANE_ARGS})
+  set_tests_properties(anarch_api PROPERTIES TIMEOUT ${ANARCH_TIMEOUT})
   add_test(NAME stage_timings_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_timings_controls.py")
   set_tests_properties(stage_timings_controls PROPERTIES TIMEOUT 30)
   add_test(NAME workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/workload_controls.py")

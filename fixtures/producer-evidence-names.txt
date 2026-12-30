@@ -3,6 +3,7 @@ artifact CMakeFiles/gx_api.dir/link.txt
 artifact ai-proof.json
 artifact ai_device_api
 artifact allocation_api
+artifact anarch_api
 artifact audio_api
 artifact audio_guest_api
 artifact compile_commands.json
@@ -110,6 +111,11 @@ source fixtures/ai-probe/start.s
 source fixtures/ai/admission.json
 source fixtures/ai/oracle.json
 source fixtures/ai/recipe.json
+source fixtures/anarch/anarch-slow.dol
+source fixtures/anarch/anarch.dol
+source fixtures/anarch/expected.tsv
+source fixtures/anarch/record.json
+source fixtures/anarch/tape.txt
 source fixtures/compiled/admission.json
 source fixtures/compiled/callee.c
 source fixtures/compiled/caller.c
@@ -279,6 +285,7 @@ source fixtures/vi/recipe.json
 source fixtures/vi/start.s
 source fixtures/vi/vi_guest.c
 source fixtures/workloads/admission.json
+source games/anarch/anarch.c
 source include/gamecubicle/gamecubicle.h
 source libretro/core.c
 source libretro/deck-core/README.md
@@ -308,6 +315,8 @@ source src/test_si.h
 source src/vi.h
 source tests/ai_device_api.c
 source tests/allocation_api.c
+source tests/anarch_api.c
+source tests/anarch_host.c
 source tests/audio_api.c
 source tests/audio_guest_api.c
 source tests/compiled_api.c
@@ -361,8 +370,19 @@ source tests/surface_controls.py
 source tests/time_mmio_api.c
 source tests/video_api.c
 source tests/workload_controls.py
+source third_party/anarch/LICENSE
+source third_party/anarch/PROVENANCE.md
+source third_party/anarch/constants.h
+source third_party/anarch/game.h
+source third_party/anarch/images.h
+source third_party/anarch/levels.h
+source third_party/anarch/palette.h
+source third_party/anarch/raycastlib.h
+source third_party/anarch/settings.h
+source third_party/anarch/texts.h
 source tools/ai_mutants.py
 source tools/ai_reference.py
+source tools/anarch_reference.py
 source tools/bench.py
 source tools/bench_verdict.py
 source tools/bounded_process.py

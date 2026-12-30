@@ -241,7 +241,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r", "65s", "75p")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r", "65s", "75p", "76p")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -506,9 +506,17 @@ FPU_LIMITS_PHRASES = (
 PLATFORM_CASES = Floor(("platform_sequence", "platform_tear_detected", "platform_cadence", "platform_pad",
                         "platform_no_pad"))
 PLATFORM_FILES = tuple("fixtures/platform/" + name for name in ("frames.dol", "frames-tear.dol", "expected.tsv"))
+# Phase 76 (76p): the committed Anarch image against the frames of its host build. The harness prints a pass line and a
+# report line; its three failing controls take the same four files as its CTest. It reports the two full-run cases only
+# after the whole tape, so a prefix run is told apart by their absence (anarch_lane_problems).
+ANARCH_CASES = Floor(("anarch_sequence", "anarch_cadence", "anarch_milestones"))
+ANARCH_FULL_RUN_CASES = ("anarch_coverage", "anarch_levels")
+ANARCH_FILES = tuple("fixtures/anarch/" + name for name in ("anarch.dol", "anarch-slow.dol", "tape.txt", "expected.tsv"))
 CPU_REPORT_PASS = {"fpu_render_api": "FPU_RENDER_PASS ","cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
-                   "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS ", "platform_api": "PLATFORM_PASS "}
+                   "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS ", "platform_api": "PLATFORM_PASS ",
+                   "anarch_api": "ANARCH_PASS "}
 CPU_CONTROL_ARGS = {
+    "anarch_api": ANARCH_FILES,
     "platform_api": PLATFORM_FILES,
     "fpu_render_api": FPU_RENDER_FILES[:2],
     "cpu_api": tuple("fixtures/cpu-oracle/" + name for name in ("inventory.tsv", "vectors.txt", "known-answers.txt")),
@@ -1143,6 +1151,25 @@ SI_STAGES = (
                       "devkit/include/gc_platform.h", "devkit/include/stdint.h", "devkit/examples/frames.c")
                      + PLATFORM_FILES + ("fixtures/devkit/admission.json", "tools/stage_timings.py",
                       "tests/stage_timings_controls.py")),
+    si_stage("76p", "tools/anarch_reference.py", requires="75p",
+             ctest=("anarch_api",),
+             inventories={"anarch_api": ANARCH_CASES},
+             exit42=cpu_exact_controls("anarch_api", (("--wrong-frame", "EXPECTED_ANARCH_WRONG_FRAME"),
+                                                      ("--wrong-tape", "EXPECTED_ANARCH_WRONG_TAPE"),
+                                                      ("--wrong-cadence", "EXPECTED_ANARCH_WRONG_CADENCE"))),
+             artifacts=("anarch_api",),
+             hooks=(cpu_hook("tools/anarch_reference.py", ("--check",), "ANARCH_REFERENCE_PASS",
+                             "ANARCH_REFERENCE_PASS files=9 frames=4350 segments=12"),
+                    cpu_hook("tools/anarch_reference.py", ("--check-table",), "ANARCH_TABLE_PASS",
+                             "ANARCH_TABLE_PASS frames=4350 variants=14"),
+                    cpu_hook("tools/anarch_reference.py", ("--self-test",), "ANARCH_SELF_TEST_PASS",
+                             "ANARCH_SELF_TEST_PASS mutants=13")),
+             sources=("tools/anarch_reference.py", "tests/anarch_api.c", "tests/anarch_host.c", "games/anarch/anarch.c")
+                     + tuple("third_party/anarch/" + name for name in (
+                         "LICENSE", "PROVENANCE.md", "constants.h", "game.h", "images.h", "levels.h", "palette.h",
+                         "raycastlib.h", "settings.h", "texts.h"))
+                     + ANARCH_FILES + ("fixtures/anarch/record.json", "tools/devkit_build.py", "devkit/platform.c",
+                      "devkit/include/gc_platform.h")),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -1989,6 +2016,15 @@ def validate_lane_campaign_results(results, sanitizers):
         raise ValueError("sanitizer lane ran a native-only campaign: " + ", ".join(ran))
 
 
+def anarch_lane_problems(observed_cases, sanitizers):
+    # The sanitizer lane replays a prefix on purpose. The native lane owes the whole tape: a prefix run has neither
+    # full-run case and still passes the stage inventory, so it is refused here.
+    if sanitizers or "anarch_api" not in observed_cases:
+        return None
+    missing = [name for name in ANARCH_FULL_RUN_CASES if name not in observed_cases["anarch_api"]]
+    return "native lane ran only a prefix of anarch_api; missing: " + ", ".join(missing) if missing else None
+
+
 class ControlCounter:
     """Counts passed controls; a control that accepts a bad input or rejects for another reason raises."""
 
@@ -2795,6 +2831,17 @@ def lane_campaign_controls():
                  validate_lane_campaign_results(planted, False) is None)
     c.expect("the sanitizer lane keeps its own campaign result",
              validate_lane_campaign_results({"ai_mutants": {}}, True) is None)
+    # Planted reports of anarch_api: a prefix run lacks the two full-run cases.
+    prefix = {"anarch_api": set(ANARCH_CASES)}
+    refused = "native lane ran only a prefix of anarch_api; missing: "
+    c.expect("a prefix-only report is refused by name in the native lane",
+             anarch_lane_problems(prefix, False) == refused + "anarch_coverage, anarch_levels")
+    for name in ANARCH_FULL_RUN_CASES:
+        c.expect("a native report without %s is refused" % name, anarch_lane_problems(
+            {"anarch_api": set(ANARCH_CASES) | (set(ANARCH_FULL_RUN_CASES) - {name})}, False) == refused + name)
+    c.expect("the same prefix report passes under sanitizers", anarch_lane_problems(prefix, True) is None)
+    c.expect("a full report passes in the native lane", anarch_lane_problems(
+        {"anarch_api": set(ANARCH_CASES) | set(ANARCH_FULL_RUN_CASES)}, False) is None)
     for name in NATIVE_ONLY_CAMPAIGNS:
         module = importlib.import_module(name)
         with tempfile.TemporaryDirectory(prefix="gamecubicle-plain-release-") as directory:
@@ -4836,7 +4883,7 @@ def canonical(build, sanitizers=False):
     report_path.unlink(missing_ok=True)
     result = run(["ctest", "--test-dir", build, "-j", str(jobs), "--output-on-failure", "--no-tests=error",
                   "--test-output-size-passed", "1048576",
-                  "--output-junit", report_path], timeout=180)
+                  "--output-junit", report_path], timeout=420)
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
     if (len(cases) != len(CTEST_REQUIRED) or {c.get("name") for c in cases} != CTEST_REQUIRED
@@ -5011,6 +5058,9 @@ def canonical(build, sanitizers=False):
         "standalone_asserted_retired": {flag: game_output_controls[flag]["asserted_retired"]
                                          for flag in sorted(GAME_OUTPUT_CONTROL_MARKERS)},
     }
+    prefix_only = anarch_lane_problems(observed_cases, sanitizers)
+    if prefix_only:
+        raise ValueError(prefix_only)
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
     lane, skipped_campaigns = lane_campaigns(si, sanitizers)
