@@ -112,7 +112,7 @@ environment variable changes it. The first matching row of this table applies.
 | `not-a-target` | `translated` | The CPU brand names VirtualApple or QEMU, the process maps name rosetta or qemu, or CPUID in the built driver gives the name of QEMU's TCG emulator. |
 | `steam-deck` | none | DMI vendor Valve with product Jupiter or Galileo, AMD in the CPU brand, and CPU flags without `hypervisor`. |
 | `not-a-target` | `deck-unconfirmed` | The CPU brand names a Custom APU and the row above does not match. |
-| `linux-x86_64` | none | AMD or Intel in the CPU brand. |
+| `linux-x86_64` | none | AMD or Intel in the CPU brand, in any letter case. |
 | `not-a-target` | `unknown-cpu` | Anything else, including a CPU brand that cannot be read. |
 
 The CPUID check needs the built driver, so the `FIELD_TIME_HOST` line is printed

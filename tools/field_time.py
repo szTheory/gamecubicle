@@ -149,7 +149,8 @@ def classify(facts):
         return 'steam-deck', None
     if 'Custom APU' in brand:
         return 'not-a-target', 'deck-unconfirmed'
-    if 'AMD' in brand or 'Intel' in brand:
+    vendor = brand.upper()
+    if 'AMD' in vendor or 'INTEL' in vendor:
         return 'linux-x86_64', None
     return 'not-a-target', 'unknown-cpu'
 
@@ -544,6 +545,8 @@ def case_translated_qemu(work):
 def case_linux_x86_64_amd_intel(work):
     expect_class(('linux-x86_64', None), brand='AMD EPYC 7763 64-Core Processor')
     expect_class(('linux-x86_64', None), brand='Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz')
+    # Some hosted runners spell the vendor in capitals.
+    expect_class(('linux-x86_64', None), brand='INTEL(R) XEON(R) PLATINUM 8573C')
     expect_class(('not-a-target', 'unknown-cpu'), brand='')
 
 
