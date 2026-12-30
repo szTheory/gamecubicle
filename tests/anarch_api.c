@@ -1,10 +1,10 @@
 /* Replays a tape on the committed Anarch image and compares every latched field with the table that a host build of
  * the same source drew (tools/anarch_reference.py). Public API only. The expected bytes are never computed here.
  *
- *   anarch_api GAME.dol SLOW.dol TAPE TABLE [--prefix N | --measure | --wrong-frame | --wrong-tape]
+ *   anarch_api GAME.dol SLOW.dol TAPE TABLE [--prefix N | --measure | --wrong-frame | --wrong-tape | --wrong-cadence]
  *
  * Without a flag every segment of the tape runs, and the pass line is followed by one line of JSON that names what was
- * compared. SLOW.dol is the image with one planted long frame, for a control; no run here executes it.
+ * compared. SLOW.dol is the image with one planted long frame; only --wrong-cadence reads it.
  *
  * --prefix N runs only the first N frames of the first segment and does not report the case anarch_coverage.
  * --measure compares a tape of any content with its table, without milestones, and prints the longest frame of each
@@ -15,6 +15,9 @@
  * K is the thirteenth after the first playing frame without a button; the game ignores the attack button for the first
  * 400 ms of play. --wrong-frame flips one captured byte in the lower half of the first field of frame K; --wrong-tape
  * holds frame K's buttons with the A bit flipped. Every other failure exits 1.
+ *
+ * --wrong-cadence runs the first frames of the coverage segment on SLOW.dol in place of the game. The same assertions
+ * must find every field as in the table and exactly one frame, the planted one, on screen for more than two fields.
  *
  * Before any run the committed table must reach its milestones: the run that the tape is meant to show happens in it.
  *
@@ -45,7 +48,9 @@ enum {
     FIELD_INSTRUCTIONS = 2702700, MAX_WORK_TICKS = 2 * 675675 /* two fields of the time base */,
     COUNT_OFFSET = 0, WORK_OFFSET = 4 /* from the result block's check words */,
     PLANT_AFTER = 13 /* frames of play before the planted one: 400 ms of 33 ms steps, and one more */,
-    PLANT_LIMIT = 90 /* a control stays short: the gate gives it little time */, PLANT_TAIL = 8
+    PLANT_LIMIT = 90 /* a control stays short: the gate gives it little time */, PLANT_TAIL = 8,
+    CADENCE_FRAMES = 48,
+    LONG_FRAME = 39 /* ANARCH_SLOW_FRAME=40 waits before it presents frame 40, so frame 39 stays on the screen */
 };
 
 typedef struct {
@@ -406,12 +411,13 @@ static observation run(const uint8_t *image, size_t size, const segment *s, cons
 }
 
 /* The assertions on a run, returned as the set that failed: every field as in the table, two fields per frame, the
- * work of every frame inside two fields. The runs and the failing controls all use this. */
+ * work of every frame inside two fields. A frame on the screen for another number of fields changes the number compared,
+ * so that number is checked only where every frame took two. The runs and the failing controls all use this. */
 enum { BAD_FIELDS = 1, BAD_CADENCE = 2, BAD_WORK = 4 };
 
 static unsigned judge(const segment *s, const observation *seen) {
     unsigned failed = 0;
-    if (seen->differing || seen->compared != FIELDS_PER_FRAME * s->count) failed |= BAD_FIELDS;
+    if (seen->differing || (!seen->off_cadence && seen->compared != FIELDS_PER_FRAME * s->count)) failed |= BAD_FIELDS;
     if (seen->off_cadence) failed |= BAD_CADENCE;
     if (seen->max_work >= MAX_WORK_TICKS) failed |= BAD_WORK;
     return failed;
@@ -467,24 +473,47 @@ static int control(size_t size, int wrong_tape) {
     return 1;
 }
 
+/* The first frames of the coverage segment on the image with one long frame. */
+static int cadence_control(size_t size) {
+    const segment *coverage = find_segment(&input, "coverage");
+    CHECK(coverage->count >= CADENCE_FRAMES);
+    segment part = *coverage;
+    part.count = CADENCE_FRAMES;
+    static const plant nothing;
+    const observation seen = run(slow_dol, size, &part, &nothing);
+    if (judge(&part, &seen) == BAD_CADENCE && seen.off_cadence == 1 && seen.first_off == LONG_FRAME &&
+        seen.off_fields > FIELDS_PER_FRAME) {
+        fprintf(stderr, "EXPECTED_ANARCH_WRONG_CADENCE\n");
+        return 42;
+    }
+    fprintf(stderr,
+            "anarch_api: the planted long frame was not seen alone: %u of %u fields compared, %u differ, %u frames off "
+            "cadence (first frame %u with %u), longest work %" PRIu32 " ticks\n",
+            seen.compared, FIELDS_PER_FRAME * part.count, seen.differing, seen.off_cadence, seen.first_off,
+            seen.off_fields, seen.max_work);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     const char *flag = argc >= 6 ? argv[5] : "";
     const int measure = argc == 6 && !strcmp(flag, "--measure");
     const int wrong_frame = argc == 6 && !strcmp(flag, "--wrong-frame");
     const int wrong_tape = argc == 6 && !strcmp(flag, "--wrong-tape");
+    const int wrong_cadence = argc == 6 && !strcmp(flag, "--wrong-cadence");
     unsigned prefix = 0;
-    if (argc != 5 && !measure && !wrong_frame && !wrong_tape &&
+    if (argc != 5 && !measure && !wrong_frame && !wrong_tape && !wrong_cadence &&
         !(argc == 7 && !strcmp(flag, "--prefix") && decimal(argv[6], &prefix) && prefix)) {
         fprintf(stderr, "usage: anarch_api GAME.dol SLOW.dol TAPE TABLE "
-                        "[--prefix N | --measure | --wrong-frame | --wrong-tape]\n");
+                        "[--prefix N | --measure | --wrong-frame | --wrong-tape | --wrong-cadence]\n");
         return 1;
     }
     const size_t size = read_file(argv[1], "image", dol, DOL_BYTES);
-    (void)read_file(argv[2], "slow image", slow_dol, DOL_BYTES);
+    const size_t slow_size = wrong_cadence ? read_file(argv[2], "slow image", slow_dol, DOL_BYTES) : 0;
     read_tape(argv[3], &input);
     read_table(argv[4], &input);
     const unsigned milestones = measure ? 0 : require_milestones(&input);
     if (wrong_frame || wrong_tape) return control(size, wrong_tape);
+    if (wrong_cadence) return cadence_control(slow_size);
 
     static const plant nothing;
     if (prefix && prefix > input.segments[0].count) {
