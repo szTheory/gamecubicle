@@ -12,10 +12,12 @@
 #define SI_PORT0_RDST 0x20000000u  /* status word: a poll has delivered an unread state */
 #define PIXELS (GC_VIDEO_WIDTH * GC_VIDEO_HEIGHT)
 #define BLACK 0x1080u
+#define STICK_NEUTRAL 0x8080u /* X and Y at the neutral wire byte */
 
 static uint16_t buffers[2][PIXELS] __attribute__((aligned(32)));
 static uint32_t back;
 static uint32_t buttons;
+static uint32_t sticks = STICK_NEUTRAL;
 
 /* Writes a buffer out of the data cache before the display reads it. The windows of this core are coherent, so
  * this changes nothing here; it is for hardware (an assumption, hardware-unverified). */
@@ -87,22 +89,29 @@ void gc_video_colour(uint8_t r, uint8_t g, uint8_t b, uint16_t *even, uint16_t *
 }
 
 /* A poll of an empty port delivers no data: it sets the no-response bit and the error status and keeps the old
- * words. The bit clears the buttons when nothing is unread; the error status (bit 31 of the first word) does when
- * an earlier poll's words are still unread. Reading the first data word locks the pair and reading the second
- * releases it. */
+ * words. The bit clears the buttons and centres the stick when nothing is unread; the error status (bit 31 of the
+ * first word) does when an earlier poll's words are still unread. Reading the first data word locks the pair and
+ * reading the second releases it. The first word holds the buttons in its high half and the main stick, X then Y,
+ * in its low half. */
 uint32_t gc_pad_buttons(void) {
     const uint32_t status = SI32(0x38);
     if (status & SI_PORT0_NOREP) {
         SI32(0x38) = SI_PORT0_NOREP;
         buttons = 0;
+        sticks = STICK_NEUTRAL;
     }
     if (status & SI_PORT0_RDST) {
         const uint32_t high = SI32(0x04);
         (void)SI32(0x08);
-        buttons = (high & 0x80000000u) ? 0u : (high >> 16) & GC_BUTTON_MASK;
+        const uint32_t error = high & 0x80000000u;
+        buttons = error ? 0u : (high >> 16) & GC_BUTTON_MASK;
+        sticks = error ? STICK_NEUTRAL : high & 0xFFFFu;
     }
     return buttons;
 }
+
+/* No register access: the value is the one the last gc_pad_buttons call kept. */
+uint32_t gc_pad_sticks(void) { return sticks; }
 
 uint32_t gc_time_ticks(void) {
     uint32_t ticks;

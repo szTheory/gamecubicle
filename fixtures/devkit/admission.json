@@ -5,8 +5,8 @@
   ],
   "claim": "Works with the pinned Zig producer; other LLVM builds are untested.",
   "dols": {
-    "fixtures/platform/frames-tear.dol": "100a11e732a7d53b7e55da026a2159d40500565f77224031f26d0e5ffdea2474",
-    "fixtures/platform/frames.dol": "da14c3fe210e660d32ee570c39832547e7d392cc6179bcb44815c19068de8018"
+    "fixtures/platform/frames-tear.dol": "38c54c899b462537c400b77e88b3af0b066e867a9d9e988d9daf316cb0c766e6",
+    "fixtures/platform/frames.dol": "95dc2f749d5b4275984ac9fc713e87b3c66a37874a5fb6a6b87b02085da2f4aa"
   },
   "example_sources": [
     "devkit/examples/sum.c",
@@ -63,7 +63,7 @@
   "sources": {
     "devkit/examples/frames.c": "9cede5ac53583b8eec2cf3cc9f1c0db7873d628eb2d05c5549024521e09a5f02",
     "devkit/examples/sum.c": "67e29734f46e1d03d64f6c8c42ff07533a1e0fc4830d497c9914670661b04eea",
-    "devkit/include/gc_platform.h": "8f9f09b0aab1e9db3faf3569863171fe956045d2714cce76eda8eb46077e15be",
+    "devkit/include/gc_platform.h": "f40d5f6c1fb51aa34e8ae995fcb359ab0bc1ff98ef12fa0989b82cbdb1718d1c",
     "devkit/include/gc_result.h": "5205778aeefb3e766307e8a5ce838907e0b3f30c7eb3186b344e934e9be87998",
     "devkit/include/stdbool.h": "e92ca71ece0eed54ed5c0d2812032f5d35860d59c9b951c1c37aa8b5c895d5b5",
     "devkit/include/stddef.h": "48518eebd39099ce8fe1eedec9bc2c0c1774ed7fd8fd44b6dbbd1034fab8cc9b",
@@ -72,7 +72,7 @@
     "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
     "devkit/libc.c": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
-    "devkit/platform.c": "b4b6a420fc962bd29b05337a811e3f2e965432f9a035bc7aedd22cf6323915a4",
+    "devkit/platform.c": "b2567d35db4f388b82438fdb88736b013942d2e0474dfda9e3c4459383ae87de",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d"
   }
 }

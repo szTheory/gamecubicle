@@ -25,7 +25,7 @@ kit does not claim that its own examples exercise the same path.
 ## Video, pad and time
 
 `devkit/platform.c` with `devkit/include/gc_platform.h` is a small platform layer: a 320x240 colour picture from two
-buffers, the buttons of one pad and the time base. Add `devkit/platform.c` to the sources of `compile`.
+buffers, the buttons and main stick of one pad and the time base. Add `devkit/platform.c` to the sources of `compile`.
 `devkit/examples/frames.c` is its example, 14 frames that read the pad:
 
 ```sh
@@ -42,6 +42,7 @@ build/gcrun build/frames.elf
 | `gc_video_present()` | waits for the next frame wrap and shows the back buffer |
 | `gc_video_colour(r, g, b, &even, &odd)` | the two halfwords of one colour |
 | `gc_pad_buttons()` | the buttons of the pad in port 0 at its last poll, 0 with no pad |
+| `gc_pad_sticks()` | the main stick of the poll the last `gc_pad_buttons()` call returned, `0x8080` when neutral |
 | `gc_time_ticks()` | the low word of the time base |
 
 - Picture: `GC_VIDEO_WIDTH` (320) by `GC_VIDEO_HEIGHT` (240) pixels in YUYV 4:2:2, written directly by the program:
@@ -52,7 +53,10 @@ build/gcrun build/frames.elf
   frame keeps the last picture up longer: the game runs in slow motion and never takes extra steps.
 - Buttons: `GC_BUTTON_LEFT` 0x0001, `RIGHT` 0x0002, `DOWN` 0x0004, `UP` 0x0008, `Z` 0x0010, `R_CLICK` 0x0020,
   `L_CLICK` 0x0040, `A` 0x0100, `B` 0x0200, `X` 0x0400, `Y` 0x0800, `START` 0x1000; `GC_BUTTON_MASK` is all of them.
-  The layer does not read or write sticks, analog triggers, pad ports 1 to 3 or rumble.
+- Main stick: X in bits 15:8 and Y in bits 7:0, each a wire byte with 0x80 neutral. The value is `0x8080` before any
+  poll, with no pad and on the error status. It reads no register, so call `gc_pad_buttons` first. Dead zone and
+  mapping belong to the program.
+- Not read or written: the C stick, the analog triggers, pad ports 1 to 3 and rumble.
 - Time: the time base runs at 40.5 MHz and its low word wraps after about 106 s, so use unsigned differences. The
   kit has no 64-bit division.
 
