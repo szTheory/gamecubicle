@@ -86,8 +86,10 @@ void gc_video_colour(uint8_t r, uint8_t g, uint8_t b, uint16_t *even, uint16_t *
     *odd = (uint16_t)((y << 8) | v);
 }
 
-/* A poll of an empty port delivers no data, only the no-response bit, so that bit is what clears a removed pad's
- * buttons. Reading the first data word locks the pair and reading the second releases it. */
+/* A poll of an empty port delivers no data: it sets the no-response bit and the error status and keeps the old
+ * words. The bit clears the buttons when nothing is unread; the error status (bit 31 of the first word) does when
+ * an earlier poll's words are still unread. Reading the first data word locks the pair and reading the second
+ * releases it. */
 uint32_t gc_pad_buttons(void) {
     const uint32_t status = SI32(0x38);
     if (status & SI_PORT0_NOREP) {

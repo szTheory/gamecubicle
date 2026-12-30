@@ -4,11 +4,12 @@
  *
  *   platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape | --wrong-cadence]
  *
- * Without a flag there are four runs: FRAMES.dol with a pad that follows the table's tape; with no pad; with the pad
- * removed halfway; and TEAR.dol, the same source with a planted drawing bug. Every run classifies every field: the
- * first three must show no half-drawn one, and the planted one must show some and differ from the table. "Half drawn"
- * means that the picture on screen was drawn into: this core has no scanout, so it cannot show a flip in the middle
- * of a field.
+ * Without a flag there are five runs: FRAMES.dol with a pad that follows the table's tape; with no pad; with the pad
+ * removed halfway, at a frame wrap; with the pad removed between the two polls of one frame, so that the first poll's
+ * words are still unread; and TEAR.dol, the same source with a planted drawing bug. Every run classifies every field:
+ * the first four must show no half-drawn one, and the planted one must show some and differ from the table. "Half
+ * drawn" means that the picture on screen was drawn into: this core has no scanout, so it cannot show a flip in the
+ * middle of a field.
  *
  * Each flag plants one difference in a run of FRAMES.dol and must find exactly that, through the assertions of the
  * normal run: exit 42 with its marker on stderr and nothing on stdout. --wrong-frame flips one captured byte in the
@@ -46,7 +47,8 @@ _Static_assert(GC_BUTTON_MASK == GC_PAD_BUTTON_MASK, "the button masks agree");
 enum {
     DOL_BYTES = 4 * 1024 * 1024, TABLE_BYTES = 64 * 1024, MAX_ROWS = 256, MAX_FRAMES = 64,
     FRAME_BYTES = 320 * 240 * 2, HALF_BYTES = FRAME_BYTES / 2, LINE_BYTES = 19 /* "F nn mmmm tttttttt\n" */,
-    BOUND = 200000000, CADENCE_SLACK = 8, WRONG_SERIAL = 9, WRONG_TAPE_FRAME = 3, WRONG_STEP_FRAME = 3
+    BOUND = 200000000, CADENCE_SLACK = 8, WRONG_SERIAL = 9, WRONG_TAPE_FRAME = 3, WRONG_STEP_FRAME = 3,
+    UNPLUG_SERIAL = 11 /* the first field of a frame */
 };
 _Static_assert(MAX_FRAMES * LINE_BYTES <= GC_RESULT_LOG_BYTES, "the guest log fits the result block");
 
@@ -69,6 +71,7 @@ typedef struct {
     size_t size;
     int pad;                  /* a standard pad is attached at the start */
     unsigned removed_from;    /* the frame from whose tape entry on there is no pad; 0 never */
+    unsigned unplugged_after; /* the field after whose latch there is no pad; 0 never */
     int wrong_frame, wrong_tape, planted_tear;
 } options;
 
@@ -173,10 +176,15 @@ static void read_table(const char *path, expectation *e) {
     }
     CHECK(e->frames && masks == e->frames);
     for (unsigned n = 1; n < e->frames; ++n) CHECK(e->step[n]);
-    /* What the controls and the removed-pad run rely on. */
+    /* What the controls and the runs that remove the pad rely on. */
     CHECK(e->count >= WRONG_SERIAL && !e->rows[WRONG_SERIAL - 1].blank && e->frames > WRONG_TAPE_FRAME &&
           e->frames > WRONG_STEP_FRAME);
     CHECK(e->tape[e->frames / 2 - 1]);
+    /* UNPLUG_SERIAL is the first field of a frame, and the buttons held for the frame drawn then are not 0. */
+    CHECK(e->count > UNPLUG_SERIAL);
+    const int shown = e->rows[UNPLUG_SERIAL - 1].state;
+    CHECK(shown && e->rows[UNPLUG_SERIAL - 2].state != shown && e->rows[UNPLUG_SERIAL].state == shown);
+    CHECK((unsigned)shown < e->frames && e->tape[shown]);
 }
 
 static uint64_t fnv1a64(const uint8_t *bytes, size_t n) {
@@ -300,6 +308,10 @@ static observation run(const options *o) {
                         set_pad(m, GC_PAD_STANDARD,
                                 (uint32_t)pad ^ (o->wrong_tape && n == WRONG_TAPE_FRAME ? GC_PAD_A : 0u));
                 }
+                if (serial == o->unplugged_after) {
+                    set_pad(m, GC_PAD_NONE, 0);
+                    attached = 0;
+                }
             }
         }
         done = serial >= expected.count && completed(m);
@@ -410,6 +422,15 @@ int main(int argc, char **argv) {
     memcpy(until_removed, expected.tape, frames / 2 * sizeof *until_removed);
     require_good("removed-pad", &removed, until_removed);
 
+    /* Frame n is on screen during UNPLUG_SERIAL, so frame n + 1 is read then: after the poll that delivered its
+     * buttons and after the poll of the empty port in the next field. */
+    const options pad_unplugged = {.dol = dol, .size = dol_size, .pad = 1, .unplugged_after = UNPLUG_SERIAL};
+    const observation unplugged = run(&pad_unplugged);
+    uint32_t until_unplugged[MAX_FRAMES] = {0};
+    memcpy(until_unplugged, expected.tape,
+           (unsigned)expected.rows[UNPLUG_SERIAL - 1].state * sizeof *until_unplugged);
+    require_good("unplugged-pad", &unplugged, until_unplugged);
+
     const options planted = {.dol = tear_dol, .size = tear_size, .pad = 1, .planted_tear = 1};
     const observation tear = run(&planted);
     if (!tear.torn || !tear.differing) {
@@ -429,6 +450,6 @@ int main(int argc, char **argv) {
            "{\"name\":\"platform_cadence\",\"checks\":%u,\"status\":\"passed\"},"
            "{\"name\":\"platform_no_pad\",\"checks\":%u,\"status\":\"passed\"},"
            "{\"name\":\"platform_tear_detected\",\"checks\":%u,\"status\":\"passed\"}]}\n",
-           ndebug, first.matched, frames, frames - 1, 2 * frames, tear.classified);
+           ndebug, first.matched, frames, frames - 1, 3 * frames, tear.classified);
     return 0;
 }

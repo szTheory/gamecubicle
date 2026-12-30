@@ -367,7 +367,7 @@ if(BUILD_TESTING)
   add_test(NAME devkit_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/devkit_controls.py" "$<TARGET_FILE:gcrun>")
   set_tests_properties(devkit_controls PROPERTIES TIMEOUT 60)
   # platform_api: the kit's platform layer on the committed frame guest and its planted-tear variant (public API
-  # only). Its four emulated runs took 21.6 s under ASan/UBSan on a busy host.
+  # only). Its five emulated runs took 24.2 s under ASan/UBSan on a busy host.
   add_executable(platform_api tests/platform_api.c)
   target_link_libraries(platform_api PRIVATE GameCubicle::gamecubicle)
   set_target_properties(platform_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
