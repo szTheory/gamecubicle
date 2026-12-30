@@ -6,6 +6,8 @@
   --check                            offline, no compiler: third_party/anarch is the pinned upstream files and the
                                      provenance note; every recorded digest, both images, the tape and the table agree
                                      with fixtures/anarch/record.json
+  --self-test                        offline, no compiler; proves --check reports planted faults, each with its own
+                                     message, on a temporary copy of the committed files
   --record [--archive PATH]          local, needs the pinned producer: build both DOLs from two directories, scan
                                      them, write them and the record
   --verify [--archive PATH]          local, needs the pinned producer: rebuild both DOLs and the table, compare bytes
@@ -13,7 +15,7 @@
 
 The expected table comes from the host build alone. The DOL recipe, scan and conversion are those of the developer
 kit (tools/devkit_build.py, devkit_scan.py, devkit_dol.py)."""
-import argparse, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
+import argparse, copy, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -108,8 +110,11 @@ def load(root, rel, limit):
 
 
 def read_bounded(path, limit):
-    data, problem = load(ROOT, path, limit)
-    require(not problem, problem)
+    """The bytes of a path given on the command line or committed; relative paths are from the working directory."""
+    require(Path(path).is_file(), 'missing file ' + str(path))
+    with open(path, 'rb') as f:
+        data = f.read(limit + 1)
+    require(len(data) <= limit, 'oversized file ' + str(path))
     return data
 
 
@@ -401,6 +406,90 @@ def cmd_check():
           % (len(UPSTREAM_FILES), sum(len(entries) for _, entries in segments), len(segments)))
 
 
+def flip_byte(path, at):
+    data = bytearray(path.read_bytes())
+    data[at] ^= 1
+    path.write_bytes(bytes(data))
+
+
+def record_image(tree, record, rel, image):
+    (tree / rel).write_bytes(image)
+    record['generated']['dols'][rel] = sha(image)
+
+
+def append_tape(tree, record, line):
+    """One more tape line with the new digest recorded, so that the parser answers and not the digest."""
+    data = (tree / TAPE_REL).read_bytes() + line
+    (tree / TAPE_REL).write_bytes(data)
+    record['generated']['tape'][TAPE_REL] = sha(data)
+
+
+def plant_refused_word(tree, record):
+    image = (tree / GAME_DOL).read_bytes()
+    first = int.from_bytes(image[:4], 'big')  # the file offset of the first text section
+    lwarx = (0x7C601828).to_bytes(4, 'big')
+    record_image(tree, record, GAME_DOL, image[:first] + lwarx + image[first + 4:])
+
+
+def plant_table_digit(tree, record):
+    lines = (tree / TABLE_REL).read_bytes().split(b'\n')
+    at = next(i for i, line in enumerate(lines) if line and not line.startswith(b'#'))
+    field = lines[at].split(b'\t')
+    field[2] = (b'1' if field[2].startswith(b'0') else b'0') + field[2][1:]
+    lines[at] = b'\t'.join(field)
+    (tree / TABLE_REL).write_bytes(b'\n'.join(lines))
+
+
+# (name, what it plants in a copied tree or its record, what the one message must hold)
+PLANTED = (
+    ('one flipped byte in game.h', lambda tree, record: flip_byte(tree / GAME_DIR / 'game.h', 1000),
+     ('changed %s/game.h' % GAME_DIR,)),
+    ('an added sounds.h', lambda tree, record: (tree / GAME_DIR / 'sounds.h').write_bytes(b'/* planted */\n'),
+     ('extra file %s/sounds.h' % GAME_DIR,)),
+    ('a removed texts.h', lambda tree, record: (tree / GAME_DIR / 'texts.h').unlink(),
+     ('missing file %s/texts.h' % GAME_DIR,)),
+    ('a flipped byte in the game image', lambda tree, record: flip_byte(tree / GAME_DOL, -1),
+     ('digest mismatch ' + GAME_DOL,)),
+    ('a refused word with its digest recorded', plant_refused_word, ('scan refused ' + GAME_DOL, '0x7c601828')),
+    ('a changed table digit', plant_table_digit, ('digest mismatch ' + TABLE_REL,)),
+    ('a dropped record entry', lambda tree, record: record['project_sources'].pop('devkit/libc.c'),
+     ('the record lacks project_sources / devkit/libc.c',)),
+    ('a reserved button bit', lambda tree, record: append_tape(tree, record, b'1 2000\n'),
+     ('tape line', 'reserved button bit')),
+    ('a tape over the frame limit', lambda tree, record: append_tape(tree, record, b'%d 0000\n' % FRAME_LIMIT),
+     ('tape line', 'too many frames')),
+    ('a malformed tape line', lambda tree, record: append_tape(tree, record, b'3 zz00\n'),
+     ('tape line', 'buttons are not four lowercase hex digits')),
+    ('a flipped byte in the slow image', lambda tree, record: flip_byte(tree / SLOW_DOL, -1),
+     ('digest mismatch ' + SLOW_DOL,)),
+    ('a slow image whose define did not take',
+     lambda tree, record: record_image(tree, record, SLOW_DOL, (tree / GAME_DOL).read_bytes()),
+     ('the two images are the same bytes',)),
+)
+
+
+def cmd_self_test():
+    record = load_record(ROOT)
+    with tempfile.TemporaryDirectory(prefix='gamecubicle-anarch-') as tmp:
+        clean = Path(tmp) / 'clean'
+        shutil.copytree(ROOT / GAME_DIR, clean / GAME_DIR, symlinks=True)
+        for rel in [*PROJECT_SOURCES, HOST_SOURCE, *DOLS, TAPE_REL, TABLE_REL]:
+            (clean / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, clean / rel)
+        require_valid(record, clean, 'self-test: the clean copy does not pass')
+        messages = set()
+        for number, (name, plant, words) in enumerate(PLANTED):
+            tree = Path(tmp) / str(number)
+            shutil.copytree(clean, tree, symlinks=True)
+            planted = copy.deepcopy(record)
+            plant(tree, planted)
+            errors = validate(planted, tree)
+            require(len(errors) == 1 and all(w in errors[0] for w in words) and errors[0] not in messages,
+                    'self-test: %s: expected its own message with %r, got %r' % (name, words, errors))
+            messages.add(errors[0])
+    print('ANARCH_SELF_TEST_PASS mutants=%d' % len(messages))
+
+
 def cmd_record(archive):
     errors = vendored_errors(ROOT)
     require(not errors, 'nothing recorded: ' + '; '.join(errors))
@@ -433,6 +522,7 @@ def main():
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument('--table', action='store_true')
     what.add_argument('--check', action='store_true')
+    what.add_argument('--self-test', action='store_true')
     what.add_argument('--record', action='store_true')
     what.add_argument('--verify', action='store_true')
     parser.add_argument('--tape')
@@ -446,6 +536,8 @@ def main():
         cmd_table(args.tape or TAPE, args.out or TABLE)
     elif args.check:
         cmd_check()
+    elif args.self_test:
+        cmd_self_test()
     elif args.record:
         cmd_record(args.archive)
     else:
