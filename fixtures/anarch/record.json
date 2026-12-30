@@ -1,0 +1,13 @@
+{
+  "dols": {
+    "fixtures/anarch/anarch-slow.dol": "07c53ad1719e55fa09c91c895944e35a2cbe634f0e2da1ba25665bc6662f4f15",
+    "fixtures/anarch/anarch.dol": "9b5be1de456d146cb07a085e457820fa9b0ea011afe0643ba3937617c19a78a4"
+  },
+  "schema": "gamecubicle.anarch-admission.v1",
+  "table": {
+    "fixtures/anarch/expected.tsv": "7a99487dd0611cb9504604f506b122521136a46230c902d8974edfeee32a0748"
+  },
+  "tape": {
+    "fixtures/anarch/tape.txt": "decf0a3932ba3e91adfad73bfc89816701c663a77e4c05cdfd48f6bd8b513581"
+  }
+}

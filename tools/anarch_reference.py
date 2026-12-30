@@ -30,7 +30,8 @@ HOST_FLAGS = ['-std=c99', '-O2', '-w', '-funsigned-char']
 TAPE_LIMIT = 256 * 1024
 TABLE_LIMIT = 2 * 1024 * 1024
 TABLE_HEADER = ('# Expected frames of the Anarch game, drawn by the host build (tests/anarch_host.c).\n'
-                '# Written by tools/anarch_reference.py --table; never edited by hand, never taken from an emulated run.\n'
+                '# Written by tools/anarch_reference.py --table; never edited by hand,'
+                ' never taken from an emulated run.\n'
                 '# segment\tframe\tdigest\tstate\tlevel\tweapon\thealth\n')
 
 
