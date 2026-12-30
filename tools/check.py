@@ -511,6 +511,9 @@ PLATFORM_FILES = tuple("fixtures/platform/" + name for name in ("frames.dol", "f
 # after the whole tape, so a prefix run is told apart by their absence (anarch_lane_problems).
 ANARCH_CASES = Floor(("anarch_sequence", "anarch_cadence", "anarch_milestones"))
 ANARCH_FULL_RUN_CASES = ("anarch_coverage", "anarch_levels")
+# Frames anarch_api compares in each lane (keyed by sanitizers), the checks of its case anarch_cadence: the whole tape
+# natively, under sanitizers the --prefix that CMakeLists.txt gives it.
+ANARCH_LANE_FRAMES = {False: 4350, True: 300}
 ANARCH_FILES = tuple("fixtures/anarch/" + name for name in ("anarch.dol", "anarch-slow.dol", "tape.txt", "expected.tsv"))
 CPU_REPORT_PASS = {"fpu_render_api": "FPU_RENDER_PASS ","cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
                    "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS ", "platform_api": "PLATFORM_PASS ",
@@ -548,6 +551,12 @@ def cpu_hook(script, args, tag, sample):
     pattern = re.compile(re.escape(tag) + r"(?: [a-z_]+=(?:[1-9][0-9]*|[a-z_]+))*")
     return dict(script=script, when="self_test", isolated=True, args=args, pattern=pattern, sample=sample,
                 exact_line=True)
+
+
+def fixed_hook(script, args, line):
+    # A checker hook whose counts are fixed: exactly this one pass line, so a lost mutant, variant or frame is refused.
+    return dict(script=script, when="self_test", isolated=True, args=args, pattern=re.compile(re.escape(line)),
+                sample=line, exact_line=True)
 
 
 # The FPU checker self-test names every caught fault in one comma-joined `caught=` payload, so its hook needs a value
@@ -1158,12 +1167,11 @@ SI_STAGES = (
                                                       ("--wrong-tape", "EXPECTED_ANARCH_WRONG_TAPE"),
                                                       ("--wrong-cadence", "EXPECTED_ANARCH_WRONG_CADENCE"))),
              artifacts=("anarch_api",),
-             hooks=(cpu_hook("tools/anarch_reference.py", ("--check",), "ANARCH_REFERENCE_PASS",
-                             "ANARCH_REFERENCE_PASS files=9 frames=4350 segments=12"),
-                    cpu_hook("tools/anarch_reference.py", ("--check-table",), "ANARCH_TABLE_PASS",
-                             "ANARCH_TABLE_PASS frames=4350 variants=14"),
-                    cpu_hook("tools/anarch_reference.py", ("--self-test",), "ANARCH_SELF_TEST_PASS",
-                             "ANARCH_SELF_TEST_PASS mutants=13")),
+             hooks=(fixed_hook("tools/anarch_reference.py", ("--check",),
+                               "ANARCH_REFERENCE_PASS files=9 frames=4350 segments=12"),
+                    fixed_hook("tools/anarch_reference.py", ("--check-table",),
+                               "ANARCH_TABLE_PASS frames=4350 variants=15"),
+                    fixed_hook("tools/anarch_reference.py", ("--self-test",), "ANARCH_SELF_TEST_PASS mutants=13")),
              sources=("tools/anarch_reference.py", "tests/anarch_api.c", "tests/anarch_host.c", "games/anarch/anarch.c")
                      + tuple("third_party/anarch/" + name for name in (
                          "LICENSE", "PROVENANCE.md", "constants.h", "game.h", "images.h", "levels.h", "palette.h",
@@ -2016,13 +2024,17 @@ def validate_lane_campaign_results(results, sanitizers):
         raise ValueError("sanitizer lane ran a native-only campaign: " + ", ".join(ran))
 
 
-def anarch_lane_problems(observed_cases, sanitizers):
-    # The sanitizer lane replays a prefix on purpose. The native lane owes the whole tape: a prefix run has neither
-    # full-run case and still passes the stage inventory, so it is refused here.
-    if sanitizers or "anarch_api" not in observed_cases:
+def anarch_lane_problems(cases, sanitizers):
+    # cases is {case name: checks} of anarch_api's report, None before its stage has landed. The sanitizer lane replays a
+    # prefix on purpose. The native lane owes the whole tape: a prefix run has neither full-run case and still passes the
+    # stage inventory, so it is refused here. Each lane also owes its exact number of frames.
+    if cases is None:
         return None
-    missing = [name for name in ANARCH_FULL_RUN_CASES if name not in observed_cases["anarch_api"]]
-    return "native lane ran only a prefix of anarch_api; missing: " + ", ".join(missing) if missing else None
+    missing = [] if sanitizers else [name for name in ANARCH_FULL_RUN_CASES if name not in cases]
+    if missing:
+        return "native lane ran only a prefix of anarch_api; missing: " + ", ".join(missing)
+    frames, owed = cases.get("anarch_cadence"), ANARCH_LANE_FRAMES[sanitizers]
+    return None if frames == owed else "anarch_api compared %s frames in this lane, not %d" % (frames, owed)
 
 
 class ControlCounter:
@@ -2831,17 +2843,28 @@ def lane_campaign_controls():
                  validate_lane_campaign_results(planted, False) is None)
     c.expect("the sanitizer lane keeps its own campaign result",
              validate_lane_campaign_results({"ai_mutants": {}}, True) is None)
-    # Planted reports of anarch_api: a prefix run lacks the two full-run cases.
-    prefix = {"anarch_api": set(ANARCH_CASES)}
+    # Planted reports of anarch_api: a prefix run lacks the two full-run cases, and each lane owes its number of frames.
+    full = dict(dict.fromkeys(ANARCH_CASES | set(ANARCH_FULL_RUN_CASES), 1), anarch_cadence=4350)
+    prefix = dict(dict.fromkeys(ANARCH_CASES, 1), anarch_cadence=300)
     refused = "native lane ran only a prefix of anarch_api; missing: "
     c.expect("a prefix-only report is refused by name in the native lane",
              anarch_lane_problems(prefix, False) == refused + "anarch_coverage, anarch_levels")
     for name in ANARCH_FULL_RUN_CASES:
         c.expect("a native report without %s is refused" % name, anarch_lane_problems(
-            {"anarch_api": set(ANARCH_CASES) | (set(ANARCH_FULL_RUN_CASES) - {name})}, False) == refused + name)
+            {case: checks for case, checks in full.items() if case != name}, False) == refused + name)
     c.expect("the same prefix report passes under sanitizers", anarch_lane_problems(prefix, True) is None)
-    c.expect("a full report passes in the native lane", anarch_lane_problems(
-        {"anarch_api": set(ANARCH_CASES) | set(ANARCH_FULL_RUN_CASES)}, False) is None)
+    c.expect("a full report passes in the native lane", anarch_lane_problems(full, False) is None)
+    for label, report, sanitizers, frames, owed in (("native", full, False, 4349, 4350),
+                                                    ("sanitizer", prefix, True, 1, 300)):
+        c.expect("a %s report of %d frames is refused" % (label, frames), anarch_lane_problems(
+            dict(report, anarch_cadence=frames), sanitizers)
+            == "anarch_api compared %d frames in this lane, not %d" % (frames, owed))
+    # The three Anarch hooks take their exact counts: a smaller last count is refused.
+    for hook in next(row for row in SI_STAGES if row["id"] == "76p")["hooks"]:
+        short = re.sub(r"[0-9]+$", "1", hook["sample"])
+        c.expect_error("a short count is refused: " + short,
+                       lambda: validate_si_hook(si_completed(0, "", short + "\n"), hook),
+                       "SI tool hook did not pass: %s self_test" % hook["script"])
     for name in NATIVE_ONLY_CAMPAIGNS:
         module = importlib.import_module(name)
         with tempfile.TemporaryDirectory(prefix="gamecubicle-plain-release-") as directory:
@@ -4943,6 +4966,7 @@ def canonical(build, sanitizers=False):
     validate_report(video_report, VIDEO_REQUIRED); report_controls(video_report, VIDEO_REQUIRED)
     si_inventories = {}
     observed_cases = {}
+    anarch_checks = None
     for name, required in sorted(si["inventories"].items()):
         if name == "game_guest_api":
             # The dedicated game validator checks its extra retired-count evidence field as well as exact names.
@@ -4962,6 +4986,8 @@ def canonical(build, sanitizers=False):
         validate_report(si_report, required); report_controls(si_report, required)
         si_inventories[name] = len(si_report["cases"])
         observed_cases[name] = {case["name"] for case in si_report["cases"]}
+        if name == "anarch_api":
+            anarch_checks = {case["name"]: case["checks"] for case in si_report["cases"]}
     compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
@@ -5058,9 +5084,9 @@ def canonical(build, sanitizers=False):
         "standalone_asserted_retired": {flag: game_output_controls[flag]["asserted_retired"]
                                          for flag in sorted(GAME_OUTPUT_CONTROL_MARKERS)},
     }
-    prefix_only = anarch_lane_problems(observed_cases, sanitizers)
-    if prefix_only:
-        raise ValueError(prefix_only)
+    anarch_problem = anarch_lane_problems(anarch_checks, sanitizers)
+    if anarch_problem:
+        raise ValueError(anarch_problem)
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
     lane, skipped_campaigns = lane_campaigns(si, sanitizers)
