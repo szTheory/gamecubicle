@@ -20,6 +20,9 @@ static unsigned video_width = WIDTH, video_height = HEIGHT;
 static bool refuse_video, interrupted, route_active, cpu_active, wrong_tape;
 static uint32_t frame[WIDTH_2048 * HEIGHT_2048];
 static bool partial_batch = true;
+/* FNV-1a 64 over the shape and every pixel of each frame a title's checks deliver, to compare two builds of the core. */
+static uint64_t title_fnv;
+static unsigned title_frames;
 
 enum {
     LEFT = 1u << RETRO_DEVICE_ID_JOYPAD_LEFT,
@@ -136,11 +139,26 @@ static bool environment(unsigned command, void *value) {
     }
 }
 
+static void title_mix(uint64_t value) { title_fnv = (title_fnv ^ value) * UINT64_C(0x100000001b3); }
+
+static void title_begin(void) {
+    title_fnv = UINT64_C(0xcbf29ce484222325);
+    title_frames = 0;
+}
+
+static void title_end(const char *name) {
+    printf("libretro_title_digest title=%s frames=%u fnv=%016" PRIx64 "\n", name, title_frames, title_fnv);
+}
+
 static void video(const void *pixels, unsigned width, unsigned height, size_t pitch) {
     require(pixels && width == video_width && height == video_height &&
             pitch == video_width * sizeof(uint32_t), "video_shape");
     memcpy(frame, pixels, (size_t)width * height * sizeof(uint32_t));
     ++video_frames;
+    title_mix(width);
+    title_mix(height);
+    for (size_t n = 0; n < (size_t)width * height; ++n) title_mix(frame[n]);
+    ++title_frames;
 }
 
 static size_t audio(const int16_t *pcm, size_t count) {
@@ -302,6 +320,7 @@ static void *checkpoint(void) {
 }
 
 static void check_2048(const char *path) {
+    title_begin();
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info game = read_game(path, dol);
     cpu_active = true;
@@ -347,10 +366,12 @@ static void check_2048(const char *path) {
     retro_unload_game();
     run_unloaded();
     require(!wrong_tape, "wrong_tape_accepted");
+    title_end("2048");
     puts("libretro_2048_smoke_pass checkpoints=7");
 }
 
 static void check_route(const struct retro_game_info *paddle, const char *path) {
+    title_begin();
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info puzzle = read_game(path, dol);
     route_active = true;
@@ -415,6 +436,7 @@ static void check_route(const struct retro_game_info *paddle, const char *path) 
     retro_unload_game();
     run_unloaded();
     route_active = false;
+    title_end("route");
     puts("libretro_route_smoke_pass");
 }
 
@@ -443,6 +465,7 @@ static void relay_frame(const char *hex, int buttons) {
 }
 
 static void check_relay(const char *path, const char *frames) {
+    title_begin();
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info game = read_game(path, dol);
     video_width = WIDTH;
@@ -500,6 +523,7 @@ static void check_relay(const char *path, const char *frames) {
     require(retro_serialize_size() == size && retro_unserialize(relay_state,size), "relay_fresh_resume");
     free(relay_state);
     route_active = false;
+    title_end("relay");
     puts("libretro_relay_smoke_pass");
 }
 
@@ -538,6 +562,7 @@ int main(int argc, char **argv) {
     retro_get_system_av_info(&av);
     require(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT, "paddle_av_info");
 
+    title_begin();
     for (frame_index = 0; frame_index < FRAMES; ++frame_index) {
         run_frame();
         switch (frame_index) {
@@ -557,6 +582,7 @@ int main(int argc, char **argv) {
     retro_run();
     require(!interrupted, "reset");
     at(6, 2, 0xffffff, "reset_picture");
+    title_end("paddle");
     if (argc - first >= 2) check_route(&game, argv[first + 1]);
     if (argc - first >= 3) check_2048(argv[first + 2]);
     if (argc - first == 5) check_relay(argv[first + 3], argv[first + 4]);
