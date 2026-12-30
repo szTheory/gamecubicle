@@ -54,8 +54,9 @@ This says nothing about frames and situations the tapes do not reach.
 The host build compiles the same platform file as the guest. Equal frames are therefore evidence about the emulator
 against a native processor, not about whether the game or the control mapping is correct.
 
-`fixtures/anarch/anarch-slow.dol` is a test image with one deliberately long frame, used to show that the timing check
-can fail. It belongs in no release.
+`fixtures/anarch/anarch-slow.dol` is a test image with one deliberately long frame, used to show that both timing
+checks can fail: the fields a frame stays on the screen, and the work time the guest publishes. It belongs in no
+release.
 
 ## Rebuild and check
 

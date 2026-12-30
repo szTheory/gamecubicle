@@ -13,7 +13,7 @@
  * number of frames presented in the result block (check words 1 and 0). The result magic is never written.
  *
  * ANARCH_SLOW_FRAME=N is a planted fault for the harness: the frame that follows N presented frames waits more than
- * three fields before its present. */
+ * three fields before its present, and the published work time holds the wait. */
 #include "gc_platform.h"
 #include "gc_result.h"
 
@@ -127,7 +127,6 @@ static void anarch_frame(void) {
     back = gc_video_back();
     const uint32_t start = gc_time_ticks();
     SFG_mainLoopBody();
-    const uint32_t work = gc_time_ticks() - start;
 #ifdef ANARCH_SLOW_FRAME
     if (presented == ANARCH_SLOW_FRAME) {
         const uint32_t from = gc_time_ticks();
@@ -135,6 +134,7 @@ static void anarch_frame(void) {
         }
     }
 #endif
+    const uint32_t work = gc_time_ticks() - start;
     gc_video_present();
     ++presented;
 #ifdef __powerpc__

@@ -17,7 +17,9 @@
  * holds frame K's buttons with the A bit flipped. Every other failure exits 1.
  *
  * --wrong-cadence runs the first frames of the coverage segment on SLOW.dol in place of the game. The same assertions
- * must find every field as in the table and exactly one frame, the planted one, on screen for more than two fields.
+ * must find every field as in the table, exactly one frame, the planted one, on screen for more than two fields, and
+ * the planted wait in the work time of the frame after it. They must still refuse the work time when the same run is
+ * taken as from a guest that published none.
  *
  * Before any run the committed table must reach its milestones: the run that the tape is meant to show happens in it.
  * That includes one segment for each of the ten levels, with enough frames of play on the level and A held in some.
@@ -25,7 +27,8 @@
  *
  * Each tape segment gets a new machine. The guest publishes the number of frames it has presented, so a field latched
  * while that number is n shows frame n - 1 and is compared with row n - 1. Every frame must be on screen for exactly
- * two fields, and the work of every frame, measured by the guest, must fit two fields of the time base.
+ * two fields, and the work of every frame, measured by the guest, must fit two fields of the time base. A run in which
+ * the guest published no work time fails.
  *
  * Indexing rule, the same for host and guest: frame i is call i of the game's main loop and uses tape entry i. The
  * guest reads the pad right after a present, so the harness sets entry 0 when it creates the machine and entry n + 1
@@ -435,16 +438,17 @@ static observation run(const uint8_t *image, size_t size, const segment *s, cons
     return seen;
 }
 
-/* The assertions on a run, returned as the set that failed: every field as in the table, two fields per frame, the
- * work of every frame inside two fields. A frame on the screen for another number of fields changes the number compared,
- * so that number is checked only where every frame took two. The runs and the failing controls all use this. */
+/* The assertions on a run, returned as the set that failed: every field as in the table, two fields per frame, a work
+ * time that was published and is inside two fields. A frame on the screen for another number of fields changes the
+ * number compared, so that number is checked only where every frame took two. The runs and the failing controls all use
+ * this. */
 enum { BAD_FIELDS = 1, BAD_CADENCE = 2, BAD_WORK = 4 };
 
 static unsigned judge(const segment *s, const observation *seen) {
     unsigned failed = 0;
     if (seen->differing || (!seen->off_cadence && seen->compared != FIELDS_PER_FRAME * s->count)) failed |= BAD_FIELDS;
     if (seen->off_cadence) failed |= BAD_CADENCE;
-    if (seen->max_work >= MAX_WORK_TICKS) failed |= BAD_WORK;
+    if (!seen->max_work || seen->max_work >= MAX_WORK_TICKS) failed |= BAD_WORK;
     return failed;
 }
 
@@ -461,7 +465,9 @@ static void require_good(const segment *s, const observation *seen) {
         fprintf(stderr,
                 "anarch_api: segment %s: frames not on screen for two fields: %u, the first is frame %u with %u\n",
                 s->name, seen->off_cadence, seen->first_off, seen->off_fields);
-    if (failed & BAD_WORK)
+    if ((failed & BAD_WORK) && !seen->max_work)
+        fprintf(stderr, "anarch_api: segment %s: the guest published no work time\n", s->name);
+    else if (failed & BAD_WORK)
         fprintf(stderr, "anarch_api: segment %s: the work of frame %" PRIu32 " took %" PRIu32 " ticks, not under %d\n",
                 s->name, seen->max_work_frame, seen->max_work, MAX_WORK_TICKS);
     exit(1);
@@ -506,8 +512,11 @@ static int cadence_control(size_t size) {
     part.count = CADENCE_FRAMES;
     static const plant nothing;
     const observation seen = run(slow_dol, size, &part, &nothing);
-    if (judge(&part, &seen) == BAD_CADENCE && seen.off_cadence == 1 && seen.first_off == LONG_FRAME &&
-        seen.off_fields > FIELDS_PER_FRAME) {
+    observation silent = seen; /* the same run from a guest that published no work time */
+    silent.max_work = 0;
+    if (judge(&part, &seen) == (BAD_CADENCE | BAD_WORK) && judge(&part, &silent) == (BAD_CADENCE | BAD_WORK) &&
+        seen.off_cadence == 1 && seen.first_off == LONG_FRAME && seen.off_fields > FIELDS_PER_FRAME &&
+        seen.max_work_frame == LONG_FRAME + 1) {
         fprintf(stderr, "EXPECTED_ANARCH_WRONG_CADENCE\n");
         return 42;
     }

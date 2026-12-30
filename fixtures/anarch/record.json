@@ -12,7 +12,7 @@
   "claim": "model time against this core; hardware-unverified",
   "generated": {
     "dols": {
-      "fixtures/anarch/anarch-slow.dol": "64f96eaf2c78f225ab58fc70a3156f4175bc924125ca3009fb797b331ecf872c",
+      "fixtures/anarch/anarch-slow.dol": "cd0b3d092d106d2089f778be4d5a2ca09b953a0f8dd3fcd8b613e35e398e42e6",
       "fixtures/anarch/anarch.dol": "bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5"
     },
     "table": {
@@ -47,7 +47,7 @@
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
     "devkit/platform.c": "b2567d35db4f388b82438fdb88736b013942d2e0474dfda9e3c4459383ae87de",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d",
-    "games/anarch/anarch.c": "a4eb103123f581fb7dbab899b19b9a0a72ba1de66caccaf27d89ddff5019347c"
+    "games/anarch/anarch.c": "e29a81505cc533a8b930682dc5eaa287d5dd9d4660e0c1b1032f9ec70b02cd6a"
   },
   "redistribution": "The owner approved on 2026-12-28 publishing the pinned source, its license and the game file built from it, once the checks pass.",
   "schema": "gamecubicle.anarch-admission.v1",
