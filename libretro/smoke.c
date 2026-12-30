@@ -10,15 +10,19 @@
 
 enum {
     WIDTH = 32, HEIGHT = 12, WIDTH_2048 = 128, HEIGHT_2048 = 128,
-    CUE = 4800, FRAMES = 103, DOL_CAPACITY = 64 * 1024
+    WIDTH_ANARCH = 320, HEIGHT_ANARCH = 240,
+    CUE = 4800, FRAMES = 103, DOL_CAPACITY = 256 * 1024,
+    ANARCH_ROWS = 4096, /* per segment of the table */
+    TABLE_LINE = 256,
+    ALIGN_BOUND = 600 /* retro_run calls within which the first changed picture must appear */
 };
 
 static unsigned frame_index, video_frames, pad_polls, cue_samples, audio_batches;
 static unsigned route_buttons, described_buttons, descriptor_updates;
 static unsigned cpu_buttons;
 static unsigned video_width = WIDTH, video_height = HEIGHT;
-static bool refuse_video, interrupted, route_active, cpu_active, wrong_tape;
-static uint32_t frame[WIDTH_2048 * HEIGHT_2048];
+static bool refuse_video, interrupted, route_active, cpu_active, anarch_active, wrong_tape;
+static uint32_t frame[WIDTH_ANARCH * HEIGHT_ANARCH];
 static bool partial_batch = true;
 /* FNV-1a 64 over the shape and every pixel of each frame a title's checks deliver, to compare two builds of the core. */
 static uint64_t title_fnv;
@@ -192,6 +196,7 @@ static void poll(void) { ++pad_polls; }
 
 static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id) {
     require(port == 0 && device == RETRO_DEVICE_JOYPAD && index == 0, "input_port");
+    if (anarch_active) return 0;
     if (cpu_active) return id < 16 && (cpu_buttons & (1u << id)) != 0;
     if (route_active) return id < 16 && (route_buttons & (1u << id)) != 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_LEFT) return frame_index == 1;
@@ -527,8 +532,167 @@ static void check_relay(const char *path, const char *frames) {
     puts("libretro_relay_smoke_pass");
 }
 
+/* One row of fixtures/anarch/xrgb.tsv: the pad of a tape frame and the digest the host build expects of its picture. */
+struct anarch_row {
+    uint64_t digest;
+    unsigned buttons, x, y;
+};
+
+static struct anarch_segment {
+    const char *name;
+    unsigned count;
+    struct anarch_row rows[ANARCH_ROWS];
+} anarch_segments[] = {{.name = "coverage"}, {.name = "controls"}};
+
+/* Exactly this many lowercase hex digits. */
+static uint64_t hex_field(const char *text, size_t digits) {
+    require(strlen(text) == digits, "anarch_table_field");
+    uint64_t value = 0;
+    for (size_t i = 0; i < digits; ++i) {
+        const char c = text[i];
+        require((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'), "anarch_table_field");
+        value = value << 4 | (uint64_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+    return value;
+}
+
+/* Tab separated: segment, frame, buttons, stick x, stick y, digest. All coverage rows come first, then all controls
+ * rows, each segment counting its frames from 0. */
+static void read_anarch_table(const char *path) {
+    FILE *file = fopen(path, "r");
+    require(file != NULL, "anarch_table_open");
+    char line[TABLE_LINE];
+    unsigned segment = 0;
+    while (fgets(line, sizeof line, file)) {
+        char *end = strchr(line, '\n');
+        require(end != NULL, "anarch_table_line");
+        *end = '\0';
+        if (line[0] == '#') continue;
+        char *field[6];
+        unsigned fields = 0;
+        for (char *text = line; text;) {
+            require(fields < 6, "anarch_table_fields");
+            field[fields++] = text;
+            text = strchr(text, '\t');
+            if (text) *text++ = '\0';
+        }
+        require(fields == 6, "anarch_table_fields");
+        if (strcmp(field[0], anarch_segments[segment].name) != 0) {
+            require(anarch_segments[segment].count && !segment &&
+                    strcmp(field[0], anarch_segments[1].name) == 0, "anarch_table_segment");
+            segment = 1;
+        }
+        struct anarch_segment *s = &anarch_segments[segment];
+        require(s->count < ANARCH_ROWS, "anarch_table_rows");
+        char number[12];
+        (void)snprintf(number, sizeof number, "%u", s->count);
+        require(strcmp(field[1], number) == 0, "anarch_table_frame");
+        s->rows[s->count++] = (struct anarch_row){
+            .buttons = (unsigned)hex_field(field[2], 4), .x = (unsigned)hex_field(field[3], 2),
+            .y = (unsigned)hex_field(field[4], 2), .digest = hex_field(field[5], 16)
+        };
+    }
+    require(!ferror(file) && fclose(file) == 0, "anarch_table_read");
+    require(segment == 1 && anarch_segments[1].count, "anarch_table_segments");
+}
+
+/* The table's digest of a picture: FNV-1a 64, one step per pixel with its R, G and B. */
+static uint64_t picture_digest(void) {
+    uint64_t value = UINT64_C(0xcbf29ce484222325);
+    for (size_t n = 0; n < (size_t)video_width * video_height; ++n) {
+        value ^= frame[n] & UINT32_C(0x00ffffff);
+        value *= UINT64_C(0x100000001b3);
+    }
+    return value;
+}
+
+static bool has_colour(void) {
+    for (size_t n = 0; n < (size_t)video_width * video_height; ++n) {
+        const unsigned r = frame[n] >> 16 & 255, g = frame[n] >> 8 & 255, b = frame[n] & 255;
+        if (r != g || g != b) return true;
+    }
+    return false;
+}
+
+static struct retro_game_info load_anarch(const char *path) {
+    static unsigned char dol[DOL_CAPACITY];
+    const struct retro_game_info game = read_game(path, dol);
+    anarch_active = true;
+    video_width = WIDTH_ANARCH;
+    video_height = HEIGHT_ANARCH;
+    require(retro_load_game(&game), "anarch_load");
+    struct retro_system_av_info av;
+    retro_get_system_av_info(&av);
+    require(av.geometry.base_width == WIDTH_ANARCH && av.geometry.base_height == HEIGHT_ANARCH &&
+            av.geometry.max_width == WIDTH_ANARCH && av.geometry.max_height == HEIGHT_ANARCH, "anarch_av_info");
+    return game;
+}
+
+/* Runs until the first picture that differs from row 0 and returns the retro_run that shows the first field of row 0.
+ * Every tape frame lasts two fields and one retro_run advances one, so row j is on screen in runs k0 + 2j and
+ * k0 + 2j + 1. Every run before the change must show row 0, which also covers the fields before the first present: the
+ * guest shows black until then, and row 0 is black. *changed is the first changed row; its first field has been run. */
+static unsigned align_anarch(const struct anarch_segment *s, unsigned *changed) {
+    unsigned j = 1;
+    while (j < s->count && s->rows[j].digest == s->rows[0].digest) ++j;
+    require(j < s->count, "anarch_align");
+    unsigned k = 0;
+    for (;; ++k) {
+        require(k < ALIGN_BOUND, "anarch_align");
+        frame_index = k;
+        run_frame();
+        const uint64_t actual = picture_digest();
+        if (actual == s->rows[j].digest) break;
+        require(actual == s->rows[0].digest, "anarch_align");
+    }
+    require(k >= 2 * j, "anarch_align");
+    *changed = j;
+    return k - 2 * j;
+}
+
+/* The rows before the tape's first input takes effect: the menu, in colour. */
+static void check_anarch(const char *path, const char *table) {
+    read_anarch_table(table);
+    (void)load_anarch(path);
+    const struct anarch_segment *s = &anarch_segments[0];
+    unsigned idle = 0;
+    while (idle < s->count && !s->rows[idle].buttons && s->rows[idle].x == 0x80 && s->rows[idle].y == 0x80) ++idle;
+    unsigned changed = 0;
+    const unsigned k0 = align_anarch(s, &changed);
+    require(changed < idle, "anarch_align");
+    bool colour = has_colour();
+    for (unsigned k = k0 + 2 * changed + 1; k < k0 + 2 * idle; ++k) {
+        frame_index = k;
+        run_frame();
+        require(picture_digest() == s->rows[(k - k0) / 2].digest, "anarch_digest");
+        colour = colour || has_colour();
+    }
+    require(colour, "anarch_grey");
+    printf("libretro_anarch_idle_pass rows=%u first_run=%u\n", idle, k0);
+    anarch_active = false;
+    retro_unload_game();
+    run_unloaded();
+}
+
+/* The callbacks every mode uses. */
+static void start(void) {
+    retro_set_environment(environment);
+    retro_set_video_refresh(video);
+    retro_set_audio_sample_batch(audio);
+    retro_set_input_poll(poll);
+    retro_set_input_state(input);
+    require(retro_api_version() == RETRO_API_VERSION, "api_version");
+    retro_init();
+}
 
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--anarch") == 0) {
+        start();
+        retro_set_audio_sample(single_audio);
+        check_anarch(argv[2], argv[3]);
+        retro_deinit();
+        return EXIT_SUCCESS;
+    }
     int first = 1;
     if (argc >= 2 && strcmp(argv[1], "--wrong-tape") == 0) {
         wrong_tape = true;
@@ -538,13 +702,7 @@ int main(int argc, char **argv) {
     unsigned char dol[DOL_CAPACITY];
     const struct retro_game_info game = read_game(argv[first], dol);
 
-    retro_set_environment(environment);
-    retro_set_video_refresh(video);
-    retro_set_audio_sample_batch(audio);
-    retro_set_input_poll(poll);
-    retro_set_input_state(input);
-    require(retro_api_version() == RETRO_API_VERSION, "api_version");
-    retro_init();
+    start();
     struct retro_system_info info;
     struct retro_system_av_info av;
     retro_get_system_info(&info);

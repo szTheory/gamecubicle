@@ -8,8 +8,8 @@
 enum {
     FIELD_WIDTH = 32,
     FIELD_HEIGHT = 12,
-    MAX_FIELD_WIDTH = 128,
-    MAX_FIELD_HEIGHT = 128,
+    MAX_FIELD_WIDTH = 320,
+    MAX_FIELD_HEIGHT = 240,
     FIELD_WORK = 2702700,
     AUDIO_BATCH = 256,
     AUDIO_READ_LIMIT = 8,
@@ -53,6 +53,16 @@ static const struct retro_input_descriptor cpu_2048_controls[] = {
     {0, 0, 0, 0, NULL}
 };
 
+static const struct retro_input_descriptor anarch_controls[] = {
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT, "Turn left"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "Turn right"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP, "Move forward"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN, "Move back"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Attack / confirm"},
+    {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A, "Attack / confirm"},
+    {0, 0, 0, 0, NULL}
+};
+
 static const struct retro_input_descriptor no_controls[] = {{0, 0, 0, 0, NULL}};
 
 static const struct admitted_game {
@@ -62,6 +72,7 @@ static const struct admitted_game {
     unsigned width;
     unsigned height;
     bool directions;
+    bool colour; /* false: every pixel of the guest has neutral chroma, and any other is a failure */
     const struct retro_input_descriptor *controls;
     const char *native_refusal;
     const char *load_message;
@@ -121,6 +132,21 @@ static const struct admitted_game {
         .controls = relay_controls,
         .native_refusal = "The native machine refused the Vector Relay DOL.",
         .load_message = "Loaded the exact Vector Relay game through " GC_HOMEBREW_PAIRED_PROFILE "."
+    },
+    {
+        .size = 133924,
+        .sha = {
+            0xbd, 0x89, 0x73, 0x0a, 0x37, 0x40, 0xfe, 0x69, 0x29, 0x21, 0x16, 0xc0, 0x9f, 0x33, 0xf6, 0xdc,
+            0x07, 0xa5, 0xb9, 0xab, 0xa5, 0xad, 0xba, 0x43, 0x23, 0xb0, 0xa9, 0xaa, 0xfb, 0x9e, 0x10, 0xf5
+        },
+        .profile = GC_PROFILE_HOMEBREW_CPU,
+        .width = 320,
+        .height = 240,
+        .directions = true,
+        .colour = true,
+        .controls = anarch_controls,
+        .native_refusal = "The native machine refused the Anarch game DOL.",
+        .load_message = "Loaded the exact Anarch game through " GC_HOMEBREW_CPU_PROFILE "."
     }
 };
 
@@ -138,7 +164,7 @@ static uint32_t pixels[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT];
 static unsigned controller = RETRO_DEVICE_JOYPAD;
 static bool faulted;
 /* Only admitted silent titles need a second machine for atomic frame validation. */
-static uint8_t state_dol[64 * 1024];
+static uint8_t state_dol[256 * 1024];
 static size_t state_dol_size;
 
 static bool manual_states(const struct admitted_game *entry) {
@@ -223,7 +249,8 @@ static void clear_output(void) {
 bool retro_load_game(const struct retro_game_info *game) {
     const struct admitted_game *entry = match_game(game);
     if (!entry) {
-        diagnostic(RETRO_LOG_ERROR, "This preview accepts only the GameCubicle Paddle, Route, 2048 and Vector Relay DOLs.");
+        diagnostic(RETRO_LOG_ERROR,
+                   "This preview accepts only the GameCubicle Paddle, Route, 2048, Vector Relay and Anarch DOLs.");
         return false;
     }
     if (manual_states(entry) && game->size > sizeof state_dol) return false;
@@ -300,13 +327,28 @@ static bool advance_field(void) {
     return true;
 }
 
+/* One channel of the sum 298C + ... + 128: floor divided by 256 and clamped to 0..255. The clamp comes first, so no
+ * negative number is shifted. */
+static uint32_t channel(int sum) {
+    return sum < 0 ? 0u : sum >= 256 * 256 ? 255u : (uint32_t)sum >> 8;
+}
+
+/* BT.601 studio-range YCbCr to XRGB8888. */
+static uint32_t colour_pixel(int luma, int cb, int cr) {
+    const int base = 298 * (luma - 16) + 128, d = cb - 128, e = cr - 128;
+    return UINT32_C(0xff000000) | channel(base + 409 * e) << 16 | channel(base - 100 * d - 208 * e) << 8 |
+        channel(base + 516 * d);
+}
+
 static bool convert_frame(const gc_machine *source, uint32_t *output, bool allow_empty) {
     const unsigned width = active_game ? active_game->width : FIELD_WIDTH;
     const unsigned height = active_game ? active_game->height : FIELD_HEIGHT;
     gc_video_info info = {.struct_size = sizeof info};
-    uint8_t yuyv[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT * 2];
+    static uint8_t yuyv[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT * 2]; /* too large for the stack */
     const gc_status status = gc_read_video(source, &info, yuyv, sizeof yuyv);
-    if (allow_empty && status == GC_NO_FRAME) {
+    /* The colour title has two blank fields before it sets up video, and a display shows those black. */
+    if ((allow_empty && status == GC_NO_FRAME) ||
+        (status == GC_OK && info.flags == GC_VIDEO_BLANK && active_game && active_game->colour)) {
         memset(output, 0, width * height * sizeof *output);
         return true;
     }
@@ -314,9 +356,18 @@ static bool convert_frame(const gc_machine *source, uint32_t *output, bool allow
         info.flags || info.format != GC_VIDEO_YUYV422 || info.width != width ||
         info.height != height || info.stride_bytes != 2 * width ||
         info.required_bytes != width * height * 2) return false;
+    if (active_game && active_game->colour) {
+        /* The bytes are Y0 Cb Y1 Cr: two pixels that share their Cb and Cr. */
+        for (size_t n = 0; n < (size_t)width * height; n += 2) {
+            const uint8_t *four = yuyv + n * 2;
+            output[n] = colour_pixel(four[0], four[1], four[3]);
+            output[n + 1] = colour_pixel(four[2], four[1], four[3]);
+        }
+        return true;
+    }
     for (size_t n = 0; n < (size_t)width * height; ++n) {
         const int limited = (int)yuyv[n * 2] - 16;
-        /* All admitted games use neutral Cb and Cr throughout. */
+        /* The titles without colour use neutral Cb and Cr throughout. */
         if (yuyv[n * 2 + 1] != 128) return false;
         const unsigned luma = limited < 0 ? 0u : limited > 219 ? 255u : (unsigned)(298 * limited + 128) / 256u;
         output[n] = UINT32_C(0xff000000) | (luma << 16) | (luma << 8) | luma;
@@ -386,7 +437,8 @@ bool retro_unserialize(const void *data, size_t size) {
     };
     gc_machine *candidate = NULL;
     if (gc_create_homebrew_ex(&options, state_dol, state_dol_size, &candidate) != GC_OK) return false;
-    uint32_t restored[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT] = {0};
+    static uint32_t restored[MAX_FIELD_WIDTH * MAX_FIELD_HEIGHT]; /* too large for the stack */
+    memset(restored, 0, sizeof restored);
     if (gc_restore_state(candidate, data, size) != GC_OK ||
         !convert_frame(candidate, restored, true)) {
         gc_destroy(candidate);
