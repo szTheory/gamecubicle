@@ -23,7 +23,7 @@
     },
     "table_origin": "Built on the host from games/anarch/anarch.c, the upstream headers and the table builder; never taken from an emulated run.",
     "tape": {
-      "fixtures/anarch/tape.txt": "67595d754b19b293899f73c5afe2d2bb243fcd7d4f1edef1f884d43b0ce01205"
+      "fixtures/anarch/tape.txt": "3a11c8c1d6e1eeee6dbeb3d3e34b9d73a4666cd3bd8759faf9a9da2184b88c47"
     },
     "test_images": {
       "fixtures/anarch/anarch-slow.dol": "A test image with one planted slow frame; never part of a release."

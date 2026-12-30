@@ -3,6 +3,8 @@
 #
 # coverage: the menu, level 0 from its intro to the exit with weapon switches (Y, X), the level-done screen left with
 # Left, level 1 to a death and its restart. The inputs were steered on a host build from the game state.
+# Before Left, once the level-done screen accepts input, right, R and the stick right are held there; the game
+# must not see them.
 = coverage
 4 0000
 2 0100
@@ -898,7 +900,10 @@
 4 0008
 1 0009
 1 0001
-90 0000
+75 0000
+5 0002
+5 0020
+5 0000 e0 80
 2 0001
 45 0000
 6 0009

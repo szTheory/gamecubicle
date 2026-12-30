@@ -8,7 +8,8 @@
                                      with fixtures/anarch/record.json; the table reaches its milestones
   --check-table                      needs a host compiler, no producer: the rebuilt table is the committed one; every
                                      mapped button and the main stick change the expected frames of the coverage and
-                                     controls segments as they should; a malformed tape is refused by the host program
+                                     controls segments as they should, and right, R and the stick right change nothing
+                                     on the level-done screen; a malformed tape is refused by the host program
   --self-test                        offline, no compiler; proves --check reports planted faults, each with its own
                                      message, on a temporary copy of the committed files
   --record [--archive PATH]          local, needs the pinned producer: build both DOLs from two directories, scan
@@ -557,6 +558,39 @@ def cmd_check_table():
                         'the stick %s at %d counts is not held where it would show' % (name, offset))
         require(frames(held_through_removal) != base,
                 'no removal of the pad follows a held stick where keeping the stick would show')
+
+        # On the level-done screen right, R and the stick right would call the save hook, so the platform file does not
+        # report them there. From that screen until the tape holds left to leave it, the frames must be the same with
+        # these three held nowhere and with all three held throughout. Left held there does show, so a button would.
+        bit = dict(BUTTONS)
+        coverage = dict(segments)['coverage']
+        first = next((r[1] for r in parse_table(committed, segments) if r[0] == 'coverage' and r[3] == 2), None)
+        require(first is not None, 'the table has no level-done frames')
+        leave = next((i for i in range(first + 1, len(coverage)) if coverage[i][0] & bit['left']), None)
+        require(leave is not None, 'the tape does not leave the level-done screen with left')
+        drawn = TABLE_HEADER.encode() + b''.join(row + b'\n' for row in rows if row.startswith(b'coverage\t'))
+
+        def on_done_screen(change):
+            """The host table of the coverage segment after change(entry) on the frames polled on that screen; its
+            first row was polled while still playing."""
+            part = [change(entry) if first < i < leave else entry for i, entry in enumerate(coverage)]
+            variant.write_bytes(tape_text([('coverage', part)]))
+            return run_table(program, variant)
+
+        def none_held(entry):
+            return (entry[0] & ~(bit['right'] | bit['R']), min(entry[1], 0x80), *entry[2:])
+
+        def all_held(entry):
+            return (entry[0] | bit['right'] | bit['R'], 0xFF, *entry[2:])
+
+        def left_held(entry):
+            entry = none_held(entry)
+            return (entry[0] | bit['left'], *entry[1:])
+
+        require(on_done_screen(none_held) == drawn and on_done_screen(all_held) == drawn,
+                'right, R or the stick right is reported on the level-done screen')
+        require(on_done_screen(left_held) != drawn, 'no level-done frame is one where a held button would show')
+        variants += 1
 
         variant.write_bytes(read_bounded(TAPE, TAPE_LIMIT) + b'3 zz00\n')
         ran = run_host(program, variant, segments[0][0])
