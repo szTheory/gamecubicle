@@ -12,8 +12,8 @@
   "claim": "model time against this core; hardware-unverified",
   "generated": {
     "dols": {
-      "fixtures/anarch/anarch-slow.dol": "07c53ad1719e55fa09c91c895944e35a2cbe634f0e2da1ba25665bc6662f4f15",
-      "fixtures/anarch/anarch.dol": "9b5be1de456d146cb07a085e457820fa9b0ea011afe0643ba3937617c19a78a4"
+      "fixtures/anarch/anarch-slow.dol": "f58e989064fccaae1af33eb1f08696b8cf1335f4e12c0987d1c7233ee54eb85c",
+      "fixtures/anarch/anarch.dol": "1637b673f975cc248a671c7a4f21cd88dd734b7e8dda3f7497299f7dc0fcffed"
     },
     "table": {
       "fixtures/anarch/expected.tsv": "7a99487dd0611cb9504604f506b122521136a46230c902d8974edfeee32a0748"
@@ -37,7 +37,7 @@
   },
   "profile": 7,
   "project_sources": {
-    "devkit/include/gc_platform.h": "8f9f09b0aab1e9db3faf3569863171fe956045d2714cce76eda8eb46077e15be",
+    "devkit/include/gc_platform.h": "f40d5f6c1fb51aa34e8ae995fcb359ab0bc1ff98ef12fa0989b82cbdb1718d1c",
     "devkit/include/gc_result.h": "5205778aeefb3e766307e8a5ce838907e0b3f30c7eb3186b344e934e9be87998",
     "devkit/include/stddef.h": "48518eebd39099ce8fe1eedec9bc2c0c1774ed7fd8fd44b6dbbd1034fab8cc9b",
     "devkit/include/stdint.h": "43819358014c694d595e0aa2c6911cee627491bb3dbd9ad685055d2a5a91bae3",
@@ -45,7 +45,7 @@
     "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
     "devkit/libc.c": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",
     "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
-    "devkit/platform.c": "b4b6a420fc962bd29b05337a811e3f2e965432f9a035bc7aedd22cf6323915a4",
+    "devkit/platform.c": "b2567d35db4f388b82438fdb88736b013942d2e0474dfda9e3c4459383ae87de",
     "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d",
     "games/anarch/anarch.c": "19c5ed6cdaab8f7585b6f43381d6535094d12a2604cb4cdaee7886e108a29c46"
   },
