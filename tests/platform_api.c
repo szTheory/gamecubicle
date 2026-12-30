@@ -2,7 +2,7 @@
  * field, the buttons the guest read, the time between its presents, and that no field is half drawn. Public API
  * only. The expected bytes are never computed here.
  *
- *   platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape]
+ *   platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape | --wrong-cadence]
  *
  * Without a flag there are four runs: FRAMES.dol with a pad that follows the table's tape; with no pad; with the pad
  * removed halfway; and TEAR.dol, the same source with a planted drawing bug. Every run classifies every field: the
@@ -10,9 +10,10 @@
  * means that the picture on screen was drawn into: this core has no scanout, so it cannot show a flip in the middle
  * of a field.
  *
- * Each flag plants one difference in a run of FRAMES.dol and must find exactly that: exit 42 with its marker on
- * stderr and nothing on stdout. --wrong-frame flips one captured byte of field 9; --wrong-tape holds frame 3's
- * buttons with the A bit flipped. Every other failure exits 1. */
+ * Each flag plants one difference in a run of FRAMES.dol and must find exactly that, through the assertions of the
+ * normal run: exit 42 with its marker on stderr and nothing on stdout. --wrong-frame flips one captured byte in the
+ * lower half of field 9; --wrong-tape holds frame 3's buttons with the A bit flipped; --wrong-cadence moves the
+ * expected time before the present of frame 3. Every other failure exits 1. */
 #include "gamecubicle/gamecubicle.h"
 #include "../devkit/include/gc_platform.h"
 #include "../devkit/include/gc_result.h"
@@ -45,7 +46,7 @@ _Static_assert(GC_BUTTON_MASK == GC_PAD_BUTTON_MASK, "the button masks agree");
 enum {
     DOL_BYTES = 4 * 1024 * 1024, TABLE_BYTES = 64 * 1024, MAX_ROWS = 256, MAX_FRAMES = 64,
     FRAME_BYTES = 320 * 240 * 2, HALF_BYTES = FRAME_BYTES / 2, LINE_BYTES = 19 /* "F nn mmmm tttttttt\n" */,
-    BOUND = 200000000, CADENCE_SLACK = 8, WRONG_SERIAL = 9, WRONG_TAPE_FRAME = 3
+    BOUND = 200000000, CADENCE_SLACK = 8, WRONG_SERIAL = 9, WRONG_TAPE_FRAME = 3, WRONG_STEP_FRAME = 3
 };
 _Static_assert(MAX_FRAMES * LINE_BYTES <= GC_RESULT_LOG_BYTES, "the guest log fits the result block");
 
@@ -173,7 +174,8 @@ static void read_table(const char *path, expectation *e) {
     CHECK(e->frames && masks == e->frames);
     for (unsigned n = 1; n < e->frames; ++n) CHECK(e->step[n]);
     /* What the controls and the removed-pad run rely on. */
-    CHECK(e->count >= WRONG_SERIAL && !e->rows[WRONG_SERIAL - 1].blank && e->frames > WRONG_TAPE_FRAME);
+    CHECK(e->count >= WRONG_SERIAL && !e->rows[WRONG_SERIAL - 1].blank && e->frames > WRONG_TAPE_FRAME &&
+          e->frames > WRONG_STEP_FRAME);
     CHECK(e->tape[e->frames / 2 - 1]);
 }
 
@@ -251,7 +253,7 @@ static void look(const gc_machine *m, gc_video_info *info, unsigned serial, cons
     if (upper >= 0 && lower >= 0 && upper != lower) ++seen->torn;
     int same = same_picture(r);
     if (o->wrong_frame && serial == WRONG_SERIAL && same) { /* plant only on a field that was right */
-        frame[0] ^= 1u;
+        frame[HALF_BYTES] ^= 1u; /* the lower half, so that a comparison of the top half alone misses it */
         same = same_picture(r);
         seen->planted = !same;
     }
@@ -307,34 +309,58 @@ static observation run(const options *o) {
     return seen;
 }
 
-static void fail(const char *what, unsigned where, uint32_t got, uint32_t want) {
-    fprintf(stderr, "platform_api: %s at %u: %" PRIu32 ", not %" PRIu32 "\n", what, where, got, want);
-    exit(1);
-}
-
-static void check_fields(const char *which, const observation *seen) {
-    if (seen->differing) {
-        fprintf(stderr, "platform_api: %s run: %u fields differ from the table, the first is field %u\n", which,
-                seen->differing, seen->first_differing);
-        exit(1);
-    }
-    if (seen->torn) {
-        fprintf(stderr, "platform_api: %s run: %u fields are half drawn\n", which, seen->torn);
-        exit(1);
-    }
-    CHECK(seen->matched == expected.count);
-}
-
 static uint32_t cadence_error(const observation *seen, unsigned n) {
     const uint32_t passed = seen->time[n] - seen->time[n - 1], want = expected.step[n];
     return passed > want ? passed - want : want - passed;
 }
 
+/* The assertions on a run, returned as the set that failed: every field as in the table, none half drawn, the
+ * buttons of every frame and the time before every present. The runs and the failing controls all use this. */
+enum { BAD_FIELDS = 1, BAD_TORN = 2, BAD_BUTTONS = 4, BAD_CADENCE = 8 };
+
+typedef struct {
+    unsigned failed;                 /* BAD_ bits */
+    unsigned masks, late;            /* frames with other buttons, presents off their time */
+    unsigned first_mask, first_late; /* the first frame of each */
+} verdict;
+
+static verdict judge(const observation *seen, const uint32_t *buttons) {
+    verdict v = {0};
+    if (seen->differing || seen->matched != expected.count) v.failed |= BAD_FIELDS;
+    if (seen->torn) v.failed |= BAD_TORN;
+    for (unsigned n = 0; n < expected.frames; ++n)
+        if (seen->mask[n] != buttons[n] && !v.masks++) v.first_mask = n;
+    for (unsigned n = 1; n < expected.frames; ++n)
+        if (cadence_error(seen, n) > CADENCE_SLACK && !v.late++) v.first_late = n;
+    if (v.masks) v.failed |= BAD_BUTTONS;
+    if (v.late) v.failed |= BAD_CADENCE;
+    return v;
+}
+
+static void require_good(const char *which, const observation *seen, const uint32_t *buttons) {
+    const verdict v = judge(seen, buttons);
+    if (!v.failed) return;
+    if (v.failed & BAD_FIELDS)
+        fprintf(stderr, "platform_api: %s run: %u of %u fields match the table; %u differ, the first is field %u\n",
+                which, seen->matched, expected.count, seen->differing, seen->first_differing);
+    if (v.failed & BAD_TORN) fprintf(stderr, "platform_api: %s run: %u fields are half drawn\n", which, seen->torn);
+    if (v.failed & BAD_BUTTONS)
+        fprintf(stderr, "platform_api: %s run: buttons of frame %u: %" PRIu32 ", not %" PRIu32 "\n", which,
+                v.first_mask, seen->mask[v.first_mask], buttons[v.first_mask]);
+    if (v.failed & BAD_CADENCE)
+        fprintf(stderr, "platform_api: %s run: ticks before the present of frame %u: %" PRIu32 ", not %" PRIu32 "\n",
+                which, v.first_late, seen->time[v.first_late] - seen->time[v.first_late - 1],
+                expected.step[v.first_late]);
+    exit(1);
+}
+
 int main(int argc, char **argv) {
-    const int wrong_frame = argc == 5 && !strcmp(argv[4], "--wrong-frame");
-    const int wrong_tape = argc == 5 && !strcmp(argv[4], "--wrong-tape");
-    if (argc != 4 && !wrong_frame && !wrong_tape) {
-        fprintf(stderr, "usage: platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape]\n");
+    const char *flag = argc == 5 ? argv[4] : "";
+    const int wrong_frame = !strcmp(flag, "--wrong-frame"), wrong_tape = !strcmp(flag, "--wrong-tape"),
+              wrong_cadence = !strcmp(flag, "--wrong-cadence");
+    if (argc != 4 && !wrong_frame && !wrong_tape && !wrong_cadence) {
+        fprintf(stderr,
+                "usage: platform_api FRAMES.dol TEAR.dol EXPECTED.tsv [--wrong-frame | --wrong-tape | --wrong-cadence]\n");
         return 1;
     }
     const size_t dol_size = read_file(argv[1], dol, DOL_BYTES);
@@ -346,45 +372,43 @@ int main(int argc, char **argv) {
                               .wrong_frame = wrong_frame, .wrong_tape = wrong_tape};
     const observation first = run(&with_pad);
 
-    if (wrong_frame || wrong_tape) {
-        unsigned masks = 0, late = 0;
-        for (unsigned n = 0; n < frames; ++n) masks += first.mask[n] != expected.tape[n];
-        for (unsigned n = 1; n < frames; ++n) late += cadence_error(&first, n) > CADENCE_SLACK;
-        if (wrong_frame && first.planted && first.differing == 1 && first.first_differing == WRONG_SERIAL &&
-            first.matched == expected.count - 1 && !masks && !late) {
+    if (wrong_frame || wrong_tape || wrong_cadence) {
+        if (wrong_cadence) { /* planted only in a run that was right */
+            require_good("pad", &first, expected.tape);
+            expected.step[WRONG_STEP_FRAME] += 2 * CADENCE_SLACK + 1;
+        }
+        const verdict v = judge(&first, expected.tape);
+        if (wrong_frame && v.failed == BAD_FIELDS && first.planted && first.differing == 1 &&
+            first.first_differing == WRONG_SERIAL && first.matched == expected.count - 1) {
             fprintf(stderr, "EXPECTED_PLATFORM_WRONG_FRAME\n");
             return 42;
         }
-        if (wrong_tape && !first.differing && first.matched == expected.count && masks == 1 &&
-            first.mask[WRONG_TAPE_FRAME] == (expected.tape[WRONG_TAPE_FRAME] ^ GC_PAD_A) && !late) {
+        if (wrong_tape && v.failed == BAD_BUTTONS && v.masks == 1 &&
+            first.mask[WRONG_TAPE_FRAME] == (expected.tape[WRONG_TAPE_FRAME] ^ GC_PAD_A)) {
             fprintf(stderr, "EXPECTED_PLATFORM_WRONG_TAPE\n");
             return 42;
         }
+        if (wrong_cadence && v.failed == BAD_CADENCE && v.late == 1 && v.first_late == WRONG_STEP_FRAME) {
+            fprintf(stderr, "EXPECTED_PLATFORM_WRONG_CADENCE\n");
+            return 42;
+        }
         fprintf(stderr, "platform_api: the planted difference was not seen alone: fields=%u buttons=%u cadence=%u\n",
-                first.differing, masks, late);
+                first.differing, v.masks, v.late);
         return 1;
     }
 
-    check_fields("pad", &first);
-    for (unsigned n = 0; n < frames; ++n)
-        if (first.mask[n] != expected.tape[n]) fail("buttons of frame", n, first.mask[n], expected.tape[n]);
-    for (unsigned n = 1; n < frames; ++n)
-        if (cadence_error(&first, n) > CADENCE_SLACK)
-            fail("ticks before the present of frame", n, first.time[n] - first.time[n - 1], expected.step[n]);
+    require_good("pad", &first, expected.tape);
 
+    static const uint32_t no_buttons[MAX_FRAMES];
     const options without_pad = {.dol = dol, .size = dol_size};
     const observation none = run(&without_pad);
-    check_fields("no-pad", &none);
-    for (unsigned n = 0; n < frames; ++n)
-        if (none.mask[n]) fail("buttons with no pad of frame", n, none.mask[n], 0);
+    require_good("no-pad", &none, no_buttons);
 
     const options pad_removed = {.dol = dol, .size = dol_size, .pad = 1, .removed_from = frames / 2};
     const observation removed = run(&pad_removed);
-    check_fields("removed-pad", &removed);
-    for (unsigned n = 0; n < frames; ++n) {
-        const uint32_t want = n < frames / 2 ? expected.tape[n] : 0u;
-        if (removed.mask[n] != want) fail("buttons around the pad's removal of frame", n, removed.mask[n], want);
-    }
+    uint32_t until_removed[MAX_FRAMES] = {0};
+    memcpy(until_removed, expected.tape, frames / 2 * sizeof *until_removed);
+    require_good("removed-pad", &removed, until_removed);
 
     const options planted = {.dol = tear_dol, .size = tear_size, .pad = 1, .planted_tear = 1};
     const observation tear = run(&planted);

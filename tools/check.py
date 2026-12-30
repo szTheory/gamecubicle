@@ -502,7 +502,7 @@ FPU_LIMITS_PHRASES = (
     "refuses the instruction with no mutation", "no float printf", "no paired singles", "GQR",
     "SysV ABI", "not the libogc EABI", "no libogc/SDK, hardware, retail or third-party GameCube compatibility claim")
 # Phase 75 (75p): the developer kit's platform layer on its committed frame guest. The harness prints a pass line and a
-# report line; its two failing controls take the same three files as its CTest.
+# report line; its three failing controls take the same three files as its CTest.
 PLATFORM_CASES = Floor(("platform_sequence", "platform_tear_detected", "platform_cadence", "platform_pad",
                         "platform_no_pad"))
 PLATFORM_FILES = tuple("fixtures/platform/" + name for name in ("frames.dol", "frames-tear.dol", "expected.tsv"))
@@ -1132,7 +1132,8 @@ SI_STAGES = (
              ctest=("platform_api", "stage_timings_controls"),
              inventories={"platform_api": PLATFORM_CASES},
              exit42=cpu_exact_controls("platform_api", (("--wrong-frame", "EXPECTED_PLATFORM_WRONG_FRAME"),
-                                                        ("--wrong-tape", "EXPECTED_PLATFORM_WRONG_TAPE"))),
+                                                        ("--wrong-tape", "EXPECTED_PLATFORM_WRONG_TAPE"),
+                                                        ("--wrong-cadence", "EXPECTED_PLATFORM_WRONG_CADENCE"))),
              artifacts=("platform_api",),
              hooks=(cpu_hook("tools/platform_reference.py", ("--check",), "PLATFORM_REFERENCE_PASS",
                              "PLATFORM_REFERENCE_PASS fields=34 frames=14"),
