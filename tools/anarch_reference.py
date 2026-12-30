@@ -1,38 +1,85 @@
 #!/usr/bin/env python3
-"""Expected frames and committed guest images of the Anarch game.
+"""Expected frames, committed guest images and admission record of the Anarch game.
 
   --table [--tape PATH --out PATH]   build tests/anarch_host.c with the system compiler (CC, else cc) and write the
                                      expected table for a tape; opens no DOL
+  --check                            offline, no compiler: third_party/anarch is the pinned upstream files and the
+                                     provenance note; every recorded digest, both images, the tape and the table agree
+                                     with fixtures/anarch/record.json
   --record [--archive PATH]          local, needs the pinned producer: build both DOLs from two directories, scan
                                      them, write them and the record
-  --verify [--archive PATH]          local, needs the pinned producer: rebuild both DOLs and the table and compare
-                                     bytes with the committed files and the record
+  --verify [--archive PATH]          local, needs the pinned producer: rebuild both DOLs and the table, compare bytes
+                                     with the committed files, then check
 
 The expected table comes from the host build alone. The DOL recipe, scan and conversion are those of the developer
 kit (tools/devkit_build.py, devkit_scan.py, devkit_dol.py)."""
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devkit_build, devkit_dol, devkit_scan  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TAPE = ROOT / 'fixtures/anarch/tape.txt'
-TABLE = ROOT / 'fixtures/anarch/expected.tsv'
-RECORD = ROOT / 'fixtures/anarch/record.json'
+TAPE_REL = 'fixtures/anarch/tape.txt'
+TABLE_REL = 'fixtures/anarch/expected.tsv'
+RECORD_REL = 'fixtures/anarch/record.json'
+TAPE = ROOT / TAPE_REL
+TABLE = ROOT / TABLE_REL
+RECORD = ROOT / RECORD_REL
 SCHEMA = 'gamecubicle.anarch-admission.v1'
-SOURCES = ['games/anarch/anarch.c', 'devkit/platform.c', 'devkit/libc.c']
+
 GAME_DIR = 'third_party/anarch'
-HEADERS = ['constants.h', 'game.h', 'images.h', 'levels.h', 'palette.h', 'raycastlib.h', 'settings.h', 'texts.h']
+NOTE = GAME_DIR + '/PROVENANCE.md'
+UPSTREAM = {'url': 'https://gitlab.com/drummyfish/anarch', 'commit': '6f90562161200682459e772f1dacb747f23c5f95',
+            'tree': '894d653e863d7dec7f198fe4a1fff7bd06715293', 'license': 'CC0-1.0'}
+# SHA-256 of each vendored file at that commit. These are pins: --record never takes them from the files.
+UPSTREAM_FILES = {
+    'LICENSE': 'a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499',
+    'constants.h': '795aa5ba5570d09557d95d27141408a9f0783140dbf3660a91b971765351d3e5',
+    'game.h': '26ab105c4c77cf0c13b9fbadc399d55678398f0d4da19b0e99b9c1fbc3d4c5a2',
+    'images.h': 'd97a931b1d0c40a7434cd0e05f1b36200c81d1b9680cc97addaec40223a7ead3',
+    'levels.h': '1dd3db21a8c1277762dba71fa4344ae713d681a29b0f6cb1b0892f5b9de140db',
+    'palette.h': 'df04389530c60492f66e2fea76a0ca069caa217a57c623ada78eaf930d429fa3',
+    'raycastlib.h': '88887430a029d9fb5eaf89e5e6fac5d5748ddd4ff0fbc98b7c2f05265bb04a8c',
+    'settings.h': '214fd56147cc50e095abeabf4dd40fc37eabd6b64cd56dcf3491e003a44ab351',
+    'texts.h': '8d27a16062e374fe1f3121e361c612d86791267cdf4d634e2541e6969f854456',
+}
+HEADERS = [name for name in UPSTREAM_FILES if name.endswith('.h')]
+ASSET_HEADERS = ['images.h', 'levels.h', 'palette.h', 'texts.h']
+
+SOURCES = ['games/anarch/anarch.c', 'devkit/platform.c', 'devkit/libc.c']
+# Every project file the image is built from: the sources, the kit start file and link script, and the kit headers.
+PROJECT_SOURCES = SOURCES + ['devkit/start.s', 'devkit/link.ld', 'devkit/include/gc_platform.h',
+                             'devkit/include/gc_result.h', 'devkit/include/stddef.h', 'devkit/include/stdint.h',
+                             'devkit/include/stdlib.h', 'devkit/include/string.h']
+HOST_SOURCE = 'tests/anarch_host.c'  # with games/anarch/anarch.c, what draws the expected frames
+GAME_DOL = 'fixtures/anarch/anarch.dol'
+SLOW_DOL = 'fixtures/anarch/anarch-slow.dol'
 # The committed images with their defines. ANARCH_SLOW_FRAME plants one frame longer than two fields.
-DOLS = {'fixtures/anarch/anarch.dol': (), 'fixtures/anarch/anarch-slow.dol': ('ANARCH_SLOW_FRAME=40',)}
+DOLS = {GAME_DOL: (), SLOW_DOL: ('ANARCH_SLOW_FRAME=40',)}
 HOST_FLAGS = ['-std=c99', '-O2', '-w', '-funsigned-char']
+
+SOURCE_LIMIT = 1 << 20
+RECORD_LIMIT = 64 * 1024
 TAPE_LIMIT = 256 * 1024
 TABLE_LIMIT = 2 * 1024 * 1024
+LIMITS = dict({rel: SOURCE_LIMIT for rel in [NOTE, *PROJECT_SOURCES, HOST_SOURCE]},
+              **{rel: devkit_build.DOL_LIMIT for rel in DOLS}, **{TAPE_REL: TAPE_LIMIT, TABLE_REL: TABLE_LIMIT})
+SEGMENT_LIMIT = 16
+FRAME_LIMIT = 16384
+BUTTON_MASK = 0x1F7F  # GC_BUTTON_MASK of devkit/include/gc_platform.h
+# The picture buffers are at the start of bss and the display takes a 24-bit address: bss ends below 16 MiB.
+BSS_END = 0x81000000
+# A home or temporary directory has no place in a public file.
+PRIVATE_PATH = re.compile(r'~/|/(Users|home|root|private/tmp|private/var|var/folders|tmp)/')
 TABLE_HEADER = ('# Expected frames of the Anarch game, drawn by the host build (tests/anarch_host.c).\n'
                 '# Written by tools/anarch_reference.py --table; never edited by hand,'
                 ' never taken from an emulated run.\n'
                 '# segment\tframe\tdigest\tstate\tlevel\tweapon\thealth\n')
+
+
+class Refused(Exception):
+    pass
 
 
 def fail(msg):
@@ -48,11 +95,21 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_bounded(path, limit):
-    require(Path(path).is_file(), 'missing file ' + str(path))
+def load(root, rel, limit):
+    """(bytes, None) of a regular file under root, or (None, why it is not taken)."""
+    path = Path(root) / rel
+    if path.is_symlink() or not path.is_file():
+        return None, 'missing file ' + rel
     with open(path, 'rb') as f:
         data = f.read(limit + 1)
-    require(len(data) <= limit, 'oversized file ' + str(path))
+    if len(data) > limit:
+        return None, 'oversized file ' + rel
+    return data, None
+
+
+def read_bounded(path, limit):
+    data, problem = load(ROOT, path, limit)
+    require(not problem, problem)
     return data
 
 
@@ -70,7 +127,7 @@ def host_table(tape):
     with tempfile.TemporaryDirectory(prefix='gamecubicle-anarch-') as tmp:
         program = Path(tmp) / 'anarch_host'
         argv = [os.environ.get('CC') or 'cc', *HOST_FLAGS, '-iquote', str(ROOT / 'devkit/include'),
-                '-I', str(ROOT / GAME_DIR), str(ROOT / 'tests/anarch_host.c'), '-o', str(program)]
+                '-I', str(ROOT / GAME_DIR), str(ROOT / HOST_SOURCE), '-o', str(program)]
         built = subprocess.run(argv, cwd=tmp, capture_output=True, timeout=300)
         require(built.returncode == 0, 'the host build failed:\n' + built.stderr.decode(errors='replace')[:4000])
         rows = [TABLE_HEADER.encode()]
@@ -121,12 +178,206 @@ def build_images(archive):
     return images
 
 
-def make_record(images):
-    def digest_of(path, limit):
-        return {path.relative_to(ROOT).as_posix(): sha(read_bounded(path, limit))}
+def text_lines(data, kind):
+    if not data.endswith(b'\n') or b'\0' in data:
+        raise Refused(kind + ': empty, without a final newline, or with a NUL byte')
+    return data[:-1].split(b'\n')
 
-    return {'schema': SCHEMA, 'dols': {rel: sha(image) for rel, image in images.items()},
-            'tape': digest_of(TAPE, TAPE_LIMIT), 'table': digest_of(TABLE, TABLE_LIMIT)}
+
+def need(ok, kind, number, why):
+    if not ok:
+        raise Refused('%s line %d: %s' % (kind, number, why))
+
+
+def parse_tape(data):
+    """[(segment name, [(buttons, stick x, stick y, no pad), ...])] by the grammar of tests/anarch_host.c."""
+    segments, frames = [], 0
+    for number, line in enumerate(text_lines(data, 'tape'), 1):
+        if line.startswith(b'#'):
+            continue
+        if line.startswith(b'='):
+            need(re.fullmatch(rb'= [a-z0-9]{1,31}', line), 'tape', number, 'bad segment name')
+            name = line[2:].decode()
+            need(len(segments) < SEGMENT_LIMIT, 'tape', number, 'too many segments')
+            need(all(name != other for other, _ in segments), 'tape', number, 'segment name used twice')
+            segments.append((name, []))
+            continue
+        need(segments, 'tape', number, 'frames before the first segment')
+        field = line.split(b' ')
+        need(len(field) in (2, 4) and re.fullmatch(rb'[0-9]{1,9}', field[0]) and int(field[0]) > 0,
+             'tape', number, 'bad count or field count')
+        if field[1:] == [b'none']:
+            entry = (0, 0x80, 0x80, True)
+        else:
+            need(re.fullmatch(rb'[0-9a-f]{4}', field[1]), 'tape', number, 'buttons are not four lowercase hex digits')
+            need(not int(field[1], 16) & ~BUTTON_MASK, 'tape', number, 'reserved button bit')
+            need(all(re.fullmatch(rb'[0-9a-f]{2}', f) for f in field[2:]), 'tape', number, 'bad stick bytes')
+            x, y = (int(field[2], 16), int(field[3], 16)) if len(field) == 4 else (0x80, 0x80)
+            entry = (int(field[1], 16), x, y, False)
+        frames += int(field[0])
+        need(frames <= FRAME_LIMIT, 'tape', number, 'too many frames')
+        segments[-1][1].extend([entry] * int(field[0]))
+    if not segments:
+        raise Refused('tape: no segment')
+    for name, entries in segments:
+        if len(entries) < 2 or entries[0] != entries[1]:
+            raise Refused('tape: segment %s does not start with two equal frames' % name)
+    return segments
+
+
+def parse_table(data, segments):
+    """[(segment, frame, digest, state, level, weapon, health)]: exactly the frames of the tape, in order."""
+    want = [(name, i) for name, entries in segments for i in range(len(entries))]
+    rows = []
+    for number, line in enumerate(text_lines(data, 'table'), 1):
+        if line.startswith(b'#'):
+            continue
+        field = line.split(b'\t')
+        need(len(field) == 7, 'table', number, 'not seven fields')
+        need(len(rows) < len(want), 'table', number, 'more rows than the tape has frames')
+        name, frame = want[len(rows)]
+        need(field[0] == name.encode() and field[1] == b'%d' % frame, 'table', number,
+             "the row is not the tape's next frame")
+        need(re.fullmatch(rb'[0-9a-f]{16}', field[2]), 'table', number, 'bad digest')
+        need(all(re.fullmatch(rb'[0-9]{1,9}', f) for f in field[3:]), 'table', number, 'bad number')
+        rows.append((name, frame, field[2].decode(), *(int(f) for f in field[3:])))
+    if len(rows) != len(want):
+        raise Refused('table: fewer rows than the tape has frames')
+    return rows
+
+
+def vendored_errors(root):
+    """Why third_party/anarch is not exactly the pinned upstream files and the provenance note."""
+    directory = Path(root) / GAME_DIR
+    names = [*UPSTREAM_FILES, Path(NOTE).name]
+    present = sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
+    errors = ['extra file %s/%s' % (GAME_DIR, name) for name in present if name not in names]
+    for name in names:
+        rel = GAME_DIR + '/' + name
+        data, problem = load(root, rel, SOURCE_LIMIT)
+        if problem:
+            errors.append(problem)
+        elif name in UPSTREAM_FILES and sha(data) != UPSTREAM_FILES[name]:
+            errors.append('changed %s: not the bytes of upstream commit %s' % (rel, UPSTREAM['commit'][:7]))
+    return errors
+
+
+def read_files(root):
+    """({repository path: bytes} of the recorded files, messages for those that cannot be taken). What lies in
+    third_party/anarch is reported by vendored_errors."""
+    files, errors = {}, []
+    for rel, limit in LIMITS.items():
+        data, problem = load(root, rel, limit)
+        if not problem:
+            files[rel] = data
+        elif not rel.startswith(GAME_DIR + '/'):
+            errors.append(problem)
+    return files, errors
+
+
+def make_record(files):
+    """The record of these file contents. A file that is not given is recorded as None, which equals nothing."""
+    def digests(paths):
+        return {rel: sha(files[rel]) if rel in files else None for rel in paths}
+
+    return {
+        'schema': SCHEMA,
+        'profile': 7,
+        'picture': {'game': '160x120', 'buffer': '320x240', 'ray_subsample': 2, 'frames_per_second': 30},
+        'claim': 'model time against this core; hardware-unverified',
+        'upstream': dict(UPSTREAM, files={GAME_DIR + '/' + name: digest for name, digest in UPSTREAM_FILES.items()},
+                         provenance=digests([NOTE])),
+        'project_sources': digests(PROJECT_SOURCES),
+        'tools': {'producer': devkit_build.pinned(), 'flags': devkit_build.flag_record(), 'optimization': 'O2',
+                  'includes': [GAME_DIR], 'defines': {rel: list(defines) for rel, defines in DOLS.items()}},
+        'assets': {'files': [GAME_DIR + '/' + name for name in ASSET_HEADERS], 'license': UPSTREAM['license'],
+                   'origin': 'The images, levels, texts and palette are the ones in these upstream headers,'
+                             ' under the upstream CC0.'},
+        'generated': {
+            'dols': digests(DOLS),
+            'test_images': {SLOW_DOL: 'A test image with one planted slow frame; never part of a release.'},
+            'tape': digests([TAPE_REL]),
+            'table': digests([TABLE_REL]),
+            'table_origin': 'Built on the host from games/anarch/anarch.c, the upstream headers and the table builder;'
+                            ' never taken from an emulated run.',
+            'table_builder': digests([HOST_SOURCE]),
+        },
+        'redistribution': 'The owner approved on 2026-12-28 publishing the pinned source, its license and the game'
+                          ' file built from it, once the checks pass.',
+    }
+
+
+def record_differences(want, got, where=()):
+    """A message for every place where the record got is not want. A None in want is a file already reported."""
+    if want is None:
+        return
+    if isinstance(want, dict) and isinstance(got, dict):
+        for key in sorted(set(want) | set(got)):
+            if key not in got:
+                yield 'the record lacks ' + ' / '.join((*where, key))
+            elif key not in want:
+                yield 'the record has an unknown entry ' + ' / '.join((*where, key))
+            else:
+                yield from record_differences(want[key], got[key], (*where, key))
+    elif want != got:
+        # A file digest is the value under the file's path.
+        if isinstance(want, str) and re.fullmatch(r'[0-9a-f]{64}', want) and '/' in where[-1]:
+            yield 'digest mismatch ' + where[-1]
+        else:
+            yield 'the record differs at ' + (' / '.join(where) or 'the top')
+
+
+def image_errors(files):
+    """Both images pass the profile 7 scan, keep bss below 16 MiB and are not the same bytes."""
+    errors = []
+    keys = devkit_scan.admitted_keys(7)
+    for rel in DOLS:
+        if rel not in files:
+            continue
+        try:
+            devkit_scan.scan_dol(files[rel], keys)
+        except devkit_scan.Refused as e:
+            errors.append('scan refused %s: %s' % (rel, e))
+            continue
+        address, size = struct.unpack_from('>II', files[rel], 0xD8)
+        if not (size and 0x80000000 <= address and address + size <= BSS_END):
+            errors.append('%s: bss of %d bytes at 0x%08x does not lie in the first 16 MiB' % (rel, size, address))
+    if GAME_DOL in files and files.get(GAME_DOL) == files.get(SLOW_DOL):
+        errors.append('the two images are the same bytes: %s holds no slow frame' % SLOW_DOL)
+    return errors
+
+
+def validate(record, root):
+    """Every way the files under root and the record disagree, as messages; empty when they agree."""
+    files, errors = read_files(root)
+    errors = vendored_errors(root) + errors
+    errors += record_differences(make_record(files), record)
+    errors += image_errors(files)
+    try:
+        if TAPE_REL in files:
+            segments = parse_tape(files[TAPE_REL])
+            if TABLE_REL in files:
+                parse_table(files[TABLE_REL], segments)
+    except Refused as e:
+        errors.append(str(e))
+    for label, text in (('the record', json.dumps(record)), (NOTE, files.get(NOTE, b'').decode(errors='replace'))):
+        if PRIVATE_PATH.search(text):
+            errors.append('a home or temporary path in ' + label)
+    return errors
+
+
+def load_record(root):
+    data, problem = load(root, RECORD_REL, RECORD_LIMIT)
+    require(not problem, problem)
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError):
+        fail('the record is not JSON')
+
+
+def require_valid(record, root, what):
+    errors = validate(record, root)
+    require(not errors, what + ': ' + '; '.join(errors))
 
 
 def write_file(path, data):
@@ -143,11 +394,28 @@ def cmd_table(tape, out):
     print('ANARCH_TABLE rows=%d' % rows)
 
 
+def cmd_check():
+    require_valid(load_record(ROOT), ROOT, 'check failed')
+    segments = parse_tape(read_bounded(TAPE, TAPE_LIMIT))
+    print('ANARCH_REFERENCE_PASS files=%d frames=%d segments=%d'
+          % (len(UPSTREAM_FILES), sum(len(entries) for _, entries in segments), len(segments)))
+
+
 def cmd_record(archive):
+    errors = vendored_errors(ROOT)
+    require(not errors, 'nothing recorded: ' + '; '.join(errors))
+    try:
+        parse_table(read_bounded(TABLE, TABLE_LIMIT), parse_tape(read_bounded(TAPE, TAPE_LIMIT)))
+    except Refused as e:
+        fail('nothing recorded: ' + str(e))
     images = build_images(archive)
     for rel, image in images.items():
         write_file(ROOT / rel, image)
-    write_file(RECORD, (json.dumps(make_record(images), indent=2, sort_keys=True) + '\n').encode())
+    files, errors = read_files(ROOT)
+    require(not errors, 'no record written: ' + '; '.join(errors))
+    record = make_record(files)
+    require_valid(record, ROOT, 'no record written')
+    write_file(RECORD, (json.dumps(record, indent=2, sort_keys=True) + '\n').encode())
     print('ANARCH_RECORD ' + ' '.join('%s=%d' % (Path(rel).name, len(image)) for rel, image in images.items()))
 
 
@@ -156,8 +424,7 @@ def cmd_verify(archive):
     images = build_images(archive)
     for rel, image in images.items():
         require(read_bounded(ROOT / rel, devkit_build.DOL_LIMIT) == image, 'rebuilt bytes differ from ' + rel)
-    require(json.loads(read_bounded(RECORD, TAPE_LIMIT)) == make_record(images),
-            'the record differs from the rebuilt files')
+    require_valid(load_record(ROOT), ROOT, 'the rebuilt files match, the record does not')
     print('ANARCH_VERIFY_PASS dols=%d' % len(images))
 
 
@@ -165,6 +432,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument('--table', action='store_true')
+    what.add_argument('--check', action='store_true')
     what.add_argument('--record', action='store_true')
     what.add_argument('--verify', action='store_true')
     parser.add_argument('--tape')
@@ -176,6 +444,8 @@ def main():
         # Another tape never overwrites the committed table.
         require(args.tape is None or args.out is not None, '--tape needs --out')
         cmd_table(args.tape or TAPE, args.out or TABLE)
+    elif args.check:
+        cmd_check()
     elif args.record:
         cmd_record(args.archive)
     else:
