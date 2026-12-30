@@ -7,8 +7,8 @@
                                      provenance note; every recorded digest, both images, the tape and the table agree
                                      with fixtures/anarch/record.json; the table reaches its milestones
   --check-table                      needs a host compiler, no producer: the rebuilt table is the committed one; every
-                                     mapped button and the main stick change the expected frames as they should; a
-                                     malformed tape is refused by the host program
+                                     mapped button and the main stick change the expected frames of the coverage and
+                                     controls segments as they should; a malformed tape is refused by the host program
   --self-test                        offline, no compiler; proves --check reports planted faults, each with its own
                                      message, on a temporary copy of the committed files
   --record [--archive PATH]          local, needs the pinned producer: build both DOLs from two directories, scan
@@ -88,6 +88,9 @@ MILESTONES = {
                  ('menu after playing', 8, None), ('playing after the menu', 1, None)),
 }
 WEAPON_CHANGES = 2  # between two playing frames of the coverage segment
+# One segment per level. Each must hold this many frames of play on its level, with A held in some of them.
+LEVEL_SEGMENTS = tuple('level%d' % level for level in range(10))
+LEVEL_PLAYING = 60
 # The picture buffers are at the start of bss and the display takes a 24-bit address: bss ends below 16 MiB.
 BSS_END = 0x81000000
 # A home or temporary directory has no place in a public file.
@@ -283,8 +286,9 @@ def parse_table(data, segments):
     return rows
 
 
-def milestone_errors(rows):
-    """The first milestone each segment of the parsed table does not reach, and too few weapon changes."""
+def milestone_errors(rows, segments):
+    """The first milestone each segment of the parsed table does not reach, too few weapon changes, and each level
+    segment without enough play or without firing."""
     errors = []
     for segment, wanted in MILESTONES.items():
         at = iter([row for row in rows if row[0] == segment])
@@ -297,6 +301,13 @@ def milestone_errors(rows):
     changes = sum(a[3] == b[3] == 1 and a[5] != b[5] for a, b in zip(coverage, coverage[1:]))
     if changes < WEAPON_CHANGES:
         errors.append('table: segment coverage lacks the milestone "two weapon changes while playing"')
+    entries = dict(segments)
+    fire = dict(BUTTONS)['A']
+    for level, segment in enumerate(LEVEL_SEGMENTS):
+        playing = [row[1] for row in rows if row[0] == segment and row[3] == 1 and row[4] == level]
+        if len(playing) < LEVEL_PLAYING or not any(entries[segment][frame][0] & fire for frame in playing):
+            errors.append('table: segment %s lacks the milestone "%d frames of play on its level with A held in some"'
+                          % (segment, LEVEL_PLAYING))
     return errors
 
 
@@ -411,7 +422,7 @@ def validate(record, root):
         if TAPE_REL in files:
             segments = parse_tape(files[TAPE_REL])
             if TABLE_REL in files:
-                errors += milestone_errors(parse_table(files[TABLE_REL], segments))
+                errors += milestone_errors(parse_table(files[TABLE_REL], segments), segments)
     except Refused as e:
         errors.append(str(e))
     for label, text in (('the record', json.dumps(record)), (NOTE, files.get(NOTE, b'').decode(errors='replace'))):
