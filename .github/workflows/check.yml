@@ -67,7 +67,8 @@ jobs:
       - name: Install adapter build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libssl-dev python3
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libssl-dev python3 \
+            retroarch xvfb xauth xdotool
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -102,6 +103,36 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 -I tools/field_time.py --require-host linux-x86_64
+      - name: Build the libretro core for Anarch
+        run: |
+          started=$(date +%s)
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 tools/deck_build.py --libretro-header "$RUNNER_TEMP/libretro-api/libretro.h" --output "$RUNNER_TEMP/anarch-core" >/dev/null
+          echo "GATE_STAGE name=adapter_anarch_build seconds=$(($(date +%s) - started))"
+      - name: Anarch colour table matches the host build
+        run: |
+          started=$(date +%s)
+          python3 tools/anarch_xrgb.py --self-test
+          python3 tools/anarch_xrgb.py --check
+          echo "GATE_STAGE name=adapter_anarch_table seconds=$(($(date +%s) - started))"
+      - name: Anarch through the libretro callbacks
+        # Every frame of the tape, every control the game uses, and save and resume.
+        run: |
+          started=$(date +%s)
+          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch \
+            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol
+          echo "GATE_STAGE name=adapter_anarch_replay seconds=$(($(date +%s) - started))"
+      - name: Anarch in the installed core under headless RetroArch
+        # The second run holds no A and must end with status 42.
+        run: |
+          started=$(date +%s)
+          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \
+            --work "$RUNNER_TEMP/anarch-retroarch"
+          status=0
+          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \
+            --work "$RUNNER_TEMP/anarch-retroarch-wrong" --wrong-input || status=$?
+          test "$status" -eq 42
+          echo "GATE_STAGE name=adapter_anarch_retroarch seconds=$(($(date +%s) - started))"
 
   ci-ok:
     name: ci-ok
