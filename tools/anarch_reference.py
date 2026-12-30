@@ -5,7 +5,10 @@
                                      expected table for a tape; opens no DOL
   --check                            offline, no compiler: third_party/anarch is the pinned upstream files and the
                                      provenance note; every recorded digest, both images, the tape and the table agree
-                                     with fixtures/anarch/record.json
+                                     with fixtures/anarch/record.json; the table reaches its milestones
+  --check-table                      needs a host compiler, no producer: the rebuilt table is the committed one; every
+                                     mapped button and the main stick change the expected frames as they should; a
+                                     malformed tape is refused by the host program
   --self-test                        offline, no compiler; proves --check reports planted faults, each with its own
                                      message, on a temporary copy of the committed files
   --record [--archive PATH]          local, needs the pinned producer: build both DOLs from two directories, scan
@@ -15,7 +18,7 @@
 
 The expected table comes from the host build alone. The DOL recipe, scan and conversion are those of the developer
 kit (tools/devkit_build.py, devkit_scan.py, devkit_dol.py)."""
-import argparse, copy, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
+import argparse, copy, hashlib, itertools, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -70,6 +73,21 @@ LIMITS = dict({rel: SOURCE_LIMIT for rel in [NOTE, *PROJECT_SOURCES, HOST_SOURCE
 SEGMENT_LIMIT = 16
 FRAME_LIMIT = 16384
 BUTTON_MASK = 0x1F7F  # GC_BUTTON_MASK of devkit/include/gc_platform.h
+# The twelve GC_BUTTON_ bits of that header; the game maps every one.
+BUTTONS = (('left', 0x0001), ('right', 0x0002), ('down', 0x0004), ('up', 0x0008), ('Z', 0x0010), ('R', 0x0020),
+           ('L', 0x0040), ('A', 0x0100), ('B', 0x0200), ('X', 0x0400), ('Y', 0x0800), ('Start', 0x1000))
+STICK_DEAD = 40  # games/anarch/anarch.c: an axis counts once it is more than this from 0x80
+# (name, the D-pad bit it stands for, its axis in a tape entry, the sign of its offset from 0x80)
+STICK_DIRECTIONS = (('right', 0x0002, 1, 1), ('left', 0x0001, 1, -1), ('up', 0x0008, 2, 1), ('down', 0x0004, 2, -1))
+# What the table must reach, in this order: (name, game state, level or None). The states are those of game.h.
+# tests/anarch_api.c holds the same list.
+MILESTONES = {
+    'coverage': (('menu', 8, None), ('level start', 7, None), ('playing', 1, None), ('level 0 exit', 2, 0),
+                 ('level 1 start', 7, 1), ('level 1 playing', 1, 1), ('death', 3, None), ('restart', 1, None)),
+    'controls': (('playing', 1, None), ('map', 6, None), ('playing after the map', 1, None),
+                 ('menu after playing', 8, None), ('playing after the menu', 1, None)),
+}
+WEAPON_CHANGES = 2  # between two playing frames of the coverage segment
 # The picture buffers are at the start of bss and the display takes a 24-bit address: bss ends below 16 MiB.
 BSS_END = 0x81000000
 # A home or temporary directory has no place in a public file.
@@ -126,24 +144,38 @@ def segment_names(tape):
     return names
 
 
-def host_table(tape):
-    """Build the host program in a temporary directory, run it once per segment, return the table bytes."""
-    names = segment_names(tape)
-    with tempfile.TemporaryDirectory(prefix='gamecubicle-anarch-') as tmp:
-        program = Path(tmp) / 'anarch_host'
-        argv = [os.environ.get('CC') or 'cc', *HOST_FLAGS, '-iquote', str(ROOT / 'devkit/include'),
-                '-I', str(ROOT / GAME_DIR), str(ROOT / HOST_SOURCE), '-o', str(program)]
-        built = subprocess.run(argv, cwd=tmp, capture_output=True, timeout=300)
-        require(built.returncode == 0, 'the host build failed:\n' + built.stderr.decode(errors='replace')[:4000])
-        rows = [TABLE_HEADER.encode()]
-        for name in names:
-            ran = subprocess.run([str(program), str(Path(tape).resolve()), name], cwd=tmp, capture_output=True,
-                                 timeout=600)
-            require(ran.returncode == 0, 'the host run failed: ' + ran.stderr.decode(errors='replace')[:4000])
-            rows.append(ran.stdout)
+def build_host(tmp):
+    """The host program, compiled into the temporary directory tmp."""
+    program = Path(tmp) / 'anarch_host'
+    argv = [os.environ.get('CC') or 'cc', *HOST_FLAGS, '-iquote', str(ROOT / 'devkit/include'),
+            '-I', str(ROOT / GAME_DIR), str(ROOT / HOST_SOURCE), '-o', str(program)]
+    built = subprocess.run(argv, cwd=tmp, capture_output=True, timeout=300)
+    require(built.returncode == 0, 'the host build failed:\n' + built.stderr.decode(errors='replace')[:4000])
+    return program
+
+
+def run_host(program, tape, name):
+    """The finished process of one segment of the tape."""
+    return subprocess.run([str(program), str(Path(tape).resolve()), name], cwd=program.parent, capture_output=True,
+                          timeout=600)
+
+
+def run_table(program, tape):
+    """The table bytes of a tape: the host program runs once per segment."""
+    rows = [TABLE_HEADER.encode()]
+    for name in segment_names(tape):
+        ran = run_host(program, tape, name)
+        require(ran.returncode == 0, 'the host run failed: ' + ran.stderr.decode(errors='replace')[:4000])
+        rows.append(ran.stdout)
     table = b''.join(rows)
     require(len(table) <= TABLE_LIMIT, 'the table is too large')
     return table
+
+
+def host_table(tape):
+    """Build the host program in a temporary directory, run it once per segment, return the table bytes."""
+    with tempfile.TemporaryDirectory(prefix='gamecubicle-anarch-') as tmp:
+        return run_table(build_host(tmp), tape)
 
 
 def copy_tree(dst):
@@ -249,6 +281,23 @@ def parse_table(data, segments):
     if len(rows) != len(want):
         raise Refused('table: fewer rows than the tape has frames')
     return rows
+
+
+def milestone_errors(rows):
+    """The first milestone each segment of the parsed table does not reach, and too few weapon changes."""
+    errors = []
+    for segment, wanted in MILESTONES.items():
+        at = iter([row for row in rows if row[0] == segment])
+        for name, state, level in wanted:
+            # any() stops at the match, so the next milestone is looked for after it.
+            if not any(row[3] == state and level in (None, row[4]) for row in at):
+                errors.append('table: segment %s lacks the milestone "%s"' % (segment, name))
+                break
+    coverage = [row for row in rows if row[0] == 'coverage']
+    changes = sum(a[3] == b[3] == 1 and a[5] != b[5] for a, b in zip(coverage, coverage[1:]))
+    if changes < WEAPON_CHANGES:
+        errors.append('table: segment coverage lacks the milestone "two weapon changes while playing"')
+    return errors
 
 
 def vendored_errors(root):
@@ -362,7 +411,7 @@ def validate(record, root):
         if TAPE_REL in files:
             segments = parse_tape(files[TAPE_REL])
             if TABLE_REL in files:
-                parse_table(files[TABLE_REL], segments)
+                errors += milestone_errors(parse_table(files[TABLE_REL], segments))
     except Refused as e:
         errors.append(str(e))
     for label, text in (('the record', json.dumps(record)), (NOTE, files.get(NOTE, b'').decode(errors='replace'))):
@@ -406,6 +455,104 @@ def cmd_check():
           % (len(UPSTREAM_FILES), sum(len(entries) for _, entries in segments), len(segments)))
 
 
+def tape_text(segments):
+    """The tape of parsed segments, run-length encoded."""
+    lines = []
+    for name, entries in segments:
+        lines.append('= ' + name)
+        for (buttons, x, y, none), run in itertools.groupby(entries):
+            count = sum(1 for _ in run)
+            lines.append('%d none' % count if none else '%d %04x %02x %02x' % (count, buttons, x, y))
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def centred(entry, direction, low, high, press=False):
+    """The entry with its stick offset in this direction, if it is from low to high, moved to the centre; press also
+    holds the D-pad button of the direction."""
+    _, bit, axis, sign = direction
+    if not low <= (entry[axis] - 0x80) * sign <= high:
+        return entry
+    changed = list(entry)
+    changed[axis] = 0x80
+    if press:
+        changed[0] |= bit
+    return tuple(changed)
+
+
+def held_through_removal(entries):
+    """The entries with the pad never removed while a stick is deflected: what a guest that keeps the stick sees."""
+    out = []
+    for entry in entries:
+        if entry[3] and out and (out[-1][1], out[-1][2]) != (0x80, 0x80):
+            entry = out[-1]
+        out.append(entry)
+    return out
+
+
+def cmd_check_table():
+    committed = read_bounded(TABLE, TABLE_LIMIT)
+    segments = parse_tape(read_bounded(TAPE, TAPE_LIMIT))
+    missing = [name for name in MILESTONES if name not in dict(segments)]
+    require(not missing, 'the tape lacks the segment ' + ', '.join(missing))
+    entries = [entry for name, part in segments if name in MILESTONES for entry in part]
+    with tempfile.TemporaryDirectory(prefix='gamecubicle-anarch-') as tmp:
+        program = build_host(tmp)
+        require(run_table(program, TAPE) == committed, 'the rebuilt table differs from the committed one')
+        variant = Path(tmp) / 'variant.txt'
+
+        def frames(change):
+            """The host rows of the two segments after change(entries) on each of them."""
+            variant.write_bytes(tape_text([(name, change(part)) for name, part in segments if name in MILESTONES]))
+            return run_table(program, variant)
+
+        def each(function):
+            return frames(lambda part: [function(entry) for entry in part])
+
+        base = frames(list)
+        rows = [line for line in committed.split(b'\n')
+                if line.split(b'\t')[0].decode(errors='replace') in MILESTONES]
+        require(rows and all(line in base for line in rows), 'the rewritten tape does not draw the committed frames')
+        variants = 0
+        # Every mapped button is exercised: the frames change without it.
+        for name, bit in BUTTONS:
+            require(any(entry[0] & bit for entry in entries), 'the tape never holds ' + name)
+            require(each(lambda entry: (entry[0] & ~bit, *entry[1:])) != base, 'removing %s changes nothing' % name)
+            variants += 1
+
+        # Past the dead zone the stick is the D-pad; inside it the stick is nothing.
+        def as_dpad(entry):
+            for direction in STICK_DIRECTIONS:
+                entry = centred(entry, direction, STICK_DEAD + 1, 0x80, press=True)
+            return entry
+
+        def without_small(entry):
+            for direction in STICK_DIRECTIONS:
+                entry = centred(entry, direction, 1, STICK_DEAD)
+            return entry
+
+        require(each(as_dpad) == base, 'the D-pad does not draw what the stick draws past %d counts' % STICK_DEAD)
+        variants += 1
+        for direction in STICK_DIRECTIONS:
+            require(any(centred(e, direction, 1, STICK_DEAD) != e for e in entries),
+                    'the tape never holds the stick %s by %d counts or less' % (direction[0], STICK_DEAD))
+        require(each(without_small) == base, 'a stick offset of %d counts or less moves something' % STICK_DEAD)
+        variants += 1
+
+        # The two comparisons above can fail: each threshold side is held where one count more or less would show.
+        for direction in STICK_DIRECTIONS:
+            name = direction[0]
+            for offset, press in ((STICK_DEAD, True), (STICK_DEAD + 1, False)):
+                require(each(lambda e: centred(e, direction, offset, offset, press)) != base,
+                        'the stick %s at %d counts is not held where it would show' % (name, offset))
+        require(frames(held_through_removal) != base,
+                'no removal of the pad follows a held stick where keeping the stick would show')
+
+        variant.write_bytes(read_bounded(TAPE, TAPE_LIMIT) + b'3 zz00\n')
+        ran = run_host(program, variant, segments[0][0])
+        require(ran.returncode != 0 and b'malformed tape' in ran.stderr, 'the host program takes a malformed tape line')
+    print('ANARCH_TABLE_PASS frames=%d variants=%d' % (sum(len(part) for _, part in segments), variants))
+
+
 def flip_byte(path, at):
     data = bytearray(path.read_bytes())
     data[at] ^= 1
@@ -440,6 +587,19 @@ def plant_table_digit(tree, record):
     (tree / TABLE_REL).write_bytes(b'\n'.join(lines))
 
 
+def plant_cut_before_level_done(tree, record):
+    """Tape and table end the coverage segment just before the level-done screen, with their digests recorded."""
+    lines = (tree / TABLE_REL).read_bytes().split(b'\n')
+    cut = next(int(f[1]) for f in (line.split(b'\t') for line in lines) if f[0] == b'coverage' and f[3] == b'2')
+    kept = [line for line in lines
+            if not (line.startswith(b'coverage\t') and int(line.split(b'\t')[1]) >= cut)]
+    segments = parse_tape((tree / TAPE_REL).read_bytes())
+    tape = tape_text([(name, part[:cut] if name == 'coverage' else part) for name, part in segments])
+    for kind, rel, data in (('tape', TAPE_REL, tape), ('table', TABLE_REL, b'\n'.join(kept))):
+        (tree / rel).write_bytes(data)
+        record['generated'][kind][rel] = sha(data)
+
+
 # (name, what it plants in a copied tree or its record, what the one message must hold)
 PLANTED = (
     ('one flipped byte in game.h', lambda tree, record: flip_byte(tree / GAME_DIR / 'game.h', 1000),
@@ -465,6 +625,8 @@ PLANTED = (
     ('a slow image whose define did not take',
      lambda tree, record: record_image(tree, record, SLOW_DOL, (tree / GAME_DOL).read_bytes()),
      ('the two images are the same bytes',)),
+    ('a table cut before the level-done screen', plant_cut_before_level_done,
+     ('segment coverage lacks the milestone "level 0 exit"',)),
 )
 
 
@@ -522,6 +684,7 @@ def main():
     what = parser.add_mutually_exclusive_group(required=True)
     what.add_argument('--table', action='store_true')
     what.add_argument('--check', action='store_true')
+    what.add_argument('--check-table', action='store_true')
     what.add_argument('--self-test', action='store_true')
     what.add_argument('--record', action='store_true')
     what.add_argument('--verify', action='store_true')
@@ -536,6 +699,8 @@ def main():
         cmd_table(args.tape or TAPE, args.out or TABLE)
     elif args.check:
         cmd_check()
+    elif args.check_table:
+        cmd_check_table()
     elif args.self_test:
         cmd_self_test()
     elif args.record:
