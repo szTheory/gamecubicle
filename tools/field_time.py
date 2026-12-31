@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Measure time per field on this host with an admitted DOL. See docs/field-timing.md.
 
-python3 -I tools/field_time.py [--require-host CLASS] [--json-out PATH]
+python3 -I tools/field_time.py [--workload relay|anarch] [--require-host CLASS] [--json-out PATH]
 python3 -I tools/field_time.py --self-test
 
 Builds tools/field_time.c with the core sources outside the repository, replays the
-committed pad tape, and prints a summary and one FIELD_TIME_RECORD line. The host
-class is derived from observed facts and cannot be set; an emulator that does not name
-itself is not detected. Not part of tools/check.py or CTest.
+committed pad tape of the workload (relay unless named), checks every frame, and prints
+a summary and one FIELD_TIME_RECORD line. The host class is derived from observed facts
+and cannot be set; an emulator that does not name itself is not detected. Not part of
+tools/check.py or CTest.
 
 Exit: 0 ran, 1 harness failure, 2 usage, 3 workload drift, 4 host differs from
 --require-host. A slow result never changes the exit status.
@@ -20,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -31,22 +33,40 @@ import bench  # FLAGS, command, clean_environment, json_out_allowed
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / 'tools/field_time.c'
 SCHEMA = 'gamecubicle.field-time/1'
-WORKLOAD = {
-    'name': 'relay',
-    'dol': 'fixtures/vector-relay/game.dol',
-    'dol_sha256': '1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e',
-    'tape': 'fixtures/vector-relay/frames.tsv',
-    'profile': 'homebrew-paired-1',  # profile 9, set by the driver
+# The driver sets the profile and holds its own DOL and row caps; dol_cap here is the same figure.
+WORKLOADS = {
+    'relay': {
+        'name': 'relay',
+        'dol': 'fixtures/vector-relay/game.dol',
+        'dol_sha256': '1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e',
+        'dol_cap': 32768,
+        'tape': 'fixtures/vector-relay/frames.tsv',  # the driver reads it as it is
+        'profile': 'homebrew-paired-1',
+        'fields_per_pass': 309,
+        'passes': 3,
+        'timeout': 600,
+    },
+    'anarch': {
+        'name': 'anarch',
+        'dol': 'fixtures/anarch/anarch.dol',
+        'dol_sha256': 'bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5',  # record.json
+        'dol_cap': 262144,
+        'tape': 'fixtures/anarch/tape.txt',
+        'table': 'fixtures/anarch/expected.tsv',  # one digest per game frame, drawn by the host build
+        'segment': 'coverage',
+        'segment_frames': 2781,
+        'profile': 'homebrew-cpu-1',
+        'fields_per_pass': 5562,  # two for each game frame of the segment
+        'passes': 1,
+        'timeout': 1800,  # a slow host has to finish: slowness is a result, not a failure
+    },
 }
-DOL_CAP = 32768
-TAPE_CAP = 1 << 20
-FIELDS_PER_PASS = 309
+TAPE_CAP = 1 << 20  # each tape and table file
+TAPE_LINE = re.compile(r'([1-9][0-9]{0,4}) (?:(none)|([0-9a-f]{4})(?: ([0-9a-f]{2}) ([0-9a-f]{2}))?)')
 FIELD_WORK = 2702700
-PASSES = 3
 BUDGET_NS = 16683333  # 1001/60000 s
 TCG_SIGNATURE = b'TCGTCGTCGTCG'  # CPUID leaf 0x40000000 under QEMU's TCG emulator
 BUILD_TIMEOUT = 600
-DRIVER_TIMEOUT = 600
 TARGETS = ('steam-deck', 'linux-x86_64')
 ARRAYS = ('advance_ns', 'read_ns', 'cpu_ns')
 DRIVER_KEYS = frozenset(('pass', 'clock', 'cpu_clock', 'rows', 'instructions_per_field') + ARRAYS)
@@ -165,9 +185,56 @@ def read_capped(path, cap, what):
     return data
 
 
-def check_dol(path, expected):
-    if hashlib.sha256(read_capped(path, DOL_CAP, 'DOL')).hexdigest() != expected:
+def check_dol(path, workload):
+    if hashlib.sha256(read_capped(path, workload['dol_cap'], 'DOL')).hexdigest() != workload['dol_sha256']:
         fail('DOL SHA-256 differs from the workload table')
+
+
+def segment_pads(text, workload):
+    """(none, buttons, stick_x, stick_y) for each game frame of the workload's segment of an Anarch tape."""
+    pads, current = [], None
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith('= '):
+            current = line[2:]
+        elif not line.startswith('#') and current == workload['segment']:
+            match = TAPE_LINE.fullmatch(line)
+            if not match or len(pads) + int(match[1]) > workload['segment_frames']:
+                fail('tape line %d: not "count buttons [stickX stickY]", or too many frames' % number)
+            pad = (1, 0, 128, 128) if match[2] else (0, int(match[3], 16), int(match[4] or '80', 16),
+                                                     int(match[5] or '80', 16))
+            pads += [pad] * int(match[1])
+    return pads
+
+
+def segment_digests(text, segment):
+    """The frame digests of one segment of the table, in frame order."""
+    digests = []
+    for line in text.splitlines():
+        fields = line.split('\t')
+        if line.startswith('#') or fields[0] != segment:
+            continue
+        if len(fields) != 7 or fields[1] != str(len(digests)) or not re.fullmatch('[0-9a-f]{16}', fields[2]):
+            fail('table row of frame %d' % len(digests))
+        digests.append(fields[2])
+    return digests
+
+
+def driver_rows(workload, work):
+    """The file the driver replays. The relay tape already is one. For anarch, one line per game frame is written
+    from the tape and the table: none, buttons, stick bytes and the expected digest."""
+    tape = ROOT / workload['tape']
+    if 'table' not in workload:
+        return tape
+    pads = segment_pads(read_capped(tape, TAPE_CAP, 'tape').decode('ascii'), workload)
+    digests = segment_digests(read_capped(ROOT / workload['table'], TAPE_CAP, 'table').decode('ascii'),
+                              workload['segment'])
+    if len(pads) != workload['segment_frames'] or len(digests) != workload['segment_frames']:
+        fail('segment %s has %d tape frames and %d table rows, not %d' %
+             (workload['segment'], len(pads), len(digests), workload['segment_frames']))
+    frames = list(zip(pads, digests))[:workload['fields_per_pass'] // 2]
+    rows = work / 'frames.txt'
+    rows.write_text(''.join('%d %d %d %d %s\n' % (pad + (digest,)) for pad, digest in frames))
+    return rows
 
 
 def require_compiler(lookup=shutil.which):
@@ -209,30 +276,31 @@ def count(value):
     return type(value) is int and value >= 0
 
 
-def parse_passes(stdout, passes):
+def parse_passes(stdout, workload):
+    passes, fields = workload['passes'], workload['fields_per_pass']
     rows = [json.loads(line) for line in stdout.splitlines()]
     if len(rows) != passes:
         fail('driver output shape')
     for number, row in enumerate(rows, 1):
         if (not isinstance(row, dict) or set(row) != DRIVER_KEYS or
                 not count(row['pass']) or row['pass'] != number or
-                not count(row['rows']) or row['rows'] != FIELDS_PER_PASS or
+                not count(row['rows']) or row['rows'] != fields or
                 not count(row['instructions_per_field']) or row['instructions_per_field'] != FIELD_WORK or
                 any(not isinstance(row[key], str) or row[key] != rows[0][key] for key in ('clock', 'cpu_clock')) or
-                any(not isinstance(row[key], list) or len(row[key]) != FIELDS_PER_PASS or
+                any(not isinstance(row[key], list) or len(row[key]) != fields or
                     not all(count(value) for value in row[key]) for key in ARRAYS)):
             fail('driver output shape')
     return rows
 
 
-def run_driver(binary, dol, tape, passes):
-    result = bench.command([binary, dol, tape, passes], timeout=DRIVER_TIMEOUT, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, text=True)
+def run_driver(binary, workload, dol, rows):
+    result = bench.command([binary, workload['name'], dol, rows, workload['passes']], timeout=workload['timeout'],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode == 3:
         raise FieldTimeStop(result.stderr.strip(), 3)
     if result.returncode:
         fail('driver status %d: %s' % (result.returncode, result.stderr.strip()))
-    return parse_passes(result.stdout, passes)
+    return parse_passes(result.stdout, workload)
 
 
 # Record.
@@ -249,6 +317,11 @@ def over_budget(values):
 
 def milliseconds(ns):
     return round(ns / 1e6, 3)
+
+
+def verdict(p95_ms):
+    """At or above the budget is a miss, judged on the figure as the record prints it."""
+    return 'miss' if p95_ms >= milliseconds(BUDGET_NS) else 'pass'
 
 
 def load_average():
@@ -277,7 +350,7 @@ def git_state():
 def build_inputs_digest():
     # C files only: ignored desktop and editor files are not build inputs, and dirty does not report them.
     paths = [path for name in ('src', 'include') for path in (ROOT / name).rglob('*.[ch]') if path.is_file()]
-    paths += [DRIVER, ROOT / 'tools/field_time.py']
+    paths += [DRIVER, ROOT / 'devkit/include/gc_result.h', ROOT / 'tools/field_time.py']
     digest = hashlib.sha256()
     for relative, path in sorted((path.relative_to(ROOT).as_posix(), path) for path in paths):
         data = path.read_bytes()
@@ -285,7 +358,7 @@ def build_inputs_digest():
     return digest.hexdigest()
 
 
-def make_record(facts, loads, cpus, provenance, passes):
+def make_record(workload, facts, loads, cpus, provenance, passes):
     """(record, per-field arrays). Every key of the record is written out here: nothing else is emitted."""
     host_class, reason = classify(facts)
     per_field = {key: [value for row in passes for value in row[key]] for key in ARRAYS}
@@ -314,12 +387,12 @@ def make_record(facts, loads, cpus, provenance, passes):
         'flags': list(bench.FLAGS),
         'clock': passes[0]['clock'],
         'cpu_clock': passes[0]['cpu_clock'],
-        'workload': WORKLOAD['name'],
-        'dol': WORKLOAD['dol'],
-        'dol_sha256': WORKLOAD['dol_sha256'],
+        'workload': workload['name'],
+        'dol': workload['dol'],
+        'dol_sha256': workload['dol_sha256'],
         'tape_sha256': provenance['tape_sha256'],
-        'profile': WORKLOAD['profile'],
-        'fields_per_pass': FIELDS_PER_PASS,
+        'profile': workload['profile'],
+        'fields_per_pass': workload['fields_per_pass'],
         'passes': len(passes),
         'timed_fields': len(fields),
         'instructions_per_field': passes[0]['instructions_per_field'],
@@ -342,11 +415,13 @@ def compact(value):
 
 
 def report(record):
-    print('field time, %(workload)s: %(timed_fields)d timed fields (%(passes)d passes of %(fields_per_pass)d)' % record)
+    print('field time, %(workload)s: %(timed_fields)d timed fields (passes: %(passes)d, fields per pass: '
+          '%(fields_per_pass)d)' % record)
     print('  field ms        p50 %(p50_ms).3f  p95 %(p95_ms).3f  p99 %(p99_ms).3f  max %(max_ms).3f' % record)
     print('  p95 ms          advance %(advance_p95_ms).3f  read %(read_p95_ms).3f  thread CPU %(cpu_p95_ms).3f' % record)
     print('  pass p95 ms     ' + '  '.join('%.3f' % value for value in record['pass_p95_ms']))
     print('  over %.3f ms  %d of %d fields' % (BUDGET_NS / 1e6, record['over_budget_fields'], record['timed_fields']))
+    print('  p95 against %.3f ms: %s' % (BUDGET_NS / 1e6, verdict(record['p95_ms'])))
     if record['host_class'] == 'not-a-target':
         print('This host is not a target (%s): these figures are not a target result.' % record['host_reason'])
 
@@ -366,8 +441,9 @@ def measure(options):
             fail('--json-out must be outside the repository or under build/ or build-*/')
         if options.json_out.is_dir():
             fail('--json-out is a directory')
-    dol, tape = ROOT / WORKLOAD['dol'], ROOT / WORKLOAD['tape']
-    check_dol(dol, WORKLOAD['dol_sha256'])
+    workload = WORKLOADS[options.workload or 'relay']
+    dol, tape = ROOT / workload['dol'], ROOT / workload['tape']
+    check_dol(dol, workload)
     facts = collect_facts()
     announce_host(facts, options.require_host)
     cc = require_compiler()
@@ -377,14 +453,16 @@ def measure(options):
                   'tape_sha256': hashlib.sha256(read_capped(tape, TAPE_CAP, 'tape')).hexdigest()}
     load_before = load_average()
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-') as name:
+        rows = driver_rows(workload, Path(name))
         binary = build_driver(cc, Path(name))
         # An emulated host can look native until CPUID is read, which takes a built binary.
         probed = dict(facts, signature=cpuid_signature(binary))
         if classify(probed) != classify(facts):
             announce_host(probed, options.require_host)
         facts = probed
-        passes = run_driver(binary, dol, tape, PASSES)
-    record, per_field = make_record(facts, (load_before, load_average()), os.cpu_count(), provenance, passes)
+        passes = run_driver(binary, workload, dol, rows)
+    record, per_field = make_record(workload, facts, (load_before, load_average()), os.cpu_count(), provenance,
+                                    passes)
     # Print before writing: a failed write must not lose the measurement.
     report(record)
     print('FIELD_TIME_RECORD ' + compact(record), flush=True)
@@ -409,7 +487,8 @@ SELF_TEST_NAMES = (
     'percentile_and_budget_boundary', 'json_out_inside_repo_refused', 'record_key_allow_list',
     'missing_compiler_names_the_document', 'emulator_cpuid_signature', 'emulated_host_refused_before_timing',
     'json_out_failure_keeps_the_record', 'build_inputs_are_the_c_files', 'record_figures',
-    'bad_driver_output_refused', 'driver_failure_exit1')
+    'bad_driver_output_refused', 'driver_failure_exit1', 'anarch_dol_flipped_byte_refused_before_build',
+    'anarch_expected_digest_exit3')
 ROSETTA_MAP = '7ffff7fc0000-7ffff7fc1000 r-xp 00000000 00:00 0    /run/rosetta/rosetta\n'
 DECK_BRAND = 'AMD Custom APU 0405'
 EPYC_BRAND = 'AMD EPYC 7763 64-Core Processor'
@@ -461,9 +540,14 @@ def never_build(cc, work):
     raise AssertionError('a build was started')
 
 
+def changed_workload(name, **changes):
+    """Replace keys of one workload for the duration of a case."""
+    return replaced('WORKLOADS', dict(WORKLOADS, **{name: dict(WORKLOADS[name], **changes)}))
+
+
 def edited_tape(work, name, column, edit):
     """A copy of the tape with one column of row 2 changed."""
-    lines = (ROOT / WORKLOAD['tape']).read_text().split('\n')
+    lines = (ROOT / WORKLOADS['relay']['tape']).read_text().split('\n')
     columns = lines[1].split(' ')
     require(len(columns) == 13, 'tape column count')
     changed = edit(columns[column])
@@ -483,12 +567,13 @@ def built_driver(work):
     return binary
 
 
-def synthetic_passes():
+def synthetic_passes(name='relay'):
     """Driver rows in which every array of a pass counts up from a base of that pass."""
+    workload = WORKLOADS[name]
     return [{'clock': 'CLOCK_MONOTONIC', 'cpu_clock': 'CLOCK_THREAD_CPUTIME_ID',
              'instructions_per_field': FIELD_WORK,
-             **{key: [1000000 * number + field for field in range(FIELDS_PER_PASS)] for key in ARRAYS}}
-            for number in range(1, PASSES + 1)]
+             **{key: [1000000 * number + field for field in range(workload['fields_per_pass'])] for key in ARRAYS}}
+            for number in range(1, workload['passes'] + 1)]
 
 
 def stubbed_run(argv, passes, signature=b'', facts=None, run=None):
@@ -496,7 +581,7 @@ def stubbed_run(argv, passes, signature=b'', facts=None, run=None):
     facts = facts or synthetic_facts(brand=EPYC_BRAND)
     with replaced('collect_facts', lambda: facts), replaced('build_driver', lambda cc, into: into), \
             replaced('cpuid_signature', lambda binary: signature), \
-            replaced('run_driver', run or (lambda binary, dol, tape, count: passes)):
+            replaced('run_driver', run or (lambda binary, workload, dol, rows: passes)):
         return run_main(argv)
 
 
@@ -509,7 +594,7 @@ def printed_record(output):
 def expect_drift(work, tape):
     """The whole runner on a changed tape stops with status 3 at row 2."""
     binary = built_driver(work)
-    with replaced('WORKLOAD', dict(WORKLOAD, tape=str(tape))), replaced('build_driver', lambda cc, into: binary):
+    with changed_workload('relay', tape=str(tape)), replaced('build_driver', lambda cc, into: binary):
         status, output, errors = run_main([])
     require(status == 3 and 'FIELD_DRIFT row 2:' in errors and 'FIELD_TIME_RECORD' not in output,
             'status %s: %s' % (status, errors.strip()))
@@ -574,14 +659,18 @@ def case_require_host_mismatch_exit4(work):
             'status %s: %s' % (status, errors.strip()))
 
 
-def case_dol_flipped_byte_refused_before_build(work):
-    data = bytearray((ROOT / WORKLOAD['dol']).read_bytes())
+def expect_flipped_dol_refused(work, name):
+    data = bytearray((ROOT / WORKLOADS[name]['dol']).read_bytes())
     data[len(data) // 2] ^= 1
-    copy = work / 'flipped.dol'
+    copy = work / ('flipped-%s.dol' % name)
     copy.write_bytes(data)
-    with replaced('WORKLOAD', dict(WORKLOAD, dol=str(copy))), replaced('build_driver', never_build):
-        status, output, errors = run_main([])
+    with changed_workload(name, dol=str(copy)), replaced('build_driver', never_build):
+        status, output, errors = run_main(['--workload', name])
     require(status == 1 and 'DOL SHA-256' in errors and not output, 'status %s: %s' % (status, errors.strip()))
+
+
+def case_dol_flipped_byte_refused_before_build(work):
+    expect_flipped_dol_refused(work, 'relay')
 
 
 def case_tape_changed_hex_exit3(work):
@@ -596,6 +685,7 @@ def case_percentile_and_budget_boundary(work):
     values = list(range(20, 0, -1))
     require([percentile(values, percent) for percent in (50, 95, 99)] == [10, 19, 20], 'nearest rank')
     require(over_budget([16683333]) == 0 and over_budget([16683334]) == 1, 'budget boundary')
+    require((verdict(16.682), verdict(16.683)) == ('pass', 'miss'), 'p95 verdict boundary')
 
 
 def case_json_out_inside_repo_refused(work):
@@ -617,20 +707,25 @@ def strings(value):
 
 def case_record_key_allow_list(work):
     facts = synthetic_facts(brand=EPYC_BRAND, dmi_vendor='Example Vendor', dmi_product='Example Board 0001')
-    path = work / 'record.json'
-    status, output, errors = stubbed_run(['--json-out', str(path)], synthetic_passes(), facts=facts)
-    require(status == 0, 'status %s: %s' % (status, errors.strip()))
-    record = printed_record(output)
-    written = json.loads(path.read_text())
-    require(set(record) == RECORD_KEYS, 'record keys differ: %s' % sorted(set(record) ^ RECORD_KEYS))
-    require(set(written) == RECORD_KEYS | {'per_field'} and
-            {key: value for key, value in written.items() if key != 'per_field'} == record, '--json-out object')
-    require(set(written['per_field']) == set(ARRAYS) and
-            all(len(written['per_field'][key]) == PASSES * FIELDS_PER_PASS for key in ARRAYS), 'per-field arrays')
-    require(record['dmi_product'] is None, 'dmi_product kept for a vendor other than Valve')
-    for private in (os.environ.get('HOME', ''), platform.node()):
-        require(len(private) < 2 or not any(private in text for text in strings(written)),
-                'a value carries the home path or the host name')
+    for name, workload in WORKLOADS.items():
+        path = work / ('record-%s.json' % name)
+        status, output, errors = stubbed_run(['--workload', name, '--json-out', str(path)], synthetic_passes(name),
+                                             facts=facts)
+        require(status == 0, 'status %s: %s' % (status, errors.strip()))
+        record = printed_record(output)
+        written = json.loads(path.read_text())
+        timed = workload['passes'] * workload['fields_per_pass']
+        require((record['workload'], record['timed_fields'], record['profile']) == (name, timed, workload['profile']),
+                'the record does not describe the %s run' % name)
+        require(set(record) == RECORD_KEYS, 'record keys differ: %s' % sorted(set(record) ^ RECORD_KEYS))
+        require(set(written) == RECORD_KEYS | {'per_field'} and
+                {key: value for key, value in written.items() if key != 'per_field'} == record, '--json-out object')
+        require(set(written['per_field']) == set(ARRAYS) and
+                all(len(written['per_field'][key]) == timed for key in ARRAYS), 'per-field arrays')
+        require(record['dmi_product'] is None, 'dmi_product kept for a vendor other than Valve')
+        for private in (os.environ.get('HOME', ''), platform.node()):
+            require(len(private) < 2 or not any(private in text for text in strings(written)),
+                    'a value carries the home path or the host name')
 
 
 def case_missing_compiler_names_the_document(work):
@@ -680,7 +775,8 @@ def case_json_out_failure_keeps_the_record(work):
 
 def case_build_inputs_are_the_c_files(work):
     tree = work / 'tree'
-    for name in ('src/core.c', 'include/core/core.h', 'tools/field_time.c', 'tools/field_time.py'):
+    for name in ('src/core.c', 'include/core/core.h', 'devkit/include/gc_result.h', 'tools/field_time.c',
+                 'tools/field_time.py'):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(name)
     with replaced('ROOT', tree), replaced('DRIVER', tree / 'tools/field_time.c'):
@@ -688,7 +784,7 @@ def case_build_inputs_are_the_c_files(work):
         for name in ('include/.DS_Store', 'src/.core.c.swp', 'src/core.c~'):
             (tree / name).write_text('left by a desktop or an editor')
         require(build_inputs_digest() == clean, 'a file the compiler never reads changed the digest')
-        for name in ('src/core.c', 'include/core/core.h'):
+        for name in ('src/core.c', 'include/core/core.h', 'devkit/include/gc_result.h'):
             before = build_inputs_digest()
             (tree / name).write_text('changed')
             require(build_inputs_digest() != before, 'a change to %s left the digest unchanged' % name)
@@ -699,8 +795,9 @@ def case_record_figures(work):
     # CPU, and each pass holds its 309 values of r in descending order. Nearest rank over 927 fields is
     # r = 464, 881 and 918 for p50, p95 and p99; the p95 of a pass is its 294th smallest.
     passes = []
-    for number in range(PASSES):
-        ranks = range((number + 1) * FIELDS_PER_PASS, number * FIELDS_PER_PASS, -1)
+    per_pass = WORKLOADS['relay']['fields_per_pass']
+    for number in range(WORKLOADS['relay']['passes']):
+        ranks = range((number + 1) * per_pass, number * per_pass, -1)
         passes.append(dict(synthetic_passes()[number], advance_ns=[20000 * r for r in ranks],
                            read_ns=[1000000 + 1000 * r for r in ranks], cpu_ns=[3000 * r for r in ranks]))
     status, output, errors = stubbed_run([], passes)
@@ -711,22 +808,25 @@ def case_record_figures(work):
                 'pass_p95_ms': [7.174, 13.663, 20.152], 'over_budget_fields': 181}
     got = {key: record[key] for key in expected}
     require(got == expected, 'record figures %s' % got)
+    require('p95 against 16.683 ms: miss' in output, 'the summary does not call this p95 a miss')
 
 
 def driver_output(**changes):
-    """The driver's stdout for synthetic passes, with the given keys of the last pass replaced."""
-    rows = [dict(row, **{'pass': number, 'rows': FIELDS_PER_PASS})
+    """The driver's stdout for synthetic relay passes, with the given keys of the last pass replaced."""
+    rows = [dict(row, **{'pass': number, 'rows': WORKLOADS['relay']['fields_per_pass']})
             for number, row in enumerate(synthetic_passes(), 1)]
     rows[-1].update(changes)
     return ''.join(json.dumps(row) + '\n' for row in rows)
 
 
 def case_bad_driver_output_refused(work):
-    require(len(parse_passes(driver_output(), PASSES)) == PASSES, 'good driver output was refused')
-    for changes in ({'advance_ns': [0] * (FIELDS_PER_PASS - 1)}, {'read_ns': [-1] + [0] * (FIELDS_PER_PASS - 1)},
+    relay = WORKLOADS['relay']
+    require(len(parse_passes(driver_output(), relay)) == relay['passes'], 'good driver output was refused')
+    short = relay['fields_per_pass'] - 1
+    for changes in ({'advance_ns': [0] * short}, {'read_ns': [-1] + [0] * short},
                     {'instructions_per_field': FIELD_WORK - 1}):
         try:
-            parse_passes(driver_output(**changes), PASSES)
+            parse_passes(driver_output(**changes), relay)
         except FieldTimeStop as stop:
             require('driver output shape' in str(stop), str(stop))
         else:
@@ -736,10 +836,32 @@ def case_bad_driver_output_refused(work):
 def case_driver_failure_exit1(work):
     binary = built_driver(work)
     short = work / 'short.tsv'
-    short.write_text(''.join((ROOT / WORKLOAD['tape']).read_text().splitlines(True)[:-1]))
-    with replaced('WORKLOAD', dict(WORKLOAD, tape=str(short))), replaced('build_driver', lambda cc, into: binary):
+    short.write_text(''.join((ROOT / WORKLOADS['relay']['tape']).read_text().splitlines(True)[:-1]))
+    with changed_workload('relay', tape=str(short)), replaced('build_driver', lambda cc, into: binary):
         status, output, errors = run_main([])
     require(status == 1 and 'driver status 1: FIELD_FAIL' in errors and 'FIELD_TIME_RECORD' not in output,
+            'status %s: %s' % (status, errors.strip()))
+
+
+def case_anarch_dol_flipped_byte_refused_before_build(work):
+    expect_flipped_dol_refused(work, 'anarch')
+
+
+def case_anarch_expected_digest_exit3(work):
+    """A short copy of the workload, the segment's leading 300 frames, with one digest of the table altered. The
+    run has to name that row, so the 100 rows before it matched."""
+    lines = (ROOT / WORKLOADS['anarch']['table']).read_text().split('\n')
+    at, = [number for number, line in enumerate(lines) if line.startswith('coverage\t100\t')]
+    fields = lines[at].split('\t')
+    fields[2] = '%016x' % (int(fields[2], 16) ^ 1)
+    lines[at] = '\t'.join(fields)
+    table = work / 'altered.tsv'
+    table.write_text('\n'.join(lines))
+    binary = built_driver(work)
+    with changed_workload('anarch', table=str(table), fields_per_pass=600), \
+            replaced('build_driver', lambda cc, into: binary):
+        status, output, errors = run_main(['--workload', 'anarch'])
+    require(status == 3 and 'FIELD_DRIFT row 101: frame bytes' in errors and 'FIELD_TIME_RECORD' not in output,
             'status %s: %s' % (status, errors.strip()))
 
 
@@ -752,7 +874,8 @@ def self_test():
              case_missing_compiler_names_the_document, case_emulator_cpuid_signature,
              case_emulated_host_refused_before_timing, case_json_out_failure_keeps_the_record,
              case_build_inputs_are_the_c_files, case_record_figures, case_bad_driver_output_refused,
-             case_driver_failure_exit1)
+             case_driver_failure_exit1, case_anarch_dol_flipped_byte_refused_before_build,
+             case_anarch_expected_digest_exit3)
     executed = []
     with tempfile.TemporaryDirectory(prefix='gamecubicle-field-time-selftest-') as name:
         for case in cases:
@@ -770,11 +893,12 @@ def self_test():
 
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser.add_argument('--workload', choices=tuple(WORKLOADS), help='what to run; relay when left out')
     parser.add_argument('--require-host', choices=TARGETS, help='exit 4 unless the host is of this class')
     parser.add_argument('--json-out', type=Path, help='also write the record with the raw per-field times')
     parser.add_argument('--self-test', action='store_true', help='run the named controls and print no record')
     options = parser.parse_args(argv)
-    if options.self_test and (options.require_host or options.json_out):
+    if options.self_test and (options.workload or options.require_host or options.json_out):
         parser.error('--self-test takes no other option')
     return options
 
