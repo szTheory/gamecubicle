@@ -5547,6 +5547,21 @@ def rollup_problems(text):
 
 
 # The publish job's guards, pinned as whole steps: a changed or added line inside one is reported.
+RELEASE_CI_STEP = """\
+      - name: Require a green main push run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A dispatch runs from main; the commit under release is the checked-out tag. Only the push run on main counts:
+          # a pull-request or hand-started run at the same commit does not show that main was green there.
+          SHA="$(git rev-parse HEAD)"
+          count="$(gh run list --workflow check.yml --commit "$SHA" --event push --branch main --status success \\
+            --limit 20 --json conclusion,event,headBranch,headSha \\
+            --jq "[.[] | select(.headSha == \\"$SHA\\" and .conclusion == \\"success\\"
+              and .event == \\"push\\" and .headBranch == \\"main\\")] | length")"
+          test "$count" -ge 1 || { echo "no successful push run of check.yml on main at $SHA"; exit 1; }
+
+"""
 RELEASE_REFUSE_STEP = """\
       - name: Refuse an existing release or draft, or a moved tag
         env:
@@ -5569,6 +5584,7 @@ RELEASE_REFUSE_STEP = """\
 
 
 RELEASE_FRAGMENTS = (
+    RELEASE_CI_STEP,
     RELEASE_REFUSE_STEP,
     'gh release create "$RELEASE_TAG" --verify-tag ',
     "--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write", "gh release edit",

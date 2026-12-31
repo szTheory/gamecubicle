@@ -73,11 +73,12 @@ and [the 0.6.0 inventory](docs/release-rights-v0.6.0.md).
   unless the dispatch says otherwise.
 
 The workflow refuses a dispatch with neither `tag` nor `rehearse`, a tag whose
-`VERSION` differs from the tag, a commit that is not on `main`, an existing
-release or draft of the tag, a tag on the remote that is not an annotated tag
-of the commit that was built, or an asset set that does not match the checkout:
-the four names, the recorded DOL digest, the notice, the ZIP member list and
-`SHA256SUMS` (`tools/release_assets.py`).
+`VERSION` differs from the tag, a commit that is not on `main`, a commit with no
+successful `push` run of `check.yml` on `main` (a pull-request or hand-started
+run does not count), an existing release or draft of the tag, a tag on the
+remote that is not an annotated tag of the commit that was built, or an asset
+set that does not match the checkout: the four names, the recorded DOL digest,
+the notice, the ZIP member list and `SHA256SUMS` (`tools/release_assets.py`).
 
 ## Rehearsal
 
