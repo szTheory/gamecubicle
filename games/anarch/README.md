@@ -6,6 +6,34 @@ the license are in [PROVENANCE.md](../../third_party/anarch/PROVENANCE.md). `ana
 project's one platform file. The built game is `fixtures/anarch/anarch.dol`, loaded directly as a DOL; no console
 firmware is used.
 
+## Play it
+
+The 0.6.0 release on the [release page](https://github.com/szTheory/gamecubicle/releases) carries `anarch.dol`, its
+notice `ANARCH-NOTICE.txt`, the core ZIP and `SHA256SUMS`. Check them with `sha256sum -c SHA256SUMS`, install the core
+from the ZIP and put `anarch.dol` in the `gamecubicle` ROM folder, as the
+[core README](../../libretro/deck-core/README.md) says. In RetroArch the controls are these; Select is the pad's Z, which
+shows the map.
+
+| RetroPad | Action |
+|---|---|
+| D-pad left | Turn left |
+| D-pad right | Turn right |
+| D-pad up | Move forward |
+| D-pad down | Move back |
+| A | Attack / confirm |
+| B | Jump / cancel |
+| X | Previous weapon |
+| Y | Next weapon |
+| L | Strafe left |
+| R | Strafe right |
+| Select | Show map while held |
+| Start | Menu |
+| Left stick | As the D-pad |
+
+After a finished level the screen shows "save? L no yes R". Right does nothing there, and neither does R; press L or
+D-pad left. The RetroArch test of the game drives it with A only. The other buttons and the stick are proven through
+the libretro input callbacks, and no physical controller was tried. Speed on a Steam Deck is unmeasured.
+
 ## Picture and limits
 
 - The game draws 160x120, doubled into a 320x240 picture, with ray subsample 2, at 30 frames per second of guest time.
@@ -15,9 +43,9 @@ firmware is used.
   subsample 2 had 202 frames over, with a maximum of 9.86M instructions, and subsample 3 had 80 frames over, with a
   maximum of 9.00M.
 - A frame whose work overruns is shown late, as slow motion. The game never takes extra steps.
-- There is no sound. Nothing is stored, so there are no saves and every level is open in the menu.
+- There is no sound. The game stores nothing, so there are no saves and every level is open in the menu.
 
-## Controls
+## Controls on the guest pad
 
 | Pad | While playing | Menus and screens |
 |---|---|---|

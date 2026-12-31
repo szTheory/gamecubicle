@@ -140,7 +140,7 @@ ELF.
 - The 5 s and 20 s per-test runtime bounds and the interpreter cost bound were not confirmed on a quiet host. The one cost sitting was invalid because of host load (the A/A control was outside its band), so there is no valid cost verdict. Medians were under the bounds on a busy host, which is an indication only.
 - The history check reports a named gap, not a pass, in a lane without full history (`CPU_ORACLE_HISTORY status=history_unavailable`).
 - The oracle `--self-test` takes about 36 s on a busy host, over the 30 s rule, so it runs as its own CI step and the gate prints `CPU_ORACLE_SELFTEST status=SKIPPED reason=separate-ci-step`. A quiet host might measure under 30 s.
-- Hosted CI timings and the adapter build time were not measured.
+- Hosted CI timings and the adapter build time were not measured when the kit was admitted.
 - The decode sweep covers at most 12,288 fresh-image words and the seeded fuzz 8,192, not the originally discussed figure of about 100,000, because the per-case reset cost against the 5 s bound makes that infeasible.
 - Mutant detection for update-before-fault ordering (`stwux_update_order`): the indexed-form vectors alone do not detect it. The refused-access class (`forms_memory_refusals`, which checks that a faulting access leaves state unchanged) is what does, and it is named as that mutant's primary case.
 - Independence of the register-name key tables is text-only: the independent re-derivation compares tagged literals as text and does not execute a second implementation.
