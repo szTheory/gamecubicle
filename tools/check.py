@@ -5574,7 +5574,8 @@ def release_problems(text):
 def ci_workflow_controls():
     c = ControlCounter("CI workflow")
     text = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
-    c.expect("the workflow carries every required fragment", workflow_problems(text) == [])
+    problems = workflow_problems(text)
+    c.expect("the workflow has no problem: " + "; ".join(problems), not problems)
     for fragment in CPU_WORKFLOW_FRAGMENTS:
         c.expect("removing a fragment is reported: " + fragment, workflow_problems(text.replace(fragment, "")) ==
                  ["workflow lacks: " + fragment])
