@@ -19,45 +19,93 @@ GitHub Release. Nothing starts the next milestone on a red or unmerged `main`.
    the `ci-ok` rollup.
 2. **Required check.** `ci-ok` is the only required status check. It fails if any
    lane is skipped, cancelled or failed. `main` runs are never cancelled.
-3. **Merge.** Merge only with `ci-ok` green on the exact head commit.
+3. **Merge.** Merge only with `ci-ok` green on the exact head commit, and merge
+   the pull request with a merge commit: the oracle history checks depend on
+   commit ancestry, which a squash or a rebase rewrites.
 4. **Green main.** Confirm the `push` run at the merge commit is green. That
    commit is the release candidate.
-5. **Tag.** Create an annotated tag `vX.Y.Z` on the green `main` commit.
+5. **Tag.** Create an annotated tag `vX.Y.Z` on the green `main` commit and push
+   that tag by its own name (`git push origin vX.Y.Z`). Pushing it publishes.
 6. **Release.** The `release` workflow builds the DOL-free core-only ZIP from the
-   exact tag in the pinned Debian container, writes `SHA256SUMS`, creates a
-   **draft** release, downloads the uploaded assets and verifies them, publishes,
-   then downloads the public assets and verifies them again.
+   exact tag in the pinned Debian container, adds `anarch.dol` and
+   `ANARCH-NOTICE.txt`, writes `SHA256SUMS` and plays that DOL on the packaged
+   core. It then creates a **draft** release with the four assets, downloads them
+   and compares every byte with the tested build output, publishes, and compares
+   the public download the same way.
 7. **Record.** Note the release in `CHANGELOG.md` and the planning milestone.
+
+No draft is created before the release decision: do not dispatch the workflow
+with a `tag` until then, because even a dry run creates a draft release.
+
+Old milestone tags such as `v0.6` and `v0.7` are a different series from product
+versions: `v0.6.0` is a different ref from `v0.6`. They also match the
+workflow's `v*` trigger, where the VERSION check refuses them. Push a release
+tag by its own name, never with `--tags` or `--follow-tags`.
 
 ## Assets
 
-Publish: `gamecubicle-core-preview-linux-x86_64.zip`, `SHA256SUMS`, the release
-notes and the source tag.
+Publish the release notes, the source tag and these four assets:
 
-Never publish: game DOLs or ELFs, the upstream 2048 source, the Steam Deck
-preview ZIP that bundles a DOL, `.local/` content, or the producer archive. See
-[the rights decision](docs/release-rights-v0.1.0.md).
+| Asset | Content |
+|---|---|
+| `gamecubicle-core-preview-linux-x86_64.zip` | the core-only package, with no guest image inside |
+| `anarch.dol` | the Anarch game, built from the pinned upstream source and the project's platform code |
+| `ANARCH-NOTICE.txt` | its provenance, license texts and digest |
+| `SHA256SUMS` | the digests of the other three |
+
+The only DOL published is `anarch.dol` with `ANARCH-NOTICE.txt`; never publish
+any other DOL or ELF (including `anarch-slow.dol`, a test image), the upstream
+2048 source, the preview ZIP that bundles a DOL, `.local/` content or the
+producer archive. See [the first rights decision](docs/release-rights-v0.1.0.md)
+and [the 0.6.0 inventory](docs/release-rights-v0.6.0.md).
 
 ## Release workflow inputs
 
 `release.yml` runs on a `v*` tag push or by `workflow_dispatch` with:
 
-- `tag` — the existing tag to release (required for dispatch);
-- `dry_run` — build, create the draft and verify, but do not publish.
+- `tag` — the existing tag to release (required for dispatch unless
+  `rehearse`);
+- `rehearse` — run the build job on the dispatched commit and stop there;
+- `dry_run` — build, create the draft and verify, but do not publish. It is true
+  unless the dispatch says otherwise.
 
-The workflow refuses a tag whose `VERSION` differs from the tag, a commit that is
-not on `main`, an existing published release, or an asset set that does not match
-the manifest.
+The workflow refuses a dispatch with neither `tag` nor `rehearse`, a tag whose
+`VERSION` differs from the tag, a commit that is not on `main`, an existing
+published release, or an asset set that does not match the checkout: the four
+names, the recorded DOL digest, the notice, the ZIP member list and
+`SHA256SUMS` (`tools/release_assets.py`).
+
+## Rehearsal
+
+A tag push publishes at once, so rehearse on the branch after any change to the
+release workflow, the packager or the asset tool:
+
+```sh
+gh workflow run release.yml --ref <branch> -f rehearse=true
+```
+
+It needs no tag and publishes nothing: the build job assembles and verifies the
+four assets and plays the DOL on the packaged core, and the publish job is
+skipped, so no draft and no release are created. To check the built set locally:
+
+```sh
+gh run download <run-id> -n release-inputs -D <new-directory>
+python3 -I tools/release_assets.py verify <new-directory>
+```
 
 ## Recovery
 
-A failed release is retried by dispatch, never by editing the workflow:
+A failed release is retried by dispatch, never by editing the workflow. Delete a
+failed draft before the retry. A retry that should publish needs
+`-f dry_run=false`, because `dry_run` defaults to true:
 
 ```sh
-gh workflow run release.yml -f tag=v0.1.0
+gh release view v0.6.0 --json isDraft   # must say true before deleting
+gh release delete v0.6.0 --yes          # deletes the draft, keeps the tag
+gh workflow run release.yml -f tag=v0.6.0 -f dry_run=false
 ```
 
-A draft that must be discarded is deleted with `gh release delete <tag> --draft`.
+The workflow builds tags from 0.6.0 on; older tags do not carry the asset tool.
 Never move a published tag or replace a published asset; cut a new version.
 
 ## Branch protection
