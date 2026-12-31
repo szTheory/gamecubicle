@@ -72,7 +72,8 @@ and [the 0.6.0 inventory](docs/release-rights-v0.6.0.md).
 
 The workflow refuses a dispatch with neither `tag` nor `rehearse`, a tag whose
 `VERSION` differs from the tag, a commit that is not on `main`, an existing
-published release, or an asset set that does not match the checkout: the four
+published release, a tag on the remote that is not an annotated tag of the
+commit that was built, or an asset set that does not match the checkout: the four
 names, the recorded DOL digest, the notice, the ZIP member list and
 `SHA256SUMS` (`tools/release_assets.py`).
 

@@ -44,6 +44,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      # The commit whose tree was built. The publish job binds its checkout and the remote tag to it.
+      sha: ${{ steps.commit.outputs.sha }}
     container:
       # The enrolled Linux x86-64 build environment and glibc ABI.
       image: debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
@@ -68,6 +71,12 @@ jobs:
       - name: Trust the workspace
         # The container user differs from the checkout owner, so git needs the workspace trusted.
         run: git config --global --add safe.directory "$(pwd -P)"
+
+      - name: Record the built commit
+        id: commit
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Require the tag to match VERSION on a main commit
         if: ${{ !inputs.rehearse }}
@@ -153,12 +162,17 @@ jobs:
       - name: Refuse an existing published release or a moved tag
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILT: ${{ needs.build.outputs.sha }}
         run: |
           if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
             draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
             test "$draft" = "true" || { echo "release $RELEASE_TAG is already published"; exit 1; }
           fi
-          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          # The assets were built from BUILT. The tag is read from the remote: the local ref only shows what this job
+          # checked out, so it cannot show a tag that was moved since.
+          test "$(git rev-parse HEAD)" = "$BUILT" || { echo "this checkout is not the built commit"; exit 1; }
+          remote="$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}")"
+          test "${remote%%[[:space:]]*}" = "$BUILT" || { echo "no annotated tag $RELEASE_TAG of $BUILT on origin"; exit 1; }
 
       - name: Write release notes from CHANGELOG
         run: |
@@ -174,7 +188,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" --draft --title "GameCubicle $RELEASE_TAG" \
+          gh release create "$RELEASE_TAG" --verify-tag --draft --title "GameCubicle $RELEASE_TAG" \
             --notes-file notes.md release/gamecubicle-core-preview-linux-x86_64.zip release/anarch.dol \
             release/ANARCH-NOTICE.txt release/SHA256SUMS
           mkdir -p verify

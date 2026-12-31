@@ -5546,7 +5546,29 @@ def rollup_problems(text):
     return ["CI rollup lacks: " + fragment for fragment in ROLLUP_FRAGMENTS if fragment not in text]
 
 
+# The publish job's guards, pinned as whole steps: a changed or added line inside one is reported.
+RELEASE_REFUSE_STEP = """\
+      - name: Refuse an existing published release or a moved tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT: ${{ needs.build.outputs.sha }}
+        run: |
+          if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
+            draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
+            test "$draft" = "true" || { echo "release $RELEASE_TAG is already published"; exit 1; }
+          fi
+          # The assets were built from BUILT. The tag is read from the remote: the local ref only shows what this job
+          # checked out, so it cannot show a tag that was moved since.
+          test "$(git rev-parse HEAD)" = "$BUILT" || { echo "this checkout is not the built commit"; exit 1; }
+          remote="$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}")"
+          test "${remote%%[[:space:]]*}" = "$BUILT" || { echo "no annotated tag $RELEASE_TAG of $BUILT on origin"; exit 1; }
+
+"""
+
+
 RELEASE_FRAGMENTS = (
+    RELEASE_REFUSE_STEP,
+    'gh release create "$RELEASE_TAG" --verify-tag ',
     "--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write", "gh release edit",
     'test "$RELEASE_TAG" = "v$(cat VERSION)"',
     # The asset set: assembled, checked again before publication and both downloads compared with it, and the released
