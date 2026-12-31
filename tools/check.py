@@ -2034,6 +2034,14 @@ def validate_lane_campaign_results(results, sanitizers):
         raise ValueError("sanitizer lane ran a native-only campaign: " + ", ".join(ran))
 
 
+def campaigns_skipped(merged, sanitizers):
+    return {}
+
+
+def owed_campaigns(build, merged, sanitizers, runner=None, execute=None):
+    return {}, {}
+
+
 def anarch_lane_problems(cases, sanitizers):
     # cases is {case name: checks} of anarch_api's report, None before its stage has landed. The sanitizer lane replays a
     # prefix on purpose. The native lane owes the whole tape: a prefix run has neither full-run case and still passes the
@@ -2888,6 +2896,70 @@ def lane_campaign_controls():
             c.expect(name + " configures a plain-Release scratch tree with a scrubbed environment",
                      calls == [["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release",
                                 "-DBUILD_TESTING=ON"]] and set(campaign.env) == {"PATH", "HOME", "TMPDIR"})
+    return c.checks
+
+
+def campaign_mode_controls():
+    # --campaigns skip names every campaign it leaves out, and --campaigns only refuses what the full gate refuses.
+    # Stub runners throughout: nothing builds.
+    c = ControlCounter("campaign mode")
+    merged = si_requirements()
+    before = copy.deepcopy(merged)
+    keys = ["si_mutants", "irq_mutants", "ai_mutants"]
+    elsewhere = {"status": "not_applicable", "reason": "runs-in-mutants-job"}
+    own = {"status": "not_applicable", "reason": "plain-release-build-runs-in-native-lane"}
+    c.expect("skip leaves every native campaign to the mutants job",
+             campaigns_skipped(merged, False) == dict.fromkeys(keys, elsewhere))
+    c.expect("skip keeps the sanitizer lane's own reason for SI and IRQ",
+             campaigns_skipped(merged, True) == {"si_mutants": own, "irq_mutants": own, "ai_mutants": elsewhere})
+    items = {item["key"]: item for item in merged["campaigns"]}
+    lines = {item["hook"]["script"]: si_campaign_line(item, merged["inventories"]) for item in merged["campaigns"]}
+
+    def runner(replaced={}):
+        return lambda hook, build: si_completed(0, "", replaced.get(hook["script"], lines[hook["script"]]))
+
+    def planted(key, change):
+        label, payload = lines[items[key]["hook"]["script"]].split(" ", 1)
+        report = strict_json(payload)
+        change(report)
+        return {items[key]["hook"]["script"]: label + " " + json.dumps(report) + "\n"}
+
+    def dropping(key):
+        def execute(build, lane, case_names, runner=None):
+            results = run_si_campaigns(build, lane, case_names, runner=runner)
+            del results[key]
+            return results
+        return execute
+
+    def refused(label, sanitizers, pattern, **how):
+        try:
+            owed_campaigns(Path("."), merged, sanitizers, **how)
+        except ValueError as error:
+            c.expect("%s is refused for its own reason, not: %s" % (label, error), re.search(pattern, str(error)))
+        else:
+            raise ValueError("campaign mode control accepted: " + label)
+
+    for sanitizers, ran, left in ((False, keys, {}),
+                                  (True, ["ai_mutants"], {"si_mutants": own, "irq_mutants": own})):
+        lane = "sanitizer" if sanitizers else "native"
+        results, skipped = owed_campaigns(Path("."), merged, sanitizers, runner=runner())
+        c.expect("the %s lane runs exactly %s" % (lane, ", ".join(ran)), list(results) == ran and skipped == left)
+        for key in ran:
+            name = next(iter(CAMPAIGN_PRIMARY[key]))
+            refused("a %s survivor in the %s lane" % (key, lane), sanitizers,
+                    "mutant %s outcome=survived \\(not a detection\\)" % name,
+                    runner=runner(planted(key, lambda report: report["outcomes"].update({name: "survived"}))))
+            refused("a failed %s control in the %s lane" % (key, lane), sanitizers,
+                    "campaign inventory or unmutated control wrong",
+                    runner=runner(planted(key, lambda report: report["outcomes"].update(unmutated_control="failed"))))
+            refused("a dropped %s in the %s lane" % (key, lane), sanitizers,
+                    "^SI mutant campaign missing or out of order: %s$" % ", ".join(ran),
+                    runner=runner(), execute=dropping(key))
+        # There is no CTest report in this mode, so a case is held to the stage table.
+        refused("an AI failure outside the stage table in the %s lane" % lane, sanitizers,
+                "audio mutant first failure or executable wrong",
+                runner=runner(planted("ai_mutants", lambda report: report["runs"][-1]["failures"].append("no_such"))))
+    c.expect("the merged stage table is not changed", merged == before)
     return c.checks
 
 
@@ -4829,6 +4901,7 @@ def canonical(build, sanitizers=False):
     si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
     cpu_wiring_controls()
     producer_name_controls(); lane_campaign_controls(); current_profile_controls(); timeout_scale_controls()
+    campaign_mode_controls()
     history = oracle_history(ROOT, "23d" in landed) if "22o" in landed else None
     cpu_history = cpu_oracle_history(ROOT) if "46o" in landed else None
     if cpu_history is not None:
@@ -5504,6 +5577,7 @@ def main():
         si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
         cpu_wiring_controls()
         producer_name_controls(); lane_campaign_controls(); current_profile_controls(); timeout_scale_controls()
+        campaign_mode_controls()
         game_replay_receipt_controls()
         game_output_api_receipt_controls()
         print("PASS: stage controls")
