@@ -593,7 +593,7 @@ Where the project had to choose, the choice and its label are on [the deviations
 | Interrupt profile (`homebrew-int-1`) | the interrupt stage inventories and the installed `--irq` route (exactly 3,728 bytes; nominal, fine and mixed partitions; wrong-partition, raw-flip and starved-handler failure controls; a hashed `irq_output` receipt in both builds). The case-to-stage mapping, the property table and the cost bound are in Interrupt inventories and cost, and the limits are in [the profile document](homebrew-int-profile.md) |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
-| CI preparation | Three hosted Linux jobs (native, sanitizers, pinned-Debian adapter) behind one fail-closed `ci-ok` rollup. The longest hosted lane of a run was a median 414 s (317 to 451 s, three runs) with the trimmed gate and 618 s (614 to 725 s, three runs) before it; run IDs are in [Local cost and CI](#local-cost-and-ci) |
+| CI preparation | Four hosted Linux jobs (native, sanitizers, pinned-Debian adapter, mutants) behind one fail-closed `ci-ok` rollup. With the mutant campaigns in the mutants job the longest job of a run was a median 374 s (334 to 593 s, four runs); with the campaigns in the gate lanes it was 520 s (338 to 612 s, five runs). Before the Anarch tests it was 414 s (317 to 451 s, three runs) with the trimmed gate and 618 s (614 to 725 s, three runs) before the trim; run IDs are in [Local cost and CI](#local-cost-and-ci) |
 
 The separate report inventories remain mandatory. Empty reports and successful CTest
 exit alone cannot qualify a result. Passed-output capture is bounded to 1 MiB to retain
@@ -653,17 +653,22 @@ and by the equality check on the recorded digests, not by an individual refusal 
 the two are not equivalent coverage. No duplicate consumer build or producer rebuild
 remains within a successful package run.
 
-The hosted workflow runs three Linux jobs — native, sanitizers, and the adapter in the
-pinned Debian image — and one fail-closed `ci-ok` rollup that branch protection requires.
-Each lane prints `GATE_STAGE` lines with its stage seconds, and each gate lane prints one
-`GATE_CAMPAIGN` line per mutant campaign; `python3 -I tools/stage_timings.py <build-dir>`
-prints the same lines from a local receipt. The `native_controls` stage already includes
-the campaign seconds, so the two are not added.
+The hosted workflow runs four Linux jobs — native, sanitizers, the adapter in the pinned
+Debian image, and the mutants job — and one fail-closed `ci-ok` rollup that branch
+protection requires. The native and sanitizers jobs run the gate with `--campaigns skip`
+and record every mutant campaign as not applicable. The mutants job runs
+`--campaigns only`, once on a normal build and once on an instrumented one, after the
+preflight and a configure; it runs no CTest. The gate refuses an `if:` or
+`continue-on-error` on that job or its steps. Without the option, as in the local
+command, the gate runs the campaigns itself. The gate lanes and the adapter print
+`GATE_STAGE` lines with their stage seconds, and the gate lanes and the mutants job print
+one `GATE_CAMPAIGN` line per mutant campaign; `python3 -I tools/stage_timings.py
+<build-dir>` prints the gate's lines from a local receipt. Where the gate runs the
+campaigns, `native_controls` already includes their seconds, so the two are not added.
 
-The SI and IRQ mutant campaigns run in the native lane only. Each builds its own plain
-Release scratch tree with a scrubbed environment, which a sanitizer lane run would only
-repeat, so the sanitizer lane records both as not applicable. The AI campaign runs in
-both lanes.
+The SI and IRQ mutant campaigns run on the native build only. Each builds its own plain
+Release scratch tree with a scrubbed environment, which an instrumented run would only
+repeat, so it records both as not applicable. The AI campaign runs on both builds.
 
 Hosted job seconds on `ubuntu-24.04` runners, before and after this change and the
 refusal reduction above. Each figure is the median of three runs, with the range.
@@ -730,12 +735,11 @@ parts were `ctest_and_checks` 237.3 s (CTest wall 168.79 s, which is `anarch_api
 can at best take the test to about 64% of its one-thread time; on the hosted runners it
 took 113 to 170 s, against 159 s before, while now running beside the other tests.
 
-The next cut is to move the mutant campaigns of the gate lanes into a job of their own.
-Subtracting them from the runs above gives native 306 to 406 s and sanitizers 222 to
-405 s. That is arithmetic, not a measurement, and leaves out what the new job would have
-to set up. A hand-started run could still be held by the adapter job, which took up to
-507 s here and would need its Anarch timing and RetroArch steps in another job. Neither
-split is made yet.
+The next cut named then was to move the mutant campaigns of the gate lanes into a job of
+their own. Subtracting them from the runs above gave native 306 to 406 s and sanitizers
+222 to 405 s, by arithmetic only. A hand-started run could still be held by the adapter
+job, which took up to 507 s here and would need its Anarch timing and RetroArch steps in
+another job. The first cut is made and measured below; the second is not made.
 
 Adapter job steps against the estimate made before the runs:
 
@@ -749,6 +753,39 @@ Adapter job steps against the estimate made before the runs:
 | RetroArch run and its control | 90 to 150 | 34 | 34 | 34 | 34 |
 | Anarch field time (hand-started runs only) | 110 to 220 | not run | 132 | 171 | 208 |
 | Whole job | 400 to 750, hand-started | 290 | 352 | 421 | 507 |
+
+Phase 78 moved the mutant campaigns of the gate lanes into the mutants job. The four runs
+below are at head `c54376f7b718b4d0432522c0d17558c408198988`: 52901597005 (pull request)
+and 52902386399, 52902399424 and 52902412569 (started by hand). The commit that adds this
+entry is later and was not the one measured. Hand-started runs also time Anarch in the
+adapter job. Each column is one run and one sample.
+
+| Hosted seconds | 52901597005 | 52902386399 | 52902399424 | 52902412569 |
+|---|---|---|---|---|
+| native job | 334 | 380 | 340 | 198 |
+| sanitizers job | 309 | 281 | 289 | 368 |
+| adapter job | 288 | 357 | 593 | 330 |
+| mutants job | 255 | 198 | 255 | 223 |
+| longest job | 334 | 380 | 593 | 368 |
+| mutants job, native campaigns SI, IRQ, AI | 80.7, 45.6, 31.2 | 60.2, 37.1, 24.6 | 81.2, 46.6, 30.9 | 69.7, 41.5, 26.1 |
+| mutants job, instrumented AI campaign | 80.5 | 62.6 | 78.5 | 70.8 |
+
+Every run detected SI 11 of 11, IRQ 15 of 15 and AI 18 of 18 on the native build and AI
+18 of 18 on the instrumented one.
+
+The goal is met when the median of the longest job over these four runs is at or below
+414 s; `ci-ok` is not counted. After Phase 77 the median longest job of five runs was
+520 s: the four runs after in the seconds table above, and 52882271912 (pull request, head
+`417ade3ac33286ffb2d93dc4239ca0cc74b9647d`, longest job 338 s).
+
+Split verdict: met, median longest job 374 s
+
+One run was still over 451 s: in 52902399424 the adapter job took 593 s on an AMD EPYC
+7763, 254 s of it the Anarch field time and 168 s the libretro replay. Runners vary, and
+the same head gave native jobs from 198 to 380 s, so not all of the difference from 520 s
+comes from the split. The field times of the three hand-started runs are in
+[Field timing](field-timing.md); the Anarch p95 on that AMD EPYC 7763 was 23.134 ms, over
+the 16.683 ms budget.
 
 There is no matrix, cache or artifact upload in the contract lanes. Inspect actual hosted
 timings before adding a cache, matrix, dependency or concurrency. Versioned regression
