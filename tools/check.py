@@ -630,7 +630,9 @@ SI_STAGES = (
     si_stage("18m", "tools/si_mutants.py", requires="17", sources=("tools/si_mutants.py",),
              mutants=SI_MUTANT_REQUIRED, campaign_key="si_mutants",
              hooks=({"script": "tools/si_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
-                     "args": ("--build-dir", "{B}", "--campaign")},)),
+                     "args": ("--build-dir", "{B}", "--campaign")},
+                    # The pool, row-order and cache controls; no build.
+                    fixed_hook("tools/si_mutants.py", ("--self-check",), "SI_MUTANTS_SELF_CHECK_PASS"))),
     # Phase 19 rows.
     si_stage("19p", "fixtures/irq-probe/gate-decision.json",
              sources=("tools/probe_irq.py", "fixtures/irq-probe/guest.c", "fixtures/irq-probe/start.s",
@@ -724,7 +726,11 @@ SI_STAGES = (
     si_stage("21m", "tools/irq_mutants.py", requires="21u", sources=("tools/irq_mutants.py",),
              mutants=IRQ_MUTANT_REQUIRED, campaign_key="irq_mutants",
              hooks=({"script": "tools/irq_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
-                     "args": ("--build-dir", "{B}", "--campaign")},)),
+                     "args": ("--build-dir", "{B}", "--campaign")},
+                    # One line per refusal, then this count: a lost control is refused. No build.
+                    {"script": "tools/irq_mutants.py", "when": "self_test", "isolated": True, "args": ("--self-check",),
+                     "pattern": re.compile(r"IRQ_MUTANTS_SELFCHECK_PASS cases=27"),
+                     "sample": "IRQ_MUTANTS_SELFCHECK_PASS cases=27"})),
     si_stage("21d", IRQ_PROFILE_DOC, requires="21u", sources=(IRQ_PROFILE_DOC,),
              docs={IRQ_PROFILE_DOC: IRQ_PROFILE_HEADINGS}, phrases={IRQ_PROFILE_DOC: IRQ_PROFILE_PHRASES}),
     si_stage("22o", AI_FREEZE, requires="21d", sources=AI_ORACLE_INPUTS,
