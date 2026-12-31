@@ -5217,6 +5217,8 @@ CPU_WORKFLOW_FRAGMENTS = (
     "if: github.event_name == 'workflow_dispatch'\n        run: |\n          started=$(date +%s)\n"
     "          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64\n",
     "GATE_STAGE name=adapter_compile ",
+    # The release asset controls run on every change, not only when a release is built.
+    "        run: python3 -I tools/release_assets.py --self-test\n",
     # The adapter lane's Anarch proof: core build, colour table, callback replay, RetroArch run and its control. Each
     # command keeps its indent and line end, so a commented-out or extended command does not match.
     '          python3 tools/deck_build.py --libretro-header "$RUNNER_TEMP/libretro-api/libretro.h" '
@@ -5425,14 +5427,28 @@ def rollup_problems(text):
     return ["CI rollup lacks: " + fragment for fragment in ROLLUP_FRAGMENTS if fragment not in text]
 
 
-RELEASE_FRAGMENTS = ("--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write",
-                     "gh release edit", 'test "$RELEASE_TAG" = "v$(cat VERSION)"')
+RELEASE_FRAGMENTS = (
+    "--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write", "gh release edit",
+    'test "$RELEASE_TAG" = "v$(cat VERSION)"',
+    # The asset set: assembled, checked again before publication and both downloads compared with it, and the released
+    # image played on the packaged core. Each command keeps its indent and line end, so a commented-out one is missed.
+    "          python3 -I tools/release_assets.py assemble build/release/assets\n",
+    "        run: python3 -I tools/release_assets.py verify release\n",
+    "          python3 -I tools/release_assets.py compare release verify\n",
+    "          python3 -I tools/release_assets.py compare release public\n",
+    "--anarch build/release/assets/anarch.dol",
+    # A release dispatch without a tag stops before the build, and a rehearsal never reaches the publish job.
+    "        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.rehearse }}\n        env:\n"
+    '          INPUT_TAG: ${{ inputs.tag }}\n        run: test -n "$INPUT_TAG"\n',
+    "  publish:\n    needs: build\n    if: ${{ !inputs.rehearse }}\n")
 
 
 def release_problems(text):
     problems = ["release workflow lacks: " + fragment for fragment in RELEASE_FRAGMENTS if fragment not in text]
     if "--clobber" in text:
         problems.append("release workflow replaces a published asset")
+    if "*.dol" in text:
+        problems.append("release workflow takes DOLs by glob")
     return problems
 
 
@@ -5455,6 +5471,8 @@ def ci_workflow_controls():
         c.expect("removing a release fragment is reported: " + fragment,
                  release_problems(release.replace(fragment, "")) == ["release workflow lacks: " + fragment])
     c.expect("an asset clobber is reported", release_problems(release + "\n--clobber\n") != [])
+    c.expect("a DOL glob is reported", release_problems(release + "\nrelease/*.dol\n") ==
+             ["release workflow takes DOLs by glob"])
     return c.checks
 
 

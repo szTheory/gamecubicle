@@ -98,6 +98,8 @@ jobs:
           PY
       - name: Field timing self-test
         run: python3 -I tools/field_time.py --self-test
+      - name: Release asset controls
+        run: python3 -I tools/release_assets.py --self-test
       - name: Field time on this runner
         # Figures only, no threshold: the step fails on a harness error, frame drift or another host class.
         run: |
