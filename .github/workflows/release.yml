@@ -1,8 +1,12 @@
 name: Release
 
 # Build the DOL-free core-only package from the exact tag in the pinned Debian
-# environment, then publish the tested bytes as a draft release after verifying
-# them. A tag push publishes; a dispatch defaults to a dry run.
+# environment, add the one released game image (anarch.dol), its notice and
+# SHA256SUMS, play that image on the packaged core, then publish these four
+# tested assets through a draft release after verifying the downloaded bytes.
+# A tag push publishes; a dispatch defaults to a dry run. A dispatch with
+# rehearse=true runs the build job on the dispatched commit: it needs no tag and
+# creates no draft and no release.
 
 on:
   push:
@@ -10,9 +14,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to release
-        required: true
+        description: Existing tag to release (required unless rehearse)
+        required: false
         type: string
+      rehearse:
+        description: Build and verify the assets of the dispatched commit; no tag, no draft, no release
+        required: false
+        default: false
+        type: boolean
       dry_run:
         description: Build, create the draft and verify, but do not publish
         required: false
@@ -39,6 +48,12 @@ jobs:
       # The enrolled Linux x86-64 build environment and glibc ABI.
       image: debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
     steps:
+      - name: Require a tag for a release dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.rehearse }}
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: test -n "$INPUT_TAG"
+
       - name: Install build tools
         run: |
           apt-get update
@@ -46,14 +61,17 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.rehearse && github.sha || env.RELEASE_TAG }}
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Trust the workspace
+        # The container user differs from the checkout owner, so git needs the workspace trusted.
+        run: git config --global --add safe.directory "$(pwd -P)"
+
       - name: Require the tag to match VERSION on a main commit
+        if: ${{ !inputs.rehearse }}
         run: |
-          # The container user differs from the checkout owner, so git needs the workspace trusted.
-          git config --global --add safe.directory "$(pwd -P)"
           test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
           test "$RELEASE_TAG" = "v$(cat VERSION)"
           git fetch --no-tags origin main:refs/remotes/origin/main
@@ -71,23 +89,36 @@ jobs:
           export_file="$(python3 -B tools/deck_export.py --output build/core-export)"
           digest="$(printf '%s' "$export_file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["inventory_sha256"])')"
           sh tools/deck_rehearse.sh "$PWD/build/core-export" "$digest" "$RUNNER_TEMP/libretro-api/libretro.h" "$PWD/build/release"
-          cd build/release
-          sha256sum gamecubicle-core-preview-linux-x86_64.zip > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          cat SHA256SUMS
+          mkdir build/release/assets
+          cp build/release/gamecubicle-core-preview-linux-x86_64.zip build/release/assets/
+          python3 -I tools/release_assets.py assemble build/release/assets
+          python3 -I tools/anarch_reference.py --check
+          (cd build/release/assets && sha256sum -c SHA256SUMS && cat SHA256SUMS)
+
+      - name: Play the released game image on the packaged core
+        # The program is copied out of the build directory, so only LD_LIBRARY_PATH can supply the core beside it.
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-smoke"
+          cp build/release/build/libretro_smoke "$RUNNER_TEMP/release-smoke/"
+          LD_LIBRARY_PATH="$PWD/build/release/extracted/GameCubicle Core Preview" \
+            "$RUNNER_TEMP/release-smoke/libretro_smoke" \
+            --anarch build/release/assets/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol
 
       - name: Upload the release inputs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-inputs
           path: |
-            build/release/gamecubicle-core-preview-linux-x86_64.zip
-            build/release/SHA256SUMS
+            build/release/assets/gamecubicle-core-preview-linux-x86_64.zip
+            build/release/assets/anarch.dol
+            build/release/assets/ANARCH-NOTICE.txt
+            build/release/assets/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: build
+    if: ${{ !inputs.rehearse }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -107,7 +138,7 @@ jobs:
           path: release
 
       - name: Verify the inputs before publication
-        run: cd release && sha256sum -c SHA256SUMS
+        run: python3 -I tools/release_assets.py verify release
 
       - name: Require a green CI run for this exact commit
         env:
@@ -144,9 +175,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$RELEASE_TAG" --draft --title "GameCubicle $RELEASE_TAG" \
-            --notes-file notes.md release/gamecubicle-core-preview-linux-x86_64.zip release/SHA256SUMS
+            --notes-file notes.md release/gamecubicle-core-preview-linux-x86_64.zip release/anarch.dol \
+            release/ANARCH-NOTICE.txt release/SHA256SUMS
           mkdir -p verify
           gh release download "$RELEASE_TAG" --dir verify
+          python3 -I tools/release_assets.py compare release verify
           (cd verify && sha256sum -c SHA256SUMS)
 
       - name: Publish
@@ -162,4 +195,5 @@ jobs:
         run: |
           mkdir -p public
           gh release download "$RELEASE_TAG" --dir public
+          python3 -I tools/release_assets.py compare release public
           (cd public && sha256sum -c SHA256SUMS)
