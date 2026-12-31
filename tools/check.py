@@ -5209,7 +5209,20 @@ CPU_WORKFLOW_FRAGMENTS = (
     "python3 -I tools/field_time.py --self-test", "python3 -I tools/field_time.py --require-host linux-x86_64",
     "if: github.event_name == 'workflow_dispatch'\n        run: |\n          started=$(date +%s)\n"
     "          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64\n",
-    "GATE_STAGE name=adapter_compile ")
+    "GATE_STAGE name=adapter_compile ",
+    # The adapter lane's Anarch proof: core build, colour table, callback replay, RetroArch run and its control. Each
+    # command keeps its indent and line end, so a commented-out or extended command does not match.
+    '          python3 tools/deck_build.py --libretro-header "$RUNNER_TEMP/libretro-api/libretro.h" '
+    '--output "$RUNNER_TEMP/anarch-core" >/dev/null\n',
+    "          python3 tools/anarch_xrgb.py --self-test\n          python3 tools/anarch_xrgb.py --check\n",
+    '          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch \\\n'
+    "            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol\n",
+    '          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \\\n'
+    '            --work "$RUNNER_TEMP/anarch-retroarch"\n',
+    '          status=0\n          python3 tools/anarch_retroarch.py --core '
+    '"$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \\\n'
+    '            --work "$RUNNER_TEMP/anarch-retroarch-wrong" --wrong-input || status=$?\n'
+    '          test "$status" -eq 42\n')
 
 
 def cpu_roster_problems(rosters):
