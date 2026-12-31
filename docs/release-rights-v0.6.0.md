@@ -17,6 +17,15 @@ Recorded 2026-12-28: publish the pinned Anarch source, its license and the DOL
 built from it, once the checks pass. No other DOL is covered. This inventory
 publishes nothing by itself; the tag and the release are a separate decision.
 
+## Records older than the license
+
+Several admission records under `fixtures/`, and the tools that write them, were
+made before the license choice and still say that no project license or
+redistribution grant is selected. They describe what that admission granted;
+[LICENSE](../LICENSE) governs the project-authored files they cover. The record
+of the developer kit, whose platform code is in `anarch.dol`, has been
+re-recorded with Apache-2.0.
+
 ## The Anarch image
 
 - Upstream: <https://gitlab.com/drummyfish/anarch>, commit

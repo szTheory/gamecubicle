@@ -42,7 +42,7 @@
       "-Wl,-z,max-page-size=4"
     ]
   },
-  "license": null,
+  "license": "Apache-2.0",
   "local_use": true,
   "producer": {
     "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
@@ -58,7 +58,7 @@
   },
   "products_are_hashes_only": true,
   "profile_prerequisite": 7,
-  "rights": "All kit files are original project text; no SDK, CRT, libogc or devkitPPC. Local use; no license selected.",
+  "rights": "All kit files are original project text; no SDK, CRT, libogc or devkitPPC. Apache-2.0, see LICENSE.",
   "schema": "gamecubicle.devkit-admission.v1",
   "sources": {
     "devkit/examples/frames.c": "9cede5ac53583b8eec2cf3cc9f1c0db7873d628eb2d05c5549024521e09a5f02",

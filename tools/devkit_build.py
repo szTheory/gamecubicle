@@ -20,6 +20,7 @@ import devkit_dol, devkit_scan  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 COMPILED = ROOT / 'fixtures/compiled'
 RECORD = ROOT / 'fixtures/devkit/admission.json'
+LICENSE_ID = 'Apache-2.0'  # the kit files are under the repository's LICENSE
 SCHEMA = 'gamecubicle.devkit-admission.v1'
 OPTS = ('O2', 'Os')
 DEFAULT_ARCHIVE = Path.home() / '.cache/gamecubicle-producer/zig-0.17.1/zig-aarch64-macos-0.17.1.tar.xz'
@@ -257,8 +258,8 @@ def make_record(products):
         'expected_result': EXPECTED,
         'profile_prerequisite': 7,
         'local_use': True,
-        'license': None,
-        'rights': 'All kit files are original project text; no SDK, CRT, libogc or devkitPPC. Local use; no license selected.',
+        'license': LICENSE_ID,
+        'rights': 'All kit files are original project text; no SDK, CRT, libogc or devkitPPC. Apache-2.0, see LICENSE.',
         'claim': 'Works with the pinned Zig producer; other LLVM builds are untested.',
         'products_are_hashes_only': True,
     }
@@ -311,7 +312,7 @@ def validate(rec, root):
                 devkit_scan.scan_dol(image, keys)
             except devkit_scan.Refused as e:
                 errs.append('scan refused %s: %s' % (rel, e))
-    if rec.get('local_use') is not True or rec.get('license') is not None or rec.get('profile_prerequisite') != 7:
+    if rec.get('local_use') is not True or rec.get('license') != LICENSE_ID or rec.get('profile_prerequisite') != 7:
         errs.append('rights or profile fields')
     if rec.get('expected_result') != EXPECTED:
         errs.append('expected result source')
@@ -342,6 +343,10 @@ def cmd_self_test():
     bad = copy.deepcopy(rec)
     bad['producer']['compiler_sha256'] = '0' * 64
     require(validate(bad, ROOT), 'self-test: wrong producer was accepted')
+    for license_id in (None, 'CC0-1.0'):
+        bad = copy.deepcopy(rec)
+        bad['license'] = license_id
+        require(validate(bad, ROOT) == ['rights or profile fields'], 'self-test: license %r was accepted' % license_id)
     bad = copy.deepcopy(rec)
     bad['allowed_optimization'] = ['O0', 'O2', 'Os']
     require(validate(bad, ROOT), 'self-test: widened optimization was accepted')
