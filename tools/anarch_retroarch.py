@@ -140,6 +140,7 @@ class Frontend:
                 "SDL_AUDIODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
         self.env = env
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.settimeout(0.2)
         with self.log.open("w") as output:
             self.process = subprocess.Popen([launcher, content], cwd=work, env=env, stdin=subprocess.DEVNULL,
                                             stdout=output, stderr=subprocess.STDOUT)
@@ -158,6 +159,14 @@ class Frontend:
 
     def send(self, text):
         self.socket.sendto(text.encode("ascii"), ("127.0.0.1", self.port))
+
+    def status(self):
+        """RetroArch's answer to GET_STATUS, or an empty string while nothing answers."""
+        self.send("GET_STATUS")
+        try:
+            return self.socket.recv(4096).decode("ascii", errors="replace")
+        except TimeoutError:
+            return ""
 
     def xdotool(self, *args):
         return subprocess.run(["xdotool", *args], env=self.env, check=True, timeout=WAIT,
@@ -180,8 +189,10 @@ class Frontend:
         self.wait_for(lambda: LOADED in self.text(), "load message")
         window = self.xdotool("search", "--sync", "--name", "RetroArch").splitlines()[-1]
         self.xdotool("windowfocus", window.decode("ascii"))
-        time.sleep(FRAME_WAIT)
+        # A command sent before the port is open is lost without a trace, so wait for an answer first.
+        self.wait_for(lambda: self.status().startswith("GET_STATUS "), "command port")
         self.send("PAUSE_TOGGLE")
+        self.wait_for(lambda: self.status().startswith("GET_STATUS PAUSED"), "pause")
         time.sleep(FRAME_WAIT)
         self.hotkey(KEY_RESET)
         self.run = 0
