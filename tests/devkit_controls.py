@@ -220,7 +220,7 @@ def c_numbers(tmp):
     # the page states every limit it promises
     page = read('docs/devkit.md').lower()
     for need in ('integer', 'floating', '64-bit', '-o2', '-os', '24 mib', '18 dol sections', '32 elf program headers',
-                 'big endian', 'unverified', 'pinned zig', 'no license'):
+                 'big endian', 'unverified', 'pinned zig', 'apache-2.0'):
         expect(need in page, 'docs/devkit.md lacks: ' + need)
 
 

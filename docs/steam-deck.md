@@ -3,9 +3,10 @@
 The optional Linux x86-64 adapter consumes the installed GameCubicle C
 archive. RetroArch supplies the frontend, and ES-DE can launch the separate
 GameCubicle system through the included wrapper. The current adapter accepts
-four exact local DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
+five exact DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
 `homebrew-si-1` with four directions and no guest audio, and 2048 uses
-`homebrew-cpu-1` with four directions and a grey board. [Vector Relay](vector-relay.md) uses the silent paired profile. The Linux binary
+`homebrew-cpu-1` with four directions and a grey board. [Vector Relay](vector-relay.md) uses the silent paired profile,
+and [Anarch](../games/anarch/README.md) uses `homebrew-cpu-1` with a 320x240 colour picture and no sound. The Linux binary
 requires glibc 2.34 or later. The physical device and Flatpak runtime remain
 field tests. [Deck setup](../libretro/deck/README.md) ·
 [profile-7 document](homebrew-cpu-profile.md)

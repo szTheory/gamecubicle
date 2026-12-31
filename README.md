@@ -35,7 +35,7 @@ build directory; see [qualification](docs/qualification.md).
 Observed local tools are Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4 and
 configured native archive/symbol tools on macOS arm64. CMake 3.24 is a provisional feature
 floor, not a tested minimum. Other hosts and archive layouts remain unqualified; hosted
-Linux CI is qualified for the native, sanitizer and adapter lanes.
+Linux CI is qualified for the native, sanitizer and adapter lanes and the mutants job.
 The versioned workflow configuration pins meaningful regression commands; qualification
 binds its identity and refuses no-op drift. A GSD runtime is not needed to build or embed.
 
@@ -47,9 +47,9 @@ guest VI video and guest PCM. See the [desktop setup and verification guide](doc
 
 ## Steam Deck preview
 
-The optional Linux x86-64 libretro adapter supports the exact local DOLs for
-Paddle, Route, 2048 and Vector Relay through RetroArch, with a separate ES-DE system entry.
-Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 uses
+The optional Linux x86-64 libretro adapter supports the exact DOLs for
+Paddle, Route, 2048, Vector Relay and Anarch through RetroArch, with a separate ES-DE system entry.
+Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 and Anarch use
 `homebrew-cpu-1`; see [the profile-7 document](docs/homebrew-cpu-profile.md).
 The [Steam Deck preview build and setup](docs/steam-deck.md) covers the build,
 the scripted 2048 run and the limits. See [Vector Relay](docs/vector-relay.md) for the new game.
@@ -95,8 +95,8 @@ Replay verifies archive/compiler identities, uses isolated caches and byte-compa
 without changing admission. The archive's Minisign-format signatures were authenticated
 using OpenSSL and the published Zig key; the reference Minisign CLI was unavailable.
 Source/startup, development producer, any linked input and generated output have separate
-rights dispositions. No CRT, libc, libogc or compiler runtime is linked. No project
-license or redistribution/publication grant is inferred. See
+rights dispositions. No CRT, libc, libogc or compiler runtime is linked. These records
+infer no redistribution or publication grant. See
 [Zig signed downloads](https://ziglang.org/download/) and the
 [exact homebrew contract](docs/homebrew-profile.md#admitted-compiler-built-c-fixture).
 

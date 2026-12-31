@@ -1,8 +1,8 @@
 # GameCubicle core preview
 
 This local bundle holds the GameCubicle libretro core and its ES-DE and
-RetroArch setup files. It holds no DOL and no game. The admitted demos
-Paddle, Route, 2048 and Vector Relay are supplied separately, and the core accepts only
+RetroArch setup files. It holds no DOL and no game. The admitted DOLs for
+Paddle, Route, 2048, Vector Relay and Anarch are supplied separately, and the core accepts only
 those exact files. The Linux x86-64 core requires glibc 2.34 or later.
 
 ## Install
@@ -23,8 +23,8 @@ those exact files. The Linux x86-64 core requires glibc 2.34 or later.
    sh install-on-deck.sh "/path/to/ES-DE" "/path/to/ROMs"
    ```
 
-3. Copy the exact Paddle, Route, 2048 or Vector Relay DOL into the `gamecubicle` folder under
-   your ROM directory.
+3. Copy the exact Paddle, Route, 2048, Vector Relay or Anarch DOL into the `gamecubicle`
+   folder under your ROM directory.
 4. Restart ES-DE and open **GameCubicle**. If you already had a custom
    `es_systems.xml`, add the supplied GameCubicle `<system>` entry inside its
    `<systemList>` and restart. The installer preserves existing custom entries.

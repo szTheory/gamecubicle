@@ -1,7 +1,8 @@
 # Developer kit
 
-A small kit for building integer C programs and running them on the homebrew CPU profile with one command. It is
-for local use; no license is selected. It is not an SDK, and nothing here is verified against hardware.
+A small kit for building integer C programs and running them on the homebrew CPU profile with one command. The
+repository, the kit included, is under Apache-2.0 (see [LICENSE](../LICENSE)). It is not an SDK, and nothing here is
+verified against hardware.
 
 ## Build and run
 
@@ -126,7 +127,6 @@ ELF.
 - It works with the pinned Zig producer only; other LLVM builds are untested.
 - The playable 2048 guest is a scripted headless Linux result with a grey board, not physical play, color or
   GX rendering, audio output or third-party compatibility.
-- Local use only; no license is selected.
 
 ## What is not verified
 
