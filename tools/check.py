@@ -5223,6 +5223,14 @@ CPU_WORKFLOW_FRAGMENTS = (
     "          python3 tools/anarch_xrgb.py --self-test\n          python3 tools/anarch_xrgb.py --check\n",
     '          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch \\\n'
     "            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol\n",
+    # The replay's own control: a wrong tape must fail at the planted row, with status 1.
+    '          status=0\n          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" '
+    '--anarch-wrong-tape \\\n'
+    "            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol \\\n"
+    '            2>"$RUNNER_TEMP/anarch-wrong-tape.log" || status=$?\n'
+    '          cat "$RUNNER_TEMP/anarch-wrong-tape.log"\n'
+    '          test "$status" -eq 1\n'
+    "          grep -q 'anarch_digest segment=coverage row=87 ' \"$RUNNER_TEMP/anarch-wrong-tape.log\"\n",
     '          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \\\n'
     '            --work "$RUNNER_TEMP/anarch-retroarch"\n',
     '          status=0\n          python3 tools/anarch_retroarch.py --core '

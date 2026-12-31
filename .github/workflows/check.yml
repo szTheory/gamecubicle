@@ -126,11 +126,19 @@ jobs:
           python3 tools/anarch_xrgb.py --check
           echo "GATE_STAGE name=adapter_anarch_table seconds=$(($(date +%s) - started))"
       - name: Anarch through the libretro callbacks
-        # Every frame of the tape, every control the game uses, and save and resume.
+        # Every frame of the tape, every control the game uses, and save and resume. The second run flips A at one tape
+        # entry and must fail at that row, so the replay is known to reject a wrong tape.
         run: |
           started=$(date +%s)
           LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch \
             fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol
+          status=0
+          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch-wrong-tape \
+            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol \
+            2>"$RUNNER_TEMP/anarch-wrong-tape.log" || status=$?
+          cat "$RUNNER_TEMP/anarch-wrong-tape.log"
+          test "$status" -eq 1
+          grep -q 'anarch_digest segment=coverage row=87 ' "$RUNNER_TEMP/anarch-wrong-tape.log"
           echo "GATE_STAGE name=adapter_anarch_replay seconds=$(($(date +%s) - started))"
       - name: Anarch in the installed core under headless RetroArch
         # The second run holds no A and must end with status 42.
