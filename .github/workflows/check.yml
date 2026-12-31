@@ -103,6 +103,13 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 -I tools/field_time.py --require-host linux-x86_64
+      - name: Anarch field time on this runner
+        # Dispatch runs only: docs/field-timing.md enters hand-started runs and no others. No threshold.
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          started=$(date +%s)
+          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64
+          echo "GATE_STAGE name=adapter_anarch_field_time seconds=$(($(date +%s) - started))"
       - name: Build the libretro core for Anarch
         run: |
           started=$(date +%s)

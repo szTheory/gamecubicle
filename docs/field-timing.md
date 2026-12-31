@@ -3,12 +3,16 @@
 How long the native core takes per field on a host, measured with one command.
 The two hosts of interest are native x86-64 Linux and the Steam Deck.
 
+There are two workloads: Vector Relay, which runs when none is named, and the
+[Anarch game](#anarch). The sections before that one describe Vector Relay; the
+command, its options, the host classes and the record are the same for both.
+
 ## What it measures
 
-The workload is the Vector Relay DOL (`fixtures/vector-relay/game.dol`, profile
-`homebrew-paired-1`) under its committed 309-field input tape
-(`fixtures/vector-relay/frames.tsv`). One run replays the tape once untimed and
-then three timed passes, 927 fields.
+The default workload is the Vector Relay DOL
+(`fixtures/vector-relay/game.dol`, profile `homebrew-paired-1`) under its
+committed 309-field input tape (`fixtures/vector-relay/frames.tsv`). One run
+replays the tape once untimed and then three timed passes, 927 fields.
 
 A field is 2702700 retired instructions, the amount the libretro core advances,
 followed by reading the latched frame. Its time is the advance time plus the
@@ -25,10 +29,11 @@ The printed output is a summary of the per-field times:
 - p95 of the advance time, of the read time and of the thread CPU time
 - p95 of each timed pass
 - the count of fields over the budget
+- the p95 against the budget, as `pass` or `miss`
 
-Percentiles are nearest rank. The budget is 1001/60000 s (16.683 ms).
-Over-budget fields are reported and never fail the run. The raw per-field times
-are kept only in the `--json-out` file.
+Percentiles are nearest rank. The budget is 1001/60000 s (16.683 ms). A p95 at
+or above 16.683 ms reads `miss`. Over-budget fields are reported and never fail
+the run. The raw per-field times are kept only in the `--json-out` file.
 
 ## Run it
 
@@ -47,11 +52,13 @@ or serial number.
 
 Options:
 
+- `--workload anarch` runs the game in place of Vector Relay (`relay`). No option
+  shortens a run.
 - `--json-out PATH` also writes the record to a file, with the raw `advance_ns`,
-  `read_ns` and `cpu_ns` arrays (927 values each) under `per_field`. The path
-  must be outside the repository or under `build/` or `build-*/`, and not a
-  directory. The file is written after the record line is printed, so a failed
-  write exits 1 and keeps the printed record.
+  `read_ns` and `cpu_ns` arrays under `per_field`, one value per timed field.
+  The path must be outside the repository or under `build/` or `build-*/`, and
+  not a directory. The file is written after the record line is printed, so a
+  failed write exits 1 and keeps the printed record.
 - `--require-host linux-x86_64` or `--require-host steam-deck` stops before the
   build when the host is not of that class. An emulator that only the built
   driver can see stops the run after the build, before any timing.
@@ -65,7 +72,7 @@ Exit status:
 | 0 | The run finished. A slow result does not change this. |
 | 1 | Harness failure, such as a changed DOL, a refused output path, a failed write, a build error or a failed control. |
 | 2 | Usage. |
-| 3 | The replay differed from the tape. |
+| 3 | A replayed frame differed from the expected one. |
 | 4 | The host is not of the required class. |
 
 ## Native x86-64 Linux
@@ -165,11 +172,73 @@ FIELD_TIME_RECORD {"advance_p95_ms":10.796,"build_inputs_sha256":"869265c5321bc8
 FIELD_TIME_RECORD {"advance_p95_ms":11.74,"build_inputs_sha256":"869265c5321bc83634cb9819331401d4e4d3ddd3d501c96898a9ad65f0c8e749","clock":"CLOCK_MONOTONIC","commit":"bd46f715499e4cc919cc9eb37cb74ae91490432f","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"AMD EPYC 9V45 96-Core Processor","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":11.74,"dirty":false,"dmi_product":null,"dol":"fixtures/vector-relay/game.dol","dol_sha256":"1c2d21d73b03721866c35b5119aa0e06bb1f708e782af0dc4347540a122b4c5e","epp":null,"fields_per_pass":309,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":0.82,"load_before":0.47,"logical_cpus":4,"max_ms":23.658,"over_budget_fields":4,"p50_ms":10.823,"p95_ms":11.74,"p99_ms":13.254,"pass_p95_ms":[11.768,12.234,11.298],"passes":3,"profile":"homebrew-paired-1","quiet":true,"read_p95_ms":0.0,"schema":"gamecubicle.field-time/1","tape_sha256":"2945bef4ad368783ef1b6911e6faf0294a8708feb34e3f22498c746c60a24b77","timed_fields":927,"virtualized":true,"workload":"relay"}
 ```
 
+## Anarch
+
+The second workload is the game: `fixtures/anarch/anarch.dol`, profile
+`homebrew-cpu-1`, under the coverage segment of its input tape
+(`fixtures/anarch/tape.txt`). That segment is 2781 game frames, and each stays on
+screen for two fields, so a run times 5562 fields. It plays the segment once
+untimed and then once timed. This takes some minutes, with nothing printed
+between the `FIELD_TIME_HOST` line and the summary.
+
+Timed, for each field: setting the pad, 2702700 retired instructions and reading
+the latched 320x240 frame.
+
+Not timed: reading the guest's frame count to choose the pad, the frame check,
+reset and the four fields before the first frame. Every timed field is compared
+with the frame that a host build of the game drew
+(`fixtures/anarch/expected.tsv`), and one difference ends the run with no figure.
+The check reads the whole frame between fields, so each field starts with caches
+that have just held it.
+
+Not included: the libretro core's colour conversion, presentation by RetroArch,
+and sound, which this build of the game does not make.
+
+### Anarch on a Steam Deck
+
+Prepare the Deck as under [Steam Deck](#steam-deck): Desktop Mode, AC power,
+nothing else running. In Konsole:
+
+```sh
+distrobox create --name gcbench --image debian:bookworm --yes
+distrobox enter gcbench
+sudo apt-get update
+sudo apt-get install -y build-essential ca-certificates git python3
+git clone --branch ci/phase-73 https://github.com/szTheory/gamecubicle.git ~/gamecubicle-field
+cd ~/gamecubicle-field
+python3 -I tools/field_time.py --workload anarch --require-host steam-deck
+```
+
+Skip `distrobox create` if the box exists. If the checkout exists, skip the clone
+and run `git pull` after the `cd`. The branch note under
+[Steam Deck](#steam-deck) applies.
+
+Send back the `FIELD_TIME_RECORD` line. If the run stops because the host is not
+classed `steam-deck`, send back the `FIELD_TIME_HOST` line instead, and the row
+below stays unmeasured.
+
+### Anarch results
+
+| Host | CPU | Build (commit, inputs digest, compiler) | DOL | p50 ms | p95 ms | p99 ms | max ms | over budget | p95 against 16.683 ms | Run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Steam Deck, Anarch | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
+
+PERF-03, the Steam Deck speed result for the game, is open until that run.
+Interpreter speed work is planned only if a recorded Steam Deck p95 is at or
+above 16.683 ms.
+
+The `adapter` job of the `Native contract` workflow runs this workload only when
+the workflow is started by hand, not for pull requests or pushes. It applies no
+threshold. A hosted figure is reported with its CPU and is not Steam Deck
+evidence.
+
 ## Limits
 
 - This is not a QUAL-02 sitting. It changes no bound or verdict there.
-- This workload spends nearly all its guest instructions in a short status poll
-  loop, so its field time does not predict other software.
+- The Vector Relay workload spends nearly all its guest instructions in a short
+  status poll loop, so its field time does not predict other software.
+- The Anarch figures cover its coverage segment only. Other levels and inputs are
+  not timed.
 - A shared virtual machine varies between runs, and its CPU model can differ
   from one run to the next.
 - Load and the CPU performance profile affect figures. The record carries both

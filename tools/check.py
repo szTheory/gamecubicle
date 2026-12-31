@@ -5205,8 +5205,10 @@ CPU_WORKFLOW_FRAGMENTS = (
     "python3 -I tools/cpu_oracle_check.py --self-test", 'PYTHONUNBUFFERED: "1"',
     # One fragment per lane: a shared substring would not notice one lane losing its timing line.
     "python3 -I tools/stage_timings.py build\n", "python3 -I tools/stage_timings.py build-sanitizers\n",
-    # The adapter lane's two field-time steps.
+    # The adapter lane's field-time steps. The Anarch one is pinned with its condition: it runs on dispatch only.
     "python3 -I tools/field_time.py --self-test", "python3 -I tools/field_time.py --require-host linux-x86_64",
+    "if: github.event_name == 'workflow_dispatch'\n        run: |\n          started=$(date +%s)\n"
+    "          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64\n",
     "GATE_STAGE name=adapter_compile ")
 
 
