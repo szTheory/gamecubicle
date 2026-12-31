@@ -348,7 +348,8 @@ static int left_stick(unsigned id) {
 static bool advance_field(void) {
     gc_pad_port pad = {.struct_size = sizeof pad};
     if (input_poll) input_poll();
-    if (controller == RETRO_DEVICE_JOYPAD) {
+    /* The analog pad type is the joypad with sticks: a frontend answers the same button queries. */
+    if (controller == RETRO_DEVICE_JOYPAD || controller == RETRO_DEVICE_ANALOG) {
         pad.device = GC_PAD_STANDARD;
         if (active_game->buttons) {
             for (const struct pad_button *map = active_game->buttons; map->button; ++map)

@@ -808,6 +808,19 @@ static void load_anarch_again(const struct retro_game_info *game) {
     require(retro_load_game(game), "anarch_load");
 }
 
+/* From a fresh Vector Relay: two fields, eight with right held, two more. Returns the picture, which has moved. */
+static uint64_t move_relay(const char *reason) {
+    for (frame_index = 0; frame_index < 2; ++frame_index) run_frame();
+    const uint64_t boot = picture_digest();
+    route_buttons = RIGHT;
+    for (frame_index = 0; frame_index < 8; ++frame_index) run_frame();
+    route_buttons = 0;
+    for (frame_index = 0; frame_index < 2; ++frame_index) run_frame();
+    const uint64_t moved = picture_digest();
+    require(moved != boot, reason);
+    return moved;
+}
+
 /* Save in level play, go elsewhere, restore and replay; do the same on a freshly loaded machine; then the states that
  * must be refused. Vector Relay gives the state of another title. */
 static void check_anarch_states(const struct retro_game_info *game, const char *relay_path) {
@@ -846,15 +859,13 @@ static void check_anarch_states(const struct retro_game_info *game, const char *
 
     /* A state of Vector Relay, taken after its player has moved. */
     load_relay_beside_anarch(&relay);
-    for (frame_index = 0; frame_index < 2; ++frame_index) run_frame();
-    const uint64_t relay_boot = picture_digest();
-    route_buttons = RIGHT;
-    for (frame_index = 0; frame_index < 8; ++frame_index) run_frame();
-    route_buttons = 0;
-    for (frame_index = 0; frame_index < 2; ++frame_index) run_frame();
-    const uint64_t relay_moved = picture_digest();
-    require(relay_moved != relay_boot, "anarch_relay_moved");
+    const uint64_t relay_moved = move_relay("anarch_relay_moved");
     void *relay_state = checkpoint();
+    /* The titles without a stick read the same buttons when the analog pad type is selected. */
+    retro_set_controller_port_device(0, RETRO_DEVICE_ANALOG);
+    retro_reset();
+    require(move_relay("analog_relay_moved") == relay_moved, "analog_relay_picture");
+    retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
 
     load_anarch_again(game);
     require(retro_unserialize(state, size), "anarch_restore");
@@ -913,13 +924,16 @@ static void check_anarch(const char *path, const char *table, const char *relay_
     compared[1] = replay_anarch(&anarch_segments[1], anarch_segments[1].count, &again, &colour);
     require(again == first_run, "anarch_align");
     require(colour, "anarch_grey");
-    /* A frontend sends -32768 for fully up, one count past what the pad's offset holds once negated. */
+    /* A frontend sends -32768 for fully up, one count past what the pad's offset holds once negated. A player who wants
+     * the stick may select the analog pad type, so this replay runs with it and owes the pictures of the other one. */
+    retro_set_controller_port_device(0, RETRO_DEVICE_ANALOG);
     retro_reset();
     full_stick = true;
     const unsigned pushed = replay_anarch(&anarch_segments[1], anarch_segments[1].count, &again, &colour);
     require(again == first_run, "anarch_align");
-    printf("libretro_anarch_full_stick_pass controls=%u\n", pushed);
+    printf("libretro_anarch_full_stick_pass controls=%u device=analog\n", pushed);
     full_stick = false;
+    retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
     check_anarch_states(&game, relay_path);
     anarch_active = false;
     retro_unload_game();
