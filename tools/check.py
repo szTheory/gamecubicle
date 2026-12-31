@@ -2035,11 +2035,22 @@ def validate_lane_campaign_results(results, sanitizers):
 
 
 def campaigns_skipped(merged, sanitizers):
-    return {}
+    # --campaigns skip: every campaign is named as left out. The sanitizer lane keeps its own reason for SI and IRQ.
+    elsewhere = {"status": "not_applicable", "reason": "runs-in-mutants-job"}
+    own = lane_campaigns(merged, sanitizers)[1]
+    return {campaign["key"]: own.get(campaign["key"], elsewhere) for campaign in merged["campaigns"]}
 
 
 def owed_campaigns(build, merged, sanitizers, runner=None, execute=None):
-    return {}, {}
+    # --campaigns only: this lane's campaigns, validated against the stage table. There is no CTest report here and none
+    # is needed: each AI control refuses any difference between its binary's cases and the table.
+    lane, skipped = lane_campaigns(merged, sanitizers)
+    execute = run_si_campaigns if execute is None else execute
+    results = execute(build, lane, si_case_names(merged), runner=runner)
+    validate_lane_campaign_results(results, sanitizers)
+    # The native lane owes the whole table, not only the list it was given.
+    validate_si_campaign_results(lane if sanitizers else merged, results)
+    return results, skipped
 
 
 def anarch_lane_problems(cases, sanitizers):
@@ -4874,7 +4885,28 @@ def preflight_controls(already_preflighted=False):
                 locked.chmod(0o600)
 
 
-def canonical(build, sanitizers=False):
+def configure(build, sanitizers):
+    run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
+         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DGAMECUBICLE_SANITIZERS=" + ("ON" if sanitizers else "OFF")])
+
+
+def campaigns_only(build, sanitizers):
+    # The mutant campaigns on their own, for the hosted mutants job. Preflight and one configure are all they need: SI
+    # and IRQ workers copy the tree, and AI workers prepare their own copies from this lane's CMakeCache.txt.
+    import stage_timings
+    landed = preflight()
+    (build / "check-report.json").unlink(missing_ok=True)  # this mode writes no gate receipt and leaves none behind
+    receipt_path = build / "campaigns-report.json"
+    receipt_path.unlink(missing_ok=True)
+    configure(build, sanitizers)
+    results, skipped = owed_campaigns(build, si_requirements(ROOT, landed), sanitizers)
+    report = dict(status="passed", sanitizers=sanitizers, **skipped, **results)
+    receipt_path.write_text(json.dumps(report, indent=2) + "\n")
+    stage_timings.print_campaigns(build, report)
+    print("PASS: mutant campaigns")
+
+
+def canonical(build, sanitizers=False, campaigns=True):
     import check_game_dol_startup
     import check_game_gx
     landed = preflight()  # a red tree fails in seconds, before any lane work
@@ -4934,8 +4966,7 @@ def canonical(build, sanitizers=False):
     run_si_hooks("prepare", si, build, audio_hooks)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
-    run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
-         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DGAMECUBICLE_SANITIZERS=" + ("ON" if sanitizers else "OFF")])
+    configure(build, sanitizers)
     timings["configure_seconds"] = time.perf_counter() - stamp
     stamp = time.perf_counter()
     run(["cmake", "--build", build])
@@ -5172,12 +5203,15 @@ def canonical(build, sanitizers=False):
         raise ValueError(anarch_problem)
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
-    lane, skipped_campaigns = lane_campaigns(si, sanitizers)
-    si_campaigns = run_si_campaigns(build, lane, si_case_names(si), observed=observed_cases)
-    validate_lane_campaign_results(si_campaigns, sanitizers)
-    if not sanitizers:
-        # run_si_campaigns only compares with the list it was given. The native lane owes the whole table.
-        validate_si_campaign_results(si, si_campaigns)
+    if campaigns:
+        lane, skipped_campaigns = lane_campaigns(si, sanitizers)
+        si_campaigns = run_si_campaigns(build, lane, si_case_names(si), observed=observed_cases)
+        validate_lane_campaign_results(si_campaigns, sanitizers)
+        if not sanitizers:
+            # run_si_campaigns only compares with the list it was given. The native lane owes the whole table.
+            validate_si_campaign_results(si, si_campaigns)
+    else:
+        si_campaigns, skipped_campaigns = {}, campaigns_skipped(si, sanitizers)
     adapter =adapter_stage(build) if "46c" in landed and not sanitizers else None
     homebrew_controls()
     artifact_controls()
@@ -5566,7 +5600,12 @@ def main():
     group.add_argument("--stage-controls", action="store_true", help="pure stage-table controls, no build")
     group.add_argument("--admit", action="store_true", help="explicitly record current original fixture admission; never part of verification")
     parser.add_argument("--preflight-probe", action="append", default=[], metavar="PATH", help="add one path to the preflight set")
+    parser.add_argument("--campaigns", choices=("run", "skip", "only"), default="run",
+                        help="run the mutant campaigns with the gate, leave them out, or run them alone")
     args = parser.parse_args()
+    if args.campaigns != "run" and any((args.generate, args.check_generation, args.check_provenance, args.check_docs,
+                                        args.preflight, args.stage_controls, args.admit)):
+        parser.error("--campaigns skip and only go with no other mode")
     build = args.build_dir.resolve()
     if args.preflight:
         preflight(extra=args.preflight_probe)
@@ -5592,8 +5631,10 @@ def main():
     elif args.generate or args.check_generation:
         generation(build, args.generate)
         print("PASS: generation" if args.generate else "PASS: check-only generation")
+    elif args.campaigns == "only":
+        campaigns_only(build, args.sanitizers)
     else:
-        canonical(build, args.sanitizers)
+        canonical(build, args.sanitizers, args.campaigns == "run")
 
 
 if __name__ == "__main__":

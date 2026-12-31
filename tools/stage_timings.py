@@ -31,6 +31,11 @@ def print_timings(build):
     rest = total - sum(seconds for _, seconds in before + after)
     for name, seconds in before + [("ctest_and_checks", rest)] + after + [("total", total)]:
         print("GATE_STAGE name=%s seconds=%.1f" % (name, seconds))
+    print_campaigns(build, report)
+
+
+def print_campaigns(build, report):
+    """One GATE_CAMPAIGN line per campaign of a receipt that names all of them."""
     for name, cold_field in CAMPAIGNS:
         result = report[name + "_mutants"]
         if result.get("status") == "not_applicable":
