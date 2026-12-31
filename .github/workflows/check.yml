@@ -39,7 +39,7 @@ jobs:
         # Measured over 30 s on a busy host, so it is a named step of its own rather than part of the gate lane.
         run: python3 -I tools/cpu_oracle_check.py --self-test
       - name: Native semantics and installed package
-        run: python3 tools/check.py --build-dir build
+        run: python3 tools/check.py --build-dir build --campaigns skip
       - name: Gate stage timings
         run: python3 -I tools/stage_timings.py build
 
@@ -53,9 +53,23 @@ jobs:
           # The normal and sanitizer gates both require the oracle's Git history.
           fetch-depth: 0
       - name: Instrumented native inputs and harness
-        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers
+        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns skip
       - name: Gate stage timings
         run: python3 -I tools/stage_timings.py build-sanitizers
+
+  mutants:
+    # The gate lanes leave the mutant campaigns to this job. Neither the job nor a step may be conditional.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Mutant campaigns, native build
+        run: python3 tools/check.py --build-dir build --campaigns only
+      - name: Mutant campaigns, instrumented build
+        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns only
 
   adapter:
     runs-on: ubuntu-24.04
@@ -158,7 +172,7 @@ jobs:
     name: ci-ok
     # The only required status check. A skipped or cancelled lane must fail this rollup,
     # never read as passing, so it runs always() and tests each result explicitly.
-    needs: [native, sanitizers, adapter]
+    needs: [native, sanitizers, adapter, mutants]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -168,7 +182,9 @@ jobs:
           NATIVE: ${{ needs.native.result }}
           SANITIZERS: ${{ needs.sanitizers.result }}
           ADAPTER: ${{ needs.adapter.result }}
+          MUTANTS: ${{ needs.mutants.result }}
         run: |
           test "$NATIVE" = success
           test "$SANITIZERS" = success
           test "$ADAPTER" = success
+          test "$MUTANTS" = success

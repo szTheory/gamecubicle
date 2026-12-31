@@ -15,8 +15,9 @@ GitHub Release. Nothing starts the next milestone on a red or unmerged `main`.
 ## The flow
 
 1. **Branch and PR.** Push the work branch and open a pull request to `main`.
-   The `pull_request` trigger runs the native, sanitizer and adapter lanes plus
-   the `ci-ok` rollup.
+   The `pull_request` trigger runs the native, sanitizer and adapter lanes, the
+   mutants job (the planted-mutant campaigns, on a normal and an instrumented
+   build) and the `ci-ok` rollup.
 2. **Required check.** `ci-ok` is the only required status check. It fails if any
    lane is skipped, cancelled or failed. `main` runs are never cancelled.
 3. **Merge.** Merge only with `ci-ok` green on the exact head commit, and merge

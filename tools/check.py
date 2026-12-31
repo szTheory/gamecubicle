@@ -5324,6 +5324,11 @@ CPU_WORKFLOW_FRAGMENTS = (
     "if: github.event_name == 'workflow_dispatch'\n        run: |\n          started=$(date +%s)\n"
     "          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64\n",
     "GATE_STAGE name=adapter_compile ",
+    # The gate lanes leave the campaigns out and the mutants job runs them: a lost or commented-out command is reported.
+    "        run: python3 tools/check.py --build-dir build --campaigns skip\n",
+    "        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns skip\n",
+    "        run: python3 tools/check.py --build-dir build --campaigns only\n",
+    "        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns only\n",
     # The release asset controls run on every change, not only when a release is built.
     "        run: python3 -I tools/release_assets.py --self-test\n",
     # The adapter lane's Anarch proof: core build, colour table, callback replay, RetroArch run and its control. Each
@@ -5522,11 +5527,18 @@ def workflow_problems(text):
     problems = ["workflow lacks: " + fragment for fragment in CPU_WORKFLOW_FRAGMENTS if fragment not in text]
     if re.search(r"(?m)^\s*-\s*uses:\s*actions/checkout@(?![0-9a-f]{40}\b)", text):
         problems.append("workflow checkout is not pinned by commit")
+    # The mutants job is the only place the campaigns run, so no part of it may be skipped or allowed to fail.
+    block = re.search(r"(?ms)^  mutants:\n(.*?)(?=^  [^\s#]|\Z)", text)
+    if block is None:
+        problems.append("workflow lacks the mutants job")
+    elif re.search(r"(?m)^\s*(- )?(if|continue-on-error)\s*:", block[1]):
+        problems.append("mutants job carries if or continue-on-error")
     return problems
 
 
-ROLLUP_FRAGMENTS = ("name: ci-ok", "if: always()", "needs: [native, sanitizers, adapter]",
-                    'test "$NATIVE" = success', 'test "$SANITIZERS" = success', 'test "$ADAPTER" = success')
+ROLLUP_FRAGMENTS = ("name: ci-ok", "if: always()", "needs: [native, sanitizers, adapter, mutants]",
+                    'test "$NATIVE" = success', 'test "$SANITIZERS" = success', 'test "$ADAPTER" = success',
+                    "MUTANTS: ${{ needs.mutants.result }}", 'test "$MUTANTS" = success')
 
 
 def rollup_problems(text):
@@ -5568,6 +5580,13 @@ def ci_workflow_controls():
                  ["workflow lacks: " + fragment])
     c.expect("an unpinned checkout is reported", workflow_problems(text.replace(
         "actions/checkout@", "actions/checkout@v7 #", 1)) != [])
+    for label, anchor, indent in (("a mutants step", "      - name: Mutant campaigns, native build\n", "        "),
+                                  ("the mutants job", "  mutants:\n", "    ")):
+        for line in ("if: false", "continue-on-error: true"):
+            c.expect("%s on %s is reported" % (line, label), workflow_problems(text.replace(
+                anchor, anchor + indent + line + "\n")) == ["mutants job carries if or continue-on-error"])
+    c.expect("a lost mutants job is reported",
+             "workflow lacks the mutants job" in workflow_problems(text.replace("\n  mutants:\n", "\n  other:\n")))
     c.expect("the CI rollup is fail-closed", rollup_problems(text) == [])
     for fragment in ROLLUP_FRAGMENTS:
         c.expect("removing a rollup fragment is reported: " + fragment,
