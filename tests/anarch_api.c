@@ -25,6 +25,11 @@
  * That includes one segment for each of the ten levels, with enough frames of play on the level and A held in some.
  * The case anarch_levels is reported only when all ten of those segments were compared.
  *
+ * The full run replays the segments on two threads where POSIX threads exist. A thread only records what it saw of a
+ * segment; the segments are judged and counted in tape order once all are replayed, so the output is that of a
+ * sequential run. The threads share the image, the tape and the table, which nothing writes after parsing, and each has
+ * its own capture buffer. The other modes use one thread.
+ *
  * Each tape segment gets a new machine. The guest publishes the number of frames it has presented, so a field latched
  * while that number is n shows frame n - 1 and is compared with row n - 1. Every frame must be on screen for exactly
  * two fields, and the work of every frame, measured by the guest, must fit two fields of the time base. A run in which
@@ -40,6 +45,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__unix__) || defined(__APPLE__)
+#include <pthread.h>
+#include <stdatomic.h>
+#define ANARCH_THREADS 2
+#else
+#define ANARCH_THREADS 1
+#endif
 
 #define CHECK(ok) do { if (!(ok)) { \
     fprintf(stderr, "anarch_api line %d: %s\n", __LINE__, #ok); \
@@ -117,7 +129,8 @@ typedef struct {
     int planted; /* the captured byte of a field that was right was flipped */
 } observation;
 
-static uint8_t dol[DOL_BYTES + 1], slow_dol[DOL_BYTES + 1], frame[FRAME_BYTES];
+static uint8_t dol[DOL_BYTES + 1], slow_dol[DOL_BYTES + 1];
+static uint8_t captures[ANARCH_THREADS][FRAME_BYTES]; /* one capture buffer per replaying thread */
 static char tape_text[TAPE_BYTES + 1], table_text[TABLE_BYTES + 1];
 static uint64_t digests[MAX_FRAMES]; /* one per tape frame, in tape order */
 static game_row rows[MAX_FRAMES];    /* likewise */
@@ -357,25 +370,25 @@ static void set_pad(gc_machine *m, const entry *e) {
 
 /* The field just latched, against the row of the frame on screen; flip plants a wrong byte in a field that is right. */
 static void compare(const gc_machine *m, gc_video_info *info, const segment *s, unsigned on_screen, int flip,
-                    observation *seen) {
+                    uint8_t *frame, observation *seen) {
     if (info->flags || info->format != GC_VIDEO_YUYV422 || info->width != 320 || info->height != 240 ||
         info->stride_bytes != 640 || info->required_bytes != FRAME_BYTES) {
         fprintf(stderr, "anarch_api: segment %s frame %u: the field is not a 320x240 picture\n", s->name, on_screen);
         exit(1);
     }
-    CHECK(gc_read_video(m, info, frame, sizeof frame) == GC_OK);
+    CHECK(gc_read_video(m, info, frame, FRAME_BYTES) == GC_OK);
     ++seen->compared;
     const uint64_t want = digests[s->first + on_screen];
-    uint64_t got = fnv1a64(frame, sizeof frame);
+    uint64_t got = fnv1a64(frame, FRAME_BYTES);
     if (flip && got == want) {
         frame[FRAME_BYTES / 2] ^= 1u; /* the lower half */
-        got = fnv1a64(frame, sizeof frame);
+        got = fnv1a64(frame, FRAME_BYTES);
         seen->planted = got != want;
     }
     if (got != want && !seen->differing++) seen->first_differing = on_screen;
 }
 
-static observation run(const uint8_t *image, size_t size, const segment *s, const plant *planted) {
+static observation run(const uint8_t *image, size_t size, const segment *s, const plant *planted, uint8_t *frame) {
     const gc_create_options create = {.struct_size = sizeof create, .profile = GC_PROFILE_HOMEBREW_CPU,
                                       .format = GC_CONTENT_DOL};
     const entry *entries = &input.entries[s->first];
@@ -409,7 +422,8 @@ static observation run(const uint8_t *image, size_t size, const segment *s, cons
             serial = info.field_serial;
             if (presented) {
                 const unsigned on_screen = presented - 1;
-                compare(m, &info, s, on_screen, planted->wrong_frame && on_screen == planted->at && !fields, &seen);
+                compare(m, &info, s, on_screen, planted->wrong_frame && on_screen == planted->at && !fields, frame,
+                        &seen);
                 ++fields;
             }
         }
@@ -473,6 +487,29 @@ static void require_good(const segment *s, const observation *seen) {
     exit(1);
 }
 
+static observation observed[MAX_SEGMENTS]; /* each written by one thread, read after the join */
+
+#if ANARCH_THREADS > 1
+/* The full run: each thread takes the next segment that no thread has taken and records its observation. */
+static atomic_uint claimed;
+static size_t replayed_size;
+
+static void *replay(void *frame) {
+    static const plant nothing;
+    for (unsigned i; (i = atomic_fetch_add(&claimed, 1u)) < input.segment_count;)
+        observed[i] = run(dol, replayed_size, &input.segments[i], &nothing, frame);
+    return NULL;
+}
+
+static void replay_segments(size_t size) {
+    pthread_t second;
+    replayed_size = size;
+    CHECK(!pthread_create(&second, NULL, replay, captures[1]));
+    (void)replay(captures[0]);
+    CHECK(!pthread_join(second, NULL));
+}
+#endif
+
 /* The planted frame, from the table and the tape. */
 static unsigned planted_frame(const segment *s) {
     unsigned i = 0;
@@ -489,7 +526,7 @@ static int control(size_t size, int wrong_tape) {
     segment part = *coverage;
     part.count = at + 1u + PLANT_TAIL;
     const plant planted = {.wrong_frame = !wrong_tape, .wrong_tape = wrong_tape, .at = at};
-    const observation seen = run(dol, size, &part, &planted);
+    const observation seen = run(dol, size, &part, &planted, captures[0]);
     /* Every frame before the planted one matched, and nothing but the picture differed. */
     if (judge(&part, &seen) == BAD_FIELDS && seen.compared == FIELDS_PER_FRAME * part.count &&
         seen.first_differing == at && (wrong_tape || (seen.planted && seen.differing == 1))) {
@@ -511,7 +548,7 @@ static int cadence_control(size_t size) {
     segment part = *coverage;
     part.count = CADENCE_FRAMES;
     static const plant nothing;
-    const observation seen = run(slow_dol, size, &part, &nothing);
+    const observation seen = run(slow_dol, size, &part, &nothing, captures[0]);
     observation silent = seen; /* the same run from a guest that published no work time */
     silent.max_work = 0;
     if (judge(&part, &seen) == (BAD_CADENCE | BAD_WORK) && judge(&part, &silent) == (BAD_CADENCE | BAD_WORK) &&
@@ -556,10 +593,14 @@ int main(int argc, char **argv) {
     }
     unsigned frames = 0, fields = 0, coverage = 0, levels = 0;
     uint32_t max_work = 0;
+    const int together = ANARCH_THREADS > 1 && !prefix && !measure; /* every segment is replayed before any is judged */
+#if ANARCH_THREADS > 1
+    if (together) replay_segments(size);
+#endif
     for (unsigned i = 0; i < (prefix ? 1u : input.segment_count); ++i) {
         segment part = input.segments[i];
         if (prefix) part.count = prefix;
-        const observation seen = run(dol, size, &part, &nothing);
+        const observation seen = together ? observed[i] : run(dol, size, &part, &nothing, captures[0]);
         if (measure) {
             printf("segment %s frames=%u max_work_ticks=%" PRIu32 "\n", part.name, part.count, seen.max_work);
             fflush(stdout); /* the figure of a segment that fails is printed too */
