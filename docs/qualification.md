@@ -684,6 +684,72 @@ the change. The work it directly removed was a median 242 s of SI and IRQ campai
 each sanitizer run, and the native package stage fell from a median 61.0 s to 20.4 s.
 These are hosted figures, not local estimates or emulator throughput.
 
+Phase 77 added the Anarch replay to the native gate and the Anarch proofs to the adapter
+job, then cut time from the two gate lanes without removing a check. The SI, IRQ and AI
+campaigns run their mutants on up to four workers, each with its own scratch tree and
+unmutated control; `GC_MUTANT_JOBS` (1 to 8) overrides the count. `anarch_api` replays its
+twelve segments on two threads, and CTest starts it first.
+
+The run before is 52845300407 (pull request, head
+`5106d2b7987269862d57338186d29eb506b817e9`), which has the `anarch_api` case and none of
+the new adapter steps. The runs after are 52879880076 (pull request) and 52879885145,
+52879888141 and 52879890992 (started by hand), all four at head
+`9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2`. The commit that adds this entry is later and
+was not the one measured. Each column is one run and one sample.
+
+| Hosted seconds | Before 52845300407 | After 52879880076 | After 52879885145 | After 52879888141 | After 52879890992 |
+|---|---|---|---|---|---|
+| native job | 639 | 467 | 469 | 608 | 612 |
+| sanitizers job | 536 | 293 | 520 | 471 | 397 |
+| adapter job | 52 | 290 | 352 | 421 | 507 |
+| longest job | 639 | 467 | 520 | 608 | 612 |
+| native `prepare` | 66.9 | 68.6 | 67.7 | 85.4 | 86.7 |
+| native `ctest_and_checks` | 233.9 | 173.6 | 195.4 | 242.4 | 237.3 |
+| native CTest wall | 184.79 | 126.14 | 113.46 | 170.23 | 168.79 |
+| native `native_controls` | 280.4 | 163.0 | 141.4 | 208.2 | 208.0 |
+| native campaigns SI, IRQ, AI | 139.3, 86.9, 53.3 | 80.3, 49.3, 31.6 | 71.5, 42.2, 27.3 | 102.8, 61.4, 42.2 | 104.1, 60.1, 42.0 |
+| sanitizers `prepare` | 86.5 | 59.4 | 87.0 | 86.7 | 68.9 |
+| sanitizers `ctest_and_checks` | 230.3 | 133.3 | 275.5 | 237.6 | 215.3 |
+| sanitizers CTest wall | 131.32 | 81.44 | 137.79 | 136.36 | 105.49 |
+| sanitizers AI campaign | 174.6 | 70.5 | 115.0 | 104.6 | 78.6 |
+
+Every run after detected SI 11 of 11, IRQ 15 of 15 and AI 18 of 18 in the native lane,
+and AI 18 of 18 in the sanitizer lane. Only the adapter job prints its CPU: Intel Xeon
+6975P-C before, and AMD EPYC 9V74, AMD EPYC 9V45, Intel Xeon 6975P-C and AMD EPYC 9V74 in
+the four runs after, in column order. Each job has its own runner, so those names say
+nothing about the gate runners.
+
+The goal was a longest job back near the Phase 73 median of 414 s. **It is not met.** The
+longest job was over 451 s, the top of the Phase 73 range, in all four runs. It was
+shorter than the 639 s before in each, but runners vary as much as the change does: the
+same head gave a native job of 467 s and of 612 s. In the 612 s native job the largest
+parts were `ctest_and_checks` 237.3 s (CTest wall 168.79 s, which is `anarch_api` alone),
+`native_controls` 208.0 s (of which the campaigns 206.2 s) and `prepare` 86.7 s. In the
+520 s sanitizer job they were `ctest_and_checks` 275.5 s, `native_controls` 115.7 s and
+`prepare` 87.0 s. One `anarch_api` segment holds 2781 of the 4350 frames, so two threads
+can at best take the test to about 64% of its one-thread time; on the hosted runners it
+took 113 to 170 s, against 159 s before, while now running beside the other tests.
+
+The next cut is to move the mutant campaigns of the gate lanes into a job of their own.
+Subtracting them from the runs above gives native 306 to 406 s and sanitizers 222 to
+405 s. That is arithmetic, not a measurement, and leaves out what the new job would have
+to set up. A hand-started run could still be held by the adapter job, which took up to
+507 s here and would need its Anarch timing and RetroArch steps in another job. Neither
+split is made yet.
+
+Adapter job steps against the estimate made before the runs:
+
+| Adapter step | Estimate s | 52879880076 | 52879885145 | 52879888141 | 52879890992 |
+|---|---|---|---|---|---|
+| Install adapter build tools | 45 to 70 | 43 | 35 | 28 | 48 |
+| Checkout, header, compile, self-test with the Anarch controls, relay field time | 50 to 65 | 46 | 34 | 44 | 47 |
+| Build the core for Anarch | 5 to 15 | 5 | 5 | 5 | 6 |
+| Anarch colour table | 30 to 90 | 22 | 15 | 19 | 22 |
+| Anarch through the libretro callbacks | 70 to 140 | 132 | 86 | 109 | 132 |
+| RetroArch run and its control | 90 to 150 | 34 | 34 | 34 | 34 |
+| Anarch field time (hand-started runs only) | 110 to 220 | not run | 132 | 171 | 208 |
+| Whole job | 400 to 750, hand-started | 290 | 352 | 421 | 507 |
+
 There is no matrix, cache or artifact upload in the contract lanes. Inspect actual hosted
 timings before adding a cache, matrix, dependency or concurrency. Versioned regression
 routing is validated and freshness-bound so a generic CMake detection no-op cannot

@@ -221,6 +221,9 @@ below stays unmeasured.
 
 | Host | CPU | Build (commit, inputs digest, compiler) | DOL | p50 ms | p95 ms | p99 ms | max ms | over budget | p95 against 16.683 ms | Run |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Native x86-64 Linux (GitHub-hosted VM) | AMD EPYC 9V45 96-Core Processor | `9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2`, `68185d76b5536c7d9803b62d1c068eab8f2c93334014b4611b632631a2825fe4`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/anarch/anarch.dol`, `bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5` | 11.374 | 11.949 | 13.508 | 25.571 | 19 of 5562 | pass | [52879885145](https://github.com/szTheory/gamecubicle/actions/runs/52879885145) |
+| Native x86-64 Linux (GitHub-hosted VM) | Intel(R) Xeon(R) 6975P-C | `9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2`, `68185d76b5536c7d9803b62d1c068eab8f2c93334014b4611b632631a2825fe4`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/anarch/anarch.dol`, `bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5` | 14.917 | 15.508 | 15.672 | 19.354 | 4 of 5562 | pass | [52879888141](https://github.com/szTheory/gamecubicle/actions/runs/52879888141) |
+| Native x86-64 Linux (GitHub-hosted VM) | AMD EPYC 9V74 80-Core Processor | `9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2`, `68185d76b5536c7d9803b62d1c068eab8f2c93334014b4611b632631a2825fe4`, cc (Debian 12.2.0-14+deb12u1) 12.2.0 | `fixtures/anarch/anarch.dol`, `bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5` | 18.332 | 18.676 | 20.011 | 28.68 | 5534 of 5562 | miss | [52879890992](https://github.com/szTheory/gamecubicle/actions/runs/52879890992) |
 | Steam Deck, Anarch | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured | unmeasured |
 
 PERF-03, the Steam Deck speed result for the game, is open until that run.
@@ -231,6 +234,24 @@ The `adapter` job of the `Native contract` workflow runs this workload only when
 the workflow is started by hand, not for pull requests or pushes. It applies no
 threshold. A hosted figure is reported with its CPU and is not Steam Deck
 evidence.
+
+The three hosted rows come from that job, started by hand three times at commit
+`9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2`. Each run is listed on its own. The
+p95 is under the 16.683 ms budget on the AMD EPYC 9V45 and the Intel Xeon
+6975P-C, and over it on the AMD EPYC 9V74: 18.676 ms, with 5534 of 5562 fields
+over. Name the CPU with any pass or miss. In the same three runs the Vector Relay
+p95 was 10.602, 14.542 and 17.095 ms on the same CPUs in that order, the last one
+also over budget.
+
+### Anarch hosted records
+
+The `FIELD_TIME_RECORD` line from each run's log, in the order of the table rows.
+
+```text
+FIELD_TIME_RECORD {"advance_p95_ms":11.947,"build_inputs_sha256":"68185d76b5536c7d9803b62d1c068eab8f2c93334014b4611b632631a2825fe4","clock":"CLOCK_MONOTONIC","commit":"9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"AMD EPYC 9V45 96-Core Processor","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":11.949,"dirty":false,"dmi_product":null,"dol":"fixtures/anarch/anarch.dol","dol_sha256":"bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5","epp":null,"fields_per_pass":5562,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":1.28,"load_before":1.08,"logical_cpus":4,"max_ms":25.571,"over_budget_fields":19,"p50_ms":11.374,"p95_ms":11.949,"p99_ms":13.508,"pass_p95_ms":[11.949],"passes":1,"profile":"homebrew-cpu-1","quiet":false,"read_p95_ms":0.001,"schema":"gamecubicle.field-time/1","tape_sha256":"3a11c8c1d6e1eeee6dbeb3d3e34b9d73a4666cd3bd8759faf9a9da2184b88c47","timed_fields":5562,"virtualized":true,"workload":"anarch"}
+FIELD_TIME_RECORD {"advance_p95_ms":15.505,"build_inputs_sha256":"68185d76b5536c7d9803b62d1c068eab8f2c93334014b4611b632631a2825fe4","clock":"CLOCK_MONOTONIC","commit":"9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"Intel(R) Xeon(R) 6975P-C","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":15.509,"dirty":false,"dmi_product":null,"dol":"fixtures/anarch/anarch.dol","dol_sha256":"bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5","epp":null,"fields_per_pass":5562,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":1.13,"load_before":1.18,"logical_cpus":4,"max_ms":19.354,"over_budget_fields":4,"p50_ms":14.917,"p95_ms":15.508,"p99_ms":15.672,"pass_p95_ms":[15.508],"passes":1,"profile":"homebrew-cpu-1","quiet":false,"read_p95_ms":0.003,"schema":"gamecubicle.field-time/1","tape_sha256":"3a11c8c1d6e1eeee6dbeb3d3e34b9d73a4666cd3bd8759faf9a9da2184b88c47","timed_fields":5562,"virtualized":true,"workload":"anarch"}
+FIELD_TIME_RECORD {"advance_p95_ms":18.67,"build_inputs_sha256":"68185d76b5536c7d9803b62d1c068eab8f2c93334014b4611b632631a2825fe4","clock":"CLOCK_MONOTONIC","commit":"9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2","compiler":"cc (Debian 12.2.0-14+deb12u1) 12.2.0","container_os":"Debian GNU/Linux 12 (bookworm)","cpu_brand":"AMD EPYC 9V74 80-Core Processor","cpu_clock":"CLOCK_THREAD_CPUTIME_ID","cpu_p95_ms":18.675,"dirty":false,"dmi_product":null,"dol":"fixtures/anarch/anarch.dol","dol_sha256":"bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5","epp":null,"fields_per_pass":5562,"flags":["-std=c17","-O3","-DNDEBUG","-Wall","-Wextra","-Wpedantic","-Werror"],"governor":null,"host_class":"linux-x86_64","host_os":null,"host_reason":null,"instructions_per_field":2702700,"load_after":1.2,"load_before":1.39,"logical_cpus":4,"max_ms":28.68,"over_budget_fields":5534,"p50_ms":18.332,"p95_ms":18.676,"p99_ms":20.011,"pass_p95_ms":[18.676],"passes":1,"profile":"homebrew-cpu-1","quiet":false,"read_p95_ms":0.009,"schema":"gamecubicle.field-time/1","tape_sha256":"3a11c8c1d6e1eeee6dbeb3d3e34b9d73a4666cd3bd8759faf9a9da2184b88c47","timed_fields":5562,"virtualized":true,"workload":"anarch"}
+```
 
 ## Limits
 
