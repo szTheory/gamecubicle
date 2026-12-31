@@ -4,8 +4,9 @@
   --table [--tape PATH --out PATH]   build tests/anarch_host.c with the system compiler (CC, else cc) and write the
                                      expected table for a tape; opens no DOL
   --check                            offline, no compiler: third_party/anarch is the pinned upstream files and the
-                                     provenance note; every recorded digest, both images, the tape and the table agree
-                                     with fixtures/anarch/record.json; the table reaches its milestones
+                                     provenance note; every recorded digest, both images, the tape, both tables and
+                                     their builders agree with fixtures/anarch/record.json; the table reaches its
+                                     milestones
   --check-table                      needs a host compiler, no producer: the rebuilt table is the committed one; every
                                      mapped button and the main stick change the expected frames of the coverage and
                                      controls segments as they should, and right, R and the stick right change nothing
@@ -17,8 +18,9 @@
   --verify [--archive PATH]          local, needs the pinned producer: rebuild both DOLs and the table, compare bytes
                                      with the committed files, then check
 
-The expected table comes from the host build alone. The DOL recipe, scan and conversion are those of the developer
-kit (tools/devkit_build.py, devkit_scan.py, devkit_dol.py)."""
+The expected tables come from the host build alone: the table here, and fixtures/anarch/xrgb.tsv, the colour frames
+of the libretro core, which tools/anarch_xrgb.py writes and checks. The DOL recipe, scan and conversion are those of
+the developer kit (tools/devkit_build.py, devkit_scan.py, devkit_dol.py)."""
 import argparse, copy, hashlib, itertools, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -59,6 +61,10 @@ PROJECT_SOURCES = SOURCES + ['devkit/start.s', 'devkit/link.ld', 'devkit/include
                              'devkit/include/gc_result.h', 'devkit/include/stddef.h', 'devkit/include/stdint.h',
                              'devkit/include/stdlib.h', 'devkit/include/string.h']
 HOST_SOURCE = 'tests/anarch_host.c'  # with games/anarch/anarch.c, what draws the expected frames
+# The colour frames of the libretro core: the tool writes its table from the pictures of its host program, which includes
+# HOST_SOURCE. Both are recorded here; the tool's --check rebuilds the table.
+XRGB_TABLE_REL = 'fixtures/anarch/xrgb.tsv'
+XRGB_BUILDERS = ['tools/anarch_xrgb.py', 'tests/anarch_xrgb_host.c']
 GAME_DOL = 'fixtures/anarch/anarch.dol'
 SLOW_DOL = 'fixtures/anarch/anarch-slow.dol'
 # The committed images with their defines. ANARCH_SLOW_FRAME plants one frame longer than two fields.
@@ -69,8 +75,9 @@ SOURCE_LIMIT = 1 << 20
 RECORD_LIMIT = 64 * 1024
 TAPE_LIMIT = 256 * 1024
 TABLE_LIMIT = 2 * 1024 * 1024
-LIMITS = dict({rel: SOURCE_LIMIT for rel in [NOTE, *PROJECT_SOURCES, HOST_SOURCE]},
-              **{rel: devkit_build.DOL_LIMIT for rel in DOLS}, **{TAPE_REL: TAPE_LIMIT, TABLE_REL: TABLE_LIMIT})
+LIMITS = dict({rel: SOURCE_LIMIT for rel in [NOTE, *PROJECT_SOURCES, HOST_SOURCE, *XRGB_BUILDERS]},
+              **{rel: devkit_build.DOL_LIMIT for rel in DOLS},
+              **{TAPE_REL: TAPE_LIMIT, TABLE_REL: TABLE_LIMIT, XRGB_TABLE_REL: TABLE_LIMIT})
 SEGMENT_LIMIT = 16
 FRAME_LIMIT = 16384
 BUTTON_MASK = 0x1F7F  # GC_BUTTON_MASK of devkit/include/gc_platform.h
@@ -363,10 +370,10 @@ def make_record(files):
             'dols': digests(DOLS),
             'test_images': {SLOW_DOL: 'A test image with one planted slow frame; never part of a release.'},
             'tape': digests([TAPE_REL]),
-            'table': digests([TABLE_REL]),
-            'table_origin': 'Built on the host from games/anarch/anarch.c, the upstream headers and the table builder;'
-                            ' never taken from an emulated run.',
-            'table_builder': digests([HOST_SOURCE]),
+            'table': digests([TABLE_REL, XRGB_TABLE_REL]),
+            'table_origin': 'Built on the host from games/anarch/anarch.c, the upstream headers and the table builders;'
+                            ' never taken from an emulated run or the libretro core.',
+            'table_builder': digests([HOST_SOURCE, *XRGB_BUILDERS]),
         },
         'redistribution': 'The owner approved on 2026-12-28 publishing the pinned source, its license and the game'
                           ' file built from it, once the checks pass.',
@@ -672,6 +679,12 @@ PLANTED = (
      ('the two images are the same bytes',)),
     ('a table cut before the level-done screen', plant_cut_before_level_done,
      ('segment coverage lacks the milestone "level 0 exit"',)),
+    ('a changed colour table', lambda tree, record: flip_byte(tree / XRGB_TABLE_REL, -2),
+     ('digest mismatch ' + XRGB_TABLE_REL,)),
+    ('a changed colour table writer', lambda tree, record: flip_byte(tree / XRGB_BUILDERS[0], -2),
+     ('digest mismatch ' + XRGB_BUILDERS[0],)),
+    ('a changed colour host program', lambda tree, record: flip_byte(tree / XRGB_BUILDERS[1], -2),
+     ('digest mismatch ' + XRGB_BUILDERS[1],)),
 )
 
 
@@ -680,7 +693,7 @@ def cmd_self_test():
     with tempfile.TemporaryDirectory(prefix='gamecubicle-anarch-') as tmp:
         clean = Path(tmp) / 'clean'
         shutil.copytree(ROOT / GAME_DIR, clean / GAME_DIR, symlinks=True)
-        for rel in [*PROJECT_SOURCES, HOST_SOURCE, *DOLS, TAPE_REL, TABLE_REL]:
+        for rel in [*PROJECT_SOURCES, HOST_SOURCE, *XRGB_BUILDERS, *DOLS, TAPE_REL, TABLE_REL, XRGB_TABLE_REL]:
             (clean / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, clean / rel)
         require_valid(record, clean, 'self-test: the clean copy does not pass')

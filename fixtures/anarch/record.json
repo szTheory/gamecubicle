@@ -16,12 +16,15 @@
       "fixtures/anarch/anarch.dol": "bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5"
     },
     "table": {
-      "fixtures/anarch/expected.tsv": "e483aa75c10cb092cbce5e205f4e6b46dd3397603033d43b34f95855962ab316"
+      "fixtures/anarch/expected.tsv": "e483aa75c10cb092cbce5e205f4e6b46dd3397603033d43b34f95855962ab316",
+      "fixtures/anarch/xrgb.tsv": "894c0c17f21e433b0c01cdf162bbf2e1fb5eb42a1509a96f773c064d7a19d5f0"
     },
     "table_builder": {
-      "tests/anarch_host.c": "2c5e19e2a1100d8d89aafa817c9fe635205512a4b0cebef595aa0e8de1466639"
+      "tests/anarch_host.c": "2c5e19e2a1100d8d89aafa817c9fe635205512a4b0cebef595aa0e8de1466639",
+      "tests/anarch_xrgb_host.c": "8b81f1f1835727deaeebc6980602007c49f486fdf0f805fa56e3bc5c11187556",
+      "tools/anarch_xrgb.py": "00bda0f60cf954e9cf8716f3a06eef32fc1997fe047f56890245aecca5c984b6"
     },
-    "table_origin": "Built on the host from games/anarch/anarch.c, the upstream headers and the table builder; never taken from an emulated run.",
+    "table_origin": "Built on the host from games/anarch/anarch.c, the upstream headers and the table builders; never taken from an emulated run or the libretro core.",
     "tape": {
       "fixtures/anarch/tape.txt": "3a11c8c1d6e1eeee6dbeb3d3e34b9d73a4666cd3bd8759faf9a9da2184b88c47"
     },

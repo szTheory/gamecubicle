@@ -116,6 +116,7 @@ source fixtures/anarch/anarch.dol
 source fixtures/anarch/expected.tsv
 source fixtures/anarch/record.json
 source fixtures/anarch/tape.txt
+source fixtures/anarch/xrgb.tsv
 source fixtures/compiled/admission.json
 source fixtures/compiled/callee.c
 source fixtures/compiled/caller.c
@@ -317,6 +318,7 @@ source tests/ai_device_api.c
 source tests/allocation_api.c
 source tests/anarch_api.c
 source tests/anarch_host.c
+source tests/anarch_xrgb_host.c
 source tests/audio_api.c
 source tests/audio_guest_api.c
 source tests/compiled_api.c
@@ -383,6 +385,7 @@ source third_party/anarch/texts.h
 source tools/ai_mutants.py
 source tools/ai_reference.py
 source tools/anarch_reference.py
+source tools/anarch_xrgb.py
 source tools/bench.py
 source tools/bench_verdict.py
 source tools/bounded_process.py

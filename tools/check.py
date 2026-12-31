@@ -1180,13 +1180,14 @@ SI_STAGES = (
                                "ANARCH_REFERENCE_PASS files=9 frames=4350 segments=12"),
                     fixed_hook("tools/anarch_reference.py", ("--check-table",),
                                "ANARCH_TABLE_PASS frames=4350 variants=15"),
-                    fixed_hook("tools/anarch_reference.py", ("--self-test",), "ANARCH_SELF_TEST_PASS mutants=13")),
+                    fixed_hook("tools/anarch_reference.py", ("--self-test",), "ANARCH_SELF_TEST_PASS mutants=16")),
              sources=("tools/anarch_reference.py", "tests/anarch_api.c", "tests/anarch_host.c", "games/anarch/anarch.c")
                      + tuple("third_party/anarch/" + name for name in (
                          "LICENSE", "PROVENANCE.md", "constants.h", "game.h", "images.h", "levels.h", "palette.h",
                          "raycastlib.h", "settings.h", "texts.h"))
                      + ANARCH_FILES + ("fixtures/anarch/record.json", "tools/devkit_build.py", "devkit/platform.c",
-                      "devkit/include/gc_platform.h")),
+                      "devkit/include/gc_platform.h", "fixtures/anarch/xrgb.tsv", "tools/anarch_xrgb.py",
+                      "tests/anarch_xrgb_host.c")),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
