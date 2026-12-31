@@ -518,13 +518,15 @@ rules and an independent Python model, not a hardware or library result.
   rumble records with a literal tape from the independent model, and has four exit-42 controls (a wrong byte, a wrong
   port, swapped trigger and click, a swapped word). Split invariance holds across calls of different sizes as
   long as each pad store lands at its tick.
-- Mutant campaign. `tools/si_mutants.py` runs an unmutated control and eight planted mutants (a poll latch point,
+- Mutant campaign. `tools/si_mutants.py` runs an unmutated control and eleven planted mutants (a poll latch point,
   a port-bound comparison, the port stride, a stick axis swap, a trigger-versus-click swap, a rumble polarity,
-  a write-one-to-clear rule and a region fall-through) on scratch copies, each applied exactly once; a survivor, a
-  timeout or a build error is never counted as a detection. It is enrolled as the canonical stage 18m. Only a fully
-  detected campaign is cached, and `GC_SI_MUTANTS_FRESH=1` forces a cold re-measure. The campaign does not mutate the
-  three new interpreter forms (`bclr` with BO 12, `rlwimi`, `stwux`); their evidence is the independent form vectors
-  of `tools/forms_reference.py`, not a planted mutant.
+  a write-one-to-clear rule, a region fall-through and one for each of the three new interpreter forms) on scratch
+  copies, each applied exactly once; a survivor, a timeout or a build error is never counted as a detection. The
+  interpreter-form mutants are `bclr_bo12` (detected by `forms_compare_record`), `rlwimi_merge` (detected by
+  `forms_logical`) and `stwux_update_order` (detected by `forms_memory_refusals`); the expected values for those forms
+  still come from the independent vectors of `tools/forms_reference.py`. The campaign is enrolled as the canonical
+  stage 18m and runs in the native lane (see [Local cost and CI](#local-cost-and-ci)). Only a fully detected campaign
+  is cached, and `GC_SI_MUTANTS_FRESH=1` forces a cold re-measure.
 - Installed route. The two installed builds replay the tape through `gc_set_pad_port`, `gc_read_guest_time` and
   the video and pad read-outs, as described in Installed pad qualification.
 - Stage pin. The canonical check compares the landed SI stage set with the pin file `fixtures/si-stages.txt` as it
@@ -591,7 +593,7 @@ Where the project had to choose, the choice and its label are on [the deviations
 | Interrupt profile (`homebrew-int-1`) | the interrupt stage inventories and the installed `--irq` route (exactly 3,728 bytes; nominal, fine and mixed partitions; wrong-partition, raw-flip and starved-handler failure controls; a hashed `irq_output` receipt in both builds). The case-to-stage mapping, the property table and the cost bound are in Interrupt inventories and cost, and the limits are in [the profile document](homebrew-int-profile.md) |
 | Private boundary | Macro only on private test targets, defined-global symbol inclusion/exclusion, no private header/control/variant in normal installed artifacts |
 | Freshness and routing | Exact core/header/build/tool/test/consumer/fixture/doc/workflow/config and output identities; post-generation PGM receipt validation; isolated stale/missing refusal removes old pass receipts; matching digest cannot conceal a drifted no-op regression command |
-| CI preparation | Three hosted Linux jobs (native, sanitizers, pinned-Debian adapter) behind one fail-closed `ci-ok` rollup; measured critical path about 5 minutes |
+| CI preparation | Four hosted Linux jobs (native, sanitizers, pinned-Debian adapter, mutants) behind one fail-closed `ci-ok` rollup. With the mutant campaigns in the mutants job the longest job of a run was a median 374 s (334 to 593 s, four runs); with the campaigns in the gate lanes it was 520 s (338 to 612 s, five runs). Before the Anarch tests it was 414 s (317 to 451 s, three runs) with the trimmed gate and 618 s (614 to 725 s, three runs) before the trim; run IDs are in [Local cost and CI](#local-cost-and-ci) |
 
 The separate report inventories remain mandatory. Empty reports and successful CTest
 exit alone cannot qualify a result. Passed-output capture is bounded to 1 MiB to retain
@@ -609,10 +611,12 @@ mnemonic source remained unchanged when ELF was added. The arithmetic oracle is
 
 Digests/schema establish local identity and consistency, not authenticated authorship,
 hardware correctness or permission. Admissions are explicit reviewed maintenance and
-never automatically refreshed during checking. No third-party assets, protected firmware,
-games, saves or SDK materials were acquired. This evidence selects no software-release channel or
+never automatically refreshed during checking. For these fixtures, no third-party assets, protected
+firmware, games, saves or SDK materials were acquired. This evidence selects no software-release channel or
 distribution of builds; the source repository itself is public under the Apache License 2.0
-(see `LICENSE`), which this evidence does not qualify or extend to third-party material.
+(see `LICENSE`), which this evidence does not qualify or extend to third-party material. Release 0.6.0
+publishes the upstream Anarch source and a build of it; see
+[Release 0.6.0 claim and limits](#release-060-claim-and-limits).
 
 Original C/startup/linker sources, development producer distribution and bundled
 component notices, actual linked inputs and generated bytes have separate rights
@@ -637,15 +641,155 @@ and relocation, and performs zero producer rebuilds. Its receipt distinguishes t
 counts from native/control and compile/build timings; stage totals do not attribute the
 observed time change to any one check. The private core source compilation supplies
 distinct failure-injection evidence; normal production tests still execute the normal
-library. The sanitizer lane performs no duplicate package proof. Negative freshness
-probes refuse before consumer builds, and input controls reuse an already-built consumer.
-No duplicate consumer build or producer rebuild remains within a successful package run.
+library. The sanitizer lane performs no duplicate package proof.
 
-The hosted workflow runs three Linux jobs — native, sanitizers, and the adapter in the
-pinned Debian image — and one fail-closed `ci-ok` rollup that branch protection requires.
-Hosted run 50410965980 measured 4m06s native, 4m59s sanitizers and 39s adapter, a 4m59s
-critical path. There is no matrix, cache or artifact upload in the contract lanes, and
-local durations are not hosted estimates or emulator throughput. Inspect actual hosted
+Before it builds anything, the gate compares the names of its evidence sources and
+artifacts with the checked-in list `fixtures/producer-evidence-names.txt`, in both
+directions, and the normal package stage repeats that comparison. The package stage then
+runs ten real refusals (six with a changed file, four with a missing file or module) and
+one routing probe, in which a matching digest does not excuse a drifted regression
+command. Each refuses before a consumer build, and input controls reuse an already-built
+consumer. This is fewer actual refusals than before: the earlier gate ran 368 of them,
+plus the routing probe. The other evidence names are now covered by the list comparison
+and by the equality check on the recorded digests, not by an individual refusal run, so
+the two are not equivalent coverage. No duplicate consumer build or producer rebuild
+remains within a successful package run.
+
+The hosted workflow runs four Linux jobs — native, sanitizers, the adapter in the pinned
+Debian image, and the mutants job — and one fail-closed `ci-ok` rollup that branch
+protection requires. The native and sanitizers jobs run the gate with `--campaigns skip`
+and record every mutant campaign as not applicable. The mutants job runs
+`--campaigns only`, once on a normal build and once on an instrumented one, after the
+preflight and a configure; it runs no CTest. The gate refuses an `if:` or
+`continue-on-error` on that job or its steps. Without the option, as in the local
+command, the gate runs the campaigns itself. The gate lanes and the adapter print
+`GATE_STAGE` lines with their stage seconds, and the gate lanes and the mutants job print
+one `GATE_CAMPAIGN` line per mutant campaign; `python3 -I tools/stage_timings.py
+<build-dir>` prints the gate's lines from a local receipt. Where the gate runs the
+campaigns, `native_controls` already includes their seconds, so the two are not added.
+
+The SI and IRQ mutant campaigns run on the native build only. Each builds its own plain
+Release scratch tree with a scrubbed environment, which an instrumented run would only
+repeat, so it records both as not applicable. The AI campaign runs on both builds.
+
+Hosted job seconds on `ubuntu-24.04` runners, before and after this change and the
+refusal reduction above. Each figure is the median of three runs, with the range.
+
+| Hosted job seconds | Before (three runs) | After (three runs) |
+|---|---|---|
+| native | 487 (484 to 618) | 352 (317 to 451) |
+| sanitizers | 614 (601 to 725) | 364 (247 to 414) |
+| adapter | 32 (31 to 33) | 33 (33 to 33) |
+| longest lane of each run | 618 (614 to 725) | 414 (317 to 451) |
+
+The runs before are 52366884351, 52366930322 and 52366952618, and the runs after are
+52388876314, 52388874109 and 52388877900. The sanitizer lane was the longest in two of
+the three runs before; after the change neither gate lane is consistently the longest.
+Hosted runners spread widely, and unchanged work also ran faster in the runs after (the
+native mutant campaigns took about 19% less), so not all of the difference comes from
+the change. The work it directly removed was a median 242 s of SI and IRQ campaigns in
+each sanitizer run, and the native package stage fell from a median 61.0 s to 20.4 s.
+These are hosted figures, not local estimates or emulator throughput.
+
+Phase 77 added the Anarch replay to the native gate and the Anarch proofs to the adapter
+job, then cut time from the two gate lanes without removing a check. The SI, IRQ and AI
+campaigns run their mutants on up to four workers, each with its own scratch tree and
+unmutated control; `GC_MUTANT_JOBS` (1 to 8) overrides the count. `anarch_api` replays its
+twelve segments on two threads, and CTest starts it first.
+
+The run before is 52845300407 (pull request, head
+`5106d2b7987269862d57338186d29eb506b817e9`), which has the `anarch_api` case and none of
+the new adapter steps. The runs after are 52879880076 (pull request) and 52879885145,
+52879888141 and 52879890992 (started by hand), all four at head
+`9ee3ec01cac0150ea414cc5fefdcd4c36f6aeff2`. The commit that adds this entry is later and
+was not the one measured. Each column is one run and one sample.
+
+| Hosted seconds | Before 52845300407 | After 52879880076 | After 52879885145 | After 52879888141 | After 52879890992 |
+|---|---|---|---|---|---|
+| native job | 639 | 467 | 469 | 608 | 612 |
+| sanitizers job | 536 | 293 | 520 | 471 | 397 |
+| adapter job | 52 | 290 | 352 | 421 | 507 |
+| longest job | 639 | 467 | 520 | 608 | 612 |
+| native `prepare` | 66.9 | 68.6 | 67.7 | 85.4 | 86.7 |
+| native `ctest_and_checks` | 233.9 | 173.6 | 195.4 | 242.4 | 237.3 |
+| native CTest wall | 184.79 | 126.14 | 113.46 | 170.23 | 168.79 |
+| native `native_controls` | 280.4 | 163.0 | 141.4 | 208.2 | 208.0 |
+| native campaigns SI, IRQ, AI | 139.3, 86.9, 53.3 | 80.3, 49.3, 31.6 | 71.5, 42.2, 27.3 | 102.8, 61.4, 42.2 | 104.1, 60.1, 42.0 |
+| sanitizers `prepare` | 86.5 | 59.4 | 87.0 | 86.7 | 68.9 |
+| sanitizers `ctest_and_checks` | 230.3 | 133.3 | 275.5 | 237.6 | 215.3 |
+| sanitizers CTest wall | 131.32 | 81.44 | 137.79 | 136.36 | 105.49 |
+| sanitizers AI campaign | 174.6 | 70.5 | 115.0 | 104.6 | 78.6 |
+
+Every run after detected SI 11 of 11, IRQ 15 of 15 and AI 18 of 18 in the native lane,
+and AI 18 of 18 in the sanitizer lane. Only the adapter job prints its CPU: Intel Xeon
+6975P-C before, and AMD EPYC 9V74, AMD EPYC 9V45, Intel Xeon 6975P-C and AMD EPYC 9V74 in
+the four runs after, in column order. Each job has its own runner, so those names say
+nothing about the gate runners.
+
+The goal was a longest job back near the Phase 73 median of 414 s. **It is not met.** The
+longest job was over 451 s, the top of the Phase 73 range, in all four runs. It was
+shorter than the 639 s before in each, but runners vary as much as the change does: the
+same head gave a native job of 467 s and of 612 s. In the 612 s native job the largest
+parts were `ctest_and_checks` 237.3 s (CTest wall 168.79 s, which is `anarch_api` alone),
+`native_controls` 208.0 s (of which the campaigns 206.2 s) and `prepare` 86.7 s. In the
+520 s sanitizer job they were `ctest_and_checks` 275.5 s, `native_controls` 115.7 s and
+`prepare` 87.0 s. One `anarch_api` segment holds 2781 of the 4350 frames, so two threads
+can at best take the test to about 64% of its one-thread time; on the hosted runners it
+took 113 to 170 s, against 159 s before, while now running beside the other tests.
+
+The next cut named then was to move the mutant campaigns of the gate lanes into a job of
+their own. Subtracting them from the runs above gave native 306 to 406 s and sanitizers
+222 to 405 s, by arithmetic only. A hand-started run could still be held by the adapter
+job, which took up to 507 s here and would need its Anarch timing and RetroArch steps in
+another job. The first cut is made and measured below; the second is not made.
+
+Adapter job steps against the estimate made before the runs:
+
+| Adapter step | Estimate s | 52879880076 | 52879885145 | 52879888141 | 52879890992 |
+|---|---|---|---|---|---|
+| Install adapter build tools | 45 to 70 | 43 | 35 | 28 | 48 |
+| Checkout, header, compile, self-test with the Anarch controls, relay field time | 50 to 65 | 46 | 34 | 44 | 47 |
+| Build the core for Anarch | 5 to 15 | 5 | 5 | 5 | 6 |
+| Anarch colour table | 30 to 90 | 22 | 15 | 19 | 22 |
+| Anarch through the libretro callbacks | 70 to 140 | 132 | 86 | 109 | 132 |
+| RetroArch run and its control | 90 to 150 | 34 | 34 | 34 | 34 |
+| Anarch field time (hand-started runs only) | 110 to 220 | not run | 132 | 171 | 208 |
+| Whole job | 400 to 750, hand-started | 290 | 352 | 421 | 507 |
+
+Phase 78 moved the mutant campaigns of the gate lanes into the mutants job. The four runs
+below are at head `c54376f7b718b4d0432522c0d17558c408198988`: 52901597005 (pull request)
+and 52902386399, 52902399424 and 52902412569 (started by hand). The commit that adds this
+entry is later and was not the one measured. Hand-started runs also time Anarch in the
+adapter job. Each column is one run and one sample.
+
+| Hosted seconds | 52901597005 | 52902386399 | 52902399424 | 52902412569 |
+|---|---|---|---|---|
+| native job | 334 | 380 | 340 | 198 |
+| sanitizers job | 309 | 281 | 289 | 368 |
+| adapter job | 288 | 357 | 593 | 330 |
+| mutants job | 255 | 198 | 255 | 223 |
+| longest job | 334 | 380 | 593 | 368 |
+| mutants job, native campaigns SI, IRQ, AI | 80.7, 45.6, 31.2 | 60.2, 37.1, 24.6 | 81.2, 46.6, 30.9 | 69.7, 41.5, 26.1 |
+| mutants job, instrumented AI campaign | 80.5 | 62.6 | 78.5 | 70.8 |
+
+Every run detected SI 11 of 11, IRQ 15 of 15 and AI 18 of 18 on the native build and AI
+18 of 18 on the instrumented one.
+
+The goal is met when the median of the longest job over these four runs is at or below
+414 s; `ci-ok` is not counted. After Phase 77 the median longest job of five runs was
+520 s: the four runs after in the seconds table above, and 52882271912 (pull request, head
+`417ade3ac33286ffb2d93dc4239ca0cc74b9647d`, longest job 338 s).
+
+Split verdict: met, median longest job 374 s
+
+One run was still over 451 s: in 52902399424 the adapter job took 593 s on an AMD EPYC
+7763, 254 s of it the Anarch field time and 168 s the libretro replay. Runners vary, and
+the same head gave native jobs from 198 to 380 s, so not all of the difference from 520 s
+comes from the split. The field times of the three hand-started runs are in
+[Field timing](field-timing.md); the Anarch p95 on that AMD EPYC 7763 was 23.134 ms, over
+the 16.683 ms budget.
+
+There is no matrix, cache or artifact upload in the contract lanes. Inspect actual hosted
 timings before adding a cache, matrix, dependency or concurrency. Versioned regression
 routing is validated and freshness-bound so a generic CMake detection no-op cannot
 qualify.
@@ -848,9 +992,38 @@ describes the third-party render and its limits. The float workload is non-gatin
 The historical cost misses remain open and the capped audio timing sitting remains closed
 and incomplete.
 
+## Release 0.6.0 claim and limits
+
+Claim: the model runs one third-party portable game, Anarch by Miloslav Ciz (CC0 1.0), through a
+project platform layer. It says nothing about other games or retail software.
+
+Evidence:
+
+- [The platform layer and its tapes](../games/anarch/README.md#what-was-measured): on the measured
+  tapes and level segments, every video field equals the frame that a host build of the same source
+  drew, and every frame stays on the screen for two fields.
+- Through the public libretro calls, the hosted adapter job replays 2,781 coverage frames and 223
+  control frames against a table derived from the host build, and saves and resumes a state.
+- The same job runs the installed core in headless RetroArch 1.14.0, which drives the game with A
+  only and saves and loads a manual slot. The other buttons and the stick are proven through the
+  libretro input callbacks.
+- The [release inventory](release-rights-v0.6.0.md) records the published image. The release workflow
+  plays that image on the packaged core before anything is published.
+- [Field timing](field-timing.md#anarch-results) records the hosted times.
+
+Unmeasured or unmet:
+
+- Speed on a Steam Deck is unmeasured.
+- The hosted p95 time per field was over the 16.683 ms budget on an AMD EPYC 9V74 (18.676 ms) and an
+  AMD EPYC 7763 (23.134 ms). It was within it on an AMD EPYC 9V45 and an Intel Xeon 6975P-C.
+- The game draws 160x120, doubled into 320x240, at ray subsample 2. There is no sound, and the game
+  stores nothing.
+- No physical controller was tried.
+- Hardware behavior is unverified.
+
 ## Limits and next scope
 
-Qualification covers the original assembly guests and this exact admitted externally
+This native loading qualification covers the original assembly guests and this exact admitted externally
 compiled C ELF. General C/EABI/CRT/libc/libogc, devkitPPC/GCC, elf2dol and arbitrary
 compiler output remain unqualified. Static format
 acceptance and repeatable results do not establish ordinary homebrew or game compatibility.
@@ -860,17 +1033,17 @@ No retail region/revision/firmware identity, retail reset/boot, hardware cycles,
 paired singles, GQR, MMU, cache, GX, tear-accurate or hardware-timed VI scanout,
 color calibration, interrupt delivery beyond the project-defined `homebrew-int-1` rules, PAL,
 DSP execution/ARAM transfer/retail audio compatibility, SI beyond the project-defined `homebrew-si-1` register file,
-standard-pad transfers, scheduled polls and host pad API, DI, EXI/cards, snapshots,
-durable persistence, physical controllers or general game compatibility is claimed. The
+standard-pad transfers, scheduled polls and host pad API, DI, EXI/cards, snapshots beyond the manual
+states of the named titles, durable persistence, physical controllers or general game compatibility is claimed. The
 polled VI register file, model clock and field-end frame latch of `homebrew-vi-1` are
 project-defined and hardware-unverified. Native
 embedding is not a security sandbox: accessible buffers and per-instance serialized
 calls are caller obligations. Exhaustive fuzzing and descendant-process cleanup are
 not established. LibFuturo adoption remains unqualified.
 
-The v1.6 milestone targets release 0.2.0 from green `main`. Broader admitted producer fixtures, CPU,
-guest-derived graphics/input/audio, an original playable loop and separate boot/media/
-persistence routes remain future work requiring their own selected scope and evidence.
+The v1.6 milestone targeted release 0.2.0 from green `main`. Broader admitted producer fixtures and
+CPU coverage, sound in the game, more software and separate boot/media/persistence routes remain
+future work requiring their own selected scope and evidence.
 
 ## VI/GX prerequisites
 

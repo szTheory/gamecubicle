@@ -20,6 +20,8 @@ env:
   CMAKE_BUILD_PARALLEL_LEVEL: "4"
   # Hosted runners are slower than the development host, especially under ASan/UBSan.
   GC_TEST_TIMEOUT_SCALE: "4"
+  # Unbuffered gate output, so the hosted log timestamps show when each line was written.
+  PYTHONUNBUFFERED: "1"
 
 jobs:
   native:
@@ -37,7 +39,9 @@ jobs:
         # Measured over 30 s on a busy host, so it is a named step of its own rather than part of the gate lane.
         run: python3 -I tools/cpu_oracle_check.py --self-test
       - name: Native semantics and installed package
-        run: python3 tools/check.py --build-dir build
+        run: python3 tools/check.py --build-dir build --campaigns skip
+      - name: Gate stage timings
+        run: python3 -I tools/stage_timings.py build
 
   sanitizers:
     runs-on: ubuntu-24.04
@@ -49,7 +53,23 @@ jobs:
           # The normal and sanitizer gates both require the oracle's Git history.
           fetch-depth: 0
       - name: Instrumented native inputs and harness
-        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers
+        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns skip
+      - name: Gate stage timings
+        run: python3 -I tools/stage_timings.py build-sanitizers
+
+  mutants:
+    # The gate lanes leave the mutant campaigns to this job. Neither the job nor a step may be conditional.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Mutant campaigns, native build
+        run: python3 tools/check.py --build-dir build --campaigns only
+      - name: Mutant campaigns, instrumented build
+        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns only
 
   adapter:
     runs-on: ubuntu-24.04
@@ -61,7 +81,8 @@ jobs:
       - name: Install adapter build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libssl-dev python3
+          apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl git libssl-dev python3 \
+            retroarch xvfb xauth xdotool
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -79,19 +100,79 @@ jobs:
           from pathlib import Path
           import sys
           from tempfile import TemporaryDirectory
+          import time
 
           sys.path.insert(0, "tools")
           from check import adapter_stage
 
           with TemporaryDirectory() as build_dir:
+              started = time.perf_counter()
               adapter_stage(Path(build_dir))
+              print("GATE_STAGE name=adapter_compile seconds=%.1f" % (time.perf_counter() - started))
           PY
+      - name: Field timing self-test
+        run: python3 -I tools/field_time.py --self-test
+      - name: Release asset controls
+        run: python3 -I tools/release_assets.py --self-test
+      - name: Field time on this runner
+        # Figures only, no threshold: the step fails on a harness error, frame drift or another host class.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -I tools/field_time.py --require-host linux-x86_64
+      - name: Anarch field time on this runner
+        # Dispatch runs only: docs/field-timing.md enters hand-started runs and no others. No threshold.
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          started=$(date +%s)
+          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64
+          echo "GATE_STAGE name=adapter_anarch_field_time seconds=$(($(date +%s) - started))"
+      - name: Build the libretro core for Anarch
+        run: |
+          started=$(date +%s)
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 tools/deck_build.py --libretro-header "$RUNNER_TEMP/libretro-api/libretro.h" --output "$RUNNER_TEMP/anarch-core" >/dev/null
+          echo "GATE_STAGE name=adapter_anarch_build seconds=$(($(date +%s) - started))"
+      - name: Anarch colour table matches the host build
+        env:
+          # The workflow sets CC=clang for every job, and this container has no clang.
+          CC: cc
+        run: |
+          started=$(date +%s)
+          python3 tools/anarch_xrgb.py --self-test
+          python3 tools/anarch_xrgb.py --check
+          echo "GATE_STAGE name=adapter_anarch_table seconds=$(($(date +%s) - started))"
+      - name: Anarch through the libretro callbacks
+        # Every frame of the tape, every control the game uses, and save and resume. The second run flips A at one tape
+        # entry and must fail at that row, so the replay is known to reject a wrong tape.
+        run: |
+          started=$(date +%s)
+          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch \
+            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol
+          status=0
+          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch-wrong-tape \
+            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol \
+            2>"$RUNNER_TEMP/anarch-wrong-tape.log" || status=$?
+          cat "$RUNNER_TEMP/anarch-wrong-tape.log"
+          test "$status" -eq 1
+          grep -q 'anarch_digest segment=coverage row=87 ' "$RUNNER_TEMP/anarch-wrong-tape.log"
+          echo "GATE_STAGE name=adapter_anarch_replay seconds=$(($(date +%s) - started))"
+      - name: Anarch in the installed core under headless RetroArch
+        # The second run holds no A and must end with status 42.
+        run: |
+          started=$(date +%s)
+          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \
+            --work "$RUNNER_TEMP/anarch-retroarch"
+          status=0
+          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \
+            --work "$RUNNER_TEMP/anarch-retroarch-wrong" --wrong-input || status=$?
+          test "$status" -eq 42
+          echo "GATE_STAGE name=adapter_anarch_retroarch seconds=$(($(date +%s) - started))"
 
   ci-ok:
     name: ci-ok
     # The only required status check. A skipped or cancelled lane must fail this rollup,
     # never read as passing, so it runs always() and tests each result explicitly.
-    needs: [native, sanitizers, adapter]
+    needs: [native, sanitizers, adapter, mutants]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -101,7 +182,9 @@ jobs:
           NATIVE: ${{ needs.native.result }}
           SANITIZERS: ${{ needs.sanitizers.result }}
           ADAPTER: ${{ needs.adapter.result }}
+          MUTANTS: ${{ needs.mutants.result }}
         run: |
           test "$NATIVE" = success
           test "$SANITIZERS" = success
           test "$ADAPTER" = success
+          test "$MUTANTS" = success

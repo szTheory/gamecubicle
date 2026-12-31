@@ -9,6 +9,9 @@ mutation to the scratch copy and rebuilds only the affected executable. Mutated
 reports must preserve the green case prefix and stop at the required first
 semantic failure. Scratch products are removed on every exit.
 
+Mutants run on a pool of min(4, CPUs) workers (GC_MUTANT_JOBS=1-8 overrides),
+each with its own scratch tree and green controls; results are written in table order.
+
 Complete success prints one line: AI_MUTANTS_PASS {"outcomes": ..., "runs": ...}.
 --only prints AI_MUTANTS_PARTIAL and can never satisfy the gate. Timings and the
 observed run details are kept in <build-dir>/ai-mutants-record.json, separately
@@ -24,6 +27,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -46,7 +50,7 @@ CAMPAIGN_BUDGET_CAP = 600
 BUILD_TIMEOUT = 120 * SCALE
 RUN_TIMEOUT = 45 * SCALE
 GLOBAL_BUDGET = min(840 * SCALE, CAMPAIGN_BUDGET_CAP)
-MAX_JOBS = 4
+MAX_WORKERS = 4
 SOURCE_ROOTS = ("src/", "include/", "tests/", "tools/", "consumer/", "CMakeLists.txt", "fixtures/si-stages.txt")
 
 # (name, source, exact-once search, replacement, required primary, executable)
@@ -125,6 +129,100 @@ MUTANTS = (
 
 class Fault(Exception):
     pass
+
+
+def worker_count(mutants, environ=None, cpus=None):
+    """GC_MUTANT_JOBS (1-8) or min(4, CPUs), and never more workers than mutants. A malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_MUTANT_JOBS") or ""
+    if raw and not re.fullmatch(r"[1-8]", raw):
+        raise Fault("GC_MUTANT_JOBS must be 1-8")
+    wanted = int(raw) if raw else min(MAX_WORKERS, cpus or os.cpu_count() or 1)
+    return max(1, min(wanted, mutants))
+
+
+def pooled(rows, states, prepare, apply, stop=None):
+    """One thread per state: prepare(state), its unmutated control, then apply(state, row) until the rows run out.
+    Results come back in row order. The first exception stops the handing out of rows and is raised here. An interrupt
+    of this thread sets stop, which ends the handing out too, and is raised once every worker has ended, so the caller
+    never removes a tree that is still being built in."""
+    lock, failures, results, pending = threading.Lock(), [], [None] * len(rows), iter(enumerate(rows))
+    stop = threading.Event() if stop is None else stop
+
+    def work(state, ended):
+        try:
+            prepare(state)
+            while True:
+                with lock:
+                    item = None if failures or stop.is_set() else next(pending, None)
+                if item is None:
+                    return
+                results[item[0]] = apply(state, item[1])
+        except BaseException as error:  # no worker may swallow a fault
+            with lock:
+                failures.append(error)
+        finally:
+            ended.set()
+
+    # The waits are on events: before Python 3.13 an interrupted join() can leave a running thread marked as ended.
+    ends = [threading.Event() for _ in states]
+    threads = [threading.Thread(target=work, args=pair) for pair in zip(states, ends)]
+    try:
+        for thread in threads:
+            thread.start()
+        for ended in ends:
+            ended.wait()
+    except BaseException:
+        stop.set()
+        for thread, ended in zip(threads, ends):
+            if thread.ident is not None:  # it was started
+                ended.wait()
+        raise
+    if failures:
+        raise failures[0]
+    return results
+
+
+def interrupted_pool():
+    """SIGINT reaches the waiting caller while two workers each hold a row. Returns the rows begun and ended when the
+    interrupt leaves the pool, which must be two and two; None if it never does."""
+    states, stop = (0, 1), threading.Event()
+    lock, begun, ended = threading.Lock(), [], []
+
+    def apply(state, row):
+        with lock:
+            begun.append(row)
+            if len(begun) == len(states):
+                time.sleep(0.2)  # the caller is in its wait by now, as in a campaign
+                signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+        stop.wait(5)  # the pool sets it
+        # Still at work when a pool that does not wait would return; longest the one the caller waits for first.
+        time.sleep(0.4 if state == 0 else 0.1)
+        ended.append(row)
+
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        pooled(MUTANTS, states, lambda _: None, apply, stop)
+    except KeyboardInterrupt:
+        return len(begun), len(ended)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        stop.set()  # leaves no worker waiting if the pool did not set it
+    return None
+
+
+def worker_count_controls():
+    if (worker_count(20, {}, 18), worker_count(20, {}, 2), worker_count(3, {}, 18),
+            worker_count(20, {"GC_MUTANT_JOBS": "1"}, 18), worker_count(20, {"GC_MUTANT_JOBS": "8"}, 2),
+            worker_count(0, {}, 18)) != (4, 2, 3, 1, 8, 1):
+        raise Fault("worker count control failed")
+    for bad in ("0", "9", "04", " 2", "x", "1.0"):
+        try:
+            worker_count(20, {"GC_MUTANT_JOBS": bad}, 8)
+        except Fault as error:
+            if str(error) != "GC_MUTANT_JOBS must be 1-8":
+                raise Fault("worker count control rejected for wrong reason: " + bad)
+        else:
+            raise Fault("worker count accepted a malformed value: " + bad)
 
 
 def sha(data):
@@ -228,8 +326,61 @@ def configure_args(config):
     return args
 
 
+def require_detection(mutant, result, cases):
+    """The failures of a mutated run that stopped first at the required primary case; anything else is a Fault."""
+    name, _, _, _, primary, binary = mutant
+    failures = [case["name"] for case in cases if case["status"] == "failed"]
+    if (result["returncode"] != 1 or not failures or failures[0] != primary or
+            cases[-1]["status"] != "failed" or any(case["status"] != "passed" for case in cases[:-1]) or
+            not Campaign.valid_failure_stderr(result["stderr"], binary, primary)):
+        raise Fault("%s did not fail first at %s (return=%s failures=%s stderr=%r)" %
+                    (name, primary, result["returncode"], failures, result["stderr"][:200]))
+    return failures
+
+
+def pool_controls():
+    """Planted process results through the pool and the detection rule the campaign uses: a survivor on one worker
+    fails the whole campaign, and a raising worker or a failing worker control propagates. An interrupt of the caller
+    ends the pool."""
+    states = (0, 1, 2, 3)
+
+    def planted(survivor):
+        def apply(_, mutant):
+            name, primary, hit = mutant[0], mutant[4], mutant[0] != survivor
+            require_detection(mutant, {"returncode": 1 if hit else 0, "stderr": primary + ": planted" if hit else ""},
+                              [{"name": primary, "checks": 1, "status": "failed" if hit else "passed"}])
+            return name
+        return apply
+
+    if pooled(MUTANTS, states, lambda _: None, planted(None)) != [row[0] for row in MUTANTS]:
+        raise Fault("pool control lost the mutant order")
+
+    def raise_on_mutant(_, mutant):
+        if mutant[0] == "byte_swap":
+            raise Fault("planted worker failure")
+
+    def raise_on_control(state):
+        if state == 1:
+            raise Fault("planted control failure")
+
+    for prepare, apply, message in ((lambda _: None, planted("byte_swap"), "byte_swap did not fail first at "),
+                                    (lambda _: None, raise_on_mutant, "planted worker failure"),
+                                    (raise_on_control, planted(None), "planted control failure")):
+        try:
+            pooled(MUTANTS, states, prepare, apply)
+        except Fault as error:
+            if not str(error).startswith(message):
+                raise Fault("pool control rejected for wrong reason: " + str(error))
+        else:
+            raise Fault("pool control accepted: " + message)
+    seen = interrupted_pool()
+    if seen != (2, 2):
+        raise Fault("interrupted pool control failed: rows begun and ended %r" % (seen,))
+
+
 class Campaign:
-    def __init__(self, scratch, config, started):
+    def __init__(self, scratch, config, started, jobs=1):
+        self.jobs = jobs
         self.scratch = scratch.resolve()
         self.tree = self.scratch / "tree"
         self.build = self.tree / "build"
@@ -321,8 +472,7 @@ class Campaign:
         self.timing["instrumentation_verified"] = sanitized
 
     def compile(self, targets):
-        jobs = str(max(1, min(MAX_JOBS, os.cpu_count() or 1)))
-        _, elapsed = self.command(["cmake", "--build", "build", "--parallel", jobs, "--target", *targets],
+        _, elapsed = self.command(["cmake", "--build", "build", "--parallel", str(self.jobs), "--target", *targets],
                                  BUILD_TIMEOUT, "compile " + ",".join(targets))
         return elapsed
 
@@ -426,7 +576,8 @@ class Campaign:
     def invalidate(self):
         self.purge_products()
 
-    def valid_failure_stderr(self, stderr, binary, primary):
+    @staticmethod
+    def valid_failure_stderr(stderr, binary, primary):
         lines = stderr.splitlines()
         if not lines:
             return False
@@ -467,12 +618,7 @@ class Campaign:
                 cases = self.parse_report(result["stdout"], binary, prefix[binary], run=result)
             except Fault as error:
                 raise Fault("%s: %s" % (name, error))
-            failures = [case["name"] for case in cases if case["status"] == "failed"]
-            if (result["returncode"] != 1 or not failures or failures[0] != primary or
-                    cases[-1]["status"] != "failed" or any(case["status"] != "passed" for case in cases[:-1]) or
-                    not self.valid_failure_stderr(result["stderr"], binary, primary)):
-                raise Fault("%s did not fail first at %s (return=%s failures=%s stderr=%r)" %
-                            (name, primary, result["returncode"], failures, result["stderr"][:200]))
+            failures = require_detection(mutant, result, cases)
             item = {"name": name, "binary": binary, "returncode": 1, "failures": failures}
             self.timing["mutants"].append({"name": name, "binary": binary, "expected_first": primary,
                                            "observed_first": failures[0], "build_s": build_s,
@@ -485,17 +631,22 @@ class Campaign:
                 raise Fault("failed to restore source bytes for " + name)
             self.invalidate()
 
-    def execute(self, rows, inventories):
-        controls, prefix = self.green_controls(inventories)
-        runs = list(controls)
-        outcomes = {"unmutated_control": "passed"}
-        for mutant in rows:
-            item = self.mutate(mutant, controls, prefix, inventories)
-            runs.append(item)
-            outcomes[item["name"]] = "detected:" + mutant[4]
-        self.timing["status"] = "complete" if len(rows) == len(MUTANTS) else "partial"
-        self.timing["total_s"] = time.monotonic() - self.started
-        return outcomes, runs
+
+def execute(campaigns, rows, inventories):
+    """Each worker configures its tree, runs its own green controls and then takes mutants from the shared table.
+    Outcomes and runs follow the table order; the control entries are the first worker's."""
+    def prepare(campaign):
+        campaign.configure()
+        campaign.controls, campaign.prefix = campaign.green_controls(inventories)
+
+    items = pooled(rows, campaigns, prepare,
+                   lambda campaign, row: campaign.mutate(row, campaign.controls, campaign.prefix, inventories))
+    first = campaigns[0]
+    outcomes = {"unmutated_control": "passed"}
+    outcomes.update((row[0], "detected:" + row[4]) for row in rows)
+    first.timing["status"] = "complete" if len(rows) == len(MUTANTS) else "partial"
+    first.timing["total_s"] = time.monotonic() - first.started
+    return outcomes, list(first.controls) + items
 
 
 def main():
@@ -510,6 +661,8 @@ def main():
         if args.build_dir is not None or args.campaign or args.only is not None:
             parser.error("--preflight cannot be combined with campaign arguments")
         count = validate_mutation_table()
+        worker_count_controls()
+        pool_controls()
         print("AI_MUTANTS_PREFLIGHT_PASS mutants=%d" % count)
         return
     if args.build_dir is None or not args.campaign:
@@ -526,26 +679,29 @@ def main():
     root_before = digest_files(names)
     began = time.monotonic()
     scratch = Path(tempfile.mkdtemp(prefix="gamecubicle-25m-mutants-", dir=build_dir))
-    campaign = None
+    campaigns = []
     try:
-        campaign = Campaign(scratch, config, began)
-        campaign.copy_tree(names)
-        campaign.configure()
-        inventories = campaign.inventories()
-        outcomes, runs = campaign.execute(rows, inventories)
+        workers = worker_count(len(rows))
+        jobs = max(1, (os.cpu_count() or 1) // workers)
+        campaigns = [Campaign(scratch / ("worker%d" % index), config, began, jobs) for index in range(workers)]
+        for campaign in campaigns:
+            campaign.copy_tree(names)
+        inventories = campaigns[0].inventories()  # imports the gate, so once and before the workers start
+        outcomes, runs = execute(campaigns, rows, inventories)
         report = {"outcomes": outcomes, "runs": runs}
         label = "AI_MUTANTS_PASS" if args.only is None else "AI_MUTANTS_PARTIAL"
         output = label + " " + json.dumps(report, sort_keys=True, separators=(",", ":"))
-        campaign.timing["output_schema"] = label
-    except Fault:
-        raise
+        campaigns[0].timing["output_schema"] = label
     finally:
-        if campaign is not None:
-            campaign.timing["total_s"] = time.monotonic() - began
+        if campaigns:
+            timing = campaigns[0].timing
+            entries = {entry["name"]: entry for campaign in campaigns for entry in campaign.timing["mutants"]}
+            timing["mutants"] = [entries[row[0]] for row in rows if row[0] in entries]
+            timing["total_s"] = time.monotonic() - began
             try:
                 record = build_dir / "ai-mutants-record.json"
                 temp = record.with_name(record.name + ".tmp" + str(os.getpid()))
-                temp.write_text(json.dumps(campaign.timing, sort_keys=True, indent=1) + "\n")
+                temp.write_text(json.dumps(timing, sort_keys=True, indent=1) + "\n")
                 os.replace(temp, record)
             except OSError:
                 pass

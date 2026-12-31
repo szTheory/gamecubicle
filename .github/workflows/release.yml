@@ -1,8 +1,12 @@
 name: Release
 
 # Build the DOL-free core-only package from the exact tag in the pinned Debian
-# environment, then publish the tested bytes as a draft release after verifying
-# them. A tag push publishes; a dispatch defaults to a dry run.
+# environment, add the one released game image (anarch.dol), its notice and
+# SHA256SUMS, play that image on the packaged core, then publish these four
+# tested assets through a draft release after verifying the downloaded bytes.
+# A tag push publishes; a dispatch defaults to a dry run. A dispatch with
+# rehearse=true runs the build job on the dispatched commit: it needs no tag and
+# creates no draft and no release.
 
 on:
   push:
@@ -10,9 +14,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to release
-        required: true
+        description: Existing tag to release (required unless rehearse)
+        required: false
         type: string
+      rehearse:
+        description: Build and verify the assets of the dispatched commit; no tag, no draft, no release
+        required: false
+        default: false
+        type: boolean
       dry_run:
         description: Build, create the draft and verify, but do not publish
         required: false
@@ -35,10 +44,19 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      # The commit whose tree was built. The publish job binds its checkout and the remote tag to it.
+      sha: ${{ steps.commit.outputs.sha }}
     container:
       # The enrolled Linux x86-64 build environment and glibc ABI.
       image: debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
     steps:
+      - name: Require a tag for a release dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.rehearse }}
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: test -n "$INPUT_TAG"
+
       - name: Install build tools
         run: |
           apt-get update
@@ -46,14 +64,23 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ inputs.rehearse && github.sha || env.RELEASE_TAG }}
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Require the tag to match VERSION on a main commit
+      - name: Trust the workspace
+        # The container user differs from the checkout owner, so git needs the workspace trusted.
+        run: git config --global --add safe.directory "$(pwd -P)"
+
+      - name: Record the built commit
+        id: commit
         run: |
-          # The container user differs from the checkout owner, so git needs the workspace trusted.
-          git config --global --add safe.directory "$(pwd -P)"
+          sha="$(git rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Require the tag to match VERSION on a main commit
+        if: ${{ !inputs.rehearse }}
+        run: |
           test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
           test "$RELEASE_TAG" = "v$(cat VERSION)"
           git fetch --no-tags origin main:refs/remotes/origin/main
@@ -71,23 +98,36 @@ jobs:
           export_file="$(python3 -B tools/deck_export.py --output build/core-export)"
           digest="$(printf '%s' "$export_file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["inventory_sha256"])')"
           sh tools/deck_rehearse.sh "$PWD/build/core-export" "$digest" "$RUNNER_TEMP/libretro-api/libretro.h" "$PWD/build/release"
-          cd build/release
-          sha256sum gamecubicle-core-preview-linux-x86_64.zip > SHA256SUMS
-          sha256sum -c SHA256SUMS
-          cat SHA256SUMS
+          mkdir build/release/assets
+          cp build/release/gamecubicle-core-preview-linux-x86_64.zip build/release/assets/
+          python3 -I tools/release_assets.py assemble build/release/assets
+          python3 -I tools/anarch_reference.py --check
+          (cd build/release/assets && sha256sum -c SHA256SUMS && cat SHA256SUMS)
+
+      - name: Play the released game image on the packaged core
+        # The program is copied out of the build directory, so only LD_LIBRARY_PATH can supply the core beside it.
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-smoke"
+          cp build/release/build/libretro_smoke "$RUNNER_TEMP/release-smoke/"
+          LD_LIBRARY_PATH="$PWD/build/release/extracted/GameCubicle Core Preview" \
+            "$RUNNER_TEMP/release-smoke/libretro_smoke" \
+            --anarch build/release/assets/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol
 
       - name: Upload the release inputs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-inputs
           path: |
-            build/release/gamecubicle-core-preview-linux-x86_64.zip
-            build/release/SHA256SUMS
+            build/release/assets/gamecubicle-core-preview-linux-x86_64.zip
+            build/release/assets/anarch.dol
+            build/release/assets/ANARCH-NOTICE.txt
+            build/release/assets/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: build
+    if: ${{ !inputs.rehearse }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -107,27 +147,37 @@ jobs:
           path: release
 
       - name: Verify the inputs before publication
-        run: cd release && sha256sum -c SHA256SUMS
+        run: python3 -I tools/release_assets.py verify release
 
-      - name: Require a green CI run for this exact commit
+      - name: Require a green main push run for this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A dispatch runs from main; the commit under release is the checked-out tag.
+          # A dispatch runs from main; the commit under release is the checked-out tag. Only the push run on main counts:
+          # a pull-request or hand-started run at the same commit does not show that main was green there.
           SHA="$(git rev-parse HEAD)"
-          conclusion="$(gh run list --workflow check.yml --commit "$SHA" --limit 20 --json conclusion,headSha \
-            --jq "[.[] | select(.headSha == \"$SHA\" and .conclusion == \"success\")] | length")"
-          test "$conclusion" -ge 1
+          count="$(gh run list --workflow check.yml --commit "$SHA" --event push --branch main --status success \
+            --limit 20 --json conclusion,event,headBranch,headSha \
+            --jq "[.[] | select(.headSha == \"$SHA\" and .conclusion == \"success\"
+              and .event == \"push\" and .headBranch == \"main\")] | length")"
+          test "$count" -ge 1 || { echo "no successful push run of check.yml on main at $SHA"; exit 1; }
 
-      - name: Refuse an existing published release or a moved tag
+      - name: Refuse an existing release or draft, or a moved tag
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILT: ${{ needs.build.outputs.sha }}
         run: |
-          if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
-            draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')"
-            test "$draft" = "true" || { echo "release $RELEASE_TAG is already published"; exit 1; }
+          # A draft counts: a second one could be created for the same tag, and download and publish go by tag name.
+          # The list is read into a variable first, so a failed lookup stops the job instead of reading as "none".
+          names="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -Fxq -- "$RELEASE_TAG" <<<"$names"; then
+            echo "a release or draft for $RELEASE_TAG exists"; exit 1
           fi
-          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          # The assets were built from BUILT. The tag is read from the remote: the local ref only shows what this job
+          # checked out, so it cannot show a tag that was moved since.
+          test "$(git rev-parse HEAD)" = "$BUILT" || { echo "this checkout is not the built commit"; exit 1; }
+          remote="$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}")"
+          test "${remote%%[[:space:]]*}" = "$BUILT" || { echo "no annotated tag $RELEASE_TAG of $BUILT on origin"; exit 1; }
 
       - name: Write release notes from CHANGELOG
         run: |
@@ -143,10 +193,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" --draft --title "GameCubicle $RELEASE_TAG" \
-            --notes-file notes.md release/gamecubicle-core-preview-linux-x86_64.zip release/SHA256SUMS
+          gh release create "$RELEASE_TAG" --verify-tag --draft --title "GameCubicle $RELEASE_TAG" \
+            --notes-file notes.md release/gamecubicle-core-preview-linux-x86_64.zip release/anarch.dol \
+            release/ANARCH-NOTICE.txt release/SHA256SUMS
           mkdir -p verify
           gh release download "$RELEASE_TAG" --dir verify
+          python3 -I tools/release_assets.py compare release verify
           (cd verify && sha256sum -c SHA256SUMS)
 
       - name: Publish
@@ -162,4 +214,5 @@ jobs:
         run: |
           mkdir -p public
           gh release download "$RELEASE_TAG" --dir public
+          python3 -I tools/release_assets.py compare release public
           (cd public && sha256sum -c SHA256SUMS)

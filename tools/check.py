@@ -119,6 +119,20 @@ REGRESSION_COMMAND = "python3 tools/check.py --build-dir build && python3 tools/
 MAX_PRODUCER_EVIDENCE_FILE_BYTES = 64 * 1024 * 1024
 
 
+def timeout_scale(environ=None):
+    """Honor the CTest timeout scale on slower hosts; a malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_TEST_TIMEOUT_SCALE") or "1"
+    if not re.fullmatch(r"[1-9][0-9]?", raw):
+        raise ValueError("GC_TEST_TIMEOUT_SCALE must be 1-99")
+    return int(raw)
+
+
+try:
+    SCALE = timeout_scale()
+except ValueError as error:
+    sys.exit("FAIL: " + str(error))
+
+
 def digest_regular_bounded(path, cap=MAX_PRODUCER_EVIDENCE_FILE_BYTES):
     """Hash one bounded regular file from a no-follow descriptor, detecting replacement during the read."""
     target = Path(path)
@@ -227,7 +241,7 @@ QUAL_02_PHRASES = ("cpu_api 22.919 s", "cpu_sweep_api 20.148 s", "cpu_fuzz_api 1
                    "the pre-registered bounds and stop rule are unchanged",
                    "no further Deck sitting is authorized")
 EXTENDED_STAGE_ORDER = AUDIO_ORDER + (GAME_GX_STAGE,) + CPU_STAGE_ORDER + ("47p",) + (
-    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r", "65s")
+    "48p", "48i", "48b", "48r", "49c", "49s", "49f", "49o", "49r", "50p", "51p", "52g", "53p", "54p", "55p", "56p", "57s", "57p", "60r", "65s", "75p", "76p")
 GAME_GX_CTEST_CASES = {"boot_fifo_efb_xfb_vi", "legacy_fifo_refusal", "fifo_fragment_and_fault",
                       "primitive_and_copy_refusals", "copy_vi_order", "bounded_prefix",
                       "literal_tape_and_partitions", "lifecycle_isolation", "profile_audio_inheritance",
@@ -487,9 +501,26 @@ FPU_LIMITS_PHRASES = (
     "fres", "frsqrte", "exact tables", "refused forms", "enabled floating-point exception condition",
     "refuses the instruction with no mutation", "no float printf", "no paired singles", "GQR",
     "SysV ABI", "not the libogc EABI", "no libogc/SDK, hardware, retail or third-party GameCube compatibility claim")
+# Phase 75 (75p): the developer kit's platform layer on its committed frame guest. The harness prints a pass line and a
+# report line; its three failing controls take the same three files as its CTest.
+PLATFORM_CASES = Floor(("platform_sequence", "platform_tear_detected", "platform_cadence", "platform_pad",
+                        "platform_no_pad"))
+PLATFORM_FILES = tuple("fixtures/platform/" + name for name in ("frames.dol", "frames-tear.dol", "expected.tsv"))
+# Phase 76 (76p): the committed Anarch image against the frames of its host build. The harness prints a pass line and a
+# report line; its three failing controls take the same four files as its CTest. It reports the two full-run cases only
+# after the whole tape, so a prefix run is told apart by their absence (anarch_lane_problems).
+ANARCH_CASES = Floor(("anarch_sequence", "anarch_cadence", "anarch_milestones"))
+ANARCH_FULL_RUN_CASES = ("anarch_coverage", "anarch_levels")
+# Frames anarch_api compares in each lane (keyed by sanitizers), the checks of its case anarch_cadence: the whole tape
+# natively, under sanitizers the --prefix that CMakeLists.txt gives it.
+ANARCH_LANE_FRAMES = {False: 4350, True: 300}
+ANARCH_FILES = tuple("fixtures/anarch/" + name for name in ("anarch.dol", "anarch-slow.dol", "tape.txt", "expected.tsv"))
 CPU_REPORT_PASS = {"fpu_render_api": "FPU_RENDER_PASS ","cpu_api": "CPU_API_PASS ", "cpu_sweep_api": "CPU_SWEEP_PASS ",
-                   "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS "}
+                   "cpu_fuzz_api": "CPU_FUZZ_PASS ", "fpu_api": "FPU_API_PASS ", "platform_api": "PLATFORM_PASS ",
+                   "anarch_api": "ANARCH_PASS "}
 CPU_CONTROL_ARGS = {
+    "anarch_api": ANARCH_FILES,
+    "platform_api": PLATFORM_FILES,
     "fpu_render_api": FPU_RENDER_FILES[:2],
     "cpu_api": tuple("fixtures/cpu-oracle/" + name for name in ("inventory.tsv", "vectors.txt", "known-answers.txt")),
     "cpu_sweep_api": ("fixtures/cpu-oracle/sweep-verdicts.txt",),
@@ -498,7 +529,8 @@ CPU_CONTROL_ARGS = {
                      ("inventory.tsv", "vectors.txt", "known-answers.txt"))}
 CPU_PYTHON_CTEST = frozenset({"runner_controls", "devkit_controls", "workload_controls",
                               "deck_core_observe_controls", "deck_core_oracle", "fpu_controls",
-                              "fpu_oracle_controls", "fpu_workload_controls", "fpu_render_controls"})
+                              "fpu_oracle_controls", "fpu_workload_controls", "fpu_render_controls",
+                              "stage_timings_controls"})
 CPU_NATIVE_CTEST = frozenset(CPU_REPORT_PASS)
 # Phase 48 rows: the FPU oracle ledgers and records, the producer-spike verdict, the pre-FPU bounds and the profile-8
 # scan controls. The nine oracle files are the evidence set the checker reads and that 48i lands; the pre-FPU bounds
@@ -521,14 +553,22 @@ def cpu_hook(script, args, tag, sample):
                 exact_line=True)
 
 
+def fixed_hook(script, args, line):
+    # A checker hook whose counts are fixed: exactly this one pass line, so a lost mutant, variant or frame is refused.
+    return dict(script=script, when="self_test", isolated=True, args=args, pattern=re.compile(re.escape(line)),
+                sample=line, exact_line=True)
+
+
 # The FPU checker self-test names every caught fault in one comma-joined `caught=` payload, so its hook needs a value
 # pattern wider than the plain positive-count/name one. The sample is the exact measured line.
 FPU_ORACLE_SELF_TEST_LINE = re.compile(
     r"FPU_ORACLE_PASS mode=self-test cases=([1-9][0-9]*) caught=[a-z0-9_,]+")
 
 
-def cpu_exact_controls(exe, flags_and_markers):
-    return tuple({"exe": exe, "flag": flag, "mode": "exact", "text": marker} for flag, marker in flags_and_markers)
+def cpu_exact_controls(exe, flags_and_markers, **limit):
+    # limit: timeout=seconds for a control that cannot keep the default of the exit-42 run (10 s, scaled).
+    return tuple({"exe": exe, "flag": flag, "mode": "exact", "text": marker, **limit}
+                 for flag, marker in flags_and_markers)
 
 
 def cpu_stage_sources(*names):
@@ -590,7 +630,9 @@ SI_STAGES = (
     si_stage("18m", "tools/si_mutants.py", requires="17", sources=("tools/si_mutants.py",),
              mutants=SI_MUTANT_REQUIRED, campaign_key="si_mutants",
              hooks=({"script": "tools/si_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
-                     "args": ("--build-dir", "{B}", "--campaign")},)),
+                     "args": ("--build-dir", "{B}", "--campaign")},
+                    # The pool, row-order and cache controls; no build.
+                    fixed_hook("tools/si_mutants.py", ("--self-check",), "SI_MUTANTS_SELF_CHECK_PASS"))),
     # Phase 19 rows.
     si_stage("19p", "fixtures/irq-probe/gate-decision.json",
              sources=("tools/probe_irq.py", "fixtures/irq-probe/guest.c", "fixtures/irq-probe/start.s",
@@ -684,7 +726,11 @@ SI_STAGES = (
     si_stage("21m", "tools/irq_mutants.py", requires="21u", sources=("tools/irq_mutants.py",),
              mutants=IRQ_MUTANT_REQUIRED, campaign_key="irq_mutants",
              hooks=({"script": "tools/irq_mutants.py", "when": "campaign", "isolated": True, "timeout": 900,
-                     "args": ("--build-dir", "{B}", "--campaign")},)),
+                     "args": ("--build-dir", "{B}", "--campaign")},
+                    # One line per refusal, then this count: a lost control is refused. No build.
+                    {"script": "tools/irq_mutants.py", "when": "self_test", "isolated": True, "args": ("--self-check",),
+                     "pattern": re.compile(r"IRQ_MUTANTS_SELFCHECK_PASS cases=28"),
+                     "sample": "IRQ_MUTANTS_SELFCHECK_PASS cases=28"})),
     si_stage("21d", IRQ_PROFILE_DOC, requires="21u", sources=(IRQ_PROFILE_DOC,),
              docs={IRQ_PROFILE_DOC: IRQ_PROFILE_HEADINGS}, phrases={IRQ_PROFILE_DOC: IRQ_PROFILE_PHRASES}),
     si_stage("22o", AI_FREEZE, requires="21d", sources=AI_ORACLE_INPUTS,
@@ -831,7 +877,7 @@ SI_STAGES = (
                              "DEVKIT_SCAN_SELF_TEST_PASS keys=117"),
                     cpu_hook("tools/devkit_dol.py", ("--self-test",), "DEVKIT_DOL_SELF_TEST_PASS",
                              "DEVKIT_DOL_SELF_TEST_PASS"),
-                    cpu_hook("tools/devkit_build.py", ("check",), "DEVKIT_CHECK_PASS", "DEVKIT_CHECK_PASS sources=10"),
+                    cpu_hook("tools/devkit_build.py", ("check",), "DEVKIT_CHECK_PASS", "DEVKIT_CHECK_PASS sources=13"),
                     cpu_hook("tools/devkit_build.py", ("--self-test",), "DEVKIT_SELF_TEST_PASS", "DEVKIT_SELF_TEST_PASS"),
                     cpu_hook("tools/upstream_fetch.py", ("--self-test",), "UPSTREAM_SELF_TEST_PASS",
                              "UPSTREAM_SELF_TEST_PASS cases=8"),
@@ -857,10 +903,10 @@ SI_STAGES = (
              docs={"docs/homebrew-cpu-profile.md": CPU_PROFILE_HEADINGS,
                    "docs/qualification.md": ("Installed 2048 play qualification",)},
              phrases={"docs/homebrew-cpu-profile.md": ("homebrew-cpu-1", "65143", "hardware-unverified"),
-                      "README.md": ("Paddle, Route, 2048 and Vector Relay", "homebrew-cpu-1"),
-                      "libretro/deck/README.md": ("Paddle, Route, 2048 and Vector Relay",),
-                      "libretro/deck-core/README.md": ("Paddle, Route, 2048 and Vector Relay",),
-                      "docs/steam-deck.md": QUAL_02_PHRASES + ("four exact local DOLs", "per-title geometry"),
+                      "README.md": ("Paddle, Route, 2048, Vector Relay and Anarch", "homebrew-cpu-1"),
+                      "libretro/deck/README.md": ("Paddle, Route, 2048, Vector Relay and Anarch",),
+                      "libretro/deck-core/README.md": ("Paddle, Route, 2048, Vector Relay and Anarch",),
+                      "docs/steam-deck.md": QUAL_02_PHRASES + ("five exact DOLs", "per-title geometry"),
                       "docs/qualification.md": QUAL_02_PHRASES,
                       "docs/upstream-workloads.md": ("test mode", "playable guest"),
                       "docs/devkit.md": ("playable guest",)},
@@ -1107,6 +1153,41 @@ SI_STAGES = (
              ctest=("save_state",),
              inventories={"save_state": {"state_replay", "state_refusal", "state_partial",
                                          "state_interrupt", "state_reset"}}),
+    si_stage("75p", "tools/platform_reference.py", requires="65s",
+             ctest=("platform_api", "stage_timings_controls"),
+             inventories={"platform_api": PLATFORM_CASES},
+             exit42=cpu_exact_controls("platform_api", (("--wrong-frame", "EXPECTED_PLATFORM_WRONG_FRAME"),
+                                                        ("--wrong-tape", "EXPECTED_PLATFORM_WRONG_TAPE"),
+                                                        ("--wrong-cadence", "EXPECTED_PLATFORM_WRONG_CADENCE"))),
+             artifacts=("platform_api",),
+             hooks=(cpu_hook("tools/platform_reference.py", ("--check",), "PLATFORM_REFERENCE_PASS",
+                             "PLATFORM_REFERENCE_PASS fields=34 frames=14"),
+                    cpu_hook("tools/platform_reference.py", ("--self-test",), "PLATFORM_REFERENCE_SELF_TEST_PASS",
+                             "PLATFORM_REFERENCE_SELF_TEST_PASS mutants=8")),
+             sources=("tools/platform_reference.py", "tests/platform_api.c", "devkit/platform.c",
+                      "devkit/include/gc_platform.h", "devkit/include/stdint.h", "devkit/examples/frames.c")
+                     + PLATFORM_FILES + ("fixtures/devkit/admission.json", "tools/stage_timings.py",
+                      "tests/stage_timings_controls.py")),
+    si_stage("76p", "tools/anarch_reference.py", requires="75p",
+             ctest=("anarch_api",),
+             inventories={"anarch_api": ANARCH_CASES},
+             # Each control emulates up to about a hundred game frames: 9.4 s under ASan/UBSan on a busy host.
+             exit42=cpu_exact_controls("anarch_api", (("--wrong-frame", "EXPECTED_ANARCH_WRONG_FRAME"),
+                                                      ("--wrong-tape", "EXPECTED_ANARCH_WRONG_TAPE"),
+                                                      ("--wrong-cadence", "EXPECTED_ANARCH_WRONG_CADENCE")), timeout=40),
+             artifacts=("anarch_api",),
+             hooks=(fixed_hook("tools/anarch_reference.py", ("--check",),
+                               "ANARCH_REFERENCE_PASS files=9 frames=4350 segments=12"),
+                    fixed_hook("tools/anarch_reference.py", ("--check-table",),
+                               "ANARCH_TABLE_PASS frames=4350 variants=15"),
+                    fixed_hook("tools/anarch_reference.py", ("--self-test",), "ANARCH_SELF_TEST_PASS mutants=16")),
+             sources=("tools/anarch_reference.py", "tests/anarch_api.c", "tests/anarch_host.c", "games/anarch/anarch.c")
+                     + tuple("third_party/anarch/" + name for name in (
+                         "LICENSE", "PROVENANCE.md", "constants.h", "game.h", "images.h", "levels.h", "palette.h",
+                         "raycastlib.h", "settings.h", "texts.h"))
+                     + ANARCH_FILES + ("fixtures/anarch/record.json", "tools/devkit_build.py", "devkit/platform.c",
+                      "devkit/include/gc_platform.h", "fixtures/anarch/xrgb.tsv", "tools/anarch_xrgb.py",
+                      "tests/anarch_xrgb_host.c")),
 )
 SI_HOOK_WHEN = ("prepare", "generate", "check", "self_test", "campaign")
 AI_PRIMARY_BINARY = {case: binary for row in SI_STAGES for binary, floor in row["inventories"].items()
@@ -1935,6 +2016,56 @@ def run_si_campaigns(build, merged, case_names, runner=None, observed=None):
     return results
 
 
+# These scripts build their own plain Release scratch tree with a scrubbed environment, so a second lane repeats it.
+NATIVE_ONLY_CAMPAIGNS = ("si_mutants", "irq_mutants")
+
+
+def lane_campaigns(merged, sanitizers):
+    # The campaigns this lane runs, and an explicit receipt entry for each one it leaves to the native lane.
+    skipped = {campaign["key"]: {"status": "not_applicable", "reason": "plain-release-build-runs-in-native-lane"}
+               for campaign in merged["campaigns"] if sanitizers and campaign["key"] in NATIVE_ONLY_CAMPAIGNS}
+    return dict(merged, campaigns=[c for c in merged["campaigns"] if c["key"] not in skipped]), skipped
+
+
+def validate_lane_campaign_results(results, sanitizers):
+    # Whatever list the run was given, the sanitizer lane must not have produced a native-only result.
+    ran = [key for key in NATIVE_ONLY_CAMPAIGNS if key in results]
+    if sanitizers and ran:
+        raise ValueError("sanitizer lane ran a native-only campaign: " + ", ".join(ran))
+
+
+def campaigns_skipped(merged, sanitizers):
+    # --campaigns skip: every campaign is named as left out. The sanitizer lane keeps its own reason for SI and IRQ.
+    elsewhere = {"status": "not_applicable", "reason": "runs-in-mutants-job"}
+    own = lane_campaigns(merged, sanitizers)[1]
+    return {campaign["key"]: own.get(campaign["key"], elsewhere) for campaign in merged["campaigns"]}
+
+
+def owed_campaigns(build, merged, sanitizers, runner=None, execute=None):
+    # --campaigns only: this lane's campaigns, validated against the stage table. There is no CTest report here and none
+    # is needed: each AI control refuses any difference between its binary's cases and the table.
+    lane, skipped = lane_campaigns(merged, sanitizers)
+    execute = run_si_campaigns if execute is None else execute
+    results = execute(build, lane, si_case_names(merged), runner=runner)
+    validate_lane_campaign_results(results, sanitizers)
+    # The native lane owes the whole table, not only the list it was given.
+    validate_si_campaign_results(lane if sanitizers else merged, results)
+    return results, skipped
+
+
+def anarch_lane_problems(cases, sanitizers):
+    # cases is {case name: checks} of anarch_api's report, None before its stage has landed. The sanitizer lane replays a
+    # prefix on purpose. The native lane owes the whole tape: a prefix run has neither full-run case and still passes the
+    # stage inventory, so it is refused here. Each lane also owes its exact number of frames.
+    if cases is None:
+        return None
+    missing = [] if sanitizers else [name for name in ANARCH_FULL_RUN_CASES if name not in cases]
+    if missing:
+        return "native lane ran only a prefix of anarch_api; missing: " + ", ".join(missing)
+    frames, owed = cases.get("anarch_cadence"), ANARCH_LANE_FRAMES[sanitizers]
+    return None if frames == owed else "anarch_api compared %s frames in this lane, not %d" % (frames, owed)
+
+
 class ControlCounter:
     """Counts passed controls; a control that accepts a bad input or rejects for another reason raises."""
 
@@ -2695,6 +2826,174 @@ def si_campaign_controls():
     return c.checks
 
 
+def timeout_scale_controls():
+    global SCALE
+    c = ControlCounter("timeout scale")
+    c.expect("an unset scale is 1", timeout_scale({}) == 1)
+    c.expect("a scale of 4 is 4", timeout_scale({"GC_TEST_TIMEOUT_SCALE": "4"}) == 4)
+    for bad in ("0", "100", "x"):
+        c.expect_error("a scale of " + bad, lambda: timeout_scale({"GC_TEST_TIMEOUT_SCALE": bad}),
+                       "GC_TEST_TIMEOUT_SCALE must be 1-99")
+    child = [sys.executable, "-I", "-c", "import time; time.sleep(1)"]
+    saved = SCALE
+    try:
+        SCALE = 40
+        c.expect("a scaled limit lets the child finish", run_process(child, timeout=0.5).returncode == 0)
+        try: run_process(child, timeout=0.5, scale=False)
+        except ProcessDeadline: c.checks += 1
+        else: raise ValueError("timeout scale control accepted: an unscaled limit was stretched")
+    finally:
+        SCALE = saved
+    return c.checks
+
+
+def lane_campaign_controls():
+    # The sanitizer skip holds only while SI and IRQ configure a plain Release tree that inherits nothing from the lane.
+    c = ControlCounter("lane campaigns")
+    merged = si_requirements()
+    before = copy.deepcopy(merged)
+    native, native_skipped = lane_campaigns(merged, False)
+    c.expect("the native lane keeps every campaign in order and skips none",
+             [item["key"] for item in native["campaigns"]] == ["si_mutants", "irq_mutants", "ai_mutants"]
+             and native_skipped == {})
+    sanitized, skipped = lane_campaigns(merged, True)
+    c.expect("the sanitizer lane keeps exactly ai_mutants",
+             [item["key"] for item in sanitized["campaigns"]] == ["ai_mutants"])
+    entry = {"status": "not_applicable", "reason": "plain-release-build-runs-in-native-lane"}
+    c.expect("the sanitizer lane names exactly SI and IRQ as not applicable",
+             skipped == {"si_mutants": entry, "irq_mutants": entry})
+    c.expect("the merged stage table is not changed", merged == before)
+    for name in NATIVE_ONLY_CAMPAIGNS:
+        planted = {name: {}, "ai_mutants": {}}
+        c.expect_error("a planted %s result under sanitizers" % name,
+                       lambda: validate_lane_campaign_results(planted, True),
+                       "sanitizer lane ran a native-only campaign: " + name)
+        c.expect("the same %s result passes natively" % name,
+                 validate_lane_campaign_results(planted, False) is None)
+    c.expect("the sanitizer lane keeps its own campaign result",
+             validate_lane_campaign_results({"ai_mutants": {}}, True) is None)
+    # Planted reports of anarch_api: a prefix run lacks the two full-run cases, and each lane owes its number of frames.
+    full = dict(dict.fromkeys(ANARCH_CASES | set(ANARCH_FULL_RUN_CASES), 1), anarch_cadence=4350)
+    prefix = dict(dict.fromkeys(ANARCH_CASES, 1), anarch_cadence=300)
+    refused = "native lane ran only a prefix of anarch_api; missing: "
+    c.expect("a prefix-only report is refused by name in the native lane",
+             anarch_lane_problems(prefix, False) == refused + "anarch_coverage, anarch_levels")
+    for name in ANARCH_FULL_RUN_CASES:
+        c.expect("a native report without %s is refused" % name, anarch_lane_problems(
+            {case: checks for case, checks in full.items() if case != name}, False) == refused + name)
+    c.expect("the same prefix report passes under sanitizers", anarch_lane_problems(prefix, True) is None)
+    c.expect("a full report passes in the native lane", anarch_lane_problems(full, False) is None)
+    for label, report, sanitizers, frames, owed in (("native", full, False, 4349, 4350),
+                                                    ("sanitizer", prefix, True, 1, 300)):
+        c.expect("a %s report of %d frames is refused" % (label, frames), anarch_lane_problems(
+            dict(report, anarch_cadence=frames), sanitizers)
+            == "anarch_api compared %d frames in this lane, not %d" % (frames, owed))
+    # The three Anarch hooks take their exact counts: a smaller last count is refused.
+    for hook in next(row for row in SI_STAGES if row["id"] == "76p")["hooks"]:
+        short = re.sub(r"[0-9]+$", "1", hook["sample"])
+        c.expect_error("a short count is refused: " + short,
+                       lambda: validate_si_hook(si_completed(0, "", short + "\n"), hook),
+                       "SI tool hook did not pass: %s self_test" % hook["script"])
+    for name in NATIVE_ONLY_CAMPAIGNS:
+        module = importlib.import_module(name)
+        with tempfile.TemporaryDirectory(prefix="gamecubicle-plain-release-") as directory:
+            campaign = module.Campaign(Path(directory), time.monotonic())
+            calls = []
+            def record(args, timeout):
+                calls.append(list(args))
+                return 0, "", False
+            campaign.spawn = record
+            campaign.configure()
+            c.expect(name + " configures a plain-Release scratch tree with a scrubbed environment",
+                     calls == [["cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release",
+                                "-DBUILD_TESTING=ON"]] and set(campaign.env) == {"PATH", "HOME", "TMPDIR"})
+    return c.checks
+
+
+def campaign_mode_controls():
+    # --campaigns skip names every campaign it leaves out, and --campaigns only refuses what the full gate refuses.
+    # Stub runners throughout: nothing builds.
+    c = ControlCounter("campaign mode")
+    merged = si_requirements()
+    before = copy.deepcopy(merged)
+    keys = ["si_mutants", "irq_mutants", "ai_mutants"]
+    elsewhere = {"status": "not_applicable", "reason": "runs-in-mutants-job"}
+    own = {"status": "not_applicable", "reason": "plain-release-build-runs-in-native-lane"}
+    c.expect("skip leaves every native campaign to the mutants job",
+             campaigns_skipped(merged, False) == dict.fromkeys(keys, elsewhere))
+    c.expect("skip keeps the sanitizer lane's own reason for SI and IRQ",
+             campaigns_skipped(merged, True) == {"si_mutants": own, "irq_mutants": own, "ai_mutants": elsewhere})
+    items = {item["key"]: item for item in merged["campaigns"]}
+    lines = {item["hook"]["script"]: si_campaign_line(item, merged["inventories"]) for item in merged["campaigns"]}
+
+    def runner(replaced={}):
+        return lambda hook, build: si_completed(0, "", replaced.get(hook["script"], lines[hook["script"]]))
+
+    def planted(key, change):
+        label, payload = lines[items[key]["hook"]["script"]].split(" ", 1)
+        report = strict_json(payload)
+        change(report)
+        return {items[key]["hook"]["script"]: label + " " + json.dumps(report) + "\n"}
+
+    def dropping(key):
+        def execute(build, lane, case_names, runner=None):
+            results = run_si_campaigns(build, lane, case_names, runner=runner)
+            del results[key]
+            return results
+        return execute
+
+    def refused(label, sanitizers, pattern, **how):
+        try:
+            owed_campaigns(Path("."), merged, sanitizers, **how)
+        except ValueError as error:
+            c.expect("%s is refused for its own reason, not: %s" % (label, error), re.search(pattern, str(error)))
+        else:
+            raise ValueError("campaign mode control accepted: " + label)
+
+    for sanitizers, ran, left in ((False, keys, {}),
+                                  (True, ["ai_mutants"], {"si_mutants": own, "irq_mutants": own})):
+        lane = "sanitizer" if sanitizers else "native"
+        results, skipped = owed_campaigns(Path("."), merged, sanitizers, runner=runner())
+        c.expect("the %s lane runs exactly %s" % (lane, ", ".join(ran)), list(results) == ran and skipped == left)
+        for key in ran:
+            name = next(iter(CAMPAIGN_PRIMARY[key]))
+            refused("a %s survivor in the %s lane" % (key, lane), sanitizers,
+                    "mutant %s outcome=survived \\(not a detection\\)" % name,
+                    runner=runner(planted(key, lambda report: report["outcomes"].update({name: "survived"}))))
+            refused("a failed %s control in the %s lane" % (key, lane), sanitizers,
+                    "campaign inventory or unmutated control wrong",
+                    runner=runner(planted(key, lambda report: report["outcomes"].update(unmutated_control="failed"))))
+            refused("a dropped %s in the %s lane" % (key, lane), sanitizers,
+                    "^SI mutant campaign missing or out of order: %s$" % ", ".join(ran),
+                    runner=runner(), execute=dropping(key))
+        # There is no CTest report in this mode, so a case is held to the stage table.
+        refused("an AI failure outside the stage table in the %s lane" % lane, sanitizers,
+                "audio mutant first failure or executable wrong",
+                runner=runner(planted("ai_mutants", lambda report: report["runs"][-1]["failures"].append("no_such"))))
+    c.expect("the merged stage table is not changed", merged == before)
+    return c.checks
+
+
+def current_profile_controls():
+    # The SI profile keeps its admitted identity in the history ledger; admission must still refuse any edit to it.
+    import build_game
+    c = ControlCounter("current profile")
+    refusal = "admission verification failed: historical game identity: current bytes of " + SI_PROFILE_DOC
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-current-profile-",
+                                     dir=build_game._private_temp_root()) as directory:
+        root = Path(directory)
+        build_game._copy_control_tree(ROOT, root)
+        verify = lambda: build_game.verify_admission(root, verify_independent=False)
+        c.expect("admission accepts the pinned profile", verify()["game_execution_invocations"] == 0)
+        profile = root / SI_PROFILE_DOC
+        original = profile.read_bytes()
+        for label, data in (("an appended junk line", original + b"junk\n"),
+                            ("a profile replaced by one junk line", b"junk\n")):
+            profile.write_bytes(data)
+            c.expect_error(label, verify, refusal)
+    return c.checks
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -2875,7 +3174,7 @@ def validate_game_replay_control(result, flag):
             result.stdout != "" or result.stderr != marker + "\n"):
         raise ValueError("game replay control failed for unintended reason: " + str(flag))
     evidence = {"status": "expected", "returncode": 42, "stdout_empty": True, "stderr": marker,
-                "process_timeout_seconds": 10}
+                "process_timeout_seconds": 10 * SCALE}
     if flag == "--wrong-mailbox":
         evidence["asserted_retired"] = GAME_WRONG_MAILBOX_ASSERTED_RETIRED
         evidence["retirement_evidence"] = "harness_asserted_before_expected_exit"
@@ -3028,7 +3327,7 @@ def validate_game_output_api_control(result, flag):
             result.stdout != "" or result.stderr != marker + "\n"):
         raise ValueError("game output API control failed for unintended reason: " + str(flag))
     return {"status": "expected", "returncode": 42, "stdout_empty": True, "stderr": marker,
-            "asserted_retired": GAME_OUTPUT_CONTROL_RETIRED[flag], "process_timeout_seconds": 10,
+            "asserted_retired": GAME_OUTPUT_CONTROL_RETIRED[flag], "process_timeout_seconds": 10 * SCALE,
             "work_evidence": "native_replay_asserted_before_expected_exit"}
 
 
@@ -3732,8 +4031,11 @@ class ProcessDeadline(subprocess.TimeoutExpired):
         self.reaped = returncode is not None
 
 
-def run_process(args, timeout=60, separate_stderr=False, env=None):
+def run_process(args, timeout=60, separate_stderr=False, env=None, scale=True):
+    # The limits are safety nets measured on a fast host. scale=False keeps a limit that a report records as measured.
     args = [str(x) for x in args]
+    if scale:
+        timeout *= SCALE
     process = subprocess.Popen(args, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE if separate_stderr else subprocess.STDOUT,
                                env=env)
@@ -3757,7 +4059,7 @@ def run_process(args, timeout=60, separate_stderr=False, env=None):
 
 
 def _run_dol_startup_control(command, timeout):
-    result = run_process(command, timeout=timeout, separate_stderr=True)
+    result = run_process(command, timeout=timeout, separate_stderr=True, scale=False)  # the report records the bound
     output = result.stdout or ""
     if result.stderr:
         output += "\n" + result.stderr
@@ -4021,6 +4323,7 @@ def si_glob_sources(globs, root=ROOT, explicit=()):
     return sorted(found)
 
 
+PRODUCER_NAME_PIN = "fixtures/producer-evidence-names.txt"
 PRODUCER_SOURCES = ("VERSION", "CMakeLists.txt", "cmake/GameCubicleConfig.cmake.in", "src/machine.c", "src/cpu.h",
            "include/gamecubicle/gamecubicle.h", "tests/native_api.c", "tests/harness_controls.py",
            "tools/check.py", "tools/package_check.py", "consumer/CMakeLists.txt", "consumer/main.c",
@@ -4042,11 +4345,24 @@ PRODUCER_SOURCES = ("VERSION", "CMakeLists.txt", "cmake/GameCubicleConfig.cmake.
            "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "tools/probe_vi.py",
            "tools/producer.py", "tools/forms_reference.py", "fixtures/vi-probe/probe-report.json",
            "fixtures/vi/vi_guest.c", "fixtures/vi/start.s", "fixtures/vi/link.ld", "fixtures/vi/recipe.json",
-           "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf")
+           "fixtures/vi/admission.json", "fixtures/vi/oracle.json", "fixtures/vi/fixture.elf", PRODUCER_NAME_PIN)
+# The real refusal runs of package_stale_control, as (root, name, kind); roots and names match the name pin. A missing
+# file or module is refused by the reader or the import, so only the stale probes catch an accept-anything validator.
+PACKAGE_REFUSAL_PROBES = (
+    ("source", "src/dol.c", "stale"),
+    ("source", "tools/package_check.py", "stale"),
+    ("source", "fixtures/original-sum.json", "stale"),
+    ("artifact", "compiled_api", "stale"),
+    ("artifact", "ctest-results.xml", "stale"),
+    ("artifact", "surface-api-report.json", "stale_json"),
+    ("artifact", "generated/surface.elf", "missing"),
+    ("source", "fixtures/compiled/fixture.elf", "missing"),
+    ("source", "tools/build_surface.py", "missing"),
+    ("source", "tools/build_vi.py", "missing"),
+)
 
 
-def producer_evidence(build):
-    # Bind local test evidence to the actual inputs and outputs, not timestamps.
+def producer_evidence_names():
     sources = PRODUCER_SOURCES
     merged = si_requirements()
     sources = tuple(dict.fromkeys(sources + SI_BASE_SOURCES + tuple(merged["sources"])))
@@ -4063,8 +4379,95 @@ def producer_evidence(build):
                  "surface-api-report.json", "surface-controls-report.json", "forms_api", "time_mmio_api",
                  "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json")
     artifacts = tuple(dict.fromkeys(artifacts + tuple(merged["artifacts"])))
+    return sources, artifacts
+
+
+def producer_evidence(build):
+    # Bind local test evidence to the actual inputs and outputs, not timestamps.
+    sources, artifacts = producer_evidence_names()
     return {"schema": 1, "sources": {name: digest_regular_bounded(ROOT / name) for name in sources},
             "artifacts": {name: digest_regular_bounded(build / name) for name in artifacts}}
+
+
+def pinned_producer_names(root=ROOT):
+    # The hand-maintained expected names, one "source PATH" or "artifact NAME" line each. Read on demand, never at
+    # import (package scratch copies import check).
+    path = Path(root) / PRODUCER_NAME_PIN
+    if not path.is_file():
+        raise ValueError("producer evidence name pin missing")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if len(set(lines)) != len(lines):
+        raise ValueError("producer evidence name pin duplicate line")
+    if any(not line.startswith(("source ", "artifact ")) for line in lines):
+        raise ValueError("producer evidence name pin line is neither source nor artifact")
+    return frozenset(lines)
+
+
+def producer_name_problems(sources, artifacts, pinned):
+    # Equality in both directions. The expected side comes only from the pin, never from the tables that build the
+    # names, so a removed table row cannot vanish from both sides.
+    actual = {"source " + name for name in sources} | {"artifact " + name for name in artifacts}
+    return (["producer evidence name missing: " + line for line in sorted(pinned - actual)]
+            + ["producer evidence name not in the pin: " + line for line in sorted(actual - pinned)])
+
+
+def producer_digest_problems(evidence, build, root=ROOT):
+    # Every digest again, without digest_regular_bounded: a reader that answers a constant for a file that no refusal
+    # probe changes would agree with itself everywhere else.
+    problems = []
+    for category, base in (("sources", Path(root)), ("artifacts", Path(build))):
+        for name, recorded in evidence[category].items():
+            if recorded != hashlib.sha256((base / name).read_bytes()).hexdigest():
+                problems.append("producer evidence digest differs: %s %s" % (category[:-1], name))
+    return problems
+
+
+def producer_name_controls():
+    c = ControlCounter("producer names")
+    pinned = pinned_producer_names()
+    sources, artifacts = producer_evidence_names()
+    problems = producer_name_problems(sources, artifacts, pinned)
+    c.expect("the evidence names equal the pin: " + "; ".join(problems), not problems)
+    c.expect("a dropped source is reported by name", producer_name_problems(
+        tuple(name for name in sources if name != "tests/compiled_controls.py"), artifacts, pinned)
+        == ["producer evidence name missing: source tests/compiled_controls.py"])
+    c.expect("a dropped artifact is reported by name", producer_name_problems(
+        sources, tuple(name for name in artifacts if name != "compiled_api"), pinned)
+        == ["producer evidence name missing: artifact compiled_api"])
+    c.expect("an unlisted name is reported", producer_name_problems(sources + ("unlisted.c",), artifacts, pinned)
+             == ["producer evidence name not in the pin: source unlisted.c"])
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-name-pin-") as directory:
+        root = Path(directory)
+        c.expect_error("a missing pin", lambda: pinned_producer_names(root), "producer evidence name pin missing")
+        pin = root / PRODUCER_NAME_PIN
+        pin.parent.mkdir(parents=True)
+        pin.write_text("source a\nsource a\n", encoding="utf-8")
+        c.expect_error("a duplicate line", lambda: pinned_producer_names(root),
+                       "producer evidence name pin duplicate line")
+        pin.write_text("source a\nother b\n", encoding="utf-8")
+        c.expect_error("an unknown line", lambda: pinned_producer_names(root),
+                       "producer evidence name pin line is neither source nor artifact")
+    with tempfile.TemporaryDirectory(prefix="gamecubicle-evidence-digest-") as directory:
+        root, build = Path(directory), Path(directory) / "build"
+        for path, data in ((root / "src/elf.c", b"source bytes\n"), (build / "native_api", b"artifact bytes\n")):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+        evidence = {"sources": {"src/elf.c": digest_regular_bounded(root / "src/elf.c")},
+                    "artifacts": {"native_api": digest_regular_bounded(build / "native_api")}}
+        c.expect("correct evidence has no digest difference",
+                 producer_digest_problems(evidence, build, root) == [])
+        for category, name in (("sources", "src/elf.c"), ("artifacts", "native_api")):
+            constant = copy.deepcopy(evidence)
+            constant[category][name] = "0" * 64
+            c.expect("a constant digest is reported: " + name, producer_digest_problems(constant, build, root)
+                     == ["producer evidence digest differs: %s %s" % (category[:-1], name)])
+    c.expect("ten refusal probes without duplicates", len(PACKAGE_REFUSAL_PROBES) == 10
+             and len({(root, name) for root, name, _ in PACKAGE_REFUSAL_PROBES}) == 10)
+    c.expect("six refusal probes change a file", sum(
+        kind in ("stale", "stale_json") for _, _, kind in PACKAGE_REFUSAL_PROBES) == 6)
+    c.expect("every refusal probe targets a pinned name",
+             all(root + " " + name in pinned for root, name, _ in PACKAGE_REFUSAL_PROBES))
+    return c.checks
 
 
 def validate_producer_evidence(actual, expected):
@@ -4169,40 +4572,9 @@ def package_stale_control(build, expected):
         receipt = copied / "package-proof.json"
         retained_pgm = copied / "installed-surface.pgm"
         retained_pcm = copied / "installed-audio.s16be"
-        probes = [(source/name, "stale") for name in ("src/dol.c","src/elf.c","src/load_plan.h","src/test_alloc.h","consumer/main.c","tools/package_check.py","tools/check.py","README.md","docs/homebrew-profile.md","docs/qualification.md","fixtures/original-sum.json",".github/workflows/check.yml","tools/regression.json",
-            "fixtures/compiled/caller.c","fixtures/compiled/start.s","fixtures/compiled/recipe.json",
-            "fixtures/compiled/oracle.json","fixtures/compiled/admission.json","tools/build_compiled.py",
-            "tests/compiled_api.c","tests/compiled_controls.py", "tools/build_surface.py",
-            "tests/surface_api.c", "tests/surface_controls.py", "tests/forms_api.c", "fixtures/surface/surface.c",
-            "src/vi.h", "tests/time_mmio_api.c", "tools/time_reference.py", "docs/homebrew-vi-profile.md",
-            "fixtures/surface/admission.json", "fixtures/surface/oracle.json",
-            "fixtures/surface/recipe.json", "fixtures/surface/fixture.elf",
-            "tests/video_api.c", "tools/video_reference.py", "tools/build_vi.py", "fixtures/vi/oracle.json",
-            "fixtures/vi/admission.json", "fixtures/vi/fixture.elf")]
-        probes += [(copied/name,"missing") for name in ("generated/original-dol.dol","generated/original-homebrew.elf","generated/original_elf.h","libgamecubicle_alloc_test.a","allocation_api",
-            "generated/compiled.elf","generated/compiled_fixture.h","compiled_api","ctest-results.xml",
-            "generated/surface.elf", "generated/surface_fixture.h", "surface-proof.json",
-            "surface-api-report.json", "surface-controls-report.json", "surface_api", "forms_api",
-            "time_mmio_api", "video_api", "generated/vi.elf", "generated/vi_fixture.h", "vi-proof.json",
-            )]
-        probes += [(source/name,"missing") for name in ("fixtures/compiled/fixture.elf",
-            "fixtures/surface/fixture.elf", "fixtures/surface/oracle.json", "tests/surface_api.c",
-            "tests/surface_controls.py", "tools/build_surface.py", "fixtures/vi/fixture.elf",
-            "fixtures/vi/oracle.json", "tests/video_api.c", "tools/build_vi.py")]
-        probes += [(copied/name,"stale") for name in ("compiled_api","ctest-results.xml","surface_api","forms_api","time_mmio_api","video_api")]
-        probes += [(copied/name,"stale_json") for name in ("surface-api-report.json","surface-controls-report.json")]
-        # SI evidence: the always-on sources, then every landed stage source and artifact.
-        merged = si_requirements()
-        audio_on = "audio_output" in merged["receipt_keys"]
-        si_exes = tuple(merged["ctest"])
-        json_rules = ("recipe.json", "oracle.json", "admission.json", "probe-report.json",
-                      "contract.json", "tape.json", "freeze.json")
-        probes += [(source/name, "stale") for name in SI_BASE_SOURCES]
-        probes += [(source/name, "stale") for name in merged["sources"]
-                   if name not in SI_BASE_SOURCES and (not name.endswith(".json") or Path(name).name in json_rules)
-                   and name not in {path for _name, path, _key in merged["fixture_products"]}]
-        probes += [(copied/name, "stale" if name in si_exes else "missing") for name in merged["artifacts"]]
-        probes = list(dict.fromkeys(probes))
+        roots = {"source": source, "artifact": copied}
+        probes = [(roots[root] / name, kind) for root, name, kind in PACKAGE_REFUSAL_PROBES]
+        audio_on = "audio_output" in si_requirements()["receipt_keys"]
 
         def mutate_stale(target, original):
             if target.suffix == ".py":
@@ -4211,54 +4583,14 @@ def package_stale_control(build, expected):
                 target.write_bytes(original + b"\n")
             elif target.suffix == ".json":
                 value = strict_json(original.decode())
-                if target.name == "recipe.json":
-                    if target == source / "fixtures/game-2048/recipe.json":
-                        value["schema"] += ".stale-probe"
-                    else:
-                        value["argv"][0] += "-stale-probe"
-                elif target.name == "oracle.json":
-                    if target in (source / "fixtures/game-2048/oracle.json",
-                                  source / "fixtures/paired-guest/oracle.json"):
-                        value["schema"] += ".stale-probe"
-                    elif target == source / "fixtures/ai/oracle.json":
-                        value["ancestry"]["derivation"] += " Stale probe."
-                    elif target == source / "fixtures/game-gx/oracle.json":
-                        value["evidence_class"] += " Stale probe."
-                    elif target == source / "fixtures/game-gx-stage/oracle.json":
-                        value["evidence_class"] += " Stale probe."
-                    elif isinstance(value.get("source_scope"), str):
-                        value["source_scope"] += " Stale probe."
-                    else:
-                        value["ancestry"] += " Stale probe."
-                elif target.name == "admission.json":
-                    if target == source / GAME_GX_ADMISSION:
-                        value["scope"]["local_use"] = False
-                    else:
-                        rights = value.get("rights")
-                        if rights is None and isinstance(value.get("rights_decision"), dict):
-                            rights = value["rights_decision"]
-                        if rights is None:
-                            value["stale_probe"] = True
-                        else:
-                            key = next(key for key, item in rights.items() if isinstance(item, str))
-                            rights[key] += " Stale probe."
-                elif target.name == "probe-report.json":
-                    value["stale_probe"] = True
-                elif target.name in ("contract.json", "tape.json", "freeze.json"):
-                    value["stale_probe"] = True
-                elif target.name == "original-sum.json":
+                if target.name == "original-sum.json":
                     value["source_sha256"] = "0" * 64
-                elif target.name == "regression.json":
-                    value["workflow"]["test_command"] += " --stale-probe"
                 elif target.name in ("surface-api-report.json", "surface-controls-report.json"):
                     value["cases"][0]["checks"] += 1
                 else:
                     raise ValueError("unclassified JSON package-stale probe: " + target.name)
                 target.write_text(json.dumps(value, indent=2) + "\n")
-            elif target.name in ("fixture.elf", "fixture.dol"):
-                changed = bytearray(original); changed[400] ^= 1
-                target.write_bytes(changed)
-            elif target.name in ("surface_api", "compiled_api", "forms_api", "time_mmio_api", "video_api") + si_exes:
+            elif target.name == "compiled_api":
                 target.write_bytes(original + b"stale-artifact-probe")
             else:
                 target.write_bytes(original + b"\n/* syntax-preserving stale source probe */\n")
@@ -4362,7 +4694,7 @@ def active_mutant_preflights(root, landed):
 
 
 def preflight_paths(root=ROOT, extra=(), landed=None):
-    names = [SI_GATE_DECISION, "tools/regression.json"]
+    names = [SI_GATE_DECISION, "tools/regression.json", PRODUCER_NAME_PIN]
     names.extend(SI_BASE_SOURCES)
     names.extend(si_requirements(root, landed)["sources"])
     cmake = root / "CMakeLists.txt"
@@ -4401,7 +4733,7 @@ def preflight(root=ROOT, extra=()):
     preflight_check(preflight_paths(root, extra, landed), root)
     if "60r" in landed and root.resolve() == ROOT.resolve():
         result = subprocess.run([sys.executable, "-I", root / "tools/relay_check.py"],
-                                capture_output=True, timeout=30, text=True)
+                                capture_output=True, timeout=30 * SCALE, text=True)
         if result.returncode or result.stdout != "RELAY_CHECK_PASS\n":
             raise ValueError("Vector Relay offline admission failed: " + result.stderr)
     if "53p" in landed:
@@ -4417,22 +4749,26 @@ def preflight(root=ROOT, extra=()):
         if GAME_GX_STAGE in landed:
             gx_code, gx_output = bounded_process.run_tool(
                 [sys.executable, "-I", root / "tools/check_game_gx.py", "--preflight"], root,
-                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"}, timeout=10, output_limit=4096)
+                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"},
+                timeout=10 * SCALE, output_limit=4096)
             if gx_code != 0 or gx_output != "GAME_GX_PREFLIGHT_PASS roles=24 renders=5 local_only=true\n":
                 raise ValueError("offline GX admission preflight failed: " + gx_output[-2000:].strip())
             stage_code, stage_output = bounded_process.run_tool(
                 [sys.executable, "-I", root / "tools/check_game_gx.py", "--stage-preflight"], root,
-                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"}, timeout=10, output_limit=4096)
+                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C"},
+                timeout=10 * SCALE, output_limit=4096)
             if stage_code != 0 or stage_output != "GAME_GX_STAGE_PREFLIGHT_PASS\n":
                 raise ValueError("offline GX stage preflight failed: " + stage_output[-2000:].strip())
         admission = subprocess.run([sys.executable, "-I", str(root / "tools/check_game_dol_admission.py"), "--check"],
-                                   cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                                   cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   timeout=10 * SCALE)
         if (admission.returncode != 0 or admission.stderr.strip() or
                 admission.stdout.strip() != "DOL_ADMISSION_PASS entries=20 mode=offline"):
             detail = (admission.stderr or admission.stdout or "no admission result").strip().splitlines()[-1]
             raise ValueError("offline DOL admission preflight failed: " + detail)
         route = subprocess.run([sys.executable, "-I", str(root / "tools/game_reference.py"), "--check-dol-route"],
-                               cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                               cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               timeout=10 * SCALE)
         route_path = root / "fixtures/game/dol-oracle.json"
         route_bytes = route_path.read_bytes()
         if len(route_bytes) > 128 * 1024:
@@ -4447,7 +4783,8 @@ def preflight(root=ROOT, extra=()):
             raise ValueError("offline DOL source-route preflight failed: " + detail)
         for _, script, marker, _, _ in active_mutant_preflights(root, landed):
             result = subprocess.run([sys.executable, "-I", str(root / script), "--preflight"], cwd=root,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    timeout=10 * SCALE)
             if result.returncode != 0 or result.stderr.strip() or result.stdout.strip() != marker:
                 detail = (result.stderr or result.stdout or "no mutation preflight result").strip().splitlines()[-1]
                 raise ValueError("mutation anchor preflight failed for %s: %s" % (script, detail))
@@ -4548,7 +4885,28 @@ def preflight_controls(already_preflighted=False):
                 locked.chmod(0o600)
 
 
-def canonical(build, sanitizers=False):
+def configure(build, sanitizers):
+    run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
+         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DGAMECUBICLE_SANITIZERS=" + ("ON" if sanitizers else "OFF")])
+
+
+def campaigns_only(build, sanitizers):
+    # The mutant campaigns on their own, for the hosted mutants job. Preflight and one configure are all they need: SI
+    # and IRQ workers copy the tree, and AI workers prepare their own copies from this lane's CMakeCache.txt.
+    import stage_timings
+    landed = preflight()
+    (build / "check-report.json").unlink(missing_ok=True)  # this mode writes no gate receipt and leaves none behind
+    receipt_path = build / "campaigns-report.json"
+    receipt_path.unlink(missing_ok=True)
+    configure(build, sanitizers)
+    results, skipped = owed_campaigns(build, si_requirements(ROOT, landed), sanitizers)
+    report = dict(status="passed", sanitizers=sanitizers, **skipped, **results)
+    receipt_path.write_text(json.dumps(report, indent=2) + "\n")
+    stage_timings.print_campaigns(build, report)
+    print("PASS: mutant campaigns")
+
+
+def canonical(build, sanitizers=False, campaigns=True):
     import check_game_dol_startup
     import check_game_gx
     landed = preflight()  # a red tree fails in seconds, before any lane work
@@ -4574,6 +4932,8 @@ def canonical(build, sanitizers=False):
     ctest_jobs_controls(); si_stage_controls()
     si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
     cpu_wiring_controls()
+    producer_name_controls(); lane_campaign_controls(); current_profile_controls(); timeout_scale_controls()
+    campaign_mode_controls()
     history = oracle_history(ROOT, "23d" in landed) if "22o" in landed else None
     cpu_history = cpu_oracle_history(ROOT) if "46o" in landed else None
     if cpu_history is not None:
@@ -4606,8 +4966,7 @@ def canonical(build, sanitizers=False):
     run_si_hooks("prepare", si, build, audio_hooks)
     timings["prepare_seconds"] = time.perf_counter() - started
     stamp = time.perf_counter()
-    run(["cmake", "-S", ROOT, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON",
-         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DGAMECUBICLE_SANITIZERS=" + ("ON" if sanitizers else "OFF")])
+    configure(build, sanitizers)
     timings["configure_seconds"] = time.perf_counter() - stamp
     stamp = time.perf_counter()
     run(["cmake", "--build", build])
@@ -4661,7 +5020,7 @@ def canonical(build, sanitizers=False):
     report_path.unlink(missing_ok=True)
     result = run(["ctest", "--test-dir", build, "-j", str(jobs), "--output-on-failure", "--no-tests=error",
                   "--test-output-size-passed", "1048576",
-                  "--output-junit", report_path], timeout=180)
+                  "--output-junit", report_path], timeout=420)
     xml = ET.parse(report_path).getroot()
     cases = xml.findall(".//testcase")
     if (len(cases) != len(CTEST_REQUIRED) or {c.get("name") for c in cases} != CTEST_REQUIRED
@@ -4721,6 +5080,7 @@ def canonical(build, sanitizers=False):
     validate_report(video_report, VIDEO_REQUIRED); report_controls(video_report, VIDEO_REQUIRED)
     si_inventories = {}
     observed_cases = {}
+    anarch_checks = None
     for name, required in sorted(si["inventories"].items()):
         if name == "game_guest_api":
             # The dedicated game validator checks its extra retired-count evidence field as well as exact names.
@@ -4740,6 +5100,8 @@ def canonical(build, sanitizers=False):
         validate_report(si_report, required); report_controls(si_report, required)
         si_inventories[name] = len(si_report["cases"])
         observed_cases[name] = {case["name"] for case in si_report["cases"]}
+        if name == "anarch_api":
+            anarch_checks = {case["name"]: case["checks"] for case in si_report["cases"]}
     compiled = strict_json(next(c for c in cases if c.get("name") == "compiled_api").findtext("system-out", ""))
     compiled_controls = strict_json(next(c for c in cases if c.get("name") == "compiled_controls").findtext("system-out", ""))
     build_compiled.validate_report(compiled)
@@ -4784,7 +5146,7 @@ def canonical(build, sanitizers=False):
                        build / "generated/game-expectations.bin", si_case["flag"]]
         elif si_case["exe"] in CPU_CONTROL_ARGS:
             command = [build / si_case["exe"], *(ROOT / name for name in CPU_CONTROL_ARGS[si_case["exe"]]), si_case["flag"]]
-        negative = run_process(command, timeout=10, separate_stderr=True)
+        negative = run_process(command, timeout=si_case.get("timeout", 10), separate_stderr=True)
         validate_si_exit42(negative, si_case)
         if si_case["exe"] == "game_guest_api":
             game_controls[si_case["flag"]] = validate_game_replay_control(negative, si_case["flag"])
@@ -4805,6 +5167,7 @@ def canonical(build, sanitizers=False):
         stamp = time.perf_counter()
         gx_native["controls"] = check_game_gx.run_canonical_controls(build / "gx_api")
         timings["game_gx_controls_seconds"] = time.perf_counter() - stamp
+    stamp = time.perf_counter()  # native_controls must not repeat the DOL or GX seconds: stage_timings.py adds them up
     game_replay["controls"] = {
         "wrong_mailbox": game_controls["--wrong-mailbox"],
         "unsupported_entry_standalone": game_controls["--unsupported-entry"],
@@ -4835,10 +5198,21 @@ def canonical(build, sanitizers=False):
         "standalone_asserted_retired": {flag: game_output_controls[flag]["asserted_retired"]
                                          for flag in sorted(GAME_OUTPUT_CONTROL_MARKERS)},
     }
+    anarch_problem = anarch_lane_problems(anarch_checks, sanitizers)
+    if anarch_problem:
+        raise ValueError(anarch_problem)
     # The planted-mutant campaigns run outside ctest and serial (never under -j); a timeout is never a detection.
     # Each landed campaign is validated against its own required set and written under its own receipt key.
-    si_campaigns = run_si_campaigns(build, si, si_case_names(si), observed=observed_cases)
-    adapter = adapter_stage(build) if "46c" in landed and not sanitizers else None
+    if campaigns:
+        lane, skipped_campaigns = lane_campaigns(si, sanitizers)
+        si_campaigns = run_si_campaigns(build, lane, si_case_names(si), observed=observed_cases)
+        validate_lane_campaign_results(si_campaigns, sanitizers)
+        if not sanitizers:
+            # run_si_campaigns only compares with the list it was given. The native lane owes the whole table.
+            validate_si_campaign_results(si, si_campaigns)
+    else:
+        si_campaigns, skipped_campaigns = {}, campaigns_skipped(si, sanitizers)
+    adapter =adapter_stage(build) if "46c" in landed and not sanitizers else None
     homebrew_controls()
     artifact_controls()
     exe = build / ("native_api.exe" if sys.platform == "win32" else "native_api")
@@ -4862,6 +5236,10 @@ def canonical(build, sanitizers=False):
     else:
         proof_path = build / "package-proof.json"
         producer = producer_evidence(build)
+        problems = (producer_name_problems(producer["sources"], producer["artifacts"], pinned_producer_names())
+                    + producer_digest_problems(producer, build))
+        if problems:
+            raise ValueError("; ".join(problems))
         producer_evidence_controls(producer)
         (build / "producer-evidence.json").write_text(json.dumps(producer, indent=2)+"\n")
         package_stale_control(build, producer)
@@ -4906,6 +5284,7 @@ def canonical(build, sanitizers=False):
         receipt["cpu_oracle_self_test"] = {"status": "SKIPPED", "reason": "separate-ci-step"}
     if adapter is not None:
         receipt["adapter_compile"] = adapter
+    receipt.update(skipped_campaigns)
     receipt.update(si_campaigns)
     receipt_path.write_text(json.dumps(receipt, indent=2)+"\n")
     print(result.strip())
@@ -4937,7 +5316,42 @@ ADAPTER_LINE = re.compile(r"ADAPTER_COMPILE status=(PASS|SKIPPED)(?: reason=(hos
 CPU_WORKFLOW_FRAGMENTS = (
     "fetch-depth: 0", "persist-credentials: false", "GAMECUBICLE_REQUIRE_ADAPTER", "GAMECUBICLE_LIBRETRO_HEADER",
     ADAPTER_HEADER_URL, ADAPTER_HEADER_SHA256, "sha256sum -c", "name: CPU oracle checker self-test",
-    "python3 -I tools/cpu_oracle_check.py --self-test")
+    "python3 -I tools/cpu_oracle_check.py --self-test", 'PYTHONUNBUFFERED: "1"',
+    # One fragment per lane: a shared substring would not notice one lane losing its timing line.
+    "python3 -I tools/stage_timings.py build\n", "python3 -I tools/stage_timings.py build-sanitizers\n",
+    # The adapter lane's field-time steps. The Anarch one is pinned with its condition: it runs on dispatch only.
+    "python3 -I tools/field_time.py --self-test", "python3 -I tools/field_time.py --require-host linux-x86_64",
+    "if: github.event_name == 'workflow_dispatch'\n        run: |\n          started=$(date +%s)\n"
+    "          python3 -I tools/field_time.py --workload anarch --require-host linux-x86_64\n",
+    "GATE_STAGE name=adapter_compile ",
+    # The gate lanes leave the campaigns out and the mutants job runs them: a lost or commented-out command is reported.
+    "        run: python3 tools/check.py --build-dir build --campaigns skip\n",
+    "        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns skip\n",
+    "        run: python3 tools/check.py --build-dir build --campaigns only\n",
+    "        run: python3 tools/check.py --build-dir build-sanitizers --sanitizers --campaigns only\n",
+    # The release asset controls run on every change, not only when a release is built.
+    "        run: python3 -I tools/release_assets.py --self-test\n",
+    # The adapter lane's Anarch proof: core build, colour table, callback replay, RetroArch run and its control. Each
+    # command keeps its indent and line end, so a commented-out or extended command does not match.
+    '          python3 tools/deck_build.py --libretro-header "$RUNNER_TEMP/libretro-api/libretro.h" '
+    '--output "$RUNNER_TEMP/anarch-core" >/dev/null\n',
+    "          python3 tools/anarch_xrgb.py --self-test\n          python3 tools/anarch_xrgb.py --check\n",
+    '          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" --anarch \\\n'
+    "            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol\n",
+    # The replay's own control: a wrong tape must fail at the planted row, with status 1.
+    '          status=0\n          LD_LIBRARY_PATH="$RUNNER_TEMP/anarch-core" "$RUNNER_TEMP/anarch-core/libretro_smoke" '
+    '--anarch-wrong-tape \\\n'
+    "            fixtures/anarch/anarch.dol fixtures/anarch/xrgb.tsv fixtures/vector-relay/game.dol \\\n"
+    '            2>"$RUNNER_TEMP/anarch-wrong-tape.log" || status=$?\n'
+    '          cat "$RUNNER_TEMP/anarch-wrong-tape.log"\n'
+    '          test "$status" -eq 1\n'
+    "          grep -q 'anarch_digest segment=coverage row=87 ' \"$RUNNER_TEMP/anarch-wrong-tape.log\"\n",
+    '          python3 tools/anarch_retroarch.py --core "$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \\\n'
+    '            --work "$RUNNER_TEMP/anarch-retroarch"\n',
+    '          status=0\n          python3 tools/anarch_retroarch.py --core '
+    '"$RUNNER_TEMP/anarch-core/gamecubicle_libretro.so" \\\n'
+    '            --work "$RUNNER_TEMP/anarch-retroarch-wrong" --wrong-input || status=$?\n'
+    '          test "$status" -eq 42\n')
 
 
 def cpu_roster_problems(rosters):
@@ -5113,11 +5527,18 @@ def workflow_problems(text):
     problems = ["workflow lacks: " + fragment for fragment in CPU_WORKFLOW_FRAGMENTS if fragment not in text]
     if re.search(r"(?m)^\s*-\s*uses:\s*actions/checkout@(?![0-9a-f]{40}\b)", text):
         problems.append("workflow checkout is not pinned by commit")
+    # The mutants job is the only place the campaigns run, so no part of it may be skipped or allowed to fail.
+    block = re.search(r"(?ms)^  mutants:\n(.*?)(?=^  [^\s#]|\Z)", text)
+    if block is None:
+        problems.append("workflow lacks the mutants job")
+    elif re.search(r"(?m)^\s*(- )?(if|continue-on-error)\s*:", block[1]):
+        problems.append("mutants job carries if or continue-on-error")
     return problems
 
 
-ROLLUP_FRAGMENTS = ("name: ci-ok", "if: always()", "needs: [native, sanitizers, adapter]",
-                    'test "$NATIVE" = success', 'test "$SANITIZERS" = success', 'test "$ADAPTER" = success')
+ROLLUP_FRAGMENTS = ("name: ci-ok", "if: always()", "needs: [native, sanitizers, adapter, mutants]",
+                    'test "$NATIVE" = success', 'test "$SANITIZERS" = success', 'test "$ADAPTER" = success',
+                    "MUTANTS: ${{ needs.mutants.result }}", 'test "$MUTANTS" = success')
 
 
 def rollup_problems(text):
@@ -5125,26 +5546,88 @@ def rollup_problems(text):
     return ["CI rollup lacks: " + fragment for fragment in ROLLUP_FRAGMENTS if fragment not in text]
 
 
-RELEASE_FRAGMENTS = ("--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write",
-                     "gh release edit", 'test "$RELEASE_TAG" = "v$(cat VERSION)"')
+# The publish job's guards, pinned as whole steps: a changed or added line inside one is reported.
+RELEASE_CI_STEP = """\
+      - name: Require a green main push run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A dispatch runs from main; the commit under release is the checked-out tag. Only the push run on main counts:
+          # a pull-request or hand-started run at the same commit does not show that main was green there.
+          SHA="$(git rev-parse HEAD)"
+          count="$(gh run list --workflow check.yml --commit "$SHA" --event push --branch main --status success \\
+            --limit 20 --json conclusion,event,headBranch,headSha \\
+            --jq "[.[] | select(.headSha == \\"$SHA\\" and .conclusion == \\"success\\"
+              and .event == \\"push\\" and .headBranch == \\"main\\")] | length")"
+          test "$count" -ge 1 || { echo "no successful push run of check.yml on main at $SHA"; exit 1; }
+
+"""
+RELEASE_REFUSE_STEP = """\
+      - name: Refuse an existing release or draft, or a moved tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT: ${{ needs.build.outputs.sha }}
+        run: |
+          # A draft counts: a second one could be created for the same tag, and download and publish go by tag name.
+          # The list is read into a variable first, so a failed lookup stops the job instead of reading as "none".
+          names="$(gh release list --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -Fxq -- "$RELEASE_TAG" <<<"$names"; then
+            echo "a release or draft for $RELEASE_TAG exists"; exit 1
+          fi
+          # The assets were built from BUILT. The tag is read from the remote: the local ref only shows what this job
+          # checked out, so it cannot show a tag that was moved since.
+          test "$(git rev-parse HEAD)" = "$BUILT" || { echo "this checkout is not the built commit"; exit 1; }
+          remote="$(git ls-remote origin "refs/tags/$RELEASE_TAG^{}")"
+          test "${remote%%[[:space:]]*}" = "$BUILT" || { echo "no annotated tag $RELEASE_TAG of $BUILT on origin"; exit 1; }
+
+"""
+
+
+RELEASE_FRAGMENTS = (
+    RELEASE_CI_STEP,
+    RELEASE_REFUSE_STEP,
+    'gh release create "$RELEASE_TAG" --verify-tag ',
+    "--draft", "sha256sum -c SHA256SUMS", "gh release download", "contents: write", "gh release edit",
+    'test "$RELEASE_TAG" = "v$(cat VERSION)"',
+    # The asset set: assembled, checked again before publication and both downloads compared with it, and the released
+    # image played on the packaged core. Each command keeps its indent and line end, so a commented-out one is missed.
+    "          python3 -I tools/release_assets.py assemble build/release/assets\n",
+    "        run: python3 -I tools/release_assets.py verify release\n",
+    "          python3 -I tools/release_assets.py compare release verify\n",
+    "          python3 -I tools/release_assets.py compare release public\n",
+    "--anarch build/release/assets/anarch.dol",
+    # A release dispatch without a tag stops before the build, and a rehearsal never reaches the publish job.
+    "        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.rehearse }}\n        env:\n"
+    '          INPUT_TAG: ${{ inputs.tag }}\n        run: test -n "$INPUT_TAG"\n',
+    "  publish:\n    needs: build\n    if: ${{ !inputs.rehearse }}\n")
 
 
 def release_problems(text):
     problems = ["release workflow lacks: " + fragment for fragment in RELEASE_FRAGMENTS if fragment not in text]
     if "--clobber" in text:
         problems.append("release workflow replaces a published asset")
+    if "*.dol" in text:
+        problems.append("release workflow takes DOLs by glob")
     return problems
 
 
 def ci_workflow_controls():
     c = ControlCounter("CI workflow")
     text = (ROOT / ".github/workflows/check.yml").read_text(encoding="utf-8")
-    c.expect("the workflow carries every required fragment", workflow_problems(text) == [])
+    problems = workflow_problems(text)
+    c.expect("the workflow has no problem: " + "; ".join(problems), not problems)
     for fragment in CPU_WORKFLOW_FRAGMENTS:
         c.expect("removing a fragment is reported: " + fragment, workflow_problems(text.replace(fragment, "")) ==
                  ["workflow lacks: " + fragment])
     c.expect("an unpinned checkout is reported", workflow_problems(text.replace(
         "actions/checkout@", "actions/checkout@v7 #", 1)) != [])
+    for label, anchor, indent in (("a mutants step", "      - name: Mutant campaigns, native build\n", "        "),
+                                  ("the mutants job", "  mutants:\n", "    ")):
+        for line in ("if: false", "continue-on-error: true"):
+            c.expect("%s on %s is reported" % (line, label), workflow_problems(text.replace(
+                anchor, anchor + indent + line + "\n")) == ["mutants job carries if or continue-on-error"])
+    c.expect("a lost mutants job is reported",
+             "workflow lacks the mutants job" in workflow_problems(text.replace("\n  mutants:\n", "\n  other:\n")))
     c.expect("the CI rollup is fail-closed", rollup_problems(text) == [])
     for fragment in ROLLUP_FRAGMENTS:
         c.expect("removing a rollup fragment is reported: " + fragment,
@@ -5155,6 +5638,8 @@ def ci_workflow_controls():
         c.expect("removing a release fragment is reported: " + fragment,
                  release_problems(release.replace(fragment, "")) == ["release workflow lacks: " + fragment])
     c.expect("an asset clobber is reported", release_problems(release + "\n--clobber\n") != [])
+    c.expect("a DOL glob is reported", release_problems(release + "\nrelease/*.dol\n") ==
+             ["release workflow takes DOLs by glob"])
     return c.checks
 
 
@@ -5175,7 +5660,12 @@ def main():
     group.add_argument("--stage-controls", action="store_true", help="pure stage-table controls, no build")
     group.add_argument("--admit", action="store_true", help="explicitly record current original fixture admission; never part of verification")
     parser.add_argument("--preflight-probe", action="append", default=[], metavar="PATH", help="add one path to the preflight set")
+    parser.add_argument("--campaigns", choices=("run", "skip", "only"), default="run",
+                        help="run the mutant campaigns with the gate, leave them out, or run them alone")
     args = parser.parse_args()
+    if args.campaigns != "run" and any((args.generate, args.check_generation, args.check_provenance, args.check_docs,
+                                        args.preflight, args.stage_controls, args.admit)):
+        parser.error("--campaigns skip and only go with no other mode")
     build = args.build_dir.resolve()
     if args.preflight:
         preflight(extra=args.preflight_probe)
@@ -5185,6 +5675,8 @@ def main():
         mutation_anchor_controls()
         si_stage_controls(); si_stage_row_controls(); si_receipt_key_controls(); si_campaign_controls()
         cpu_wiring_controls()
+        producer_name_controls(); lane_campaign_controls(); current_profile_controls(); timeout_scale_controls()
+        campaign_mode_controls()
         game_replay_receipt_controls()
         game_output_api_receipt_controls()
         print("PASS: stage controls")
@@ -5199,8 +5691,10 @@ def main():
     elif args.generate or args.check_generation:
         generation(build, args.generate)
         print("PASS: generation" if args.generate else "PASS: check-only generation")
+    elif args.campaigns == "only":
+        campaigns_only(build, args.sanitizers)
     else:
-        canonical(build, args.sanitizers)
+        canonical(build, args.sanitizers, args.campaigns == "run")
 
 
 if __name__ == "__main__":

@@ -553,8 +553,9 @@ Physical hardware and hosted execution were not observed.
 PowerPC ELF. Original `start.s`, `caller.c`, `callee.c` and `link.ld` are the only
 linked inputs. It uses no CRT, libc, libogc, compiler runtime or external assets.
 The checked-in source, recipe, oracle and product have separate exact identities
-and rights dispositions in `fixtures/compiled/admission.json`. They are admitted
-for local validation; no project license or publication grant has been selected.
+and rights dispositions in `fixtures/compiled/admission.json`. That record admits
+them for local validation and predates the project's license choice;
+[LICENSE](../LICENSE) (Apache-2.0) governs the project-authored files.
 
 Startup remains zero GPR/CR/LR and flat RAM at the ELF entry. The original entry
 shim sets r1 to `0x80010000`, reserving `[0x8000f000,0x80010010)` for stack and

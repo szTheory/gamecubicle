@@ -1,0 +1,126 @@
+{
+  "assets": {
+    "files": [
+      "third_party/anarch/images.h",
+      "third_party/anarch/levels.h",
+      "third_party/anarch/palette.h",
+      "third_party/anarch/texts.h"
+    ],
+    "license": "CC0-1.0",
+    "origin": "The images, levels, texts and palette are the ones in these upstream headers, under the upstream CC0."
+  },
+  "claim": "model time against this core; hardware-unverified",
+  "generated": {
+    "dols": {
+      "fixtures/anarch/anarch-slow.dol": "cd0b3d092d106d2089f778be4d5a2ca09b953a0f8dd3fcd8b613e35e398e42e6",
+      "fixtures/anarch/anarch.dol": "bd89730a3740fe69292116c09f33f6dc07a5b9aba5adba4323b0a9aafb9e10f5"
+    },
+    "table": {
+      "fixtures/anarch/expected.tsv": "e483aa75c10cb092cbce5e205f4e6b46dd3397603033d43b34f95855962ab316",
+      "fixtures/anarch/xrgb.tsv": "894c0c17f21e433b0c01cdf162bbf2e1fb5eb42a1509a96f773c064d7a19d5f0"
+    },
+    "table_builder": {
+      "tests/anarch_host.c": "2c5e19e2a1100d8d89aafa817c9fe635205512a4b0cebef595aa0e8de1466639",
+      "tests/anarch_xrgb_host.c": "8b81f1f1835727deaeebc6980602007c49f486fdf0f805fa56e3bc5c11187556",
+      "tools/anarch_xrgb.py": "00bda0f60cf954e9cf8716f3a06eef32fc1997fe047f56890245aecca5c984b6"
+    },
+    "table_origin": "Built on the host from games/anarch/anarch.c, the upstream headers and the table builders; never taken from an emulated run or the libretro core.",
+    "tape": {
+      "fixtures/anarch/tape.txt": "3a11c8c1d6e1eeee6dbeb3d3e34b9d73a4666cd3bd8759faf9a9da2184b88c47"
+    },
+    "test_images": {
+      "fixtures/anarch/anarch-slow.dol": "A test image with one planted slow frame; never part of a release."
+    }
+  },
+  "picture": {
+    "buffer": "320x240",
+    "frames_per_second": 30,
+    "game": "160x120",
+    "ray_subsample": 2
+  },
+  "profile": 7,
+  "project_sources": {
+    "devkit/include/gc_platform.h": "f40d5f6c1fb51aa34e8ae995fcb359ab0bc1ff98ef12fa0989b82cbdb1718d1c",
+    "devkit/include/gc_result.h": "5205778aeefb3e766307e8a5ce838907e0b3f30c7eb3186b344e934e9be87998",
+    "devkit/include/stddef.h": "48518eebd39099ce8fe1eedec9bc2c0c1774ed7fd8fd44b6dbbd1034fab8cc9b",
+    "devkit/include/stdint.h": "43819358014c694d595e0aa2c6911cee627491bb3dbd9ad685055d2a5a91bae3",
+    "devkit/include/stdlib.h": "13169d95c2b92f2a20fe61b92b464eb56e92867b6ca9f734dddea4d400a40b57",
+    "devkit/include/string.h": "1d180ad5944e03324b6a3d62b751f0eada2409a02f58fde68ade45b7b98c6f7e",
+    "devkit/libc.c": "675c0d2f57562560dd9cf35faef391b84b0a9fdef64307ce995eea81c5d5193f",
+    "devkit/link.ld": "73f88e668da8c343f698bbdb44dcfd023a7d52bbb15d6c1b871deb4908814383",
+    "devkit/platform.c": "b2567d35db4f388b82438fdb88736b013942d2e0474dfda9e3c4459383ae87de",
+    "devkit/start.s": "20c94b08d2165710aeab213c345fc8509c389a7def15fa234c81fc227354ae2d",
+    "games/anarch/anarch.c": "e29a81505cc533a8b930682dc5eaa287d5dd9d4660e0c1b1032f9ec70b02cd6a"
+  },
+  "redistribution": "The owner approved on 2026-12-28 publishing the pinned source, its license and the game file built from it, once the checks pass.",
+  "schema": "gamecubicle.anarch-admission.v1",
+  "tools": {
+    "defines": {
+      "fixtures/anarch/anarch-slow.dol": [
+        "ANARCH_SLOW_FRAME=40"
+      ],
+      "fixtures/anarch/anarch.dol": []
+    },
+    "flags": {
+      "compile": [
+        "-target",
+        "powerpc-freestanding",
+        "-mcpu=750",
+        "-mno-altivec",
+        "-O{opt}",
+        "-g0",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-fno-pic",
+        "-fno-pie",
+        "-fomit-frame-pointer",
+        "-fno-lto",
+        "-fno-optimize-sibling-calls",
+        "-I",
+        "devkit/include"
+      ],
+      "link": [
+        "-nostdlib",
+        "-Wl,-T,devkit/link.ld",
+        "-Wl,--build-id=none",
+        "-Wl,--no-undefined",
+        "-Wl,-z,max-page-size=4"
+      ]
+    },
+    "includes": [
+      "third_party/anarch"
+    ],
+    "optimization": "O2",
+    "producer": {
+      "archive_sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+      "archive_size": 54001240,
+      "compiler_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5",
+      "frontend": "clang version 22.1.8",
+      "host": "aarch64-macos",
+      "release": "0.17.1"
+    }
+  },
+  "upstream": {
+    "commit": "6f90562161200682459e772f1dacb747f23c5f95",
+    "files": {
+      "third_party/anarch/LICENSE": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+      "third_party/anarch/constants.h": "795aa5ba5570d09557d95d27141408a9f0783140dbf3660a91b971765351d3e5",
+      "third_party/anarch/game.h": "26ab105c4c77cf0c13b9fbadc399d55678398f0d4da19b0e99b9c1fbc3d4c5a2",
+      "third_party/anarch/images.h": "d97a931b1d0c40a7434cd0e05f1b36200c81d1b9680cc97addaec40223a7ead3",
+      "third_party/anarch/levels.h": "1dd3db21a8c1277762dba71fa4344ae713d681a29b0f6cb1b0892f5b9de140db",
+      "third_party/anarch/palette.h": "df04389530c60492f66e2fea76a0ca069caa217a57c623ada78eaf930d429fa3",
+      "third_party/anarch/raycastlib.h": "88887430a029d9fb5eaf89e5e6fac5d5748ddd4ff0fbc98b7c2f05265bb04a8c",
+      "third_party/anarch/settings.h": "214fd56147cc50e095abeabf4dd40fc37eabd6b64cd56dcf3491e003a44ab351",
+      "third_party/anarch/texts.h": "8d27a16062e374fe1f3121e361c612d86791267cdf4d634e2541e6969f854456"
+    },
+    "license": "CC0-1.0",
+    "provenance": {
+      "third_party/anarch/PROVENANCE.md": "e90b50fe3d6e6eb7addfa001c065f883cccc94dc4629ce7dcec123a7728f8a4f"
+    },
+    "tree": "894d653e863d7dec7f198fe4a1fff7bd06715293",
+    "url": "https://gitlab.com/drummyfish/anarch"
+  }
+}

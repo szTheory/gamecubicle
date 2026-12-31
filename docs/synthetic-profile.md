@@ -57,8 +57,9 @@ public-header C caller; the generator supplies bytes, not semantic expectations.
 digests, original source/generator/byte ancestry, initial state, tool versions
 and local-validation rights scope. The sequence, generator and arithmetic
 expectations are project-authored. No external assets, firmware, game, SDK or
-guest runtime was incorporated. No project license or redistribution grant is
-inferred. Stored digests are compared read-only and do not prove silicon behavior.
+guest runtime was incorporated. The record predates the project's license choice
+and grants nothing itself; [LICENSE](../LICENSE) (Apache-2.0) governs the
+project-authored files. Stored digests are compared read-only and do not prove silicon behavior.
 The schema also rejects contradictory original-rights/oracle/command text and
 invalid tool-description formats. Tool records describe the observed admission
 environment; syntax validation does not authenticate historical tool execution

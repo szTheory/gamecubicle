@@ -3,6 +3,57 @@
 All notable changes to GameCubicle are recorded here. The product version is in
 `VERSION`; GSD milestone labels are planning checkpoints and do not name releases.
 
+## [0.6.0] - 2026-12-31
+
+The GameCubicle model runs one third-party portable game, Anarch, through a project platform layer.
+This says nothing about other games or retail software.
+
+To play it, download the core ZIP, `anarch.dol` and `ANARCH-NOTICE.txt`, check them with `SHA256SUMS`
+and put `anarch.dol` in the `gamecubicle` folder of your ROM directory. The core is for Linux x86-64
+with glibc 2.34 or later. Controls and limits are in the
+[README](https://github.com/szTheory/gamecubicle/blob/v0.6.0/README.md#anarch).
+
+### Added
+
+- Anarch by Miloslav Ciz (CC0 1.0), built from the unmodified upstream source and the project's
+  platform code. The core admits that one image by its exact bytes.
+- `anarch.dol` and `ANARCH-NOTICE.txt` as release assets, beside the core ZIP and `SHA256SUMS`. The
+  [release inventory](https://github.com/szTheory/gamecubicle/blob/v0.6.0/docs/release-rights-v0.6.0.md)
+  records the image and its notices.
+- A video, pad and time layer in the
+  [developer kit](https://github.com/szTheory/gamecubicle/blob/v0.6.0/docs/devkit.md#video-pad-and-time).
+- Core save states for Anarch, as RetroArch manual slots. A slot contains guest RAM, so keep it private.
+- One command that measures the core's time per field:
+  [field timing](https://github.com/szTheory/gamecubicle/blob/v0.6.0/docs/field-timing.md).
+
+### Fixed
+
+- Selecting "RetroPad w/ Analog" as the device type disabled input. The released 0.5.1 source has the
+  same condition; it was not run there.
+
+### Changed
+
+- The CI mutant campaigns run in a job of their own.
+- The native library under `src/`, its public headers and the state format are unchanged from 0.5.1.
+  Loading an older slot in 0.6.0 was not run.
+
+### Limits
+
+- Anarch's frame is 320x240 with the game drawn 160x120 and doubled, ray subsample 2, at 30 frames
+  per second of guest time. A frame whose work overruns is shown late.
+- There is no sound.
+- The game stores nothing: there are no saves of its own, and every level is open in the menu.
+- Steam Deck speed is unmeasured.
+- Two hosted x86-64 CPUs took longer than the 16.683 ms a video field lasts: an AMD EPYC 9V74
+  (p95 18.676 ms) and an AMD EPYC 7763 (p95 23.134 ms, with all 5562 timed fields over). The p95 was
+  within it on an AMD EPYC 9V45 and an Intel Xeon 6975P-C. These times leave out the libretro colour
+  conversion and the display.
+- The RetroArch test of Anarch drives it with A only. The other buttons and the stick are proven
+  through the libretro input callbacks. No physical controller was tried.
+- Hardware behavior is unverified.
+- After a finished level the screen still shows "save? L no yes R" although Right does nothing; press
+  left or L.
+
 ## [0.5.1] - 2026-12-28
 
 ### Changed

@@ -9,6 +9,56 @@ checked direct-Y PGM file, and an original video-interface guest's eight field-e
 snapshots read back through the same package as raw YUYV. These are machine and embedding steps toward
 useful GameCube play.
 
+## Anarch
+
+The GameCubicle model runs one third-party portable game, [Anarch](games/anarch/README.md) by Miloslav Ciz
+(CC0 1.0), through a project platform layer. This says nothing about other games or retail software. No console
+firmware is used.
+
+To play it, download the core ZIP, `anarch.dol`, `ANARCH-NOTICE.txt` and `SHA256SUMS` of the 0.6.0 release from the
+[release page](https://github.com/szTheory/gamecubicle/releases) into one folder and check them with
+`sha256sum -c SHA256SUMS`. Install the core from the ZIP and put `anarch.dol` in the `gamecubicle` folder under your
+ROM directory; the [core README](libretro/deck-core/README.md) has the steps. The core is for Linux x86-64 with
+glibc 2.34 or later.
+
+| RetroPad | Action |
+|---|---|
+| D-pad left | Turn left |
+| D-pad right | Turn right |
+| D-pad up | Move forward |
+| D-pad down | Move back |
+| A | Attack / confirm |
+| B | Jump / leave map |
+| X | Previous weapon |
+| Y | Next weapon |
+| L | Strafe left |
+| R | Strafe right |
+| Select | Show map while held |
+| Start | Menu |
+| Left stick | As the D-pad |
+
+In menus, D-pad up and down move the selection, left and right on "play" choose the level, and A confirms. B does
+nothing in a menu. It leaves the map view and, like A, moves past the story screens and restarts a level after a death.
+
+- **Picture.** A 320x240 frame in which the game draws 160x120, doubled, at ray subsample 2. The plan was a 320x240
+  game picture; heavy frames did not fit the time a frame has, so it was reduced. The game runs at 30 frames per second
+  of guest time, and a frame that overruns is shown late.
+- **Sound.** There is no sound.
+- **Saves.** The game stores nothing, so it has no saves of its own and every level is open. RetroArch save states
+  are a separate function of the core.
+- **Finished level.** The screen shows "save? L no yes R". Right does nothing there, and neither does R; press L or
+  D-pad left.
+
+What is not measured, or not met:
+
+- Speed on a Steam Deck is unmeasured.
+- On GitHub-hosted x86-64 runners, the core's p95 time per field was within the 16.683 ms budget on an AMD EPYC 9V45
+  and an Intel Xeon 6975P-C, and over it on an AMD EPYC 9V74 (18.676 ms) and an AMD EPYC 7763 (23.134 ms). Colour
+  conversion and display are not in these times; see [field timing](docs/field-timing.md#anarch-results).
+- The RetroArch test of Anarch drives it with A only. The other buttons and the stick are proven through the libretro
+  input callbacks. No physical controller was tried.
+- Hardware behavior is unverified.
+
 ## Build and check
 
 Use a C17 compiler, CMake/CTest, Python 3 (standard library) and the compiler toolchain's
@@ -35,7 +85,7 @@ build directory; see [qualification](docs/qualification.md).
 Observed local tools are Apple Clang 21.0.0, CMake/CTest 4.4.3, Python 3.14.4 and
 configured native archive/symbol tools on macOS arm64. CMake 3.24 is a provisional feature
 floor, not a tested minimum. Other hosts and archive layouts remain unqualified; hosted
-Linux CI is qualified for the native, sanitizer and adapter lanes.
+Linux CI is qualified for the native, sanitizer and adapter lanes and the mutants job.
 The versioned workflow configuration pins meaningful regression commands; qualification
 binds its identity and refuses no-op drift. A GSD runtime is not needed to build or embed.
 
@@ -47,12 +97,13 @@ guest VI video and guest PCM. See the [desktop setup and verification guide](doc
 
 ## Steam Deck preview
 
-The optional Linux x86-64 libretro adapter supports the exact local DOLs for
-Paddle, Route, 2048 and Vector Relay through RetroArch, with a separate ES-DE system entry.
-Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 uses
+The optional Linux x86-64 libretro adapter supports the exact DOLs for
+Paddle, Route, 2048, Vector Relay and Anarch through RetroArch, with a separate ES-DE system entry.
+Paddle uses `homebrew-gx-audio-1`, Route uses `homebrew-si-1`, and 2048 and Anarch use
 `homebrew-cpu-1`; see [the profile-7 document](docs/homebrew-cpu-profile.md).
 The [Steam Deck preview build and setup](docs/steam-deck.md) covers the build,
-the scripted 2048 run and the limits. See [Vector Relay](docs/vector-relay.md) for the new game.
+the scripted 2048 run and the limits. See [Vector Relay](docs/vector-relay.md) for that game.
+[Field timing](docs/field-timing.md) covers how to measure the core's time per field on a Steam Deck or a native x86-64 Linux host.
 
 ## Reproduce the fixture
 
@@ -94,8 +145,8 @@ Replay verifies archive/compiler identities, uses isolated caches and byte-compa
 without changing admission. The archive's Minisign-format signatures were authenticated
 using OpenSSL and the published Zig key; the reference Minisign CLI was unavailable.
 Source/startup, development producer, any linked input and generated output have separate
-rights dispositions. No CRT, libc, libogc or compiler runtime is linked. No project
-license or redistribution/publication grant is inferred. See
+rights dispositions. No CRT, libc, libogc or compiler runtime is linked. These records
+infer no redistribution or publication grant. See
 [Zig signed downloads](https://ziglang.org/download/) and the
 [exact homebrew contract](docs/homebrew-profile.md#admitted-compiler-built-c-fixture).
 
@@ -243,10 +294,12 @@ C/EABI/CRT/libogc, devkitPPC/GCC, arbitrary compiler output, Gekko-specific hard
 firmware/disc boot, GX, retail audio/controllers, persistence or game compatibility. Hosted
 Linux CI is observed; hardware is not. Read the
 [synthetic profile](docs/synthetic-profile.md), [current qualification](docs/qualification.md)
-and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU, guest-derived A/V/input,
-playable software and distinct boot/media routes remain future work. The 0.1.0 preview
-releases the DOL-free core-only package from the exact tested commit; no third-party
-adoption is claimed.
+and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU coverage, sound in the game,
+more software and distinct boot/media routes remain future work. Release 0.6.0 carries the
+DOL-free core-only package, built from the exact tagged commit, and the committed Anarch image
+with its notice. The image was built beforehand with the pinned producer; the release checks it
+against its recorded digest and plays it on the packaged core. No third-party adoption is
+claimed.
 
 ## License
 

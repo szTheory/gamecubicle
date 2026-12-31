@@ -7,7 +7,8 @@ controls need no compiler, SDK or CRT. Cases: planted forbidden words are refuse
 data is not read as code; the converter refuses what it cannot map with a named reason; a converted DOL runs to the same
 report and exit code as its ELF under gcrun; the result block address and magic agree across the header, the link
 script, the start file and the runner; the section and size numbers the tools state match the loader; every tool's
-self-test passes. Each agreement check is itself run against a planted disagreement. Exit 0 when all pass."""
+self-test passes; the committed frame guest completes under gcrun. Each agreement check is itself run against a
+planted disagreement. Exit 0 when all pass."""
 import os
 import re
 import subprocess
@@ -58,6 +59,7 @@ def lis(rd, imm): return addis(rd, 0, imm)
 LOOP = 0x48000000
 RESULT, MAGIC = 0x80F00000, 0x47435231
 LFS, LWARX = 0xC0230000, 0x7C601828
+TB_READ, TBR_270, TB_WRITE = 0x7C6C42E6, 0x7C6E42E6, 0x7C7C43A6  # mftb 3,268; mftb 3,270; mttbl 3
 
 
 def completing(data_addr, bss_addr):
@@ -79,6 +81,16 @@ def c_scan_planted(tmp):
     img = ds.make_elf([(0x80003100, ds.words([li(3, 1), LOOP]), 5, None), (0x80004000, ds.words([LFS, LWARX]), 4, None)])
     code, out, err = tool('tools/devkit_scan.py', 'scan', write(tmp, 'ro.elf', img))
     expect(code == 0 and 'DEVKIT_SCAN_PASS words=2' in out, 'rodata read as code: %d %r %r' % (code, out, err))
+    # reading the time base passes; TBR 270 and a write of the time base do not
+    prog = ds.words([li(3, 1), TB_READ, LOOP])
+    code, out, err = tool('tools/devkit_scan.py', 'scan', write(tmp, 'tb.elf', ds.make_elf([(0x80003100, prog, 5, None)])))
+    expect(code == 0 and 'DEVKIT_SCAN_PASS words=3' in out, 'time-base read: code %d, %r %r' % (code, out, err))
+    for name, word in (('TBR 270', TBR_270), ('time-base write', TB_WRITE)):
+        prog = ds.words([li(3, 1), word, LOOP])
+        code, out, err = tool('tools/devkit_scan.py', 'scan',
+                              write(tmp, 'tbx.elf', ds.make_elf([(0x80003100, prog, 5, None)])))
+        expect(code != 0 and '0x%08x' % word in err and '0x80003104' in err,
+               'planted %s: code %d, %r' % (name, code, err))
     code, out, err = tool('tools/devkit_scan.py', 'scan', os.path.join(tmp, 'nothere.elf'))
     expect(code != 0, 'missing file accepted')
     code, out, err = tool('tools/devkit_scan.py', 'scan', write(tmp, 'junk.elf', os.urandom(64)))
@@ -208,7 +220,7 @@ def c_numbers(tmp):
     # the page states every limit it promises
     page = read('docs/devkit.md').lower()
     for need in ('integer', 'floating', '64-bit', '-o2', '-os', '24 mib', '18 dol sections', '32 elf program headers',
-                 'big endian', 'unverified', 'pinned zig', 'no license'):
+                 'big endian', 'unverified', 'pinned zig', 'apache-2.0'):
         expect(need in page, 'docs/devkit.md lacks: ' + need)
 
 
@@ -218,8 +230,20 @@ def c_self_tests(tmp):
         expect(code == 0 and 'PASS' in out, '%s self-test: %d %r %r' % (t, code, out, err))
 
 
+def c_platform_guest(tmp, gcrun):
+    """The committed frame guest runs to completion under the command-line runner."""
+    scale = os.environ.get('GC_TEST_TIMEOUT_SCALE', '')
+    limit = 45 * (int(scale) if re.fullmatch(r'[1-9][0-9]?', scale) else 1)
+    r = subprocess.run([gcrun, os.path.join(ROOT, 'fixtures', 'platform', 'frames.dol')], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=limit)
+    out = r.stdout.decode()
+    expect(r.returncode == 0 and 'outcome=completed' in out.splitlines(),
+           'frame guest: code %d, %r' % (r.returncode, out))
+
+
 CASES = [('scan_planted', c_scan_planted), ('dol_refusals', c_dol_refusals), ('dol_equals_elf', c_dol_equals_elf),
-         ('agreement', c_agreement), ('numbers', c_numbers), ('self_tests', c_self_tests)]
+         ('agreement', c_agreement), ('numbers', c_numbers), ('self_tests', c_self_tests),
+         ('platform_guest', c_platform_guest)]
 
 
 def main(argv):
@@ -229,7 +253,7 @@ def main(argv):
     gcrun = os.path.abspath(argv[1])
     with tempfile.TemporaryDirectory() as tmp:
         for name, fn in CASES:
-            if fn is c_dol_equals_elf:
+            if fn in (c_dol_equals_elf, c_platform_guest):
                 fn(tmp, gcrun)
             else:
                 fn(tmp)

@@ -68,7 +68,7 @@ class HarnessControls(unittest.TestCase):
     def test_deadline_reaps_child(self):
         start = time.monotonic()
         with self.assertRaises(check.ProcessDeadline) as caught:
-            check.run_process([sys.executable, "-c", "import time; time.sleep(30)"], timeout=0.1)
+            check.run_process([sys.executable, "-c", "import time; time.sleep(30)"], timeout=0.1, scale=False)
         self.assertTrue(caught.exception.reaped)
         self.assertLess(time.monotonic() - start, 3)
         if os.name == "posix":

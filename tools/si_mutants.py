@@ -10,8 +10,10 @@ Prints exactly one stdout line `SI_MUTANTS_PASS {"outcomes": {...}}` (sorted key
 survived (the gate names the survivor); a harness fault exits non-zero with one stderr line. `--only` prints
 `SI_MUTANTS_PARTIAL {...}` instead (never accepted by the gate, never cached).
 
-The campaign never writes the working tree: it copies the tree (git ls-files --cached --others --exclude-standard)
-into a scratch directory, runs an unmutated control first, then applies one exact-once source replacement per mutant,
+Mutants run on a pool of min(4, CPUs) workers (GC_MUTANT_JOBS=1-8 overrides); results are written in table order.
+
+The campaign never writes the working tree: each worker copies the tree (git ls-files --cached --others
+--exclude-standard) into its own scratch directory, runs an unmutated control first, then applies one exact-once source replacement per mutant,
 proves its dependent objects, archive and test executables were purged and recreated, and records every failing case
 in execution order. A mutant is credited only when its named primary is the first failing case and all invoked binaries
 exit cleanly; earlier failures and crashes are never detections. The only files written
@@ -32,6 +34,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -51,6 +54,7 @@ SCALE = timeout_scale()
 # check.yml gives the whole job 20 minutes. The campaign runs late in the gate, so its own ceiling leaves room
 # for the remaining stages instead of consuming the job timeout.
 CAMPAIGN_BUDGET_CAP = 600
+MAX_WORKERS = 4
 RUN_TIMEOUT = 60 * SCALE
 BUILD_TIMEOUT = 120 * SCALE
 GLOBAL_BUDGET = min(600 * SCALE, CAMPAIGN_BUDGET_CAP)
@@ -116,6 +120,93 @@ EXPECTED_PRIMARY = {row[0]: row[4] for row in MUTANTS}
 
 class Fault(Exception):
     pass
+
+
+def worker_count(mutants, environ=None, cpus=None):
+    """GC_MUTANT_JOBS (1-8) or min(4, CPUs), and never more workers than mutants. A malformed value fails closed."""
+    raw = (os.environ if environ is None else environ).get("GC_MUTANT_JOBS") or ""
+    if raw and not re.fullmatch(r"[1-8]", raw):
+        raise Fault("GC_MUTANT_JOBS must be 1-8")
+    wanted = int(raw) if raw else min(MAX_WORKERS, cpus or os.cpu_count() or 1)
+    return max(1, min(wanted, mutants))
+
+
+def pooled(rows, states, prepare, apply, stop=None):
+    """One thread per state: prepare(state), its unmutated control, then apply(state, row) until the rows run out.
+    Results come back in row order. The first exception stops the handing out of rows and is raised here. An interrupt
+    of this thread sets stop, which ends the handing out too, and is raised once every worker has ended, so the caller
+    never removes a tree that is still being built in."""
+    lock, failures, results, pending = threading.Lock(), [], [None] * len(rows), iter(enumerate(rows))
+    stop = threading.Event() if stop is None else stop
+
+    def work(state, ended):
+        try:
+            prepare(state)
+            while True:
+                with lock:
+                    item = None if failures or stop.is_set() else next(pending, None)
+                if item is None:
+                    return
+                results[item[0]] = apply(state, item[1])
+        except BaseException as error:  # no worker may swallow a fault
+            with lock:
+                failures.append(error)
+        finally:
+            ended.set()
+
+    # The waits are on events: before Python 3.13 an interrupted join() can leave a running thread marked as ended.
+    ends = [threading.Event() for _ in states]
+    threads = [threading.Thread(target=work, args=pair) for pair in zip(states, ends)]
+    try:
+        for thread in threads:
+            thread.start()
+        for ended in ends:
+            ended.wait()
+    except BaseException:
+        stop.set()
+        for thread, ended in zip(threads, ends):
+            if thread.ident is not None:  # it was started
+                ended.wait()
+        raise
+    if failures:
+        raise failures[0]
+    return results
+
+
+def interrupted_pool():
+    """SIGINT reaches the waiting caller while two workers each hold a row. Returns the rows begun and ended when the
+    interrupt leaves the pool, which must be two and two; None if it never does."""
+    states, stop = (0, 1), threading.Event()
+    lock, begun, ended = threading.Lock(), [], []
+
+    def apply(state, row):
+        with lock:
+            begun.append(row)
+            if len(begun) == len(states):
+                time.sleep(0.2)  # the caller is in its wait by now, as in a campaign
+                signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+        stop.wait(5)  # the pool sets it
+        # Still at work when a pool that does not wait would return; longest the one the caller waits for first.
+        time.sleep(0.4 if state == 0 else 0.1)
+        ended.append(row)
+
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        pooled(MUTANTS, states, lambda _: None, apply, stop)
+    except KeyboardInterrupt:
+        return len(begun), len(ended)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        stop.set()  # leaves no worker waiting if the pool did not set it
+    return None
+
+
+def assemble(rows, results):
+    """Outcomes and details in the declared row order, whatever order the workers finished in."""
+    details = {row[0]: detail for row, detail in zip(rows, results)}
+    outcomes = {"unmutated_control": "passed"}
+    outcomes.update((name, detail["outcome"]) for name, detail in details.items())
+    return outcomes, details
 
 
 def validate_mutation_table(root=ROOT):
@@ -363,9 +454,10 @@ def write_json(path, value):
 
 
 class Campaign:
-    def __init__(self, scratch, started):
+    def __init__(self, scratch, started, jobs=1):
         self.scratch = scratch.resolve()
         self.started = started
+        self.jobs = jobs
         self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.scratch / "home"),
                     "TMPDIR": str(self.scratch / "tmp")}
         (self.scratch / "home").mkdir()
@@ -410,7 +502,8 @@ class Campaign:
             raise Fault("scratch configure failed")
 
     def compile(self, binaries=CAMPAIGN_BINARIES):
-        code, _, timed = self.spawn(["cmake", "--build", "build", "--target"] + list(binaries), BUILD_TIMEOUT)
+        code, _, timed = self.spawn(["cmake", "--build", "build", "--parallel", str(self.jobs), "--target"] +
+                                    list(binaries), BUILD_TIMEOUT)
         return "timeout" if timed else ("ok" if code == 0 else "build_error")
 
     def purge(self):
@@ -581,6 +674,13 @@ class Campaign:
             raise Fault("unmutated control did not pass: %s" % json.dumps(results, sort_keys=True))
         return results, {binary: [case["name"] for case in reports[binary]] for binary in CAMPAIGN_BINARIES}
 
+    def prepare(self, names, inventories):
+        """This worker's private tree: copy, configure and its own unmutated control, before it takes any mutant."""
+        self.copy_tree(names)
+        self.configure()
+        self.control_results, self.control_cases = self.control(inventories)
+        self.control_purged = self.purge()
+
     def mutant(self, row, inventories, control_cases):
         name, relative, search, replace, primary, binaries = row
         products = self.required_artifacts(relative, binaries)
@@ -656,18 +756,23 @@ def campaign(build_dir, only):
     if missing:
         raise Fault("case inventory missing for campaign binaries: " + ", ".join(missing))
     guard_before = digest_of(names, GUARDED_ROOTS)
+    workers = worker_count(len(rows))
     scratch = Path(tempfile.mkdtemp(prefix="gamecubicle-si-mutants-"))
     try:
-        run = Campaign(scratch, began)
-        run.copy_tree(names)
-        run.configure()
-        control, control_cases = run.control(inventories)
-        control_purged = run.purge()
-        outcomes, details = {"unmutated_control": "passed"}, {}
-        for row in rows:
-            details[row[0]] = run.mutant(row, inventories, control_cases)
-            outcomes[row[0]] = details[row[0]]["outcome"]
+        runs = []
+        for index in range(workers):
+            private = scratch / ("worker%d" % index)
+            private.mkdir()
+            runs.append(Campaign(private, began, max(1, (os.cpu_count() or 1) // workers)))
+        results = pooled(rows, runs, lambda run: run.prepare(names, inventories),
+                         lambda run, row: run.mutant(row, inventories, run.control_cases))
+        outcomes, details = assemble(rows, results)
+        control, control_cases = runs[0].control_results, runs[0].control_cases
+        control_purged = runs[0].control_purged
         total = time.monotonic() - began
+    except BaseException:
+        cache.unlink(missing_ok=True)  # a failed cold run leaves no cache entry
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if digest_of(tree_files(), GUARDED_ROOTS) != guard_before:
@@ -702,9 +807,67 @@ def timeout_scale_controls():
             raise Fault("timeout scale accepted a malformed value: " + bad)
 
 
+def worker_count_controls():
+    if (worker_count(20, {}, 18), worker_count(20, {}, 2), worker_count(3, {}, 18),
+            worker_count(20, {"GC_MUTANT_JOBS": "1"}, 18), worker_count(20, {"GC_MUTANT_JOBS": "8"}, 2),
+            worker_count(0, {}, 18)) != (4, 2, 3, 1, 8, 1):
+        raise Fault("worker count control failed")
+    for bad in ("0", "9", "04", " 2", "x", "1.0"):
+        try:
+            worker_count(20, {"GC_MUTANT_JOBS": bad}, 8)
+        except Fault as error:
+            if str(error) != "GC_MUTANT_JOBS must be 1-8":
+                raise Fault("worker count control rejected for wrong reason: " + bad)
+        else:
+            raise Fault("worker count accepted a malformed value: " + bad)
+
+
+def pool_controls():
+    """Planted results through the pool and the assembly the campaign uses: one survivor fails the verdict, and a
+    raising worker or a failing worker control propagates. An interrupt of the caller ends the pool."""
+    states = (0, 1, 2, 3)
+
+    def planted(survivor):
+        def apply(_, row):
+            failing = [] if row[0] == survivor else [row[4]]
+            return {"outcome": classify(row[4], failing, False, False)}
+        return apply
+
+    def verdict(survivor):
+        return assemble(MUTANTS, pooled(MUTANTS, states, lambda _: None, planted(survivor)))[0]
+
+    clean = verdict(None)
+    assert fully_detected(clean) and list(clean)[1:] == [row[0] for row in MUTANTS], "planted detections must pass"
+    survived = verdict("ge_vs_gt")
+    assert survived["ge_vs_gt"] == "survived" and not fully_detected(survived), "a planted survivor must fail"
+    assert not valid_line("SI_MUTANTS_PASS " + json.dumps({"outcomes": survived}, sort_keys=True))
+
+    def raise_on_mutant(_, row):
+        if row[0] == "ge_vs_gt":
+            raise Fault("planted worker failure")
+        return {"outcome": "detected:" + row[4]}
+
+    def raise_on_control(state):
+        if state == 1:
+            raise Fault("planted control failure")
+
+    for prepare, apply, message in ((lambda _: None, raise_on_mutant, "planted worker failure"),
+                                    (raise_on_control, planted(None), "planted control failure")):
+        try:
+            pooled(MUTANTS, states, prepare, apply)
+        except Fault as error:
+            assert str(error) == message
+        else:
+            raise AssertionError(message + " did not propagate")
+    seen = interrupted_pool()
+    assert seen == (2, 2), "an interrupt must end the pool after the rows in flight: begun and ended %r" % (seen,)
+
+
 def self_check():
     """No build: the cache rules must refuse every non-detection and every record disagreement."""
     timeout_scale_controls()
+    worker_count_controls()
+    pool_controls()
     good = {name: "detected:" + primary for name, primary in EXPECTED_PRIMARY.items()}
     good["unmutated_control"] = "passed"
     line = "SI_MUTANTS_PASS " + json.dumps({"outcomes": good}, sort_keys=True)

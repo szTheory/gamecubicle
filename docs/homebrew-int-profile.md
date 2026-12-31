@@ -243,7 +243,8 @@ Run in both canonical lanes (`python3 tools/check.py --build-dir build` and the 
 Planted-mutant campaign (stage with `tools/irq_mutants.py`): 15 names, one unmutated control that must pass and
 14 mutants that must each be detected by a named first failing case: `ee_gate`, `vector_offset`, `srr0_off4`,
 `srr1_restore`, `rfi_no_msr`, `mask_polarity`, `edge_vs_level_ext`, `level_vs_edge_dec`, `dec_reload`, `prio_swap`,
-`entry_keeps_ee`, `ack_not_cleared`, `delivery_late`, `refused_state_leak`.
+`entry_keeps_ee`, `ack_not_cleared`, `delivery_late`, `refused_state_leak`. The campaign runs in the native lane only;
+the stage tests above run in both.
 
 Installed route: the package flow builds and runs an independent consumer in an initial and a relocated install and
 checks `--irq <file> <partition>` (nominal, fine and mixed partitions, plus wrong-partition, raw-flip and

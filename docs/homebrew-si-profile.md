@@ -400,10 +400,11 @@ shows rule-following only.
   `gc_read_guest_time` before every store, three call partitions, a wrong-split control, reset-keeps-pads and a
   refusal matrix; the package receipt carries a `pad_output` entry equal to the model's digests. Details are in
   [the qualification record](qualification.md#installed-pad-qualification).
-- Canonical campaign (`tools/si_mutants.py`): an unmutated control and eight planted mutants applied exactly once
+- Canonical campaign (`tools/si_mutants.py`): an unmutated control and eleven planted mutants applied exactly once
   on a scratch copy (`latch_point`, `ge_vs_gt`, `port_stride`, `stick_xy_swap`, `trigger_vs_click`,
-  `rumble_polarity`, `write1_clear`, `region_fall_through`); each is detected by a landed case, and a timeout, build
-  error or survivor is never a detection. Results are cached by a digest of the inputs.
+  `rumble_polarity`, `write1_clear`, `region_fall_through`, `bclr_bo12`, `rlwimi_merge`, `stwux_update_order`); each
+  is detected by a landed case, and a timeout, build error or survivor is never a detection. Results are cached by a
+  digest of the inputs. The campaign runs in the native lane.
 - The limits and every project-defined choice are collected on [the deviations page](si-deviations.md); the
   four phrases above hold for all of it.
 

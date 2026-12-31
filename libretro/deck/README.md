@@ -2,7 +2,7 @@
 
 Use this local preview with ES-DE and either the standalone RetroArch
 Flatpak (`org.libretro.RetroArch`) or a native RetroArch executable. It
-runs the admitted demos Paddle, Route, 2048 and Vector Relay. The Linux x86-64 core
+runs the admitted titles Paddle, Route, 2048, Vector Relay and Anarch. The Linux x86-64 core
 requires glibc 2.34 or later.
 
 ## Install on the Deck

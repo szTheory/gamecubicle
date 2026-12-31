@@ -365,7 +365,45 @@ if(BUILD_TESTING)
   add_test(NAME runner_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/runner_controls.py" "$<TARGET_FILE:gcrun>")
   set_tests_properties(runner_controls PROPERTIES TIMEOUT 30)
   add_test(NAME devkit_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/devkit_controls.py" "$<TARGET_FILE:gcrun>")
-  set_tests_properties(devkit_controls PROPERTIES TIMEOUT 30)
+  set_tests_properties(devkit_controls PROPERTIES TIMEOUT 60)
+  # platform_api: the kit's platform layer on the committed frame guest and its planted-tear variant (public API
+  # only). Its five emulated runs took 24.2 s under ASan/UBSan on a busy host.
+  add_executable(platform_api tests/platform_api.c)
+  target_link_libraries(platform_api PRIVATE GameCubicle::gamecubicle)
+  set_target_properties(platform_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(platform_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  add_test(NAME platform_api COMMAND platform_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/platform/frames.dol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/platform/frames-tear.dol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/platform/expected.tsv")
+  set_tests_properties(platform_api PROPERTIES TIMEOUT 60)
+  # anarch_api: the committed Anarch image against the frames of its host build (public API only). The native build
+  # runs the whole tape of 4350 frames: 169 to 225 s wall on one thread, about 135 s of CPU. The ASan/UBSan build
+  # replays only the first 300 frames of the first segment: 22 s. Measured on a busy macOS arm64 host. The gate requires
+  # the full run in the native lane.
+  # The full run replays the segments on two threads and starts first: it is the longest test of the native lane.
+  find_package(Threads REQUIRED)
+  add_executable(anarch_api tests/anarch_api.c)
+  target_link_libraries(anarch_api PRIVATE GameCubicle::gamecubicle Threads::Threads)
+  set_target_properties(anarch_api PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_options(anarch_api PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  set(ANARCH_LANE_ARGS "")
+  set(ANARCH_TIMEOUT 600)
+  set(ANARCH_PROCESSORS 2)
+  if(GAMECUBICLE_SANITIZERS)
+    set(ANARCH_LANE_ARGS --prefix 300)
+    set(ANARCH_TIMEOUT 120)
+    set(ANARCH_PROCESSORS 1)
+  endif()
+  add_test(NAME anarch_api COMMAND anarch_api
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/anarch.dol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/anarch-slow.dol"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/tape.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/anarch/expected.tsv"
+    ${ANARCH_LANE_ARGS})
+  set_tests_properties(anarch_api PROPERTIES TIMEOUT ${ANARCH_TIMEOUT} PROCESSORS ${ANARCH_PROCESSORS} COST 1000)
+  add_test(NAME stage_timings_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_timings_controls.py")
+  set_tests_properties(stage_timings_controls PROPERTIES TIMEOUT 30)
   add_test(NAME workload_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/workload_controls.py")
   set_tests_properties(workload_controls PROPERTIES TIMEOUT 30)
   add_test(NAME fpu_controls COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/fpu_controls.py")
@@ -640,7 +678,7 @@ if(BUILD_TESTING)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
       message(FATAL_ERROR "Sanitizers unavailable for this compiler; instrumentation is not qualified")
     endif()
-    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api fpu_api fpu_render_api paired_state paired_vectors paired_sweep paired_replay relay save_state gcrun)
+    foreach(target gamecubicle native_api homebrew_api gamecubicle_alloc_test allocation_api si_api si_transfer_api compiled_api surface_api forms_api time_mmio_api video_api pad_api si_guest_api int_api ai_api ai_device_api audio_api int_forms_api int_delivery_api int_split_api int_dec_api int_lifecycle_api int_lines_api int_state_api irq_unit_api game_guest_api game_dol_api gx_api game_output_api cpu_api cpu_sweep_api cpu_fuzz_api fpu_api fpu_render_api paired_state paired_vectors paired_sweep paired_replay relay save_state gcrun platform_api anarch_api)
       target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     endforeach()
     target_link_options(native_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
@@ -680,6 +718,8 @@ if(BUILD_TESTING)
     target_link_options(paired_replay PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(fpu_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(gcrun PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(platform_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(anarch_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_delivery_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_split_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(int_dec_api PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)

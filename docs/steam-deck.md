@@ -3,17 +3,26 @@
 The optional Linux x86-64 adapter consumes the installed GameCubicle C
 archive. RetroArch supplies the frontend, and ES-DE can launch the separate
 GameCubicle system through the included wrapper. The current adapter accepts
-four exact local DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
+five exact DOLs. Paddle uses `homebrew-gx-audio-1`, Route uses
 `homebrew-si-1` with four directions and no guest audio, and 2048 uses
-`homebrew-cpu-1` with four directions and a grey board. [Vector Relay](vector-relay.md) uses the silent paired profile. The Linux binary
+`homebrew-cpu-1` with four directions and a grey board. [Vector Relay](vector-relay.md) uses the silent paired profile,
+and [Anarch](../games/anarch/README.md) uses `homebrew-cpu-1` with a 320x240 colour picture and no sound. The Linux binary
 requires glibc 2.34 or later. The physical device and Flatpak runtime remain
 field tests. [Deck setup](../libretro/deck/README.md) ·
 [profile-7 document](homebrew-cpu-profile.md)
 
+## Speed
+
+Anarch speed on a Steam Deck is unmeasured. The
+[Anarch command](field-timing.md#anarch-on-a-steam-deck) measures the core's
+time per field on the device.
+
 ## Manual slots
 
-Version 0.5.1 supports manual states for Vector Relay and 2048 only. Use
-the same exact game for loading. Version 0.5.1 also loads 0.5.0 slots. Follow the
+Version 0.6.0 supports manual states for Vector Relay, 2048 and Anarch only.
+Use the same exact game for loading. Vector Relay and 2048 slots made with
+0.5.x use the same state format; loading one in 0.6.0 was not run. An Anarch
+slot is about 26 MB. Follow the
 [slot instructions](../libretro/deck-core/README.md#manual-states) and keep
 states private because they contain guest RAM. For a headless check with
 RetroArch 1.14.0, put the matching metadata beside the installed core and
