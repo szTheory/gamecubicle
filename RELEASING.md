@@ -99,15 +99,39 @@ python3 -I tools/release_assets.py verify <new-directory>
 
 ## Recovery
 
-A failed release is retried by dispatch, never by editing the workflow. Delete a
-failed draft before the retry. A retry that should publish needs
-`-f dry_run=false`, because `dry_run` defaults to true:
+A failed release is retried by dispatch, never by editing the workflow. The block
+below looks at the release first. It deletes only a draft, which keeps the tag,
+and it starts no retry for a public release. A retry that should publish needs
+`-f dry_run=false`, because `dry_run` defaults to true.
 
 ```sh
-gh release view v0.6.0 --json isDraft   # must say true before deleting
-gh release delete v0.6.0 --yes          # deletes the draft, keeps the tag
-gh workflow run release.yml -f tag=v0.6.0 -f dry_run=false
+state="$(gh release list --limit 1000 --json tagName,isDraft \
+  --jq '.[] | select(.tagName == "v0.6.0") | .isDraft')" || state=unknown
+case "$state" in
+  true) gh release delete v0.6.0 --yes &&
+        gh workflow run release.yml -f tag=v0.6.0 -f dry_run=false ;;
+  "") gh workflow run release.yml -f tag=v0.6.0 -f dry_run=false ;;
+  false) echo "v0.6.0 is public: do not delete it" ;;
+  *) echo "the lookup failed or found two entries: nothing done" ;;
+esac
 ```
+
+If the release is already public, do not delete it and do not retry: the
+workflow refuses it, and a rebuild need not give the same bytes. This is where a
+failure of "Re-download and verify the public assets" leaves you. Compare what is
+public with what the run tested, from a checkout of the tag and with two new
+directories:
+
+```sh
+gh release download v0.6.0 -D <public-directory>
+gh run download <run-id> -n release-inputs -D <tested-directory>
+python3 -I tools/release_assets.py compare <tested-directory> <public-directory>
+```
+
+`RELEASE_ASSETS_PASS files=4` means the public assets are the tested ones: the
+release stands, and the failed step is recorded with it. If they differ, do not
+replace an asset; cut a new version. The run keeps `release-inputs` for seven
+days.
 
 The workflow builds tags from 0.6.0 on; older tags do not carry the asset tool.
 Never move a published tag or replace a published asset; cut a new version.
