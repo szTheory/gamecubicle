@@ -296,8 +296,10 @@ Linux CI is observed; hardware is not. Read the
 [synthetic profile](docs/synthetic-profile.md), [current qualification](docs/qualification.md)
 and [LibFuturo assessment](docs/libfuturo-fit.md). Broader CPU coverage, sound in the game,
 more software and distinct boot/media routes remain future work. Release 0.6.0 carries the
-DOL-free core-only package, the Anarch image and its notice, built from the exact tagged
-commit; no third-party adoption is claimed.
+DOL-free core-only package, built from the exact tagged commit, and the committed Anarch image
+with its notice. The image was built beforehand with the pinned producer; the release checks it
+against its recorded digest and plays it on the packaged core. No third-party adoption is
+claimed.
 
 ## License
 
