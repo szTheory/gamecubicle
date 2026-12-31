@@ -21,7 +21,7 @@ shows the map.
 | D-pad up | Move forward |
 | D-pad down | Move back |
 | A | Attack / confirm |
-| B | Jump / cancel |
+| B | Jump / leave map |
 | X | Previous weapon |
 | Y | Next weapon |
 | L | Strafe left |
@@ -50,10 +50,10 @@ the libretro input callbacks, and no physical controller was tried. Speed on a S
 | Pad | While playing | Menus and screens |
 |---|---|---|
 | D-pad up, down | move forward, back | move the selection |
-| D-pad left, right | turn | change a value, such as the level on "play" |
+| D-pad left, right | turn | choose the level on "play" |
 | Main stick | as the D-pad | as the D-pad |
-| A | attack | confirm |
-| B | jump | cancel, leave the map |
+| A | attack | confirm, move past story screens, restart after a death |
+| B | jump | leave the map, move past story screens, restart after a death |
 | L, R (to the click) | strafe left, right | |
 | Z | show the map while held | |
 | X, Y | previous, next weapon | |

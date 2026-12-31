@@ -57,7 +57,7 @@ retail software.
 | D-pad up | Move forward |
 | D-pad down | Move back |
 | A | Attack / confirm |
-| B | Jump / cancel |
+| B | Jump / leave map |
 | X | Previous weapon |
 | Y | Next weapon |
 | L | Strafe left |
@@ -66,8 +66,9 @@ retail software.
 | Start | Menu |
 | Left stick | As the D-pad |
 
-In menus, D-pad up and down move the selection, left and right change a value
-such as the level, A confirms and B cancels.
+In menus, D-pad up and down move the selection, left and right on "play" choose
+the level, and A confirms. B does nothing in a menu. It leaves the map view
+and, like A, moves past the story screens and restarts a level after a death.
 
 - Picture: a 320x240 frame in which the game draws 160x120, doubled, at ray
   subsample 2. It runs at 30 frames per second of guest time, and a frame that
