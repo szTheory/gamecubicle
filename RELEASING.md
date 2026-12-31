@@ -36,7 +36,9 @@ GitHub Release. Nothing starts the next milestone on a red or unmerged `main`.
 7. **Record.** Note the release in `CHANGELOG.md` and the planning milestone.
 
 No draft is created before the release decision: do not dispatch the workflow
-with a `tag` until then, because even a dry run creates a draft release.
+with a `tag` until then, because even a dry run creates a draft release. Delete
+a dry run's draft before publishing: the workflow refuses a tag that already has
+a release or a draft.
 
 Old milestone tags such as `v0.6` and `v0.7` are a different series from product
 versions: `v0.6.0` is a different ref from `v0.6`. They also match the
@@ -72,9 +74,9 @@ and [the 0.6.0 inventory](docs/release-rights-v0.6.0.md).
 
 The workflow refuses a dispatch with neither `tag` nor `rehearse`, a tag whose
 `VERSION` differs from the tag, a commit that is not on `main`, an existing
-published release, a tag on the remote that is not an annotated tag of the
-commit that was built, or an asset set that does not match the checkout: the four
-names, the recorded DOL digest, the notice, the ZIP member list and
+release or draft of the tag, a tag on the remote that is not an annotated tag
+of the commit that was built, or an asset set that does not match the checkout:
+the four names, the recorded DOL digest, the notice, the ZIP member list and
 `SHA256SUMS` (`tools/release_assets.py`).
 
 ## Rehearsal
