@@ -729,8 +729,8 @@ SI_STAGES = (
                      "args": ("--build-dir", "{B}", "--campaign")},
                     # One line per refusal, then this count: a lost control is refused. No build.
                     {"script": "tools/irq_mutants.py", "when": "self_test", "isolated": True, "args": ("--self-check",),
-                     "pattern": re.compile(r"IRQ_MUTANTS_SELFCHECK_PASS cases=27"),
-                     "sample": "IRQ_MUTANTS_SELFCHECK_PASS cases=27"})),
+                     "pattern": re.compile(r"IRQ_MUTANTS_SELFCHECK_PASS cases=28"),
+                     "sample": "IRQ_MUTANTS_SELFCHECK_PASS cases=28"})),
     si_stage("21d", IRQ_PROFILE_DOC, requires="21u", sources=(IRQ_PROFILE_DOC,),
              docs={IRQ_PROFILE_DOC: IRQ_PROFILE_HEADINGS}, phrases={IRQ_PROFILE_DOC: IRQ_PROFILE_PHRASES}),
     si_stage("22o", AI_FREEZE, requires="21d", sources=AI_ORACLE_INPUTS,

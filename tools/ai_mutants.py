@@ -140,32 +140,74 @@ def worker_count(mutants, environ=None, cpus=None):
     return max(1, min(wanted, mutants))
 
 
-def pooled(rows, states, prepare, apply):
+def pooled(rows, states, prepare, apply, stop=None):
     """One thread per state: prepare(state), its unmutated control, then apply(state, row) until the rows run out.
-    Results come back in row order. The first exception stops the handing out of rows and is raised here."""
+    Results come back in row order. The first exception stops the handing out of rows and is raised here. An interrupt
+    of this thread sets stop, which ends the handing out too, and is raised once every worker has ended, so the caller
+    never removes a tree that is still being built in."""
     lock, failures, results, pending = threading.Lock(), [], [None] * len(rows), iter(enumerate(rows))
+    stop = threading.Event() if stop is None else stop
 
-    def work(state):
+    def work(state, ended):
         try:
             prepare(state)
             while True:
                 with lock:
-                    item = None if failures else next(pending, None)
+                    item = None if failures or stop.is_set() else next(pending, None)
                 if item is None:
                     return
                 results[item[0]] = apply(state, item[1])
         except BaseException as error:  # no worker may swallow a fault
             with lock:
                 failures.append(error)
+        finally:
+            ended.set()
 
-    threads = [threading.Thread(target=work, args=(state,)) for state in states]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    # The waits are on events: before Python 3.13 an interrupted join() can leave a running thread marked as ended.
+    ends = [threading.Event() for _ in states]
+    threads = [threading.Thread(target=work, args=pair) for pair in zip(states, ends)]
+    try:
+        for thread in threads:
+            thread.start()
+        for ended in ends:
+            ended.wait()
+    except BaseException:
+        stop.set()
+        for thread, ended in zip(threads, ends):
+            if thread.ident is not None:  # it was started
+                ended.wait()
+        raise
     if failures:
         raise failures[0]
     return results
+
+
+def interrupted_pool():
+    """SIGINT reaches the waiting caller while two workers each hold a row. Returns the rows begun and ended when the
+    interrupt leaves the pool, which must be two and two; None if it never does."""
+    states, stop = (0, 1), threading.Event()
+    lock, begun, ended = threading.Lock(), [], []
+
+    def apply(state, row):
+        with lock:
+            begun.append(row)
+            if len(begun) == len(states):
+                time.sleep(0.2)  # the caller is in its wait by now, as in a campaign
+                signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+        stop.wait(5)  # the pool sets it
+        # Still at work when a pool that does not wait would return; longest the one the caller waits for first.
+        time.sleep(0.4 if state == 0 else 0.1)
+        ended.append(row)
+
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        pooled(MUTANTS, states, lambda _: None, apply, stop)
+    except KeyboardInterrupt:
+        return len(begun), len(ended)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        stop.set()  # leaves no worker waiting if the pool did not set it
+    return None
 
 
 def worker_count_controls():
@@ -298,7 +340,8 @@ def require_detection(mutant, result, cases):
 
 def pool_controls():
     """Planted process results through the pool and the detection rule the campaign uses: a survivor on one worker
-    fails the whole campaign, and a raising worker or a failing worker control propagates."""
+    fails the whole campaign, and a raising worker or a failing worker control propagates. An interrupt of the caller
+    ends the pool."""
     states = (0, 1, 2, 3)
 
     def planted(survivor):
@@ -330,6 +373,9 @@ def pool_controls():
                 raise Fault("pool control rejected for wrong reason: " + str(error))
         else:
             raise Fault("pool control accepted: " + message)
+    seen = interrupted_pool()
+    if seen != (2, 2):
+        raise Fault("interrupted pool control failed: rows begun and ended %r" % (seen,))
 
 
 class Campaign:
